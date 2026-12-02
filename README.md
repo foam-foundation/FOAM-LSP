@@ -381,6 +381,8 @@ cross-file checks the per-file diagnostics above can't see (`LintHandler.js`).
 |---|---|---|
 | `pom-membership` | ERROR | `foam.CLASS`/`ENUM`/`INTERFACE` file in no `pom.js` (never compiles into a build), or a `pom.js` entry pointing at a missing file |
 | `rule-group` | ERROR (WARN if the group is defined only in a *different* deployment dir) | `rules.jrl` entry's `ruleGroup` isn't defined in a reachable `ruleGroups.jrl` — the rule never runs, and the server only logs `RuleGroup not found` at startup. A rule with no `ruleGroup` takes `default` and is not flagged |
+| `typing` (only when named) | WARN | A property with no class, a method argument with no type, an import with no type, a DAO import with no `of` (`TypingChecker`, the same rules as the `diagnostics.typing` warnings). The fix names a class when the property's value says it |
+| `journal-rows` (only when named) | ERROR where the row is lost, WARN otherwise | The journal diagnostics (`JrlHandler`): a row FOAM's reader cannot use (split over lines, not a row, does not parse, text after its `}`, rows with no id), an unknown class, an unknown key. Journals over 2 MB are skipped |
 | `strategy-ref` | ERROR for a jrl entry pointing at a class in no pom at all; WARN for an entry pointing at a class that is registered but flag-gated (e.g. `js&test` — not loaded under current flags); WARN for a strategy implementor with no `StrategyReference` entry | ERROR case is a stale/typo'd entry; flag-gated WARN is usually expected for test-only strategies; no-entry WARN makes the class invisible in the Rule-creation UI (often intentional for jrl-only actions) |
 
 ### `foam/lint` request
@@ -403,7 +405,8 @@ foam/lint  { scope?: 'all' | 'paths', paths?: string[], checks?: string[],
   `pom-membership` keeps only findings in the paths: every `pom.js` feeds
   every orphan finding, so adding a class with its entry reports nothing
   about other orphans; an entry removed from a pom shows on a full run.
-- `checks` restricts which of the three checks run (default: all three).
+- `checks` restricts which checks run (default: the three registration
+  checks; `typing` and `journal-rows` run only when named).
   Unrecognized check names throw rather than silently returning clean.
 - `strategyTargets` extends the `strategy-ref` implementor scan beyond the
   default `['foam.core.ruler.RuleAction']`.
@@ -473,6 +476,27 @@ exercised. And the sidebar — both its counts and its leaf icons — treats any
 severity that is not `'error'` as a warning; today `foam/lint` only emits
 `'error'` and `'warn'`, so this is exact, but a future third severity would
 silently land in the warning bucket.
+
+## Type checking with FTypechecks (experiment)
+
+[FTypechecks](https://github.com/ajeetgill/foam-type-check) is a Claude Code
+plugin that type-checks plain FOAM JavaScript against TypeScript types made
+from the live classes, with no build step. Its hook checks each edit Claude
+makes. Install and set-up steps:
+[foam-type-check README](https://github.com/ajeetgill/foam-type-check#install).
+
+This server helps it in two ways:
+- The typing warnings (`foam.features.diagnostics.typing`) and the journal row
+  warnings (`foam.features.diagnostics.journalRows`) are the plugin's style and
+  journal rules, shown in the editor. `lint-cli.js --checks typing,journal-rows`
+  runs them with no server.
+- In a workspace with a `foam-check.config.json`, the server writes the
+  plugin's types and report after each change (`src/FTypechecks.js`), which
+  halves the hook's time. The same file turns the typing warnings on.
+
+What it does not check: anything typed `Object`, `Array` or `any`, the
+string-based parts of FOAM (expression arguments by name, templates, CSS,
+class names in strings), and Java.
 
 ## VS Code Extension
 
