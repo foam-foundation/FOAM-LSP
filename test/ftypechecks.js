@@ -101,18 +101,34 @@ var wrote = function() { return logs.filter(function(m) { return /wrote types/.t
 var watchDone = new Promise(function(resolve) {
   var before = wrote().length, asked = [];
   ftc.watch(function(f) { asked.push(path.basename(f)); ftc.write([ f ]); });
-  setTimeout(function() {           // the watcher is listening
+  // Every wait here is counted in turns of the event loop, not in
+  // milliseconds. A 500 ms timer can run out while the process is busy, and
+  // it then fires before the watcher's events are read: all three tests fail
+  // with nothing asked and no write. A nightly run failed that way once, and
+  // a 600 ms busy loop after the timer is set fails that way every time. A
+  // turn cannot run out: between two of them the loop reads its file events.
+  var turns = function(n, until, then) {
+    if ( n === 0 || until() ) { then(); return; }
+    setTimeout(function() { turns(n - 1, until, then); }, 20);
+  };
+  var never    = function() { return false; };
+  var bothSeen = function() {
+    return asked.indexOf('One.js') !== -1 && asked.indexOf('Two.js') !== -1 && wrote().length > before;
+  };
+  turns(5, never, function() {          // the watcher is listening
     fs.writeFileSync(path.join(src, 'One.js'), '// one\n');
     fs.writeFileSync(path.join(src, 'Two.js'), '// two\n');
-    setTimeout(function() {
-      var after = wrote().slice(before);
-      test(asked.indexOf('One.js') !== -1 && asked.indexOf('Two.js') !== -1, 'ftypechecks watch: each changed file is re-registered (got ' + asked.join() + ')');
-      test(after.length === 1, 'ftypechecks watch: files changed together get one write (got ' + after.length + ')');
-      test(after[0] && /One\.js/.test(after[0]) && /Two\.js/.test(after[0]), 'ftypechecks watch: the one write names both files');
-      fs.rmSync(dir, { recursive: true, force: true });
-      resolve();
-    }, 500);
-  }, 100);
+    turns(500, bothSeen, function() {   // the watcher's write, or 500 turns without one
+      turns(10, never, function() {     // a second write would have come by now
+        var after = wrote().slice(before);
+        test(asked.indexOf('One.js') !== -1 && asked.indexOf('Two.js') !== -1, 'ftypechecks watch: each changed file is re-registered (got ' + asked.join() + ')');
+        test(after.length === 1, 'ftypechecks watch: files changed together get one write (got ' + after.length + ')');
+        test(after[0] && /One\.js/.test(after[0]) && /Two\.js/.test(after[0]), 'ftypechecks watch: the one write names both files');
+        fs.rmSync(dir, { recursive: true, force: true });
+        resolve();
+      });
+    });
+  });
 });
 
 // PR #37 review: a FOAM file changed on disk while the editor holds unsaved
