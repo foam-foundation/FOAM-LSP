@@ -366,7 +366,7 @@ function toolSchemas() {
     },
     {
       name:        'foam_permissions',
-      description: "Which permissions a FOAM class asks for, and the exact names to grant: properties flagged readPermissionRequired / writePermissionRequired / updatePermissionRequired / columnPermissionRequired (set on the class or inherited), sections marked permissionRequired, and actions with availablePermissions / enabledPermissions / confirmationRequiredPermissions. Names follow the runtime's rule, e.g. User.created needs 'user.ro.created' or 'user.rw.created' to be read. Address by symbol: a class, or Class.member for one property or action.",
+      description: "Which permissions a FOAM class asks for, and the exact names to grant: properties flagged readPermissionRequired / writePermissionRequired / updatePermissionRequired / columnPermissionRequired (set on the class or inherited), sections marked permissionRequired, and actions with availablePermissions / enabledPermissions / confirmationRequiredPermissions. Names follow the runtime's rule, e.g. User.created needs 'user.ro.created' or 'user.rw.created' to be read. On an interface the class part is `<class>`: use the implementing class's short name. Address by symbol: a class, or Class.member for one property or action.",
       inputSchema: {
         type:     'object',
         required: ['symbol'],
