@@ -15,7 +15,7 @@ The LSP boots the FOAM runtime via `pmake` (same as `build.sh`), loading all mod
 |---|---|---|
 | `logError.js` | The one logging idiom for a degraded-but-not-fatal failure — see "A fallback leaves a trace" below | `logLspError(context, err)` |
 | `FileModelCache.js` | Eval-intercept model extraction + caching | `getModels()`, `getModelAt()`, `parseFileModels()`. The file's top-level code runs in this process, so `process` and timers are stand-ins and `require`/`module` read as absent (`scriptStandins_`, fresh per file): a test runner in a source folder ending in `process.exit(...)` used to stop the server when it was read. Not a sandbox: `globalThis` stays reachable. `sourceLine_` and `sourceOffset_` on each model come from `FileClassifier.significantCalls()`; the offset only breaks ties when `FoamClassGrammar.modelEntryFor` pairs a model with its extent by name |
-| `FoamIndex.js` | Query layer over FOAM registry | `getAllClassIds()`, `getProperties()`, `getFilePath()`, `getClassLine()`, `getSymbolPosition()`, `resolveSymbol()`, `buildFileIndex()`, `getRefinements()`, `getRelationshipProperty()`, `getDeprecation()` (the `deprecated:` marker every surface reads — see "Diagnostic tags and related locations"), `classDeclared()` (registered, in the file index, or a hand-written `.java` under a `src/` folder: what a journal row may name) |
+| `FoamIndex.js` | Query layer over FOAM registry | `getAllClassIds()`, `getProperties()`, `getFilePath()`, `getClassLine()`, `getSymbolPosition()`, `resolveSymbol()`, `buildFileIndex()`, `getRefinements()`, `getRelationshipProperty()`, `getDeprecation()` (the `deprecated:` marker every surface reads — see "Diagnostic tags and related locations"), `classDeclared()` (registered, in the file index, or a hand-written `.java` under a `src/` folder: what a journal row may name), `getPermissions()` / `isPermissioned()` / `getPermissionSurface()` (permission flags — see "Permission flags") |
 | `FoamClassGrammar.js` | Grammar parser: completion `sug()` plus the single-parse position harvest | Skip-and-match pattern, dynamic `sug()` from registry; `collectAxiomPositions()`, `collectModelExtents()`, `modelEntryFor()`, `collectRelationshipProperties()` — see "Grammar-harvested positions" |
 | `CursorAnalyzer.js` | Shared text/position utilities + regex fallback | `offsetToPosition()`, `offsetMapper()` (many offsets, one text), `resolveClassId()`, `parseRequires()`, `findCreateContext()` |
 | `TypeTracker.js` | Variable type resolution from `.create()` assignments | `getVariableTypes()` |
@@ -36,15 +36,15 @@ The LSP boots the FOAM runtime via `pmake` (same as `build.sh`), loading all mod
 |---|---|---|
 | `CompletionHandler.js` | `textDocument/completion` | Grammar-based + context fallback for partial values. Items carry `labelDetails` where the data is on hand — the package of a property type (`{ description: 'foam.u2' }`), the type of a column/axiom property (`{ detail: ': String' }`); every list leaves through `CompletionItem.toLSPItems`, which drops `labelDetails` unless the client declared `completionItem.labelDetailsSupport` (`completionItemSupport`, wired from `initialize`), and keeps an item's `tags` only as far as `completionItem.tagSupport.valueSet` lists them. `detail` is unchanged either way. Column-name items (`tableColumns:` and the like) carry no Deprecated tag |
 | `MemberCompletionHandler.js` | (routed from completion) | `this.` members, `.create({})` properties, requires/imports, same `labelDetails` shaping. **Auto-require** (`completion.autoRequires`): `this.<Capital>` also offers registered classes the model does not require yet, inserting the short name with an `additionalTextEdits` entry that adds the id to that model's `requires:` — sorted place and the array's own quote/indent when it exists, a new `requires: [ … ]` after the last package/name/extends/refines/implements entry when it doesn't. Positions come from the grammar's `requiresEntry`/`headEntry` harvest inside the model's significant-call span, minus any record inside a comment (`FileClassifier.commentSpans` — the grammar parses a commented-out `foam.CLASS` like a live one), and no edit is written inside a comment. With two `requires:` keys the edit goes into the last, the one JS keeps. A class already required, or whose short name the model already uses, is not offered; nor is anything when no safe edit exists. The list is `isIncomplete` while the flag is on, so it re-asks as the partial grows. A model that has a `requires:` the grammar harvest never reached (it stops at the first value it cannot parse, e.g. a call in `axioms: [ foam.pattern.Faceted.create() ]`) gets no offer, since writing a second `requires:` key would lose the new require. Java-only classes (`flags: ['java']`) are offered only in a Java-only model. Inserted line breaks copy the ending of the line they are written next to (CRLF-aware, per line, so a mixed file stays consistent locally). Property items (`this.`, a typed variable's members, `.create({})` keys) whose property is declared `deprecated:` carry `tags: [1]` (CompletionItemTag.Deprecated, struck through) via `tagDeprecated_` → `FoamIndex.getDeprecation`; `toLSPItems` drops the tag for a client without `tagSupport` |
-| `HoverHandler.js` | `textDocument/hover` | Class docs, method signatures, property types, create info. A property's type carries its `of:` target — `` `Enum<ButtonStyle>` `` — except the primitive `of:` an array class already implies (`StringArray of: 'String'`). A class or property declared `deprecated:` gets a `**Deprecated.** <marker text>` line (`FoamIndex.deprecationLine`; the property one is in `FoamIndex.getPropertyDoc`, so every property hover path and `foam/byName` carry it) |
+| `HoverHandler.js` | `textDocument/hover` | Class docs, method signatures, property types, create info. A property's type carries its `of:` target — `` `Enum<ButtonStyle>` `` — except the primitive `of:` an array class already implies (`StringArray of: 'String'`). A class or property declared `deprecated:` gets a `**Deprecated.** <marker text>` line (`FoamIndex.deprecationLine`; the property one is in `FoamIndex.getPropertyDoc`, so every property hover path and `foam/byName` carry it). A property that needs a permission gets a `**Needs permission.**` line the same way (`FoamIndex.permissionLine`) |
 | `DefinitionHandler.js` | `textDocument/definition` | File index lookup for class → file path |
 | `DiagnosticsHandler.js` | `textDocument/{publishDiagnostics,diagnostic}` | Push + pull diagnostic models. `tags` / `relatedInformation` only when the client declared them — see "Diagnostic tags and related locations" |
 | `JavaBlockValidator.js` | (called by Diagnostics) | Java import validation, getter/setter validation via model fields |
 | `TypingChecker.js` | (called by Diagnostics and CodeAction) | Typing style rules, gated by `diagnostics.typing`: `typing-property-no-class`, `typing-untyped-args`, `typing-import-no-type`, `typing-dao-import-no-of` (WARNING, on the member's name). Reads the model as written (only what the file declares), and asks the live class where FOAM fills a type in: a property with no class that overrides a parent's gets the parent's class; a method override inherits the parent's `args`. For a class this process did not load (a test class) it asks what the model extends and implements. `check(m, text)` returns each finding with its fixes, so the warning and the quick fix are one answer: `class: 'Float'/'String'/'Boolean'/'Array'` from a property's literal `value:`, one fix and preferred; for a whole number `Int`, `Long` and `Float`, three fixes, none preferred (FOAM gives no class a plain `Property`, and `Int` truncates, so no auto fix may pick it), and the lint text names all three and how to pick (`NUMBER_FIX`); no fix when the value does not say. The gate is explicit, not `featureOn_`: a bare handler (no config) gets no typing warnings. Over a 1144-file app it agrees with FTypechecks' own report on every finding in a loaded class, minus 4 FOAM-added members the plugin flagged wrongly |
 | `SymbolHandler.js` | `textDocument/documentSymbol` | Document outline via model objects. `range` is the whole definition (the `foam.CLASS({...})` call, a property's `{...}` or `'name'`, a method's `function ... {}`), `selectionRange` just the name inside it, both from `collectModelExtents`. A member the grammar could not reach keeps the old zero-width point at its name |
-| `InlayHintHandler.js` | `textDocument/inlayHint` | `×N refinements` after a class name (`FoamIndex.getRefinements`, other files only), `: Type` after a property with no `class:` (the registry's resolved axiom; plain `Property` skipped), `overrides Parent` after a property a superclass declares (the parent axiom's `sourceCls_`). Type hints are kind 1 (Type); the other two carry no kind. Only hints inside the requested range; none on `.jrl`. Gated by `inlayHints` |
+| `InlayHintHandler.js` | `textDocument/inlayHint` | `×N refinements` after a class name (`FoamIndex.getRefinements`, other files only), `: Type` after a property with no `class:` (the registry's resolved axiom; plain `Property` skipped), `overrides Parent` after a property a superclass declares (the parent axiom's `sourceCls_`), `🔒 read, write` after a property whose permission flag is set elsewhere and not written on this declaration (`FoamIndex.getPermissions`; tooltip names each permission and the class that sets the flag). Type hints are kind 1 (Type); the other two carry no kind. Only hints inside the requested range; none on `.jrl`. Gated by `inlayHints` |
 | `WorkspaceAnalyzer.js` | `foam/analyzeWorkspace` | Full codebase scan |
-| `SemanticTokenHandler.js` | `textDocument/semanticTokens/full` | Highlights resolved class refs and typed variables. u2 builder calls (`semanticTokens.u2`) are method tokens whose modifier names the intent, so a theme can colour `start()`/`end()` as one pair: `u2Pair` (start/end), `u2Content` (add/tag), `u2Styling` (addClass/enableClass/style/attrs), `u2Reactive` (dynamic). The calls come from `FoamClassGrammar.collectU2Calls`; a plain method token on the same span (`this.start` on an Element subclass) gives way to the u2 one. The modifier list `TOKEN_MODIFIERS` is the legend `server.js` advertises, and VS Code maps each `method.<modifier>` to a TextMate scope for default colours (`semanticTokenScopes` in `editors/vscode/package.json`). A matching call on something that is not an Element (`new Set().add(x)`) is marked too: the grammar sees the call, not the receiver's type |
+| `SemanticTokenHandler.js` | `textDocument/semanticTokens/full` | Highlights resolved class refs and typed variables. u2 builder calls (`semanticTokens.u2`) are method tokens whose modifier names the intent, so a theme can colour `start()`/`end()` as one pair: `u2Pair` (start/end), `u2Content` (add/tag), `u2Styling` (addClass/enableClass/style/attrs), `u2Reactive` (dynamic). The calls come from `FoamClassGrammar.collectU2Calls`; a plain method token on the same span (`this.start` on an Element subclass) gives way to the u2 one. The modifier list `TOKEN_MODIFIERS` is the legend `server.js` advertises, and VS Code maps each `method.<modifier>` to a TextMate scope for default colours (`semanticTokenScopes` in `editors/vscode/package.json`). A matching call on something that is not an Element (`new Set().add(x)`) is marked too: the grammar sees the call, not the receiver's type. A `this.<property>` token whose property needs a permission carries the `permissioned` modifier (`semanticTokens.permissions`; `FoamIndex.isPermissioned`), which VS Code maps to `markup.underline` |
 | `ReferencesHandler.js` | `textDocument/references` | Subclasses, implementors, requires, of-users + JS/Java/string/journal usages |
 | `SignatureHelpHandler.js` | `textDocument/signatureHelp` | Method parameter hints inside `(...)` |
 | `FoldingRangeHandler.js` | `textDocument/foldingRange` | Folds `properties:`/`methods:`/`requires:`/etc. arrays |
@@ -413,6 +413,42 @@ The journal check costs nothing on a journal with no deprecated key: the
 entries named one, lookups are memoized per class + property for the run, and
 journals over `JrlHandler.maxJrlGrammarSize` (1 MB) are skipped.
 
+### Permission flags
+A property opts into permission checks with `readPermissionRequired`,
+`writePermissionRequired`, `updatePermissionRequired` (foam3
+`src/foam/lang/Property.js`) or `columnPermissionRequired` (refined onto
+Property by `src/foam/u2/table/UnstyledTableView.js`). Unlike `deprecated:`
+these are real Property properties, so the registry keeps them, and a
+re-declaration in a subclass keeps the parent's values
+(`Property.createChildProperty_` clones the parent axiom). The axiom is the
+answer; no source file is read.
+
+`FoamIndex.getPermissions(classId, prop)` returns
+`[{ access, flag, permissions, from }]`. The names are a class's short name
+and the property name, lowercased: read is `x.ro.p` or `x.rw.p`, write and
+update are `x.rw.p`, column is `x.column.p`. Which class `x` is depends on the
+check: the object's class for find, select and the detail view
+(`PermissionedPropertyDAO`, `Element2`'s controller-mode slot), the declaring
+class for predicates (`AbstractPropertyInfo.authorize`), the table's `of` for
+columns and filters (`TableComponentView`, `FilterView`). On an interface `x`
+is the placeholder `<class>`, since no object's class is an interface and
+`createdbyaware.column.createdby` would match nothing; an abstract class keeps
+its name, which a predicate or a table of that class does check. A registry id
+that is a `foam.dao.Relationship`, not a class, answers null. `from` is the
+nearest class up the extends chain whose own declaration sets the flag, an
+implemented interface counting at its implementor's level (`CreatedByAware`
+sets `columnPermissionRequired` on `createdBy`); it is null when no class or
+directly implemented interface declares it (a refinement such as
+`User.twoFactorEnabled`, a relationship such as `User.notificationSettings`).
+
+Readers: hover (`getPropertyDoc`), the inlay hint (only flags not written on
+the declaration in view), the `permissioned` token modifier
+(`isPermissioned`, a yes/no per axiom), and `foam/byName` op `permissions`,
+which answers `getPermissionSurface` — properties, `permissionRequired`
+sections (`x.section.s`) and actions' permission lists — for the MCP
+`foam_permissions` tool. `Class.member` resolves properties and actions only
+(`memberKind_`), so a section is listed with its class, never alone.
+
 ### Journal rows as FOAM reads them
 `JrlHandler.findEntryAtLine_` and `JrlLoader` join a row's lines by brackets,
 which reads more rows as whole than the server does. `foamRows_` cuts the
@@ -550,6 +586,7 @@ all (`server.js:613-635`).
 | `hover` | `true` | `hoverProvider` capability |
 | `semanticTokens` | `true` | `semanticTokensProvider` capability |
 | `semanticTokens.u2` | `true` | u2 builder-call modifiers on method tokens (`SemanticTokenHandler.addU2Tokens_`). Off: those calls keep whatever token they had before, a plain method token on `this.` or none |
+| `semanticTokens.permissions` | `true` | `permissioned` modifier on `this.<property>` tokens whose property needs a permission (`SemanticTokenHandler.collectModelTokens_`). Off: those tokens carry no modifier |
 | `signatureHelp` | `true` | `signatureHelpProvider` capability |
 | `folding` | `true` | `foldingRangeProvider` capability |
 | `documentColor` | `true` | `colorProvider` capability (swatches + colour presentations) |
