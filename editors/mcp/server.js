@@ -1025,8 +1025,10 @@ function main() {
   }
 
   // The first foam tool call otherwise waits for the registry boot (~4 s warm, ~10 s
-  // cold); started here, the resident LSP is usually up by then.
-  if ( ! process.env.FOAM_LSP_NO_DAEMON && ! process.env.FOAM_LSP_NO_EARLY_START && fs.existsSync(path.join(projectRoot, 'pom.js')) ) {
+  // cold); started here, the resident LSP is usually up by then. Only for the main
+  // checkout: a session in each of dozens of worktrees would hold a ~700 MB LSP it may
+  // never ask (bin/foam-lsp-cli.js answers the common questions without one).
+  if ( ! process.env.FOAM_LSP_NO_DAEMON && ! process.env.FOAM_LSP_NO_EARLY_START && fs.existsSync(path.join(projectRoot, 'pom.js')) && isMainCheckout(projectRoot) ) {
     ensureDaemon(projectRoot, LSP_ENTRY);
   }
 
@@ -1178,6 +1180,12 @@ function ensureDaemon(projectRoot, entry) {
   s.once('error', function() { spawnDaemon(projectRoot, entry, sockPath); });
 }
 
+// A linked worktree has a .git file; the main checkout (and a plain clone) a .git directory.
+function isMainCheckout(root) {
+  try { return fs.statSync(path.join(root, '.git')).isDirectory(); }
+  catch (e) { return false; }
+}
+
 // --- exports (for tests) + entrypoint guard ------------------------------
 
 module.exports = {
@@ -1185,7 +1193,7 @@ module.exports = {
   shapeLocations, shapeHover, shapeDocumentSymbols, shapeWorkspaceSymbols,
   shapeDiagnostics, shapeItems, shapeCodeActions, shapeLintFindings, shapePermissions,
   toolSchemas, resolvePos, callTool, FoamLSPClient,
-  applyWorkspaceEdit, posToOffset, lintSyncUris, LSP_ENTRY
+  applyWorkspaceEdit, posToOffset, lintSyncUris, LSP_ENTRY, isMainCheckout
 };
 
 if ( require.main === module ) main();
