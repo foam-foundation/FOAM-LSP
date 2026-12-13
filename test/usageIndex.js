@@ -672,3 +672,41 @@ try {
 } catch (err) {
   test(false, 'locationSink_ section threw: ' + err.message);
 }
+
+// A hand-written .java class has no FOAM model, so the registry never lists
+// it as an implementor; find-references must still reach its `implements`.
+section('JavaParser supertypes + javaOnly implementors');
+
+try {
+  var jp = foam.parse.lsp.JavaParser.create();
+  var parsedJ = jp.parseFile([
+    'package a.b;',
+    'public class Impl<T> extends Base<T> implements Svc, foam.lang.ContextAware {',
+    '  public void run() { /* implements Nope */ }',
+    '}'
+  ].join('\n'));
+  var jc = parsedJ.classes[0];
+  test(jc && jc.name === 'Impl', 'class name still parsed with generics and clauses');
+  test(jc && jc['extends'].map(function(t) { return t.name; }).join() === 'Base', 'extends names the base without its generics');
+  test(jc && jc['implements'].map(function(t) { return t.name; }).join() === 'Svc,foam.lang.ContextAware',
+    'implements lists every interface, qualified or not');
+  test(jc && jc['implements'][0].line === 1 && jc['implements'][0].col === 48, 'implements position is the name\'s own (got ' + (jc && jc['implements'][0].col) + ')');
+
+  var tmp = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'foam-lsp-java-'));
+  require('fs').writeFileSync(require('path').join(tmp, 'ServerFoo.java'), [
+    'package foam.lang;',
+    'public class ServerFoo implements ContextAware {',
+    '}'
+  ].join('\n'));
+  var fakePom = { location: tmp, javaFiles: [ { name: 'ServerFoo' } ] };
+  foam.poms.push(fakePom);
+  index.javaOnlyRefIndex_ = null;
+  var jrefs = index.getJavaOnlySupertypeRefs('foam.lang.ContextAware');
+  foam.poms.pop();
+  index.javaOnlyRefIndex_ = null;
+  var mine = jrefs.filter(function(r) { return r.sourceClassId === 'foam.lang.ServerFoo'; });
+  test(mine.length === 1 && mine[0].line === 1 && mine[0].character === 34,
+    'a javaFiles class implementing a same-package interface is found (got ' + JSON.stringify(mine) + ')');
+} catch (err) {
+  test(false, 'javaOnly implementors section threw: ' + err.message);
+}
