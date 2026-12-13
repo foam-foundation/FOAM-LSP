@@ -1026,7 +1026,7 @@ function main() {
 
   // The first foam tool call otherwise waits for the registry boot (~4 s warm, ~10 s
   // cold); started here, the resident LSP is usually up by then.
-  if ( ! process.env.FOAM_LSP_NO_DAEMON && ! process.env.FOAM_LSP_NO_PREWARM && fs.existsSync(path.join(projectRoot, 'pom.js')) ) {
+  if ( ! process.env.FOAM_LSP_NO_DAEMON && ! process.env.FOAM_LSP_NO_EARLY_START && fs.existsSync(path.join(projectRoot, 'pom.js')) ) {
     ensureDaemon(projectRoot, LSP_ENTRY);
   }
 
