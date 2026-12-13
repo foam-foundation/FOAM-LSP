@@ -1,0 +1,161 @@
+/**
+ * @license
+ * Copyright 2026 The FOAM Authors. All Rights Reserved.
+ * http://www.apache.org/licenses/LICENSE-2.0
+ */
+
+// The registry-free CLI (bin/foam-lsp-cli.js) and what it is built from: the git
+// manifest, the per-file facts, the content-keyed store shared by worktrees.
+// None of it needs the booted FOAM; the harness only supplies the test counters.
+
+var h    = require('./_harness');
+var fs   = require('fs');
+var os   = require('os');
+var path = require('path');
+var cp   = require('child_process');
+var test = h.test, section = h.section;
+
+var facts         = require('../lib/facts');
+var factStore     = require('../lib/factStore');
+var manifestLib   = require('../lib/manifest');
+var WorktreeIndex = require('../lib/WorktreeIndex');
+var commentSpans  = require('../lib/jsScan').commentSpans;
+var daemon        = require('../src/daemon');
+var mcp           = require('../editors/mcp/server');
+
+var CLI = path.join(__dirname, '..', 'bin', 'foam-lsp-cli.js');
+function tmp() { return fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'foam-lsp-cli-test-')); }
+function git(dir, args) { return cp.execFileSync('git', [ '-C', dir ].concat(args), { stdio: [ 'ignore', 'pipe', 'pipe' ] }).toString(); }
+function write(root, rel, text) {
+  fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+  fs.writeFileSync(path.join(root, rel), text);
+}
+
+var BASE = [
+  "foam.CLASS({\n  package: 'a',\n  name: 'Base',\n  properties: [ 'x', { name: 'y', class: 'String' } ],\n  methods: [\n    function go() { return 1; }\n  ]\n});\n",
+  "// foam.CLASS({ name: 'NotAModel' }) and a.Base in a comment\nfoam.CLASS({\n  package: 'a',\n  name: 'Child',\n  extends: 'a.Base',\n  implements: [ 'a.Iface' ],\n  requires: [ 'a.Base as B' ]\n});\nfoam.CLASS({\n  package: 'a',\n  name: 'Sibling',\n  extends: 'Base'\n});\n",
+  "foam.INTERFACE({\n  package: 'a',\n  name: 'Iface',\n  methods: [ 'm' ]\n});\n"
+];
+// A project whose src/foam.js makes it its own foam3.
+function makeRepo() {
+  var root = tmp();
+  git(root, [ 'init', '-q' ]);
+  git(root, [ 'config', 'user.email', 't@t' ]); git(root, [ 'config', 'user.name', 't' ]);
+  write(root, 'src/foam.js', '');
+  write(root, 'src/a/Base.js', BASE[0]);
+  write(root, 'src/a/Child.js', BASE[1]);
+  write(root, 'src/a/Iface.js', BASE[2]);
+  write(root, 'src/a/Other.java', "import a.Base;\nclass Other { /* a.Child */ }\n");
+  git(root, [ 'add', '-A' ]); git(root, [ 'commit', '-qm', 'init' ]);
+  return root;
+}
+
+section('CLI - comment spans');
+var src = "a // x foam.A\nvar r = /\\/\\/ x/; var s = \"// no\"; /* foam.B */ foam.C(`//`)";
+test(commentSpans(src).map(function(s) { return src.slice(s[0], s[1]); }).join('|') === '// x foam.A|/* foam.B */',
+  'only real comments: a // inside a string, a regex or a template is not one');
+
+section('CLI - facts from one file');
+var fx = facts.extract('src/a/Child.js', BASE[1]);
+test(fx.m.length === 2 && fx.m[0].id === 'a.Child' && fx.m[0].ln === 2, 'a model in a file after a comment that names foam.CLASS: id and 1-based line');
+test(fx.m[0].ext === 'a.Base' && fx.m[0].impl[0] === 'a.Iface' && fx.m[0].req[0] === 'a.Base as B', 'extends, implements and requires (as written)');
+var bx = facts.extract('src/a/Base.js', BASE[0]).m[0];
+test(JSON.stringify(bx.p) === '[["x",0],["y",4]]' && JSON.stringify(bx.m) === '[["go",6]]', 'property and method lines come from the text');
+test(facts.extract('src/a/Broken.js', "foam.CLASS({ name: 'B' ").x === 'syntax', 'a file that does not parse is flagged, not dropped');
+test(facts.extract('src/a/pom.js', "foam.POM({ name: 'x' });").m === undefined, 'pom.js has no models');
+test(facts.extract('src/a/X.java', 'import foam.u2.DetailView;').t.indexOf('foam.u2.DetailView') !== -1, 'a java file gives its class-id tokens');
+test(facts.extract('src/a/T.js', "foam.CLASS({ name: 'T', properties: [ { name: 'p', factory: function() { return foam.u2.Foo.create({ a: foam.__context__.x }); } } ] }); require('fs');").m.length === 1,
+  'top-level code that reaches for foam, require or process does not stop the eval');
+
+section('CLI - manifest');
+var repo = makeRepo();
+var roots = { project: repo, foam3: repo };
+write(repo, 'src/a/Base.js', BASE[0] + '// edited\n');
+write(repo, 'src/a/New.js', "foam.CLASS({ package: 'a', name: 'New' });\n");
+fs.unlinkSync(path.join(repo, 'src/a/Iface.js'));
+var cacheWas = process.env.FOAM_LSP_CACHE_DIR;
+var done = manifestLib.manifest(roots).then(function(files) {
+  var by = {}; files.forEach(function(f) { by[f.path] = f; });
+  test(by['src/a/Child.js'] && ! by['src/a/Child.js'].dirty, 'a clean file takes git\'s blob sha');
+  test(by['src/a/Child.js'].sha === git(repo, [ 'hash-object', 'src/a/Child.js' ]).trim(), '... which is the file\'s blob hash');
+  test(by['src/a/Base.js'].dirty && by['src/a/Base.js'].sha === git(repo, [ 'hash-object', 'src/a/Base.js' ]).trim(), 'a modified file is hashed from its content, same scheme');
+  test(by['src/a/New.js'] && by['src/a/New.js'].dirty, 'an untracked file is listed');
+  test(! by['src/a/Iface.js'], 'a file deleted in the working tree is not');
+  test(by['src/foam.js'] && Object.keys(by).every(function(p) { return /^src\//.test(p); }), 'only files under src/ are listed');
+  return repo;
+}).then(function() {
+  section('CLI - shared content-keyed cache');
+  process.env.FOAM_LSP_CACHE_DIR = tmp();
+  var repo2 = makeRepo();
+  return Promise.all([ manifestLib.manifest({ project: repo, foam3: repo }), manifestLib.manifest({ project: repo2, foam3: repo2 }) ]).then(function(m) {
+    var first = factStore.factsFor(m[0]);
+    test(first.misses === m[0].length && first.hits === 0, 'an empty store parses every file');
+    var again = factStore.factsFor(m[0]);
+    test(again.hits === m[0].length && again.misses === 0, 'a second run parses nothing');
+    factStore.factsFor(m[1]);
+    var repo3 = makeRepo();
+    return manifestLib.manifest({ project: repo3, foam3: repo3 }).then(function(m3) {
+      test(factStore.factsFor(m3).misses === 0, 'a different checkout (other path, other mtimes) with the same bytes parses nothing');
+      return m;
+    });
+  }).then(function(m) {
+    fs.appendFileSync(factStore.storeFile(), '{"k":"torn');
+    var torn = factStore.factsFor(m[1]);
+    test(torn.hits === m[1].length, 'a torn last line is skipped');
+    write(repo2, 'src/a/Base.js', BASE[0] + 'var changed = 1;\n');
+    return manifestLib.manifest({ project: repo2, foam3: repo2 });
+  }).then(function(m2) {
+    var edited = factStore.factsFor(m2);
+    test(edited.misses === 1, 'one edited file is the only miss');
+  });
+}).then(function() {
+  section('CLI - worktree index');
+  var r = makeRepo();
+  return WorktreeIndex.open(r).then(function(idx) {
+    var d = idx.definition('a.Base.go');
+    test(d.length === 1 && d[0].path === 'src/a/Base.js' && d[0].line === 6 && d[0].kind === 'method', 'definition of Class.member: the method line');
+    test(idx.definition('Base')[0].symbol === 'a.Base', 'definition by short name');
+    var refs = idx.references('a.Base').references;
+    var keys = refs.map(function(x) { return x.path + ':' + x.line + ':' + x.col; });
+    test(keys.indexOf('src/a/Child.js:5:13') !== -1 && keys.indexOf('src/a/Child.js:7:16') !== -1, 'references: extends and requires strings with their line and column');
+    test(keys.indexOf('src/a/Other.java:1:8') !== -1, 'references: a java import');
+    test(! refs.some(function(x) { return x.path === 'src/a/Child.js' && x.line === 1; }), 'references: a mention in a comment is not one');
+    test(refs.some(function(x) { return x.path === 'src/a/Child.js' && x.line === 9; }), 'references: a short-name extends in the same package (the model line)');
+    var hi = idx.hierarchy('a.Base');
+    test(hi.subtypes.join() === 'a.Child,a.Sibling', 'hierarchy: subtypes, including the short-name extends');
+    test(idx.hierarchy('a.Child').supertypes.join() === 'a.Base' && idx.hierarchy('a.Child').implements.join() === 'a.Iface', 'hierarchy: supertypes and implemented interfaces');
+    test(idx.symbols('sib')[0].name === 'a.Sibling' && idx.symbols('go').some(function(s) { return s.name === 'a.Base.go'; }), 'symbols: class and member names');
+    var ds = idx.describe('src/a/Base.js');
+    test(ds.models[0].id === 'a.Base' && ds.models[0].members.length === 3 && ds.models[0].referencedByCount === 2, 'describe: members and the other files mentioning the class');
+    write(r, 'src/a/Base.js', BASE[0] + "foam.CLASS({ package: 'a', name: 'Added' });\n");
+    return WorktreeIndex.open(r).then(function(idx2) {
+      test(idx2.dirty.join() === 'src/a/Base.js' && idx2.defs.has('a.Added') && idx.defs.has('a.Added') === false,
+        'an uncommitted edit is answered from its content, and listed as differing from the index');
+    });
+  });
+}).then(function() {
+  section('CLI - command line');
+  var r = makeRepo();
+  var run = function(args) { return cp.spawnSync('node', [ CLI, '--root', r ].concat(args), { env: Object.assign({}, process.env, { FOAM_LSP_CACHE_DIR: tmp() }) }); };
+  var def = run([ 'def', 'a.Base' ]);
+  test(def.status === 0 && JSON.parse(def.stdout)[0].line === 1, 'def prints JSON and exits 0');
+  test(run([ 'def', 'a.Nope' ]).status === 1, 'nothing found exits 1');
+  test(run([ 'hover', 'a.Base' ]).status === 3, 'a question that needs the registry exits 3 and names the MCP tool');
+  test(run([ 'refs', 'a.Base.go' ]).status === 3, 'usages of a member need the registry');
+  test(run([]).status === 2, 'no command is a usage error');
+  var ch = JSON.parse(run([ 'changes' ]).stdout || '[]');
+  test(Array.isArray(ch), 'changes with no path reads the files that differ from the index');
+}).then(function() {
+  section('CLI - one daemon per worktree, early start only for the main checkout');
+  test(daemon.socketPath('/a/app') !== daemon.socketPath('/a/app-feature'), 'the daemon socket is keyed by the project root');
+  var main = makeRepo();
+  var wt = path.join(tmp(), 'wt');
+  git(main, [ 'worktree', 'add', '-q', '-b', 'b', wt ]);
+  test(mcp.isMainCheckout(main) && ! mcp.isMainCheckout(wt) && ! mcp.isMainCheckout(os.tmpdir() + '/nope'), 'only a .git directory counts as the main checkout');
+}).catch(function(e) {
+  test(false, 'cli tests threw - ' + ( e && e.stack ? e.stack : e ));
+}).then(function() {
+  if ( cacheWas === undefined ) delete process.env.FOAM_LSP_CACHE_DIR; else process.env.FOAM_LSP_CACHE_DIR = cacheWas;
+});
+
+module.exports = { done: done };

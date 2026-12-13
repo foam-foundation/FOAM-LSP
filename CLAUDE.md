@@ -31,6 +31,18 @@ The LSP boots the FOAM runtime via `pmake` (same as `build.sh`), loading all mod
 | `TypesFile.js` | A `.d.ts` from the live classes | `generate({ out, level, package })` → `{ classes, lines, asserts, shapes }`. Moved from the plugin's `scripts/gen-types.js` (the plugin keeps a copy for the case with no LSP). Empty catches opt out of the bare-catch count, each a lookup that means "type unknown" |
 | `LSPMaker.js` | Build Maker for pmake | Sets flags, builds file index, starts server |
 
+### Worktree CLI (no registry)
+`bin/foam-lsp-cli.js` answers `def`, `refs`, `symbols`, `hierarchy`, `changes` and `status` for one worktree in 0.2-0.6 s, without booting FOAM. Hover, a property's usages and diagnostics still need the LSP (exit 3 names the MCP tool). Lines and columns it prints are 1-based; the LSP's `path:line:col` output is 0-based.
+
+| File | Purpose |
+|---|---|
+| `lib/manifest.js` | A worktree's `src/` .js/.java/.jrl files (project and foam3) as `{ path, sha, dirty }`: git's blob sha from `ls-files -s`; only a file that differs from the index is read and hashed (git's blob hash, so one key serves both) |
+| `lib/facts.js` | One file's facts from its bytes alone: class-id-shaped tokens, and model rows from the eval-intercept run with a stand-in `foam` (a model's line comes from the eval's stack, a method's from where its source sits in the text). Editing it starts a new store |
+| `lib/factStore.js` | The facts keyed by blob sha in `~/.cache/foam-lsp/facts-<hash of facts.js>.jsonl`, shared by every worktree and checkout path (`FOAM_LSP_CACHE_DIR`, `FOAM_LSP_NO_CACHE`). A new worktree parses only the files whose bytes the store has not seen: 84-97% hit across the worktrees of a large app |
+| `lib/WorktreeIndex.js` | The queries over manifest + facts: class graph, token index, positions (comments skipped by `lib/jsScan.js`), hierarchy, symbols, `describe` (what a file defines and who mentions it) |
+
+Known gaps against the LSP: a property's or method's usages (needs types), file-level references that come from a subtype (`refs --subtypes` finds about a quarter), deployment journals (not indexed), and a file that does not parse as JS lists no models (`unparsed` in `status`).
+
 ### Handlers
 | Handler | LSP Method | What It Does |
 |---|---|---|
