@@ -31,6 +31,7 @@ function listen(sockPath) {
   var idleMs = Number(process.env.FOAM_LSP_DAEMON_IDLE_MS) || 30 * 60 * 1000;
   var clients = 0, lastClosed = Date.now();
   var index = globalThis.__foamLSPIndex__;
+  index.snapshotRegistered();
 
   // The next client's server is built ahead, in the idle time, so a connect
   // pays only the pipe-up: building one (handlers, config) takes ~200 ms.
@@ -50,11 +51,13 @@ function listen(sockPath) {
     var t0 = Date.now();
     // A new client may follow edits and checkouts made since the daemon booted.
     // The file-model cache re-evals only the files whose mtime or size changed;
-    // the derived indexes are dropped only when it re-evaled one.
+    // the derived indexes are dropped only when it re-evaled one, and the
+    // registry takes the changed files' classes again.
     try {
       var evals = index.fileModelEvals_ || 0;
       index.buildFileIndex();
       if ( ( index.fileModelEvals_ || 0 ) !== evals ) index.invalidateSymbolIndex_();
+      index.reregisterChanged();
     }
     catch ( e ) { require('./logError').logLspError('daemon refresh', e); }
     var mine = spare;

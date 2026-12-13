@@ -690,6 +690,58 @@ section('FoamIndex — reindexPath after a save');
   }
 })();
 
+// The resident daemon keeps its registry across clients. A file edited between
+// two clients must answer as a fresh process would: reregisterChanged takes the
+// changed file's classes into the registry again (it did not, so hover and
+// members on an edited model kept the old properties).
+section('FoamIndex — reregisterChanged: an edited model answers with its new property');
+(function() {
+  var os      = require('os');
+  var tmpDir  = fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-stale-'));
+  var fooPath = path.join(tmpDir, 'Foo.js');
+  var otherPath = path.join(tmpDir, 'Other.js');
+  var model = function(props) {
+    return "foam.CLASS({ package: 'lsp.stale', name: 'Foo', properties: [" + props.map(function(p) { return "'" + p + "'"; }).join(', ') + "] });\n";
+  };
+  try {
+    fs.writeFileSync(fooPath, model(['alpha']));
+    fs.writeFileSync(otherPath, "foam.CLASS({ package: 'lsp.stale', name: 'Other', properties: ['beta'] });\n");
+    // Loaded into the registry as a boot would have, then indexed.
+    foam.sourceFile = fooPath;
+    eval(fs.readFileSync(fooPath, 'utf8'));
+    foam.sourceFile = undefined;
+    var refPath = path.join(tmpDir, 'Ref.js');
+    fs.writeFileSync(refPath, "foam.CLASS({ package: 'lsp.stale', name: 'FooRef', refines: 'lsp.stale.Foo', properties: [ { name: 'refprop' } ] });\n");
+    eval(fs.readFileSync(refPath, 'utf8'));
+    var pomPath = path.join(tmpDir, 'pom.js');
+    fs.writeFileSync(pomPath, "foam.POM({ name: 'stale', files: [ { name: 'Foo' }, { name: 'Ref' }, { name: 'Other' } ] });\n");
+    index.reindexPath(pomPath, 'pom');
+    index.snapshotRegistered();
+    var names = function() { return index.getProperties('lsp.stale.Foo').map(function(p) { return p.name; }); };
+    test(names().indexOf('alpha') !== -1 && names().indexOf('gamma') === -1, 'before the edit: Foo has alpha, not gamma');
+    var hoverOf = function() {
+      var r = hoverHandler.handle("foam.CLASS({\n  requires: ['lsp.stale.Foo']\n})", { line: 1, character: 20 });
+      return r ? r.contents.value : '';
+    };
+    test(hoverOf().indexOf('alpha') !== -1 && hoverOf().indexOf('gamma') === -1, 'before the edit: hover on Foo lists alpha, not gamma');
+
+    test(index.reregisterChanged() === 0, 'reregisterChanged: nothing changed, nothing registered');
+
+    fs.writeFileSync(fooPath, model(['alpha', 'gamma']));
+    // A file whose classes were never loaded stays out, as in a fresh process.
+    fs.writeFileSync(otherPath, "foam.CLASS({ package: 'lsp.stale', name: 'Other', properties: ['beta', 'delta'] });\n");
+    test(index.reregisterChanged() === 1, 'reregisterChanged: the edited, loaded file is registered again');
+    test(names().indexOf('gamma') !== -1, 'after the edit: Foo has gamma');
+    test(hoverOf().indexOf('gamma') !== -1, 'after the edit: hover on Foo lists gamma');
+    test(names().indexOf('refprop') !== -1, 'after the edit: a property another file refines in is still there');
+    test(index.reregisterChanged() === 0, 'reregisterChanged: a second call finds nothing new');
+    test(foam.lookup('lsp.stale.Other', true) == null, 'a changed file whose classes were never loaded is not registered');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    index.buildFileIndex();
+  }
+})();
+
 // A sub-pom's own save must rebuild the flag set the boot walk gave it: the
 // project flags live on the PARENT's projects entry, which the saved file
 // does not carry.

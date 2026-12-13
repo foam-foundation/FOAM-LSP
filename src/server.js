@@ -462,36 +462,17 @@ function start(opts) {
     if ( savedKind === 'class' ) {
       var models = fileModelCache.getModels(uri, doc.text);
 
-      // Re-register the classes via real foam.CLASS. Wrap each model block
-      // in a try/catch so one bad block doesn't skip the rest.
-      // foam.CLASS records foam.sourceFile as the class's source file.
-      var prevSourceFile = foam.sourceFile;
-      try { foam.sourceFile = uriToPath_(uri); }
+      // Re-register the classes via real foam.CLASS; foam.CLASS records
+      // foam.sourceFile as the class's source file.
+      var sourcePath;
+      try { sourcePath = uriToPath_(uri); }
       catch ( e ) { require('./logError').logLspError('reindex: source path of ' + uri, e); }
-      try {
-      for ( var i = 0 ; i < models.length ; i++ ) {
-        var m = models[i];
-        try {
-          var typeFn = ( m.type_ === 'ENUM'      ? foam.ENUM :
-                         m.type_ === 'INTERFACE' ? foam.INTERFACE :
-                                                   foam.CLASS );
-          typeFn(m);
-        } catch ( e ) {
-          console.error('[LSP] reindex re-register failed for ' +
-            (m.package ? m.package + '.' : '') + m.name + ': ' + e.message);
-        }
-      }
-      } finally {
-        foam.sourceFile = prevSourceFile;
-      }
+      index.reregisterModels(models, sourcePath);
 
-      // Clear FoamIndex caches for each class defined in this file and
-      // collect them for the targeted re-analyze pass below.
+      // The classes defined in this file feed the targeted re-analyze pass below.
       for ( var i = 0 ; i < models.length ; i++ ) {
         var classId = fileModelCache.getClassId(models[i]);
-        if ( ! classId ) continue;
-        changedClassIds.push(classId);
-        if ( typeof index.invalidate === 'function' ) index.invalidate(classId);
+        if ( classId ) changedClassIds.push(classId);
       }
     }
 

@@ -2497,6 +2497,97 @@ foam.CLASS({
       return j === Q.length;
     },
 
+    function reregisterModels(models, filePath) {
+      /**
+       * Register a file's models again through the real foam.CLASS / ENUM /
+       * INTERFACE, so the registry answers for the file's current text, and
+       * drop the caches keyed on them. Each model is tried alone, so one bad
+       * block does not skip the rest. Returns the class ids it registered.
+       */
+      var prev = foam.sourceFile, ids = [];
+      foam.sourceFile = filePath;
+      try {
+        for ( var i = 0 ; i < models.length ; i++ ) {
+          var m = models[i];
+          if ( m.type_ === 'LIB' ) continue;
+          try {
+            ( m.type_ === 'ENUM' ? foam.ENUM : m.type_ === 'INTERFACE' ? foam.INTERFACE : foam.CLASS )(m);
+          } catch ( e ) {
+            console.error('[LSP] re-register failed for ' + ( m.package ? m.package + '.' : '' ) + m.name + ': ' + e.message);
+          }
+        }
+      } finally {
+        foam.sourceFile = prev;
+      }
+      for ( var i = 0 ; i < models.length ; i++ ) {
+        var id = models[i].name && ( models[i].package ? models[i].package + '.' : '' ) + models[i].name;
+        if ( ! id ) continue;
+        ids.push(id);
+        this.invalidate(id);
+      }
+      return ids;
+    },
+
+    function snapshotRegistered() {
+      /** Remember each indexed file's mtime and size: the text the registry was built from. */
+      var fs_ = require('fs'), snap = this.registeredStats_ = {};
+      for ( var p in this.pathIndex_ || {} ) {
+        try { var st = fs_.statSync(p); snap[p] = st.mtimeMs + ':' + st.size; }
+        catch ( e ) { if ( e.code !== 'ENOENT' ) require('./logError').logLspError('snapshot ' + p, e); }
+      }
+    },
+
+    function reregisterChanged() {
+      /**
+       * Bring the registry up to the files on disk since snapshotRegistered or the last
+       * call: a file whose mtime or size changed and whose classes are registered gets
+       * registered again, so a long-lived process answers as a fresh one would after an
+       * edit. A file that no class of is registered (flagged out of this boot) stays out,
+       * as it would in a fresh process. Returns how many files it registered.
+       */
+      var fs_ = require('fs'), snap = this.registeredStats_;
+      if ( ! snap ) return 0;
+      var n = 0, changed = {};
+      for ( var p in this.pathIndex_ || {} ) {
+        var st;
+        try { st = fs_.statSync(p); } catch ( e ) { continue; }
+        var stamp = st.mtimeMs + ':' + st.size;
+        if ( snap[p] === stamp ) continue;
+        snap[p] = stamp;
+        try {
+          var models = foam.parse.lsp.FileModelCache.create().parseFileModels(fs_.readFileSync(p, 'utf8'));
+          var loaded = models.some(function(m) {
+            var id = m.name && ( m.package ? m.package + '.' : '' ) + m.name;
+            return id && ( foam.USED[id] || foam.UNUSED[id] );
+          });
+          if ( ! loaded ) continue;
+          this.reregisterModels(models, p).forEach(function(id) { changed[id] = true; });
+          n++;
+        } catch ( e ) { require('./logError').logLspError('re-register ' + p, e); }
+      }
+      this.reapplyRefinements_(changed);
+      return n;
+    },
+
+    function reapplyRefinements_(classIds) {
+      /**
+       * Registering a class again drops what other files' `refines` blocks added to
+       * it, so those blocks run again, only for the classes just registered.
+       */
+      var fs_ = require('fs'), byFile = {};
+      for ( var id in classIds ) {
+        ( this.refinementIndex_[id] || [] ).forEach(function(r) {
+          ( byFile[r.path] || ( byFile[r.path] = {} ) )[id] = true;
+        });
+      }
+      for ( var p in byFile ) {
+        try {
+          var models = foam.parse.lsp.FileModelCache.create().parseFileModels(fs_.readFileSync(p, 'utf8'));
+          this.reregisterModels(models.filter(function(m) { return m.refines && byFile[p][m.refines]; }), p);
+        } catch ( e ) { require('./logError').logLspError('re-apply refinements from ' + p, e); }
+      }
+    },
+
     function invalidateSymbolIndex_() {
       // Called by reindexFile when a class is re-registered. Lazy-rebuild on
       // next searchSymbols call. Cheap to drop, expensive to incrementally
