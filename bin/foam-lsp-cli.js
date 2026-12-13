@@ -14,6 +14,10 @@
 //   def <Class | Class.member>     where it is declared
 //   refs <Class>                   every place its id is written, outside comments;
 //                                  --subtypes adds the files that mention a subtype
+//   refs <Class.member>            by name, no types: this.m / self.m / m$ in the class's and
+//                                  its subtypes' files, Class.M constants, java getM()/setM(),
+//                                  .m( on a receiver in a file that names the class or a
+//                                  subtype, `m:` in journals; each entry says `how`
 //   symbols <query>                classes and members whose name contains the query
 //   hierarchy <Class>              supertypes, implemented interfaces, direct subtypes
 //   changes [path...]              per file: the classes and members it defines and
@@ -21,8 +25,8 @@
 //                                  the files that differ from the git index)
 //   status                         files, cache hits, timings
 //
-// Hover, a property's usages and diagnostics need the registry: use the foam-lsp
-// MCP tools (the resident per-worktree daemon). Exit 0 answered, 1 nothing found,
+// Hover, diagnostics and a member's usages through a receiver whose type only the
+// registry knows need the foam-lsp MCP tools (the resident per-worktree daemon). Exit 0 answered, 1 nothing found,
 // 2 usage, 3 not answerable here.
 
 var path = require('path');
@@ -70,9 +74,10 @@ function render(result) {
   var out;
   if ( cmd === 'def' ) out = idx.definition(arg);
   else if ( cmd === 'refs' ) {
-    out = idx.references(arg, { subtypes: subtypes });
-    if ( /\.[a-z]\w*$/.test(arg) && ! idx.defs.has(arg) && ! out.references.length ) {
-      console.error(arg + ' looks like a member: usages of a member need the registry (foam_references).');
+    var member = ! idx.find(arg).length && idx.definition(arg).length;
+    out = member ? idx.memberReferences(arg) : idx.references(arg, { subtypes: subtypes });
+    if ( ! member && /\.[a-z]\w*$/.test(arg) && ! idx.defs.has(arg) && ! out.references.length ) {
+      console.error(arg + ' is not a class or a member of one this worktree declares: try foam_references.');
       process.exit(3);
     }
   }

@@ -138,10 +138,23 @@ var done = manifestLib.manifest(roots).then(function(files) {
     test(idx.symbols('sib')[0].name === 'a.Sibling' && idx.symbols('go').some(function(s) { return s.name === 'a.Base.go'; }), 'symbols: class and member names');
     var ds = idx.describe('src/a/Base.js');
     test(ds.models[0].id === 'a.Base' && ds.models[0].members.length === 3 && ds.models[0].referencedByCount === 2, 'describe: members and the other files mentioning the class');
+    write(r, 'src/a/Use.js', "foam.CLASS({\n  package: 'a',\n  name: 'Use',\n  extends: 'a.Base',\n  methods: [\n    function m() {\n      // this.go() in a comment\n      this.go();\n      return self.y$.map(a.Base.Y);\n    }\n  ]\n});\n");
+    write(r, 'src/a/Other.java', "import a.Base;\nclass Other { void f(Base b) { b.getY(); b.go(); } }\n");
+    return WorktreeIndex.open(r).then(function(idx3) {
+      var mr = idx3.memberReferences('a.Base.go');
+      var how = function(x) { return x.path + ':' + x.line + ':' + x.how; };
+      var got = mr.references.map(how);
+      test(got.indexOf('src/a/Use.js:8:this') !== -1 && got.indexOf('src/a/Other.java:2:call') !== -1 && ! got.some(function(g) { return g.indexOf('Use.js:7') !== -1; }),
+        'member refs: this.m in a subtype, .m( on a receiver in a file naming the class, none in a comment');
+      var y = idx3.memberReferences('a.Base.y').references.map(how);
+      test(y.indexOf('src/a/Use.js:9:this') !== -1 && y.indexOf('src/a/Use.js:9:constant') !== -1 && y.indexOf('src/a/Other.java:2:accessor') !== -1,
+        'member refs: the slot self.y$, the constant Base.Y and the java getY()');
+    }).then(function() {
     write(r, 'src/a/Base.js', BASE[0] + "foam.CLASS({ package: 'a', name: 'Added' });\n");
     return WorktreeIndex.open(r).then(function(idx2) {
-      test(idx2.dirty.join() === 'src/a/Base.js' && idx2.defs.has('a.Added') && idx.defs.has('a.Added') === false,
+      test(idx2.dirty.indexOf('src/a/Base.js') !== -1 && idx2.defs.has('a.Added') && idx.defs.has('a.Added') === false,
         'an uncommitted edit is answered from its content, and listed as differing from the index');
+    });
     });
   });
 }).then(function() {
@@ -152,7 +165,7 @@ var done = manifestLib.manifest(roots).then(function(files) {
   test(def.status === 0 && JSON.parse(def.stdout)[0].line === 1, 'def prints JSON and exits 0');
   test(run([ 'def', 'a.Nope' ]).status === 1, 'nothing found exits 1');
   test(run([ 'hover', 'a.Base' ]).status === 3, 'a question that needs the registry exits 3 and names the MCP tool');
-  test(run([ 'refs', 'a.Base.go' ]).status === 3, 'usages of a member need the registry');
+  test(run([ 'refs', 'a.Base.go' ]).status === 0 && run([ 'refs', 'a.Base.nope' ]).status === 3, 'usages of a declared member are answered by name; a member nothing declares exits 3');
   test(run([]).status === 2, 'no command is a usage error');
   var ch = JSON.parse(run([ 'changes' ]).stdout || '[]');
   test(Array.isArray(ch), 'changes with no path reads the files that differ from the index');
