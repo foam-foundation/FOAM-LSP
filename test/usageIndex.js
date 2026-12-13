@@ -672,3 +672,39 @@ try {
 } catch (err) {
   test(false, 'locationSink_ section threw: ' + err.message);
 }
+
+// A restart reads each file's usage names from disk instead of reparsing it.
+section('FoamIndex.usageNames_ — on-disk cache');
+
+try {
+  process.env.FOAM_LSP_CACHE_DIR = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'foam-lsp-cache-'));
+  index.diskUsageCache__ = undefined;
+  var KINDS = ['memberRef', 'instCreateReceiver', 'instTagClass', 'instClassRef'];
+  var viewFile = index.getFilePath('foam.u2.DetailView');
+  var fresh = index.usageNames_(viewFile, KINDS);
+  test(fresh && fresh.memberRef.length > 0, 'usageNames_ harvests the names of a real class file');
+  index.saveDiskUsageCache_();
+
+  // A new boot has an empty in-memory state; the saved file must answer.
+  index.diskUsageCache__ = undefined;
+  index.filePosCache_ = {};
+  var parses = 0, orig = index.getFilePosMap_;
+  index.getFilePosMap_ = function() { parses++; return orig.apply(this, arguments); };
+  var again = index.usageNames_(viewFile, KINDS);
+  index.getFilePosMap_ = orig;
+  test(parses === 0, 'a second boot answers from the saved cache with no grammar parse (parses: ' + parses + ')');
+  test(JSON.stringify(again) === JSON.stringify(fresh), 'cached names equal the parsed names');
+
+  // An edited file (new mtime) is parsed again.
+  index.diskUsageCache__.files[viewFile].mtimeMs = 1;
+  index.filePosCache_ = {};
+  parses = 0;
+  index.getFilePosMap_ = function() { parses++; return orig.apply(this, arguments); };
+  index.usageNames_(viewFile, KINDS);
+  index.getFilePosMap_ = orig;
+  test(parses === 1, 'a file whose mtime changed is reparsed (parses: ' + parses + ')');
+  index.diskUsageCache__ = undefined;
+  delete process.env.FOAM_LSP_CACHE_DIR;
+} catch (err) {
+  test(false, 'usageNames_ cache section threw: ' + err.message);
+}
