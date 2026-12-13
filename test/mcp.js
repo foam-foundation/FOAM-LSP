@@ -294,4 +294,35 @@ var lintSyncDone = Promise.resolve();
   lintSyncDone = Promise.all([ lintSyncDone, permDone ]);
 }
 
+// The resident daemon (src/daemon.js): one socket per project and LSP version.
+section('resident daemon — socket path');
+(function() {
+  var daemon = require('../src/daemon');
+  var a = daemon.socketPath('/proj/a'), b = daemon.socketPath('/proj/b');
+  test(a === daemon.socketPath('/proj/a'), 'the daemon socket path is stable for a project');
+  test(a !== b, 'another project reaches another daemon');
+  test(/\.sock$/.test(a) && a.length < 100, 'the socket path ends in .sock and fits the unix-socket limit');
+})();
+
+// A connection's server runs over any stream pair, as the daemon serves each client.
+section('resident daemon — server over a stream pair');
+var daemonDone = new Promise(function(resolve) {
+  var PassThrough = require('stream').PassThrough;
+  var input = new PassThrough(), output = new PassThrough();
+  var quit = false, got = '';
+  require('../src/server').start({ input: input, output: output, quit: function() { quit = true; } });
+  output.on('data', function(c) { got += c; });
+  var body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { rootUri: null, capabilities: {} } });
+  input.write('Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body);
+  setTimeout(function() {
+    test(/"id":1/.test(got) && /capabilities/.test(got), 'initialize is answered on the given output stream');
+    input.end();
+    setTimeout(function() {
+      test(quit, 'closing the input calls the given quit instead of exiting the process');
+      resolve();
+    }, 50);
+  }, 300);
+});
+lintSyncDone = Promise.all([ lintSyncDone, daemonDone ]);
+
 module.exports = { done: lintSyncDone };

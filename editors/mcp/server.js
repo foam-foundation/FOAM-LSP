@@ -452,14 +452,17 @@ class FoamLSPClient {
     // owns, not whatever is current at that point.
     const rejectBoot = this._rejectReady;
 
-    this.child = spawn('node', [entry], {
-      cwd:   this.projectRoot,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      // Stale-index guard: the LSP exits when git HEAD changes (branch
-      // switch); our exit handler resets state and the next tool call
-      // boots a fresh index. Safe for us — we have no restart UX cost.
-      env:   Object.assign({}, process.env, { FOAM_LSP_EXIT_ON_HEAD_CHANGE: '1' })
-    });
+    // Default: one resident LSP per project, shared by every session
+    // (src/daemon.js). FOAM_LSP_NO_DAEMON=1 spawns a private one as before.
+    // Stale-index guard: the LSP exits when git HEAD changes (branch switch);
+    // our exit handler resets state and the next tool call boots a fresh index.
+    this.child = process.env.FOAM_LSP_NO_DAEMON
+      ? spawn('node', [entry], {
+          cwd:   this.projectRoot,
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env:   Object.assign({}, process.env, { FOAM_LSP_EXIT_ON_HEAD_CHANGE: '1' })
+        })
+      : connectDaemon(this.projectRoot, entry);
 
     this.child.stdout.on('data', this._onStdout.bind(this));
     // A write can race the child's death (idle reap, crash): stdin then
@@ -1097,6 +1100,66 @@ function main() {
   process.on('SIGTERM', shutdown);
   process.on('SIGINT',  shutdown);
   process.on('SIGHUP',  shutdown);
+}
+
+// --- resident daemon -----------------------------------------------------
+
+// A child-like object (stdin, stdout, stderr, kill, 'exit') over a socket to
+// the project's resident LSP, which is spawned detached when none listens.
+// Writes made before the socket connects are held in the stdin pipe.
+function connectDaemon(projectRoot, entry) {
+  const net = require('net');
+  const { EventEmitter } = require('events');
+  const { PassThrough } = require('stream');
+  const sockPath = require('../../src/daemon').socketPath(projectRoot);
+  const child = new EventEmitter();
+  child.stdin = new PassThrough(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
+  child.killed = false;
+  let sock = null, exited = false;
+  const done = function(code) {
+    if ( exited ) return;
+    exited = true; child.killed = true;
+    child.emit('exit', code, null);
+  };
+  child.kill = function() { child.killed = true; if ( sock ) sock.destroy(); else done(null); };
+
+  let spawned = false;
+  const startedAt = Date.now();
+  const attempt = function() {
+    if ( child.killed ) return;
+    const s = net.connect(sockPath);
+    s.once('connect', function() {
+      sock = s;
+      child.stdin.pipe(s); s.pipe(child.stdout);
+      s.on('error', function() { s.destroy(); });
+      s.on('close', function() { done(0); });
+    });
+    s.once('error', function() {
+      if ( Date.now() - startedAt > 180000 ) return done(1);
+      if ( ! spawned ) spawned = spawnDaemon();
+      setTimeout(attempt, 100);
+    });
+  };
+  // One session wins the lock and spawns; the others wait for the socket.
+  const spawnDaemon = function() {
+    const fsx = require('fs');
+    const lock = sockPath + '.lock';
+    fsx.mkdirSync(require('path').dirname(sockPath), { recursive: true, mode: 0o700 });
+    try {
+      if ( fsx.existsSync(lock) && Date.now() - fsx.statSync(lock).mtimeMs > 120000 ) fsx.rmdirSync(lock);
+      fsx.mkdirSync(lock);
+    } catch ( e ) { return false; }
+    log('starting the resident LSP: ' + sockPath);
+    const logFd = fsx.openSync(sockPath.replace(/\.sock$/, '.log'), 'a');
+    const d = spawn('node', [entry], {
+      cwd: projectRoot, detached: true, stdio: ['ignore', 'ignore', logFd],
+      env: Object.assign({}, process.env, { FOAM_LSP_EXIT_ON_HEAD_CHANGE: '1', FOAM_LSP_DAEMON: sockPath })
+    });
+    d.unref();
+    return true;
+  };
+  attempt();
+  return child;
 }
 
 // --- exports (for tests) + entrypoint guard ------------------------------

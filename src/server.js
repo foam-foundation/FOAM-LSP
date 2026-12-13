@@ -7,7 +7,13 @@
 // FOAM LSP Server — JSON-RPC over stdio.
 // Started by LSPMaker.end() after all FOAM models are loaded.
 
-function start() {
+function start(opts) {
+  // One server per connection: stdio by default, or any stream pair (src/daemon.js
+  // serves each socket client this way, sharing the booted index).
+  opts = opts || {};
+  var input  = opts.input  || process.stdin;
+  var output = opts.output || process.stdout;
+  var quit   = opts.quit   || function() { process.exit(0); };
   // Redirect console.log to stderr — stdout is JSON-RPC channel
   var origLog = console.log;
   console.log = function() { console.error.apply(console, arguments); };
@@ -27,7 +33,7 @@ function start() {
 
   var index = globalThis.__foamLSPIndex__ || foam.parse.lsp.FoamIndex.create();
   if ( ! globalThis.__foamLSPIndex__ ) index.buildFileIndex();
-  var grammar = foam.parse.lsp.FoamClassGrammar.create({ index: index });
+  var grammar = index.getGrammar();
   var fileModelCache = foam.parse.lsp.FileModelCache.create();
   var typeTracker = foam.parse.lsp.TypeTracker.create({ cache: fileModelCache });
 
@@ -99,15 +105,15 @@ function start() {
   // Use raw Buffer (not string) because Content-Length is in bytes,
   // and multi-byte UTF-8 characters cause string.length !== byte length.
 
-  process.stdin.on('data', function(chunk) {
+  input.on('data', function(chunk) {
     rawBuffer = Buffer.concat([rawBuffer, chunk]);
     processBuffer();
   });
 
   // Exit when the client closes our stdin — otherwise a dead parent leaves
   // this process orphaned forever (and writes to its closed pipes EPIPE).
-  process.stdin.on('end', function() {
-    process.exit(0);
+  input.on('end', function() {
+    quit();
   });
 
   // --- git HEAD watch (opt-in) ---------------------------------------------
@@ -166,13 +172,15 @@ function start() {
   // stdin 'end' may never be observed before the next write EPIPEs.
   function watchClientProcess(pid) {
     if ( typeof pid !== 'number' ) return;
-    setInterval(function() {
+    var timer = setInterval(function() {
       try {
         process.kill(pid, 0);
       } catch (e) {
-        process.exit(0);
+        clearInterval(timer);
+        quit();
       }
-    }, 30000).unref();
+    }, 30000);
+    timer.unref();
   }
 
   function processBuffer() {
@@ -203,7 +211,7 @@ function start() {
   function send(msg) {
     var json = JSON.stringify(msg);
     var out = 'Content-Length: ' + Buffer.byteLength(json) + '\r\n\r\n' + json;
-    process.stdout.write(out);
+    if ( ! output.destroyed ) output.write(out);
   }
 
   function respond(id, result) {
@@ -991,7 +999,7 @@ function start() {
         break;
 
       case 'exit':
-        process.exit(0);
+        quit();
         break;
 
       case 'textDocument/didOpen':
