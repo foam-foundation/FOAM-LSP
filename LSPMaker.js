@@ -49,6 +49,7 @@ exports.end = function() {
 
   console.error('[LSP] ' + Object.keys(foam.USED).length + ' models loaded. Starting server...');
   require('./src/server').start();
+  index.prewarmUsageIndexes();
 };
 
 // FOAM_LSP_TIMING=1: log how long each lazy index build takes (bench/cold-start.js reads these).

@@ -737,3 +737,34 @@ try {
 } catch (err) {
   test(false, 'fileModelSummary_ cache section threw: ' + err.message);
 }
+
+// The jrl usage index reads a journal again only when its mtime or size changed.
+section('FoamIndex.buildJrlUsageIndex_ — on-disk cache');
+
+try {
+  var fsJ = require('fs'), pathJ = require('path'), osJ = require('os');
+  process.env.FOAM_LSP_CACHE_DIR = fsJ.mkdtempSync(pathJ.join(osJ.tmpdir(), 'foam-lsp-cache-'));
+  var jdir = fsJ.mkdtempSync(pathJ.join(osJ.tmpdir(), 'foam-lsp-jrl-'));
+  var jf = pathJ.join(jdir, 'a.jrl');
+  fsJ.writeFileSync(jf, 'p({"class":"foam.u2.DetailView","id":"x"})\n');
+  index.diskUsageCache__ = undefined;
+  index.buildJrlUsageIndex_([jf]);
+  var first = JSON.stringify(index.jrlUsageIndex_.byTarget['foam.u2.DetailView']);
+  test(first && first.indexOf('a.jrl') > 0, 'a journal row naming a class is indexed');
+
+  index.diskUsageCache__ = undefined;
+  var reads = 0, origRead = index.jrlFileUsages_;
+  index.jrlFileUsages_ = function() { reads++; return origRead.apply(this, arguments); };
+  index.buildJrlUsageIndex_([jf]);
+  test(reads === 0, 'a second boot answers from the saved cache with no read (reads: ' + reads + ')');
+  test(JSON.stringify(index.jrlUsageIndex_.byTarget['foam.u2.DetailView']) === first, 'cached refs equal the scanned refs');
+
+  fsJ.writeFileSync(jf, 'p({"class":"foam.u2.DetailView","id":"x"})\np({"class":"foam.u2.DetailView","id":"y"})\n');
+  index.buildJrlUsageIndex_([jf]);
+  test(reads === 1 && index.jrlUsageIndex_.byTarget['foam.u2.DetailView'].length === 2, 'an edited journal is read again (reads: ' + reads + ')');
+  index.jrlFileUsages_ = origRead;
+  index.diskUsageCache__ = undefined;
+  delete process.env.FOAM_LSP_CACHE_DIR;
+} catch (err) {
+  test(false, 'jrl usage cache section threw: ' + err.message);
+}

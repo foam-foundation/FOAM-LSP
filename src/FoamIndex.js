@@ -1707,11 +1707,13 @@ foam.CLASS({
         var roots = globalThis.__foamLSPRoots__ || {};
         var dir   = process.env.FOAM_LSP_CACHE_DIR || path_.join(os.homedir(), '.cache', 'foam-lsp');
         var file  = path_.join(dir, 'usage-names-' + crypto.createHash('sha1').update(String(roots.project)).digest('hex').slice(0, 12) + '.json');
-        var cache = { key: h.digest('hex'), file: file, dir: dir, files: {}, dirty: true };
+        var cache = { key: h.digest('hex'), file: file, dir: dir, files: {}, jrl: {}, svc: {}, dirty: true };
         try {
           var saved = JSON.parse(fs_.readFileSync(file, 'utf8'));
           if ( saved.key === cache.key ) {
             cache.files = saved.files;
+            cache.jrl = saved.jrl || {};
+            cache.svc = saved.svc || {};
             cache.dirty = false;
           }
         } catch ( e ) {
@@ -1732,7 +1734,7 @@ foam.CLASS({
         var fs_ = require('fs');
         fs_.mkdirSync(c.dir, { recursive: true });
         var tmp = c.file + '.' + process.pid + '.tmp';
-        fs_.writeFileSync(tmp, JSON.stringify({ key: c.key, files: c.files }));
+        fs_.writeFileSync(tmp, JSON.stringify({ key: c.key, files: c.files, jrl: c.jrl, svc: c.svc }));
         fs_.renameSync(tmp, c.file);
         c.dirty = false;
       } catch ( e ) {
@@ -2472,6 +2474,30 @@ foam.CLASS({
     // call-hierarchy handler refines to per-method offsets where it needs
     // them.
 
+    function prewarmUsageIndexes() {
+      /**
+       * Builds the four usage indexes one after another in the idle time after
+       * boot, so the first references query finds them built. Only when the
+       * on-disk cache is warm (every build is then about a second); a cold one
+       * costs ~20 s in a single blocking call, which would hold up a query that
+       * does not need it, so a cold start stays lazy. Each step yields to the
+       * event loop first, so a request that arrives mid-warm-up waits for one
+       * build, not all four. FOAM_LSP_NO_PREWARM turns it off.
+       */
+      if ( process.env.FOAM_LSP_NO_PREWARM ) return;
+      var disk = this.diskUsageCache_();
+      if ( ! disk || disk.dirty || ! Object.keys(disk.files).length ) return;
+      var self  = this;
+      var steps = [ 'getJsUsages', 'getJavaUsages', 'getStringUsages', 'getJrlUsages' ];
+      var next  = function() {
+        var step = steps.shift();
+        if ( ! step ) return;
+        try { self[step]('foam.dao.DAO'); } catch (e) { require('./logError').logLspError('prewarm ' + step, e); }
+        setImmediate(next);
+      };
+      setImmediate(next);
+    },
+
     function getJsUsages(classId) {
       /** Return [{ sourceClassId, axiomName, kind }] referencing classId in JS. */
       if ( ! this.usageIndex_ ) this.buildUsageIndex_();
@@ -2910,41 +2936,59 @@ foam.CLASS({
       var byTarget = {};
       var files    = opt_files || this.findWorkspaceJrlFiles_();
 
+      var disk = this.diskUsageCache_();
       for ( var f = 0 ; f < files.length ; f++ ) {
-        var text;
-        try {
-          if ( fs_.statSync(files[f]).size > 2 * 1024 * 1024 ) {
-            console.error('[foam-lsp] jrl usage index: skipping >2MB journal ' + files[f]);
-            continue;
-          }
-          text = fs_.readFileSync(files[f], 'utf8');
-        } catch (e) { continue; }
-
-        var refs = this.scanJrlClassRefs(text);
-        if ( ! refs.length ) continue;
-
-        var lineOffs = [ 0 ];
-        for ( var c = 0 ; c < text.length ; c++ ) {
-          if ( text.charCodeAt(c) === 10 ) lineOffs.push(c + 1);
+        var st, refs;
+        try { st = fs_.statSync(files[f]); } catch (e) { continue; }
+        if ( st.size > 2 * 1024 * 1024 ) {
+          console.error('[foam-lsp] jrl usage index: skipping >2MB journal ' + files[f]);
+          continue;
+        }
+        var hit = disk && disk.jrl[files[f]];
+        if ( hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size ) {
+          refs = hit.refs;
+        } else {
+          refs = this.jrlFileUsages_(files[f]);
+          if ( ! refs ) continue;
+          if ( disk ) { disk.jrl[files[f]] = { mtimeMs: st.mtimeMs, size: st.size, refs: refs }; disk.dirty = true; }
         }
         for ( var r = 0 ; r < refs.length ; r++ ) {
           var ref = refs[r];
-          var lo = 0, hi = lineOffs.length - 1;
-          while ( lo < hi ) {
-            var mid = (lo + hi + 1) >> 1;
-            if ( lineOffs[mid] <= ref.offset ) lo = mid; else hi = mid - 1;
-          }
-          var arr = byTarget[ref.classId] || (byTarget[ref.classId] = []);
-          arr.push({
+          ( byTarget[ref.classId] || (byTarget[ref.classId] = []) ).push({
             file:      files[f],
-            line:      lo,
-            character: ref.offset - lineOffs[lo],
+            line:      ref.line,
+            character: ref.character,
             length:    ref.length,
             kind:      'usage-jrl'
           });
         }
       }
+      this.saveDiskUsageCache_();
       this.jrlUsageIndex_ = { byTarget: byTarget };
+    },
+
+    function jrlFileUsages_(file) {
+      /** [{ classId, line, character, length }] for the class references in one
+          journal, or null when it can't be read. */
+      var text;
+      try { text = require('fs').readFileSync(file, 'utf8'); } catch (e) { return null; }
+      var refs = this.scanJrlClassRefs(text);
+      var out  = [];
+      if ( ! refs.length ) return out;
+      var lineOffs = [ 0 ];
+      for ( var c = 0 ; c < text.length ; c++ ) {
+        if ( text.charCodeAt(c) === 10 ) lineOffs.push(c + 1);
+      }
+      for ( var r = 0 ; r < refs.length ; r++ ) {
+        var ref = refs[r];
+        var lo = 0, hi = lineOffs.length - 1;
+        while ( lo < hi ) {
+          var mid = (lo + hi + 1) >> 1;
+          if ( lineOffs[mid] <= ref.offset ) lo = mid; else hi = mid - 1;
+        }
+        out.push({ classId: ref.classId, line: lo, character: ref.offset - lineOffs[lo], length: ref.length });
+      }
+      return out;
     },
 
     function findWorkspaceJrlFiles_(opt_root) {
@@ -3092,25 +3136,14 @@ foam.CLASS({
         var services = this.getServiceJournalFiles();
         for ( var s = 0 ; s < services.length ; s++ ) {
           try {
-            // With lines, because a CSpec row is worth pointing AT: it is the
-            // one place the service is registered.
-            var entries = jrlLoader.loadStringWithLines(
-              fs_.readFileSync(services[s], 'utf8'));
-            for ( var e = 0 ; e < entries.length ; e++ ) {
-              var ent = entries[e].obj;
-              if ( ! ent ) continue;
-              // A CSpec's identity is its `name`, not `id` — that is what an
-              // import key is matched against. Requiring `id` skipped every
-              // row in every services.jrl in the repo.
-              var entId = typeof ent.id === 'string' ? ent.id
-                        : ( typeof ent.name === 'string' ? ent.name : null );
-              if ( ! entId ) continue;
-              record(entId, {
+            var rows = this.cspecRows_(jrlLoader, services[s]);
+            for ( var e = 0 ; e < rows.length ; e++ ) {
+              record(rows[e].id, {
                 sourceClassId: null,
                 axiomName:     'services.jrl',
                 kind:          'cspec',
                 file:          services[s],
-                line:          entries[e].line
+                line:          rows[e].line
               });
             }
           } catch (e) {
@@ -3122,6 +3155,33 @@ foam.CLASS({
       }
 
       this.stringUsageIndex_ = { byName: byName };
+      this.saveDiskUsageCache_();
+    },
+
+    function cspecRows_(jrlLoader, file) {
+      /** [{ id, line }] for the CSpec rows of one services.jrl, from the on-disk
+          cache when the file's mtime and size match, else from a JrlLoader read.
+          With lines, because a CSpec row is worth pointing AT: it is the one
+          place the service is registered. */
+      var fs_  = require('fs');
+      var disk = this.diskUsageCache_();
+      var st   = fs_.statSync(file);
+      var hit  = disk && disk.svc[file];
+      if ( hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size ) return hit.rows;
+      var entries = jrlLoader.loadStringWithLines(fs_.readFileSync(file, 'utf8'));
+      var rows = [];
+      for ( var e = 0 ; e < entries.length ; e++ ) {
+        var ent = entries[e].obj;
+        if ( ! ent ) continue;
+        // A CSpec's identity is its `name`, not `id` — that is what an
+        // import key is matched against. Requiring `id` skipped every
+        // row in every services.jrl in the repo.
+        var entId = typeof ent.id === 'string' ? ent.id
+                  : ( typeof ent.name === 'string' ? ent.name : null );
+        if ( entId ) rows.push({ id: entId, line: entries[e].line });
+      }
+      if ( disk ) { disk.svc[file] = { mtimeMs: st.mtimeMs, size: st.size, rows: rows }; disk.dirty = true; }
+      return rows;
     },
 
     function getServiceJournalFiles() {

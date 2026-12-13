@@ -42,6 +42,8 @@ async function timed(label, method, params) {
   const call = (n, a) => ({ name: n, arguments: a });
   await timed('first definition', 'tools/call', call('foam_definition', { symbol: 'foam.u2.DetailView' }));
   await timed('second definition', 'tools/call', call('foam_definition', { symbol: 'foam.u2.View' }));
+  // BENCH_DELAY_MS: idle time before the first references call, as an agent's thinking time would be.
+  if ( process.env.BENCH_DELAY_MS ) await new Promise(r => setTimeout(r, Number(process.env.BENCH_DELAY_MS)));
   await timed('first references', 'tools/call', call('foam_references', { symbol: 'foam.u2.DetailView' }));
   await timed('second references', 'tools/call', call('foam_references', { symbol: 'foam.u2.View' }));
   console.log(ms(), 'total');
