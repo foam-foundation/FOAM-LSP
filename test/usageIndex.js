@@ -768,3 +768,52 @@ try {
 } catch (err) {
   test(false, 'jrl usage cache section threw: ' + err.message);
 }
+
+// A cold start parses the files in forked workers; their rows must equal the in-process rows.
+section('bin/harvest.js — parallel cold-start parse');
+
+try {
+  var fsH = require('fs'), osH = require('os'), pathH = require('path');
+  var runHarvest = function(mode, files, extra) {
+    var dir = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-harvest-test-'));
+    var out = pathH.join(dir, 'out.json');
+    fsH.writeFileSync(pathH.join(dir, 'params.json'), JSON.stringify(Object.assign({
+      mode: mode, roots: globalThis.__foamLSPRoots__, files: files, out: out, workers: 2
+    }, extra)));
+    require('child_process').spawnSync(process.execPath,
+      [ pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(dir, 'params.json') ], { stdio: 'ignore' });
+    var got = JSON.parse(fsH.readFileSync(out, 'utf8'));
+    fsH.rmSync(dir, { recursive: true, force: true });
+    return got;
+  };
+  var sample = [ 'foam.u2.DetailView', 'foam.u2.View', 'foam.dao.EasyDAO', 'foam.lang.Property' ]
+    .map(function(id) { return index.getFilePath(id); });
+  var KINDS_H = index.USAGE_GRAMMAR_KINDS;
+
+  process.env.FOAM_LSP_CACHE_DIR = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-cache-'));
+  index.diskUsageCache__ = undefined;
+  var usage = runHarvest('usage', sample, {
+    kinds: KINDS_H, classIds: index.getAllClassIds(), propTypes: index.getPropertyTypes(),
+    slotNames: index.getClassTypedPropertyNames()
+  });
+  test(Object.keys(usage).length === sample.length, 'workers return a row for every sample file');
+  test(sample.every(function(f) {
+    return JSON.stringify(usage[f].names) === JSON.stringify(index.usageNames_(f, KINDS_H));
+  }), 'worker usage names equal the in-process names');
+  test(sample.every(function(f) { return usage[f].mtimeMs === fsH.statSync(f).mtimeMs; }),
+    'worker rows carry the file mtime the cache is keyed on');
+
+  var models = runHarvest('models', sample, {});
+  test(sample.every(function(f) {
+    return ! models[f] || JSON.stringify(models[f].models) === JSON.stringify(index.fileModelSummary_(f, fsH));
+  }), 'worker model rows equal the in-process rows');
+  test(Object.keys(models).length > 0, 'workers return model rows');
+  var grid = index.getFilePath('foam.demos.grid.Controller');
+  if ( grid ) test(! ( grid in runHarvest('models', [ grid ], {}) ),
+    'a file whose eval needs classes the worker lacks is left for the LSP (Grid.js)');
+
+  index.diskUsageCache__ = undefined;
+  delete process.env.FOAM_LSP_CACHE_DIR;
+} catch (err) {
+  test(false, 'harvest section threw: ' + err.message);
+}
