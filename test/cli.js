@@ -170,6 +170,27 @@ var done = manifestLib.manifest(roots).then(function(files) {
   var ch = JSON.parse(run([ 'changes' ]).stdout || '[]');
   test(Array.isArray(ch), 'changes with no path reads the files that differ from the index');
 }).then(function() {
+  section('CLI - fact store compaction');
+  process.env.FOAM_LSP_CACHE_DIR = tmp();
+  var r = makeRepo(), wt = path.join(tmp(), 'wt');
+  git(r, [ 'worktree', 'add', '-q', '-b', 'side', wt ]);
+  write(wt, 'src/a/Iface.js', BASE[2] + '// side\n');
+  git(wt, [ 'add', '-A' ]); git(wt, [ 'commit', '-qm', 'side' ]);
+  write(r, 'src/a/Base.js', BASE[0] + '// edited in place\n');   // the old Base.js blob lives on nowhere
+  git(r, [ 'add', '-A' ]); git(r, [ 'commit', '-qm', 'edit' ]);
+  var old = path.join(path.dirname(factStore.storeFile()), 'facts-000000000000.jsonl');
+  fs.writeFileSync(old, '{"k":"x","f":{}}\n');
+  return manifestLib.manifest({ project: r, foam3: r }).then(function(m) { return factStore.factsFor(m.concat([ { path: 'src/a/Gone.js', abs: path.join(r, 'src/a/Base.js'), sha: 'dead' } ])); }).then(function() {
+    return WorktreeIndex.liveKeys(r);
+  }).then(function(keys) {
+    var res = factStore.prune(keys);
+    test(res.dropped === 1 && res.kept === 5 && res.bytesAfter < res.bytesBefore, 'prune drops the facts no live worktree holds (' + JSON.stringify(res) + ')');
+    test(res.oldStoresRemoved === 1 && ! fs.existsSync(old), 'prune removes the stores of older extraction versions');
+    return WorktreeIndex.open(r);
+  }).then(function(idx) {
+    test(idx.misses === 0, 'a live worktree still parses nothing after a prune');
+  });
+}).then(function() {
   section('CLI - one daemon per worktree, early start only for the main checkout');
   test(daemon.socketPath('/a/app') !== daemon.socketPath('/a/app-feature'), 'the daemon socket is keyed by the project root');
   var main = makeRepo();

@@ -23,15 +23,18 @@
 //   changes [path...]              per file: the classes and members it defines and
 //                                  which other files mention each class (default:
 //                                  the files that differ from the git index)
-//   status                         files, cache hits, timings
+//   status [--prune]               files, cache hits, timings; --prune drops the cached facts
+//                                  that no live worktree of the repository holds any more
 //
 // Hover, diagnostics and a member's usages through a receiver whose type only the
 // registry knows need the foam-lsp MCP tools (the resident per-worktree daemon). Exit 0 answered, 1 nothing found,
 // 2 usage, 3 not answerable here.
 
+var fs   = require('fs');
 var path = require('path');
 
 var WorktreeIndex = require('../lib/WorktreeIndex');
+var factStore     = require('../lib/factStore');
 
 var argv = process.argv.slice(2);
 function flag(name, hasValue) {
@@ -44,6 +47,7 @@ function flag(name, hasValue) {
 var root  = path.resolve(flag('--root', true) || process.cwd());
 var text  = flag('--text');
 var subtypes = flag('--subtypes');
+var prune = flag('--prune');
 var limit = Number(flag('--limit', true)) || 20;
 var cmd   = argv.shift();
 var arg   = argv[0];
@@ -87,10 +91,11 @@ function render(result) {
     var paths = argv.length ? argv.map(function(p) { return path.isAbsolute(p) ? path.relative(idx.roots.project, p) : p; }) : idx.dirty;
     out = paths.map(function(p) { return idx.describe(p, limit) || { path: p, models: [] }; });
   }
+  else if ( prune ) out = factStore.prune(await WorktreeIndex.liveKeys(root));
   else out = {
     project: idx.roots.project, files: idx.files.length, classes: idx.defs.size,
     uncommitted: idx.dirty.length, unparsed: idx.broken,
-    cacheHits: idx.hits, parsed: idx.misses, timing: idx.timing
+    cacheHits: idx.hits, parsed: idx.misses, storeBytes: fs.existsSync(factStore.storeFile()) ? fs.statSync(factStore.storeFile()).size : 0, timing: idx.timing
   };
   console.log(render(out));
   process.exitCode = out == null || ( Array.isArray(out) && ! out.length ) ? 1 : 0;
