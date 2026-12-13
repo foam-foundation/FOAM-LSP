@@ -1183,6 +1183,7 @@ foam.CLASS({
       for ( var p = 0 ; p < poms.length ; p++ ) {
         this.walkSkippedProjects_(poms[p], path_, fs_, visited);
       }
+      this.saveDiskFileModelCache_();
     },
 
     function indexPomFiles_(pom, path_, fs_) {
@@ -1258,9 +1259,8 @@ foam.CLASS({
        */
       try {
         if ( ! fs_.existsSync(filePath) ) return;
-        var content = fs_.readFileSync(filePath, 'utf8');
         if ( ! this.libIndex_ ) this.libIndex_ = {};
-        var models = foam.parse.lsp.FileModelCache.create().parseFileModels(content);
+        var models = this.fileModelSummary_(filePath, fs_);
         if ( ! this.refinementIndex_ ) this.refinementIndex_ = {};
         // The first row THIS pass writes owns the path. Without the drop the
         // boot row answers findOwnerEntry_ forever, so a pom save that
@@ -1282,8 +1282,8 @@ foam.CLASS({
             this.libIndex_[m.name] = {
               path:      filePath,
               line:      m.sourceLine_ || 0,
-              methods:   this.extractLIBMethodNames_(m.methods),
-              constants: this.extractLIBConstantNames_(m.constants)
+              methods:   m.methods,
+              constants: m.constants
             };
             continue;
           }
@@ -1320,6 +1320,81 @@ foam.CLASS({
         }
       } catch ( e ) {
         require('./logError').logLspError('indexFileClasses ' + filePath, e);
+      }
+    },
+
+    function fileModelSummary_(filePath, fs_) {
+      /**
+       * The fields buildFileIndex reads from a file's models, one row per model:
+       * { type_, name, package, refines, sourceLine_, methods, constants } (the last two
+       * for a LIB). Taken from the on-disk cache when the file's mtime and size match,
+       * else from an eval of the file (FileModelCache.parseFileModels), which then
+       * refreshes the cache.
+       */
+      var disk = this.diskFileModelCache_();
+      var st   = fs_.statSync(filePath);
+      var hit  = disk && disk.files[filePath];
+      if ( hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size ) return hit.models;
+      var models = foam.parse.lsp.FileModelCache.create().parseFileModels(fs_.readFileSync(filePath, 'utf8'));
+      var rows = [];
+      for ( var i = 0 ; i < models.length ; i++ ) {
+        var m = models[i];
+        var row = { type_: m.type_, name: m.name, package: m.package, refines: m.refines, sourceLine_: m.sourceLine_ };
+        if ( m.type_ === 'LIB' ) {
+          row.methods   = this.extractLIBMethodNames_(m.methods);
+          row.constants = this.extractLIBConstantNames_(m.constants);
+        }
+        rows.push(row);
+      }
+      if ( disk ) { disk.files[filePath] = { mtimeMs: st.mtimeMs, size: st.size, models: rows }; disk.dirty = true; }
+      return rows;
+    },
+
+    function diskFileModelCache_() {
+      /**
+       * The on-disk cache of fileModelSummary_, so a restart evals only the files that
+       * changed. Wholly invalid when the LSP sources change (they decide what an eval
+       * captures). FOAM_LSP_NO_CACHE turns it off; FOAM_LSP_CACHE_DIR moves the file.
+       */
+      if ( this.diskFileModelCache__ !== undefined ) return this.diskFileModelCache__;
+      this.diskFileModelCache__ = null;
+      if ( process.env.FOAM_LSP_NO_CACHE ) return null;
+      try {
+        var fs_ = require('fs'), crypto = require('crypto'), os = require('os'), path_ = require('path');
+        var h = crypto.createHash('sha1');
+        fs_.readdirSync(__dirname).filter(function(f) { return /\.js$/.test(f); }).sort().forEach(function(f) {
+          h.update(f); h.update(fs_.readFileSync(path_.join(__dirname, f)));
+        });
+        var roots = globalThis.__foamLSPRoots__ || {};
+        var dir   = process.env.FOAM_LSP_CACHE_DIR || path_.join(os.homedir(), '.cache', 'foam-lsp');
+        var file  = path_.join(dir, 'file-models-' + crypto.createHash('sha1').update(String(roots.project)).digest('hex').slice(0, 12) + '.json');
+        var cache = { key: h.digest('hex'), file: file, dir: dir, files: {}, dirty: true };
+        try {
+          var saved = JSON.parse(fs_.readFileSync(file, 'utf8'));
+          if ( saved.key === cache.key ) { cache.files = saved.files; cache.dirty = false; }
+        } catch ( e ) {
+          if ( e.code !== 'ENOENT' ) require('./logError').logLspError('file-model cache read', e);
+        }
+        this.diskFileModelCache__ = cache;
+      } catch ( e ) {
+        require('./logError').logLspError('file-model cache setup', e);
+      }
+      return this.diskFileModelCache__;
+    },
+
+    function saveDiskFileModelCache_() {
+      /** Write the on-disk file-model cache if an eval added to it. */
+      var c = this.diskFileModelCache__;
+      if ( ! c || ! c.dirty ) return;
+      try {
+        var fs_ = require('fs');
+        fs_.mkdirSync(c.dir, { recursive: true });
+        var tmp = c.file + '.' + process.pid + '.tmp';
+        fs_.writeFileSync(tmp, JSON.stringify({ key: c.key, files: c.files }));
+        fs_.renameSync(tmp, c.file);
+        c.dirty = false;
+      } catch ( e ) {
+        require('./logError').logLspError('file-model cache write', e);
       }
     },
 

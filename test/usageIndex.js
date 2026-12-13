@@ -708,3 +708,32 @@ try {
 } catch (err) {
   test(false, 'usageNames_ cache section threw: ' + err.message);
 }
+
+// buildFileIndex evals every pom file; a restart reads the summary from disk instead.
+section('FoamIndex.fileModelSummary_ — on-disk cache');
+
+try {
+  process.env.FOAM_LSP_CACHE_DIR = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'foam-lsp-cache-'));
+  index.diskFileModelCache__ = undefined;
+  var fs2 = require('fs');
+  var viewFile2 = index.getFilePath('foam.u2.DetailView');
+  var rows = index.fileModelSummary_(viewFile2, fs2);
+  test(rows.length > 0 && rows[0].name === 'DetailView', 'fileModelSummary_ names the models of a real class file');
+  index.saveDiskFileModelCache_();
+
+  index.diskFileModelCache__ = undefined;
+  var evals = 0, origParse = foam.parse.lsp.FileModelCache.prototype.parseFileModels;
+  foam.parse.lsp.FileModelCache.prototype.parseFileModels = function() { evals++; return origParse.apply(this, arguments); };
+  var rows2 = index.fileModelSummary_(viewFile2, fs2);
+  test(evals === 0, 'a second boot answers from the saved cache with no eval (evals: ' + evals + ')');
+  test(JSON.stringify(rows2) === JSON.stringify(rows), 'cached rows equal the evaluated rows');
+
+  index.diskFileModelCache__.files[viewFile2].mtimeMs = 1;
+  index.fileModelSummary_(viewFile2, fs2);
+  test(evals === 1, 'a file whose mtime changed is evaluated again (evals: ' + evals + ')');
+  foam.parse.lsp.FileModelCache.prototype.parseFileModels = origParse;
+  index.diskFileModelCache__ = undefined;
+  delete process.env.FOAM_LSP_CACHE_DIR;
+} catch (err) {
+  test(false, 'fileModelSummary_ cache section threw: ' + err.message);
+}
