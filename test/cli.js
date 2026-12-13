@@ -88,25 +88,36 @@ var done = manifestLib.manifest(roots).then(function(files) {
   process.env.FOAM_LSP_CACHE_DIR = tmp();
   var repo2 = makeRepo();
   return Promise.all([ manifestLib.manifest({ project: repo, foam3: repo }), manifestLib.manifest({ project: repo2, foam3: repo2 }) ]).then(function(m) {
-    var first = factStore.factsFor(m[0]);
-    test(first.misses === m[0].length && first.hits === 0, 'an empty store parses every file');
-    var again = factStore.factsFor(m[0]);
-    test(again.hits === m[0].length && again.misses === 0, 'a second run parses nothing');
-    factStore.factsFor(m[1]);
-    var repo3 = makeRepo();
-    return manifestLib.manifest({ project: repo3, foam3: repo3 }).then(function(m3) {
-      test(factStore.factsFor(m3).misses === 0, 'a different checkout (other path, other mtimes) with the same bytes parses nothing');
-      return m;
+    return factStore.factsFor(m[0]).then(function(first) {
+      test(first.misses === m[0].length && first.hits === 0, 'an empty store parses every file');
+      return factStore.factsFor(m[0]);
+    }).then(function(again) {
+      test(again.hits === m[0].length && again.misses === 0, 'a second run parses nothing');
+      return factStore.factsFor(m[1]);
+    }).then(function() {
+      var repo3 = makeRepo();
+      return manifestLib.manifest({ project: repo3, foam3: repo3 }).then(function(m3) {
+        return factStore.factsFor(m3);
+      });
+    }).then(function(r3) {
+      test(r3.misses === 0, 'a different checkout (other path, other mtimes) with the same bytes parses nothing');
+      fs.appendFileSync(factStore.storeFile(), '{"k":"torn');
+      return factStore.factsFor(m[1]);
+    }).then(function(torn) {
+      test(torn.hits === m[1].length, 'a torn last line is skipped');
+      write(repo2, 'src/a/Base.js', BASE[0] + 'var changed = 1;\n');
+      return manifestLib.manifest({ project: repo2, foam3: repo2 });
+    }).then(function(m2) { return factStore.factsFor(m2); }).then(function(edited) {
+      test(edited.misses === 1, 'one edited file is the only miss');
     });
-  }).then(function(m) {
-    fs.appendFileSync(factStore.storeFile(), '{"k":"torn');
-    var torn = factStore.factsFor(m[1]);
-    test(torn.hits === m[1].length, 'a torn last line is skipped');
-    write(repo2, 'src/a/Base.js', BASE[0] + 'var changed = 1;\n');
-    return manifestLib.manifest({ project: repo2, foam3: repo2 });
-  }).then(function(m2) {
-    var edited = factStore.factsFor(m2);
-    test(edited.misses === 1, 'one edited file is the only miss');
+  }).then(function() {
+    var big = makeRepo();
+    for ( var i = 0 ; i < 320 ; i++ ) write(big, 'src/b/M' + i + '.js', BASE[0].replace('Base', 'M' + i).replace("package: 'a'", "package: 'b'"));
+    git(big, [ 'add', '-A' ]); git(big, [ 'commit', '-qm', 'many' ]);
+    process.env.FOAM_LSP_CACHE_DIR = tmp();
+    return WorktreeIndex.open(big).then(function(idx) {
+      test(idx.misses > 320 && idx.defs.has('b.M319') && idx.defs.get('b.M7').ln === 1, 'a cold cache of 320+ files is extracted on worker threads, same facts');
+    });
   });
 }).then(function() {
   section('CLI - worktree index');
