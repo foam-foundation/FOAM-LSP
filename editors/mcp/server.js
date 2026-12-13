@@ -1024,6 +1024,12 @@ function main() {
     lsp.start();
   }
 
+  // The first foam tool call otherwise waits for the registry boot (~4 s warm, ~10 s
+  // cold); started here, the resident LSP is usually up by then.
+  if ( ! process.env.FOAM_LSP_NO_DAEMON && ! process.env.FOAM_LSP_NO_PREWARM && fs.existsSync(path.join(projectRoot, 'pom.js')) ) {
+    ensureDaemon(projectRoot, LSP_ENTRY);
+  }
+
   const tools = toolSchemas();
 
   const rl = readline.createInterface({ input: process.stdin, terminal: false });
@@ -1136,30 +1142,40 @@ function connectDaemon(projectRoot, entry) {
     });
     s.once('error', function() {
       if ( Date.now() - startedAt > 180000 ) return done(1);
-      if ( ! spawned ) spawned = spawnDaemon();
+      if ( ! spawned ) spawned = spawnDaemon(projectRoot, entry, sockPath);
       setTimeout(attempt, 100);
     });
   };
-  // One session wins the lock and spawns; the others wait for the socket.
-  const spawnDaemon = function() {
-    const fsx = require('fs');
-    const lock = sockPath + '.lock';
-    fsx.mkdirSync(require('path').dirname(sockPath), { recursive: true, mode: 0o700 });
-    try {
-      if ( fsx.existsSync(lock) && Date.now() - fsx.statSync(lock).mtimeMs > 120000 ) fsx.rmdirSync(lock);
-      fsx.mkdirSync(lock);
-    } catch ( e ) { return false; }
-    log('starting the resident LSP: ' + sockPath);
-    const logFd = fsx.openSync(sockPath.replace(/\.sock$/, '.log'), 'a');
-    const d = spawn('node', [entry], {
-      cwd: projectRoot, detached: true, stdio: ['ignore', 'ignore', logFd],
-      env: Object.assign({}, process.env, { FOAM_LSP_EXIT_ON_HEAD_CHANGE: '1', FOAM_LSP_DAEMON: sockPath })
-    });
-    d.unref();
-    return true;
-  };
   attempt();
   return child;
+}
+
+// One session wins the lock and spawns the daemon; the others wait for the socket.
+function spawnDaemon(projectRoot, entry, sockPath) {
+  const fsx = require('fs');
+  const lock = sockPath + '.lock';
+  fsx.mkdirSync(require('path').dirname(sockPath), { recursive: true, mode: 0o700 });
+  try {
+    if ( fsx.existsSync(lock) && Date.now() - fsx.statSync(lock).mtimeMs > 120000 ) fsx.rmdirSync(lock);
+    fsx.mkdirSync(lock);
+  } catch ( e ) { return false; }
+  log('starting the resident LSP: ' + sockPath);
+  const logFd = fsx.openSync(sockPath.replace(/\.sock$/, '.log'), 'a');
+  const d = spawn('node', [entry], {
+    cwd: projectRoot, detached: true, stdio: ['ignore', 'ignore', logFd],
+    env: Object.assign({}, process.env, { FOAM_LSP_EXIT_ON_HEAD_CHANGE: '1', FOAM_LSP_DAEMON: sockPath })
+  });
+  d.unref();
+  return true;
+}
+
+// Starts the project's resident LSP if none listens, without connecting to it, so
+// its boot runs while the session starts instead of on the first foam tool call.
+function ensureDaemon(projectRoot, entry) {
+  const sockPath = require('../../src/daemon').socketPath(projectRoot);
+  const s = require('net').connect(sockPath);
+  s.once('connect', function() { s.destroy(); });
+  s.once('error', function() { spawnDaemon(projectRoot, entry, sockPath); });
 }
 
 // --- exports (for tests) + entrypoint guard ------------------------------
