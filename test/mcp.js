@@ -315,6 +315,7 @@ foam.CLASS({
   properties: [ 'id', { class: 'FObjectProperty', of: 'foam.parse.lsp.test.JvAction', name: 'action' }, { class: 'Int', name: 'priority', value: 7 } ]
 });
 foam.CLASS({ package: 'foam.parse.lsp.test', name: 'JvOther', properties: [ 'id' ] });
+foam.CLASS({ package: 'foam.parse.lsp.test', name: 'JvSubRule', extends: 'foam.parse.lsp.test.JvRule' });
 {
   var jvDir = fsMod.realpathSync(fsMod.mkdtempSync(require('os').tmpdir() + '/foam-jv-'));
   fsMod.mkdirSync(jvDir + '/deployment/a', { recursive: true });
@@ -324,23 +325,27 @@ foam.CLASS({ package: 'foam.parse.lsp.test', name: 'JvOther', properties: [ 'id'
     'p({"class":"foam.parse.lsp.test.JvRule","id":"sre","action":{"class":"foam.parse.lsp.test.JvAction","debug":true}})\n' +
     'p({"class":"foam.parse.lsp.test.JvRule","id":"bare"})\n' +
     'p({"class":"foam.parse.lsp.test.JvOther","id":"other"})\n' +
-    'p({"class":"foam.parse.lsp.test.JvAction","strictMode":"SKIP"})\n');
+    'p({"class":"foam.parse.lsp.test.JvAction","strictMode":"SKIP"})\n' +
+    'p({"class":"foam.parse.lsp.test.JvSubRule","id":"sub"})\n' +
+    'p({"class":"foam.parse.lsp.test.JvRule","id":"strnum","action":{"class":"foam.parse.lsp.test.JvAction","strictMode":"1"}})\n');
   var jvHandler = foam.parse.lsp.handlers.JournalValuesHandler.create({ root: jvDir });
   var byId = function(r, id) { return r.rows.filter(function(x) { return x.id === id; })[0]; };
 
   var jv = jvHandler.values({ path: 'deployment/a/rules.jrl', property: 'action.strictMode', class: 'foam.parse.lsp.test.JvRule' });
-  test(jv.rows.length === 3 && jv.files === 1, 'journalValues: class filter keeps the 3 JvRule rows (got ' + jv.rows.length + ')');
+  test(jv.rows.length === 5 && jv.files === 1, 'journalValues: the class filter keeps JvRule and its subclass rows, not JvOther or JvAction (got ' + jv.rows.length + ')');
   test(byId(jv, 'csv').value === 'SKIP' && byId(jv, 'csv').source === 'SET' && byId(jv, 'csv').ordinal === 1,
     'journalValues: ordinal 1 reads as SKIP, SET, with its ordinal');
   test(byId(jv, 'sre').value === 'STRICT' && byId(jv, 'sre').source === 'DEFAULT',
     'journalValues: a nested action that leaves strictMode unset is STRICT by DEFAULT');
+  test(byId(jv, 'strnum').value === 'SKIP' && byId(jv, 'strnum').ordinal === 1,
+    'journalValues: an ordinal written as the string "1" reads as SKIP');
   test(/not set in the row/.test(byId(jv, 'bare').skipped || ''),
     'journalValues: no action object at all is marked, not guessed');
   test(byId(jv, 'csv').line === 2 && byId(jv, 'csv').file === 'deployment/a/rules.jrl',
     'journalValues: 1-based line of the row and its root-relative file');
 
   var jvAll = jvHandler.values({ path: 'deployment/*/rules.jrl', property: 'action.strictMode' });
-  test(jvAll.rows.length === 5, 'journalValues: a glob reaches the file, no class filter lists every row');
+  test(jvAll.rows.length === 7, 'journalValues: a glob reaches the file, no class filter lists every row');
   test(/no property action/.test(byId(jvAll, 'other').skipped || ''),
     'journalValues: a class without the property is skipped with the reason, not an error');
 
@@ -357,7 +362,7 @@ foam.CLASS({ package: 'foam.parse.lsp.test', name: 'JvOther', properties: [ 'id'
 
   var shaped = mcp.shapeJournalValues(jv);
   test(shaped.indexOf('deployment/a/rules.jrl:2  csv  foam.parse.lsp.test.JvRule  =  SKIP (ordinal 1)  SET') !== -1 &&
-       shaped.indexOf('=  STRICT  DEFAULT') !== -1 && /2 rows in 1 journal\(s\): DEFAULT STRICT x1, SET SKIP x1/.test(shaped) && /1 skipped/.test(shaped),
+       shaped.indexOf('=  STRICT  DEFAULT') !== -1 && /3 rows in 1 journal\(s\): DEFAULT STRICT x1, SET SKIP x2/.test(shaped) && /2 skipped/.test(shaped),
     'shapeJournalValues: one line per row, a count line, the skipped rows listed');
   var jvTool = mcp.toolSchemas().filter(function(t) { return t.name === 'foam_journal_values'; })[0];
   test(jvTool && jvTool.inputSchema.required.join() === 'path,property' && /^Which journal rows/.test(jvTool.description) && /instead of grep/.test(jvTool.description),

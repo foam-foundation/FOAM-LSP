@@ -79,6 +79,8 @@ foam.CLASS({
       var vals = ofId && ( this.index || this.FoamIndex.create() ).getEnumValues(ofId);
       if ( ! vals || ! vals.length ) return null;
       if ( raw && typeof raw === 'object' && raw.name ) raw = raw.name;
+      // A journal may write the ordinal as a string ("strictMode": "1"); FOAM adapts it the same way.
+      if ( typeof raw === 'string' && /^\d+$/.test(raw) ) raw = Number(raw);
       var hit;
       if ( typeof raw === 'number' ) hit = vals.filter(function(v) { return v.ordinal === raw; })[0];
       else if ( typeof raw === 'string' ) hit = vals.filter(function(v) { return v.name === raw; })[0];
@@ -136,7 +138,7 @@ foam.CLASS({
         var en = d && d.unknown ? null : this.enumName_(prop, raw);
         out.source  = isSet ? 'SET' : 'DEFAULT';
         out.value   = en ? en.name : ( d && d.unknown ? '(unknown)' : raw );
-        if ( en && isSet && typeof raw === 'number' ) out.ordinal = en.ordinal;
+        if ( en && isSet && ( typeof raw === 'number' || /^\d+$/.test(raw) ) ) out.ordinal = en.ordinal;
         if ( d && d.note ) out.note = d.note;
         out.owner = cls.id;
       }
@@ -176,7 +178,8 @@ foam.CLASS({
       if ( ! rowClass ) return false;
       if ( rowClass === want || rowClass.split('.').pop() === want ) return true;
       var cls = this.resolveClass_(rowClass), target = this.resolveClass_(want);
-      return !! ( cls && target && cls.isSubClass && cls.isSubClass(target) );
+      // FOAM's A.isSubClass(B) asks whether B is A or below A.
+      return !! ( cls && target && target.isSubClass && target.isSubClass(cls) );
     }
   ]
 });
