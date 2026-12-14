@@ -30,6 +30,7 @@ foam.POM({
     { name: 'ScaffoldHandler', flags: 'js' },
     { name: 'DocumentColorHandler', flags: 'js' },
     { name: 'DocumentLinkHandler', flags: 'js' },
-    { name: 'LintHandler', flags: 'js' }
+    { name: 'LintHandler', flags: 'js' },
+    { name: 'JournalValuesHandler', flags: 'js' }
   ]
 });
