@@ -2047,6 +2047,8 @@ var jrlSaveDone = h.withServerLane(async function() {
     foam.poms = foam.poms || [];
     foam.poms.push({ location: wsDir });
     pomPushed = true;
+    // An earlier category's idle prewarm may have built the service index before this pom existed.
+    if ( globalThis.__foamLSPIndex__ ) globalThis.__foamLSPIndex__.invalidateSymbolIndex_();
 
     process.stdin.removeAllListeners('data');
     require('../src/server').start();
