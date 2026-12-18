@@ -59,6 +59,13 @@ function coordinator(paramsFile) {
 function worker(paramsFile) {
   var params = JSON.parse(fs.readFileSync(paramsFile, 'utf8'));
   console.log = console.warn = console.error = function() {};
+  // Web-only code such as JsLib.installLib() reads 'document' on a later tick;
+  // without this the worker dies right after it reports ready.
+  var webOnly = function(e) {
+    if ( ! /\b(document|window)\b/.test(e && e.message || '') ) process.exit(1);
+  };
+  process.on('uncaughtException', webOnly);
+  process.on('unhandledRejection', webOnly);
   globalThis.SILENT = false; globalThis.VERBOSE = false; globalThis.DRY_RUN = false;
   globalThis.HELP = false; globalThis.NOP = '';
   globalThis.__foamLSPRoots__ = params.roots;
