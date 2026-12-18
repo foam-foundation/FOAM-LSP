@@ -92,6 +92,8 @@ function start() {
   // No featureConfig either: foam/lint only runs when a client asks for it.
   var lintHandler            = foam.parse.lsp.handlers.LintHandler.create({ index: index, pomValidator: pomValidator });
 
+  var journalValuesHandler   = foam.parse.lsp.handlers.JournalValuesHandler.create({ index: index });
+
   var documents = {};
   var rawBuffer = Buffer.alloc(0);
 
@@ -1154,6 +1156,17 @@ function start() {
           console.error('[LSP] foam/lint error:', e.message);
           respondError(id, -32603, e.message);
         });
+        break;
+
+      case 'foam/journalValues':
+        // Custom request: the effective value of one property per journal
+        // row. Params: { path, property, class? }. See JournalValuesHandler.
+        try {
+          respond(id, journalValuesHandler.values(params || {}));
+        } catch (e) {
+          console.error('[LSP] foam/journalValues error:', e.message);
+          respondError(id, -32602, e.message);
+        }
         break;
 
       case 'foam/analyzeWorkspace':

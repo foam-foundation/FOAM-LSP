@@ -303,6 +303,18 @@ function toolSchemas() {
       }
     },
     {
+      name:        'foam_journal_values',
+      description: 'Which journal rows have property X = value Y, counting the rows that leave X unset? Use instead of grep for "which rows have strictMode / enabled / lifecycleState ...": a .jrl row stores only what it sets, every other property takes the model default, and an Enum is stored as its ordinal, so grep misses the defaulted rows and shows numbers for the rest. Returns one line per row: row id (or line), class, the value (enum NAME, plus ordinal when stored as a number) and SET (in the journal) or DEFAULT (from the model). A dotted property reads a nested object ("action.strictMode"). A row whose class lacks the property is listed as skipped.',
+      inputSchema: {
+        type: 'object', required: ['path', 'property'],
+        properties: {
+          path:     { type: 'string', description: 'A .jrl file or glob relative to the workspace root, e.g. "deployment/demo/rules.jrl" or "deployment/*/rules.jrl"' },
+          property: { type: 'string', description: 'Property name, or a dotted path into a nested object, e.g. "strictMode" or "action.strictMode"' },
+          class:    { type: 'string', description: 'Only rows of this class (class id, short name, or a superclass id)' }
+        }
+      }
+    },
+    {
       name:        'foam_document_symbols',
       description: 'Outline of a FOAM file: classes, properties, methods, actions, with line numbers. Good for quickly understanding a model.',
       inputSchema: {
@@ -810,6 +822,32 @@ function lintSyncUris(projectRoot, args) {
     .map(function(f) { return normalizeUri(f, projectRoot); });
 }
 
+// foam/journalValues → one line per row, then a count line. Rows whose class
+// lacks the property are listed after, so a typo in the property name shows.
+function shapeJournalValues(r) {
+  if ( ! r || ! r.rows || ! r.rows.length ) return 'No rows' + ( r && r.files === 0 ? ' (no journal matched the path).' : '.' );
+  const fmt = function(row) {
+    return row.file + ':' + row.line + '  ' + ( row.id || '(no id)' ) + '  ' + row.class;
+  };
+  const shown   = r.rows.filter(function(x) { return ! x.skipped; });
+  const skipped = r.rows.filter(function(x) { return x.skipped; });
+  const lines = shown.map(function(x) {
+    let v = typeof x.value === 'object' && x.value !== null ? JSON.stringify(x.value) : String(x.value);
+    if ( x.ordinal !== undefined && x.ordinal !== null ) v += ' (ordinal ' + x.ordinal + ')';
+    return fmt(x) + '  =  ' + v + '  ' + x.source + ( x.note ? ' (' + x.note + ')' : '' );
+  });
+  const counts = {};
+  shown.forEach(function(x) { const k = x.source + ' ' + x.value; counts[k] = ( counts[k] || 0 ) + 1; });
+  lines.push('');
+  lines.push(shown.length + ' rows in ' + r.files + ' journal(s): ' +
+    Object.keys(counts).sort().map(function(k) { return k + ' x' + counts[k]; }).join(', '));
+  if ( skipped.length ) {
+    lines.push(skipped.length + ' skipped:');
+    skipped.forEach(function(x) { lines.push('  ' + fmt(x) + '  ' + x.skipped); });
+  }
+  return lines.join('\n');
+}
+
 // --- Tool dispatch --------------------------------------------------------
 
 // Returns a compact text string for the MCP text content block.
@@ -865,6 +903,13 @@ async function callTool(lsp, projectRoot, name, args) {
         out.push('Outgoing (callees):\n' + ( lines ? lines.join('\n') : '  (none)' ));
       }
       return out.join('\n\n');
+    }
+    case 'foam_journal_values': {
+      let r;
+      try {
+        r = await lsp.request('foam/journalValues', { path: args.path, property: args.property, class: args.class });
+      } catch (e) { throw new Error(( e && e.message ) || String(e)); }
+      return shapeJournalValues(r);
     }
     case 'foam_document_symbols': {
       const uri = normalizeUri(args.uri, projectRoot);
@@ -1106,7 +1151,7 @@ module.exports = {
   shapeLocations, shapeHover, shapeDocumentSymbols, shapeWorkspaceSymbols,
   shapeDiagnostics, shapeItems, shapeCodeActions, shapeLintFindings, shapePermissions,
   toolSchemas, resolvePos, callTool, FoamLSPClient,
-  applyWorkspaceEdit, posToOffset, lintSyncUris, LSP_ENTRY
+  applyWorkspaceEdit, posToOffset, lintSyncUris, shapeJournalValues, LSP_ENTRY
 };
 
 if ( require.main === module ) main();

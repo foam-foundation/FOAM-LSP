@@ -106,7 +106,7 @@ section('MCP — tool schemas');
 
 var tools = mcp.toolSchemas();
 var names = tools.map(function(t) { return t.name; });
-test(tools.length === 15, 'toolSchemas: 15 tools — 7 original + 4 trace + 2 i18n + 1 lint + 1 permissions (got ' + tools.length + ')');
+test(tools.length === 16, 'toolSchemas: 16 tools — 7 original + 4 trace + 2 i18n + 1 lint + 1 permissions + 1 journal values (got ' + tools.length + ')');
 var permTool = tools.find(function(t) { return t.name === 'foam_permissions'; });
 test(permTool && permTool.inputSchema.required.join() === 'symbol',
   'toolSchemas: foam_permissions is name-addressed and requires symbol');
@@ -292,6 +292,85 @@ var lintSyncDone = Promise.resolve();
           function(e) { test(e.message === 'could not resolve symbol: no.such.Class',
             'foam_permissions: unknown symbol names it: ' + e.message); });
   lintSyncDone = Promise.all([ lintSyncDone, permDone ]);
+}
+
+// foam_journal_values / foam/journalValues: the effective value of one
+// property per journal row. The fixture holds an Enum with a declared default,
+// on a NESTED action object, which one row sets by ordinal and the others
+// leave alone.
+section('JournalValuesHandler — SET versus DEFAULT');
+foam.ENUM({
+  package: 'foam.parse.lsp.test', name: 'JvStrictMode',
+  values: [ { name: 'STRICT' }, { name: 'SKIP' } ]
+});
+foam.CLASS({
+  package: 'foam.parse.lsp.test', name: 'JvAction',
+  properties: [
+    { class: 'Enum', of: 'foam.parse.lsp.test.JvStrictMode', name: 'strictMode', value: 'STRICT' },
+    { class: 'Boolean', name: 'debug' }
+  ]
+});
+foam.CLASS({
+  package: 'foam.parse.lsp.test', name: 'JvRule',
+  properties: [ 'id', { class: 'FObjectProperty', of: 'foam.parse.lsp.test.JvAction', name: 'action' }, { class: 'Int', name: 'priority', value: 7 } ]
+});
+foam.CLASS({ package: 'foam.parse.lsp.test', name: 'JvOther', properties: [ 'id' ] });
+foam.CLASS({ package: 'foam.parse.lsp.test', name: 'JvSubRule', extends: 'foam.parse.lsp.test.JvRule' });
+{
+  var jvDir = fsMod.realpathSync(fsMod.mkdtempSync(require('os').tmpdir() + '/foam-jv-'));
+  fsMod.mkdirSync(jvDir + '/deployment/a', { recursive: true });
+  fsMod.writeFileSync(jvDir + '/deployment/a/rules.jrl',
+    '// a comment\n' +
+    'p({"class":"foam.parse.lsp.test.JvRule","id":"csv","action":{"class":"foam.parse.lsp.test.JvAction","strictMode":1},"priority":3})\n' +
+    'p({"class":"foam.parse.lsp.test.JvRule","id":"sre","action":{"class":"foam.parse.lsp.test.JvAction","debug":true}})\n' +
+    'p({"class":"foam.parse.lsp.test.JvRule","id":"bare"})\n' +
+    'p({"class":"foam.parse.lsp.test.JvOther","id":"other"})\n' +
+    'p({"class":"foam.parse.lsp.test.JvAction","strictMode":"SKIP"})\n' +
+    'p({"class":"foam.parse.lsp.test.JvSubRule","id":"sub"})\n' +
+    'p({"class":"foam.parse.lsp.test.JvRule","id":"strnum","action":{"class":"foam.parse.lsp.test.JvAction","strictMode":"1"}})\n');
+  var jvHandler = foam.parse.lsp.handlers.JournalValuesHandler.create({ root: jvDir });
+  var byId = function(r, id) { return r.rows.filter(function(x) { return x.id === id; })[0]; };
+
+  var jv = jvHandler.values({ path: 'deployment/a/rules.jrl', property: 'action.strictMode', class: 'foam.parse.lsp.test.JvRule' });
+  test(jv.rows.length === 5 && jv.files === 1, 'journalValues: the class filter keeps JvRule and its subclass rows, not JvOther or JvAction (got ' + jv.rows.length + ')');
+  test(byId(jv, 'csv').value === 'SKIP' && byId(jv, 'csv').source === 'SET' && byId(jv, 'csv').ordinal === 1,
+    'journalValues: ordinal 1 reads as SKIP, SET, with its ordinal');
+  test(byId(jv, 'sre').value === 'STRICT' && byId(jv, 'sre').source === 'DEFAULT',
+    'journalValues: a nested action that leaves strictMode unset is STRICT by DEFAULT');
+  test(byId(jv, 'strnum').value === 'SKIP' && byId(jv, 'strnum').ordinal === 1,
+    'journalValues: an ordinal written as the string "1" reads as SKIP');
+  test(/not set in the row/.test(byId(jv, 'bare').skipped || ''),
+    'journalValues: no action object at all is marked, not guessed');
+  test(byId(jv, 'csv').line === 2 && byId(jv, 'csv').file === 'deployment/a/rules.jrl',
+    'journalValues: 1-based line of the row and its root-relative file');
+
+  var jvAll = jvHandler.values({ path: 'deployment/*/rules.jrl', property: 'action.strictMode' });
+  test(jvAll.rows.length === 7, 'journalValues: a glob reaches the file, no class filter lists every row');
+  test(/no property action/.test(byId(jvAll, 'other').skipped || ''),
+    'journalValues: a class without the property is skipped with the reason, not an error');
+
+  var jvTop = jvHandler.values({ path: 'deployment/a/rules.jrl', property: 'strictMode', class: 'JvAction' });
+  test(jvTop.rows.length === 1 && jvTop.rows[0].value === 'SKIP' && jvTop.rows[0].source === 'SET' && jvTop.rows[0].id === null,
+    'journalValues: short class name filter; an enum stored by NAME is SET; a row with no id has a line');
+  var jvPrio = jvHandler.values({ path: 'deployment/a/rules.jrl', property: 'priority', class: 'JvRule' });
+  test(byId(jvPrio, 'csv').value === 3 && byId(jvPrio, 'csv').source === 'SET' &&
+       byId(jvPrio, 'sre').value === 7 && byId(jvPrio, 'sre').source === 'DEFAULT',
+    'journalValues: a non-enum default comes from the property value');
+  test(jvHandler.values({ path: 'nope/*.jrl', property: 'x' }).files === 0, 'journalValues: a glob matching nothing reports 0 files');
+  var jvErr; try { jvHandler.values({ path: 'deployment/a/rules.jrl' }); } catch (e) { jvErr = e.message; }
+  test(/provide "property"/.test(jvErr || ''), 'journalValues: no property asks for one');
+
+  var shaped = mcp.shapeJournalValues(jv);
+  test(shaped.indexOf('deployment/a/rules.jrl:2  csv  foam.parse.lsp.test.JvRule  =  SKIP (ordinal 1)  SET') !== -1 &&
+       shaped.indexOf('=  STRICT  DEFAULT') !== -1 && /3 rows in 1 journal\(s\): DEFAULT STRICT x1, SET SKIP x2/.test(shaped) && /2 skipped/.test(shaped),
+    'shapeJournalValues: one line per row, a count line, the skipped rows listed');
+  var jvTool = mcp.toolSchemas().filter(function(t) { return t.name === 'foam_journal_values'; })[0];
+  test(jvTool && jvTool.inputSchema.required.join() === 'path,property' && /^Which journal rows/.test(jvTool.description) && /instead of grep/.test(jvTool.description),
+    'foam_journal_values schema: needs path and property; the description opens with the question and says use instead of grep');
+  var jvStub = { request: async function(m, p) { return m === 'foam/journalValues' ? jvHandler.values(p) : null; } };
+  lintSyncDone = Promise.all([ lintSyncDone, mcp.callTool(jvStub, jvDir, 'foam_journal_values',
+      { path: 'deployment/a/rules.jrl', property: 'action.strictMode', class: 'JvRule' })
+    .then(function(t) { test(t.indexOf('csv  foam.parse.lsp.test.JvRule  =  SKIP (ordinal 1)  SET') !== -1, 'foam_journal_values: callTool returns the shaped text'); }) ]);
 }
 
 module.exports = { done: lintSyncDone };
