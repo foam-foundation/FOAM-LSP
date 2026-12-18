@@ -155,6 +155,25 @@ foam.CLASS({
         require('../logError').logLspError('getJrlUsages for ' + classId, e);
       }
 
+      // A hand-written .java class (no FOAM model) naming the target in its
+      // `extends` / `implements` has no class file to scan: the index holds
+      // the span.
+      try {
+        var javaOnly = this.index.getJavaOnlySupertypeRefs(classId);
+        for ( var i = 0 ; i < javaOnly.length ; i++ ) {
+          var jo = javaOnly[i];
+          sink.push({
+            uri: 'file://' + jo.file,
+            range: {
+              start: { line: jo.line, character: jo.character },
+              end:   { line: jo.line, character: jo.character + jo.length }
+            }
+          });
+        }
+      } catch (e) {
+        require('../logError').logLspError('getJavaOnlySupertypeRefs for ' + classId, e);
+      }
+
       return sink.locations;
     },
 

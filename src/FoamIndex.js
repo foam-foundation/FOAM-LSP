@@ -2212,6 +2212,7 @@ foam.CLASS({
       this.memberUsageIndex_   = null;
       this.viewSpecUsageIndex_ = null;
       this.jrlUsageIndex_      = null;
+      this.javaOnlyRefIndex_   = null;
       // filePosCache_ is deliberately NOT dropped here: collectAxiomPositions
       // output is a pure function of file text, and each entry carries the
       // file's mtime, so the guard in getFilePosMap_ re-parses only files that
@@ -3107,6 +3108,70 @@ foam.CLASS({
         else if ( e && typeof e.import === 'string' ) out.push(e.import);
       }
       return out;
+    },
+
+    function getJavaOnlySupertypeRefs(classId) {
+      /**
+       * `extends` / `implements` clauses naming classId in hand-written .java
+       * files (a pom's `javaFiles:`, no .js sibling). Those classes are not in
+       * the registry, so getSubclasses / getImplementors never list them.
+       * Returns [{ file, line, character, length, sourceClassId, kind }].
+       */
+      if ( ! this.javaOnlyRefIndex_ ) this.buildJavaOnlyRefIndex_();
+      return this.javaOnlyRefIndex_[classId] || [];
+    },
+
+    function buildJavaOnlyRefIndex_() {
+      var fs_ = require('fs'), path_ = require('path');
+      var byTarget = {};
+      var parser   = foam.parse.lsp.JavaParser.create();
+      var self     = this;
+      var seenFile = {};
+      var poms     = foam.poms || [];
+
+      function resolve(name, pkg, imports) {
+        if ( name.indexOf('.') !== -1 ) return name;
+        for ( var i = 0 ; i < imports.length ; i++ ) {
+          var imp = imports[i].name;
+          if ( imp.slice(-name.length - 1) === '.' + name ) return imp;
+        }
+        if ( pkg && self.classDeclared(pkg + '.' + name) ) return pkg + '.' + name;
+        for ( var i = 0 ; i < imports.length ; i++ ) {
+          var imp = imports[i].name;
+          if ( imp.slice(-2) === '.*' && self.classDeclared(imp.slice(0, -1) + name) ) return imp.slice(0, -1) + name;
+        }
+        return null;
+      }
+
+      for ( var p = 0 ; p < poms.length ; p++ ) {
+        var location = poms[p].location || '';
+        var entries  = poms[p].javaFiles || [];
+        for ( var e = 0 ; e < entries.length ; e++ ) {
+          if ( ! entries[e] || ! entries[e].name ) continue;
+          var file = path_.resolve(location, entries[e].name + '.java');
+          if ( seenFile[file] ) continue;
+          seenFile[file] = true;
+          var text;
+          try { text = fs_.readFileSync(file, 'utf8'); } catch ( err ) { continue; }
+          var parsed = parser.parseFile(text);
+          var base   = path_.basename(file, '.java');
+          for ( var c = 0 ; c < parsed.classes.length ; c++ ) {
+            var cls = parsed.classes[c];
+            if ( cls.name !== base ) continue;
+            var sourceId = ( parsed['package'] ? parsed['package'] + '.' : '' ) + cls.name;
+            var supers   = cls['extends'].concat(cls['implements']);
+            for ( var s = 0 ; s < supers.length ; s++ ) {
+              var target = resolve(supers[s].name, parsed['package'], parsed.imports);
+              if ( ! target ) continue;
+              ( byTarget[target] || ( byTarget[target] = [] ) ).push({
+                file: file, line: supers[s].line, character: supers[s].col,
+                length: supers[s].name.length, sourceClassId: sourceId, kind: supers[s].kind
+              });
+            }
+          }
+        }
+      }
+      this.javaOnlyRefIndex_ = byTarget;
     },
 
     function getJavaUsages(classId) {

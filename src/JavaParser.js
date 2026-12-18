@@ -102,6 +102,8 @@ foam.CLASS({
 
       // Process captured nodes
       var seen = {}; // dedup by startPos+kind
+      // `extends` / `implements` tags come before the classDecl that holds them.
+      var pendingSupers = [];
 
       for ( var n = 0 ; n < captured.length ; n++ ) {
         var node = captured[n];
@@ -119,7 +121,15 @@ foam.CLASS({
           if ( iname ) result.imports.push({ name: iname, line: line });
         } else if ( node.kind === 'classDecl' ) {
           var cinfo = this.extractClassInfo_(node.text);
-          if ( cinfo ) { cinfo.line = line; result.classes.push(cinfo); }
+          if ( cinfo ) {
+            cinfo.line = line;
+            cinfo['extends'] = pendingSupers.filter(function(t) { return t.kind === 'javaExtends'; });
+            cinfo['implements'] = pendingSupers.filter(function(t) { return t.kind === 'javaImplements'; });
+            result.classes.push(cinfo);
+          }
+          pendingSupers = [];
+        } else if ( node.kind === 'javaExtends' || node.kind === 'javaImplements' ) {
+          pendingSupers.push({ kind: node.kind, name: node.text, line: line, col: col });
         } else if ( node.kind === 'methodSig' ) {
           var minfo = this.extractMethodInfo_(node.text);
           if ( ! minfo ) continue;
@@ -194,6 +204,10 @@ foam.CLASS({
 
       arrShift(raw.imports);
       arrShift(raw.classes);
+      raw.classes.forEach(function(c) {
+        arrShift(c['extends']);
+        arrShift(c['implements']);
+      });
       arrShift(raw.methods);
       arrShift(raw.casts);
       arrShift(raw.news);
