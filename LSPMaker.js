@@ -39,9 +39,28 @@ exports.end = function() {
 
   // Build file index for go-to-definition
   var index = foam.parse.lsp.FoamIndex.create();
+  var tf = Date.now();
   index.buildFileIndex();
   globalThis.__foamLSPIndex__ = index;
+  if ( process.env.FOAM_LSP_TIMING ) {
+    console.error('[LSP] [timing] buildFileIndex ' + (Date.now() - tf) + ' ms');
+    timeIndexBuilds(index);
+  }
 
   console.error('[LSP] ' + Object.keys(foam.USED).length + ' models loaded. Starting server...');
   require('./src/server').start();
 };
+
+// FOAM_LSP_TIMING=1: log how long each lazy index build takes (bench/cold-start.js reads these).
+function timeIndexBuilds(index) {
+  [ 'buildSymbolIndex_', 'buildUsageIndex_', 'buildJavaUsageIndex_', 'buildStringUsageIndex_',
+    'buildJrlUsageIndex_', 'buildViewSpecUsageIndex_', 'buildMemberUsageIndex_'
+  ].forEach(function(name) {
+    var orig = index[name];
+    index[name] = function() {
+      var t = Date.now();
+      try { return orig.apply(this, arguments); }
+      finally { console.error('[LSP] [timing] ' + name + ' ' + (Date.now() - t) + ' ms'); }
+    };
+  });
+}
