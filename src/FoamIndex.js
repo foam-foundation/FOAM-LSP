@@ -1653,17 +1653,15 @@ foam.CLASS({
 
     function foamParseSources_() {
       /**
-       * The text of every foam3 file that defines a foam.parse class, in path
-       * order. The LSP grammars extend those classes, so a foam3 update that
-       * changes one can change what an unchanged file harvests.
+       * The text of foam3's src/foam/parse/*.js, in name order. The LSP
+       * grammars extend those classes, so a foam3 update that changes one can
+       * change what an unchanged file harvests.
        */
-      var fs_ = require('fs'), self = this, paths = {};
-      this.getIndexedClassIds().forEach(function(id) {
-        if ( id.indexOf('foam.parse.') !== 0 || id.indexOf('foam.parse.lsp.') === 0 ) return;
-        var p = self.getFilePath(id);
-        if ( p ) paths[p] = true;
+      var fs_ = require('fs'), path_ = require('path');
+      var dir = path_.join(globalThis.__foamLSPRoots__.foam3, 'src', 'foam', 'parse');
+      return fs_.readdirSync(dir).filter(function(f) { return /\.js$/.test(f); }).sort().map(function(f) {
+        return f + '\n' + fs_.readFileSync(path_.join(dir, f), 'utf8');
       });
-      return Object.keys(paths).sort().map(function(p) { return fs_.readFileSync(p, 'utf8'); });
     },
 
     function saveDiskUsageCache_() {

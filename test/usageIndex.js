@@ -724,18 +724,24 @@ try {
 
   // The grammars extend foam3's foam.parse classes: a change to one of their
   // files is a new key.
-  index.diskUsageCache__ = undefined;
-  var key0 = index.diskUsageCache_().key;
-  var parsePath = index.getFilePath('foam.parse.Grammar');
-  test(!! parsePath, 'fixture: foam.parse.Grammar has a source file');
-  var changed = require('path').join(process.env.FOAM_LSP_CACHE_DIR, 'parse-changed.js');
-  require('fs').writeFileSync(changed, require('fs').readFileSync(parsePath, 'utf8') + '\n// changed\n');
-  var origPath = index.getFilePath;
-  index.getFilePath = function(id) { var p = origPath.call(this, id); return p === parsePath ? changed : p; };
-  index.diskUsageCache__ = undefined;
-  var key1;
-  try { key1 = index.diskUsageCache_().key; } finally { index.getFilePath = origPath; }
-  test(key1 !== key0, 'a changed foam.parse source file changes the usage cache key');
+  var fsT = require('fs'), pathT = require('path'), roots = globalThis.__foamLSPRoots__;
+  var realParse = pathT.join(roots.foam3, 'src', 'foam', 'parse');
+  var copyRoot  = pathT.join(process.env.FOAM_LSP_CACHE_DIR, 'foam3');
+  var copyParse = pathT.join(copyRoot, 'src', 'foam', 'parse');
+  fsT.mkdirSync(copyParse, { recursive: true });
+  fsT.readdirSync(realParse).filter(function(f) { return /\.js$/.test(f); }).forEach(function(f) {
+    fsT.copyFileSync(pathT.join(realParse, f), pathT.join(copyParse, f));
+  });
+  function keyWithFoam3(root) {
+    var real = roots.foam3;
+    roots.foam3 = root;
+    index.diskUsageCache__ = undefined;
+    try { return index.diskUsageCache_().key; } finally { roots.foam3 = real; }
+  }
+  var key0 = keyWithFoam3(roots.foam3);
+  test(keyWithFoam3(copyRoot) === key0, 'fixture: an unchanged copy of foam3/src/foam/parse gives the same key');
+  fsT.appendFileSync(pathT.join(copyParse, 'parse.js'), '\n// changed\n');
+  test(keyWithFoam3(copyRoot) !== key0, 'a change to a foam3 foam/parse file changes the usage cache key');
 
   // FOAM_LSP_NO_CACHE: no cache object, every call parses.
   process.env.FOAM_LSP_NO_CACHE = '1';
