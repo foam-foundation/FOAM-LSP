@@ -1751,8 +1751,13 @@ foam.CLASS({
     },
 
     function harvestDone_() {
-      /** Whether the running harvest has written its result file. */
-      return !! this.harvest_ && require('fs').existsSync(this.harvest_.out);
+      /** Whether the running harvest has written its result file, or stopped without one. */
+      return !! this.harvest_ && ( require('fs').existsSync(this.harvest_.out) || this.jobEnded_(this.harvest_) );
+    },
+
+    function jobEnded_(job) {
+      /** Whether a startJob_ job's process has exited or run past two minutes. */
+      return job.child.exitCode !== null || job.child.signalCode !== null || Date.now() - job.startedAt >= 120000;
     },
 
     function waitHarvest_() {
@@ -1788,8 +1793,10 @@ foam.CLASS({
         }, extra)));
         var child = require('child_process').spawn(process.execPath,
           [ path_.join(__dirname, '..', 'bin', 'harvest.js'), params ], { stdio: 'ignore' });
-        child.on('error', function() {});
-        return { dir: dir, out: out, child: child, startedAt: Date.now() };
+        child.on('error', function(e) { require('./logError').logLspError('harvest ' + mode, e); });
+        // A failed spawn has no pid; its 'error' event comes too late for a caller that waits at once.
+        if ( ! child.pid ) throw new Error('could not start ' + process.execPath);
+        return { mode: mode, dir: dir, out: out, child: child, startedAt: Date.now() };
       } catch ( e ) {
         fs_.rmSync(dir, { recursive: true, force: true });
         require('./logError').logLspError('harvest start', e);
@@ -1805,16 +1812,25 @@ foam.CLASS({
        * what is left itself.
        */
       var fs_ = require('fs');
+      var logLspError = require('./logError').logLspError;
       var nap = new Int32Array(new SharedArrayBuffer(4));
       try {
-        while ( ! fs_.existsSync(job.out) && Date.now() - job.startedAt < 120000 ) Atomics.wait(nap, 0, 0, 50);
-        if ( ! fs_.existsSync(job.out) ) { job.child.kill(); return null; }
+        while ( ! fs_.existsSync(job.out) && ! this.jobEnded_(job) ) Atomics.wait(nap, 0, 0, 50);
+        if ( ! fs_.existsSync(job.out) ) {
+          job.child.kill();
+          logLspError('harvest ' + job.mode, 'no result after ' + ( Date.now() - job.startedAt ) + ' ms; the LSP parses every file itself');
+          return null;
+        }
         if ( process.env.FOAM_LSP_TIMING ) {
           if ( fs_.existsSync(job.out + '.log' ) ) console.error('[LSP] [timing] harvest ' + fs_.readFileSync(job.out + '.log', 'utf8').replace(/\n/g, ' ; '));
         }
-        return JSON.parse(fs_.readFileSync(job.out, 'utf8'));
+        var got = JSON.parse(fs_.readFileSync(job.out, 'utf8'));
+        if ( got.skipped || got.failed.length ) {
+          logLspError('harvest ' + job.mode, got.skipped + ' files skipped; ' + ( got.failed.join('; ') || 'no worker failed' ) + '; the LSP parses those files itself');
+        }
+        return got.results;
       } catch ( e ) {
-        require('./logError').logLspError('harvest read', e);
+        logLspError('harvest read', e);
         return null;
       } finally {
         fs_.rmSync(job.dir, { recursive: true, force: true });
