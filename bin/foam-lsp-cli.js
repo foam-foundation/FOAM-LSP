@@ -21,7 +21,8 @@
 //                                  candidates: name matches that may be another class's member,
 //                                  .m on any receiver, java getM()/setM()/isM(), m$:, a journal
 //                                  key m: outside a string value, and this.m elsewhere. Each
-//                                  entry says `how`
+//                                  entry says `how`. Java inside a journal string (a
+//                                  serviceScript) is not searched
 //   symbols <query>                classes and members whose name contains the query
 //   hierarchy <Class>              supertypes, implemented interfaces, direct subtypes
 //   changes [path...]              per file: the classes and members it defines and
@@ -84,7 +85,9 @@ function render(result) {
   var idx = await WorktreeIndex.open(root);
   var out;
   // A short name several classes share, for a class or for a member (Short.member).
-  var many = cmd === 'refs' || cmd === 'hierarchy' ? idx.find(arg).length || ( cmd === 'refs' ? idx.definition(arg).length : 0 ) : 0;
+  // An inherited member resolves to the same declaration from each class of that name.
+  var members = cmd === 'refs' ? new Set(idx.definition(arg).map(function(d) { return d.symbol; })).size : 0;
+  var many = cmd === 'refs' || cmd === 'hierarchy' ? idx.find(arg).length || members : 0;
   if ( many > 1 ) {
     console.log(render(idx.definition(arg)));
     console.error(arg + ' names ' + many + ' ' + ( idx.find(arg).length ? 'classes' : 'members' ) + ': ask again with one of the ids above.');
@@ -94,7 +97,9 @@ function render(result) {
   else if ( cmd === 'refs' ) {
     var member = ! idx.find(arg).length && idx.definition(arg).length;
     out = member ? idx.memberReferences(arg) : idx.references(arg, { subtypes: subtypes });
-    if ( ! member && /\.[a-z]\w*$/.test(arg) && ! idx.defs.has(arg) && ! out.references.length ) {
+    // A member of a known class that this index does not record (a CLASS constant), or a lowercase name nothing declares.
+    var owner = arg.slice(0, arg.lastIndexOf('.'));
+    if ( ! member && ! idx.find(arg).length && ( ( owner && idx.find(owner).length ) || /\.[a-z]\w*$/.test(arg) && ! out.references.length ) ) {
       console.error(arg + ' is not a class or a member of one this worktree declares: try foam_references.');
       process.exit(3);
     }

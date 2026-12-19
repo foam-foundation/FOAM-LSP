@@ -281,6 +281,10 @@ var done = manifestLib.manifest(roots).then(function(files) {
   var amb = run([ 'refs', 'Base.go' ]);
   test(amb.status === 2 && JSON.parse(amb.stdout).length === 2, 'refs Short.member that two classes declare exits 2 and lists both');
   fs.unlinkSync(path.join(r, 'src/c/Base.js'));
+  write(r, 'src/c/Child.js', "foam.CLASS({ package: 'c', name: 'Child', extends: 'a.Base' });\n");
+  test(run([ 'refs', 'Child.go' ]).status === 0, 'refs Short.member where two classes of that name inherit one member answers it');
+  fs.unlinkSync(path.join(r, 'src/c/Child.js'));
+  test(run([ 'refs', 'a.Base.SOME_CONSTANT' ]).status === 3, 'refs of a member of a known class that is not indexed (a CLASS constant) exits 3, not "nothing found"');
   test(run([ 'def', 'a.Nope' ]).status === 1, 'nothing found exits 1');
   test(run([ 'refs', 'a.Nope' ]).status === 1, 'refs with no declaration and no reference exits 1');
   write(r, 'src/b/Base.js', "foam.CLASS({ package: 'b', name: 'Base' });\n");
@@ -354,21 +358,40 @@ var done = manifestLib.manifest(roots).then(function(files) {
       test(res && res.byPath && res.hits === 0, 'a store it cannot read is answered as empty (' + ( res && res.message || 'ok' ) + ')');
       var pr = factStore.prune(S, new Set());
       test(pr.dropped === 0 && pr.kept > 0, 'a prune that no live worktree answered keeps the store');
-      var dir = tmp(), same = path.join(dir, 'Same.js');
+      var dir = tmp(), same = path.join(dir, 'Same.js'), edited = path.join(dir, 'Edited.js'), other = path.join(dir, 'Other.js');
       fs.writeFileSync(same, "foam.CLASS({ package: 'd', name: 'Same' });\n");
-      var sha = git(dir, [ 'hash-object', same ]).trim();
-      return factStore.factsFor([ { path: 'src/d/One.js', abs: same, sha: sha }, { path: 'src/d/Two.js', abs: same, sha: sha }, { path: 'src/d/Gone.js', abs: path.join(dir, 'gone.js'), sha: 'f'.repeat(40) } ], path.join(dir, 'facts-s-s.jsonl'));
+      fs.writeFileSync(edited, "foam.CLASS({ package: 'd', name: 'Edited' });\n");
+      fs.writeFileSync(other, "foam.CLASS({ package: 'd', name: 'Other' });\n");
+      var sha = git(dir, [ 'hash-object', same ]).trim(), osha = git(dir, [ 'hash-object', other ]).trim();
+      var dirOld = tmp(), S9 = path.join(dirOld, 'facts-a-b.jsonl'), old9 = path.join(dirOld, 'facts-c-d.jsonl'), month = new Date(Date.now() - 30 * 864e5);
+      fs.writeFileSync(S9, '{"k":"a","f":{}}\n'); fs.writeFileSync(old9, '{"k":"b","f":{}}\n'); fs.utimesSync(old9, month, month);
+      fs.chmodSync(dirOld, 0o555);
+      var p9; try { p9 = factStore.prune(S9, new Set([ 'a' ])); } catch ( e ) { p9 = e; }
+      fs.chmodSync(dirOld, 0o755);
+      test(p9 && p9.oldStoresRemoved === 0 && fs.existsSync(old9), 'prune skips a store it may not delete instead of failing (' + ( p9 && p9.message || 'ok' ) + ')');
+      return factStore.factsFor([
+        { path: 'src/d/One.js', abs: same, sha: sha }, { path: 'src/d/Two.js', abs: same, sha: sha },
+        { path: 'src/d/Gone.js', abs: path.join(dir, 'gone.js'), sha: 'f'.repeat(40) },
+        { path: 'src/d/Saved.js', abs: edited, sha: osha }, { path: 'src/d/Twin.js', abs: other, sha: osha },
+        { path: 'src/d/Vanished.js', abs: path.join(dir, 'vanished.js'), sha: 'c'.repeat(40) }, { path: 'src/d/Left.js', abs: other, sha: 'c'.repeat(40) }
+      ], path.join(dir, 'facts-s-s.jsonl'));
     }).then(function(res) {
-      test(res.misses === 1 && res.hits === 1, 'two files with the same bytes: one parsed, one hit (' + res.misses + ' parsed, ' + res.hits + ' hit)');
+      var ids = function(p) { return ( res.byPath.get(p) || { m: [] } ).m.map(function(m) { return m.id; }).join(); };
+      test(res.byPath.has('src/d/One.js') && ids('src/d/Two.js') === 'd.Same', 'two files with the same bytes share one extraction');
       test(! res.byPath.has('src/d/Gone.js'), 'a file gone since the manifest is skipped, not a failed call');
+      test(ids('src/d/Saved.js') === 'd.Edited' && ids('src/d/Twin.js') === 'd.Other', 'a twin whose sibling was saved meanwhile is read on its own');
+      test(! res.byPath.has('src/d/Vanished.js') && ids('src/d/Left.js') === 'd.Other', 'a twin whose sibling vanished meanwhile is read on its own');
       // A project in a subfolder of its repository: each worktree's copy of that folder is read.
       var repo = tmp(), app = path.join(repo, 'app'), wt = path.join(tmp(), 'wt');
       git(repo, [ 'init', '-q' ]); git(repo, [ 'config', 'user.email', 't@t' ]); git(repo, [ 'config', 'user.name', 't' ]);
       write(app, 'src/foam.js', ''); write(app, 'src/a/Base.js', BASE[0]);
       git(repo, [ 'add', '-A' ]); git(repo, [ 'commit', '-qm', 'init' ]); git(repo, [ 'worktree', 'add', '-q', '-b', 'w', wt ]);
-      return manifestLib.owner(app).then(function(o) { return WorktreeIndex.liveKeys(o).then(function(keys) { return { o: o, keys: keys }; }); });
+      return manifestLib.owner(app).then(function(o) {
+        return Promise.all([ WorktreeIndex.liveKeys(o), WorktreeIndex.open(app) ]).then(function(g) { return { o: o, keys: g[0], idx: g[1] }; });
+      });
     }).then(function(got) {
       test(got.o.rel === 'app' && got.keys.size === 2, 'a project in a subfolder: prune reads that folder in every worktree (' + got.keys.size + ' keys)');
+      test(got.idx.store === factStore.storeFile(path.join(got.o.common, 'app')) && got.idx.store !== factStore.storeFile(got.o.common), '... and has a store of its own, apart from another project of the same repository');
     });
   });
 }).then(function() {
