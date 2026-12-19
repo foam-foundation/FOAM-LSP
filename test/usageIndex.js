@@ -735,28 +735,39 @@ try {
   fsT.readdirSync(realParse).filter(function(f) { return /\.js$/.test(f); }).forEach(function(f) {
     fsT.copyFileSync(pathT.join(realParse, f), pathT.join(copyParse, f));
   });
-  function loadedWithFoam3(root) {
-    var real = roots.foam3;
+  // opt_boot: hash the sources again, as a new boot does.
+  function loadedWithFoam3(root, opt_boot) {
+    var real = roots.foam3, bootKey = index.sourceKey__;
     roots.foam3 = root;
     index.diskCaches_ = {};
-    try { return index.diskCache_('usage-names', 'usageCacheKey_').loaded; } finally { roots.foam3 = real; }
+    if ( opt_boot ) index.sourceKey__ = undefined;
+    try { return index.diskCache_('usage-names', 'usageCacheKey_').loaded; } finally { roots.foam3 = real; index.sourceKey__ = bootKey; }
   }
-  test(loadedWithFoam3(roots.foam3) === true, 'fixture: the saved usage cache loads with the real foam3');
-  test(loadedWithFoam3(copyRoot) === true, 'fixture: an unchanged copy of foam3/src/foam/parse loads the same cache');
+  test(loadedWithFoam3(roots.foam3, true) === true, 'fixture: the saved usage cache loads with the real foam3');
+  test(loadedWithFoam3(copyRoot, true) === true, 'fixture: an unchanged copy of foam3/src/foam/parse loads the same cache');
   fsT.appendFileSync(pathT.join(copyParse, 'parse.js'), '\n// changed\n');
-  test(loadedWithFoam3(copyRoot) === false, 'a change to a foam3 foam/parse file invalidates the saved usage cache');
+  test(loadedWithFoam3(copyRoot, true) === false, 'a change to a foam3 foam/parse file invalidates the saved usage cache at the next boot');
+  // The running process still holds the grammar it loaded at boot.
+  test(loadedWithFoam3(copyRoot) === true, 'a foam/parse file changed after boot does not re-key the running process');
+  var bootIndex = foam.parse.lsp.FoamIndex.create();
+  bootIndex.buildFileIndex();
+  test(bootIndex.sourceKey__ === index.sourceKey_(), 'buildFileIndex takes the source hash at boot, before any cache opens');
 
   // FOAM_LSP_NO_CACHE: no cache object, every call parses.
   process.env.FOAM_LSP_NO_CACHE = '1';
-  index.diskCaches_ = {};
-  var noCache = index.diskCache_('usage-names', 'usageCacheKey_');
-  var names;
-  parses = countParses(function() { names = index.usageNames_(viewFile, KINDS); });
-  delete process.env.FOAM_LSP_NO_CACHE;
+  var noCache, names;
+  try {
+    index.diskCaches_ = {};
+    noCache = index.diskCache_('usage-names', 'usageCacheKey_');
+    parses = countParses(function() { names = index.usageNames_(viewFile, KINDS); });
+  } finally {
+    delete process.env.FOAM_LSP_NO_CACHE;
+  }
   test(noCache === null, 'FOAM_LSP_NO_CACHE turns the disk cache off');
   test(parses === 1 && names && names.memberRef.length > 0, 'FOAM_LSP_NO_CACHE still harvests by parsing (parses: ' + parses + ')');
 
   index.diskCaches_ = {};
+  require('fs').rmSync(process.env.FOAM_LSP_CACHE_DIR, { recursive: true, force: true });
   delete process.env.FOAM_LSP_CACHE_DIR;
 } catch (err) {
   test(false, 'usageNames_ cache section threw: ' + err.message);
