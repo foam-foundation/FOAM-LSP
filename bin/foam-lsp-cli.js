@@ -83,9 +83,11 @@ function render(result) {
 
   var idx = await WorktreeIndex.open(root);
   var out;
-  if ( ( cmd === 'refs' || cmd === 'hierarchy' ) && idx.find(arg).length > 1 ) {
+  // A short name several classes share, for a class or for a member (Short.member).
+  var many = cmd === 'refs' || cmd === 'hierarchy' ? idx.find(arg).length || ( cmd === 'refs' ? idx.definition(arg).length : 0 ) : 0;
+  if ( many > 1 ) {
     console.log(render(idx.definition(arg)));
-    console.error(arg + ' names ' + idx.find(arg).length + ' classes: ask again with one of the ids above.');
+    console.error(arg + ' names ' + many + ' ' + ( idx.find(arg).length ? 'classes' : 'members' ) + ': ask again with one of the ids above.');
     process.exit(2);
   }
   if ( cmd === 'def' ) out = idx.definition(arg);

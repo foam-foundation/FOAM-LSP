@@ -224,7 +224,9 @@ var done = manifestLib.manifest(roots).then(function(files) {
     var ds = idx.describe('src/a/Base.js');
     test(ds.models[0].id === 'a.Base' && ds.models[0].members.length === 3 && ds.models[0].referencedByCount === 2, 'describe: members and the other files mentioning the class');
     write(r, 'src/a/Use.js', "foam.CLASS({\n  package: 'a',\n  name: 'Use',\n  extends: 'a.Base',\n  methods: [\n    function m() {\n      // this.go() in a comment\n      this.go();\n      return self.y$.map(a.Base.Y);\n    }\n  ]\n});\n");
-    write(r, 'src/a/Other.java', "import a.Base;\nclass Other { void f(Base b) { b.getY(); b.go(); } }\n");
+    write(r, 'src/a/Other.java', "import a.Base;\nclass Other { void f(Base b) { b.getY(); b.go(); } }\nclass K { Object k = Base.Y; }\n");
+    write(r, 'src/a/Req.js', "foam.CLASS({ package: 'a', name: 'Req', requires: [ 'a.Base', 'a.Base as BB' ], methods: [ function f() { return [ this.Base.Y, this.BB.Y ]; } ] });\n");
+    write(r, 'src/a/Ref.js', "foam.CLASS({ refines: 'a.Base', methods: [ function h() { this.go(); } ] });\n");
     write(r, 'src/a/Far.js', "var x = {}; x.go(); x.y$;\n");
     write(r, 'src/a/Near.js', "foam.CLASS({ name: 'Near', requires: [ 'a.Base' ], methods: [ function f() { return this.Y || b.Base.Y; } ] });\n");
     write(r, 'src/a/Two.js', "foam.CLASS({ package: 'a', name: 'Sub2', extends: 'a.Base',\n  documentation: 'call this.go() first',\n  javaCode: 'b.getY();',\n" +
@@ -250,11 +252,14 @@ var done = manifestLib.manifest(roots).then(function(files) {
       test(y.indexOf('src/a/Use.js:9:this') !== -1 && y.indexOf('src/a/Use.js:9:constant') !== -1 && ym.candidates.map(how).indexOf('src/a/Other.java:2:accessor') !== -1,
         'member refs: the slot self.y$ and the constant Base.Y are references; the java getY() on a receiver is a candidate');
       test(ym.candidates.map(how).indexOf('src/a/Two.js:3:accessor') !== -1, 'member refs: getY() in java code inside a model is a candidate');
+      test(y.filter(function(g) { return g === 'src/a/Req.js:1:constant'; }).length === 2 && y.indexOf('src/a/Other.java:3:constant') !== -1,
+        'member refs: this.Base.Y, a requires alias this.BB.Y and java Base.Y are constant references');
+      test(got.indexOf('src/a/Ref.js:1:this') !== -1, 'member refs: this.go() in a refinement of the class is a reference');
       test(! y.concat(ym.candidates.map(how)).some(function(g) { return g.indexOf('Near.js') !== -1; }), 'member refs: this.Y in a file outside the hierarchy (its own constant) and b.Base.Y (another class) are not found');
     }).then(function() {
     write(r, 'src/a/Base.js', BASE[0] + "foam.CLASS({ package: 'a', name: 'Added' });\n");
     return WorktreeIndex.open(r).then(function(idx2) {
-      test(idx2.dirty.filter(function(p) { return ! /\/(Use|Other|Far|Near|Two|rows)\./.test(p); }).join() === 'src/a/Base.js' && idx2.defs.has('a.Added') && idx.defs.has('a.Added') === false,
+      test(idx2.dirty.filter(function(p) { return ! /\/(Use|Other|Far|Near|Two|rows|Req|Ref)\./.test(p); }).join() === 'src/a/Base.js' && idx2.defs.has('a.Added') && idx.defs.has('a.Added') === false,
         'an uncommitted edit is answered from its content, and listed as differing from HEAD');
       fs.unlinkSync(path.join(r, 'src/a/Iface.js'));
       return WorktreeIndex.open(r);
@@ -272,6 +277,10 @@ var done = manifestLib.manifest(roots).then(function(files) {
   var run = function(args) { return cp.spawnSync('node', [ CLI, '--root', r ].concat(args), { env: Object.assign({}, process.env, { FOAM_LSP_CACHE_DIR: tmp() }) }); };
   var def = run([ 'def', 'a.Base' ]);
   test(def.status === 0 && JSON.parse(def.stdout)[0].line === 1, 'def prints JSON and exits 0');
+  write(r, 'src/c/Base.js', "foam.CLASS({ package: 'c', name: 'Base', methods: [ function go() {} ] });\n");
+  var amb = run([ 'refs', 'Base.go' ]);
+  test(amb.status === 2 && JSON.parse(amb.stdout).length === 2, 'refs Short.member that two classes declare exits 2 and lists both');
+  fs.unlinkSync(path.join(r, 'src/c/Base.js'));
   test(run([ 'def', 'a.Nope' ]).status === 1, 'nothing found exits 1');
   test(run([ 'refs', 'a.Nope' ]).status === 1, 'refs with no declaration and no reference exits 1');
   write(r, 'src/b/Base.js', "foam.CLASS({ package: 'b', name: 'Base' });\n");
@@ -308,7 +317,7 @@ var done = manifestLib.manifest(roots).then(function(files) {
       if ( ! /New$/.test(k) ) fs.utimesSync(stores[k], month, month);
     });
     return factStore.factsFor(m0.concat([ { path: 'src/a/Gone.js', abs: gone, sha: 'dead' } ]), S).then(function() {
-      return WorktreeIndex.liveKeys(r);
+      return manifestLib.owner(r).then(WorktreeIndex.liveKeys);
     }).then(function(keys) {
       var res = factStore.prune(S, keys);
       test(res.dropped === 1 && res.kept === 6 && res.bytesAfter < res.bytesBefore, 'prune drops the facts no live worktree holds (' + JSON.stringify(res) + ')');
@@ -345,6 +354,21 @@ var done = manifestLib.manifest(roots).then(function(files) {
       test(res && res.byPath && res.hits === 0, 'a store it cannot read is answered as empty (' + ( res && res.message || 'ok' ) + ')');
       var pr = factStore.prune(S, new Set());
       test(pr.dropped === 0 && pr.kept > 0, 'a prune that no live worktree answered keeps the store');
+      var dir = tmp(), same = path.join(dir, 'Same.js');
+      fs.writeFileSync(same, "foam.CLASS({ package: 'd', name: 'Same' });\n");
+      var sha = git(dir, [ 'hash-object', same ]).trim();
+      return factStore.factsFor([ { path: 'src/d/One.js', abs: same, sha: sha }, { path: 'src/d/Two.js', abs: same, sha: sha }, { path: 'src/d/Gone.js', abs: path.join(dir, 'gone.js'), sha: 'f'.repeat(40) } ], path.join(dir, 'facts-s-s.jsonl'));
+    }).then(function(res) {
+      test(res.misses === 1 && res.hits === 1, 'two files with the same bytes: one parsed, one hit (' + res.misses + ' parsed, ' + res.hits + ' hit)');
+      test(! res.byPath.has('src/d/Gone.js'), 'a file gone since the manifest is skipped, not a failed call');
+      // A project in a subfolder of its repository: each worktree's copy of that folder is read.
+      var repo = tmp(), app = path.join(repo, 'app'), wt = path.join(tmp(), 'wt');
+      git(repo, [ 'init', '-q' ]); git(repo, [ 'config', 'user.email', 't@t' ]); git(repo, [ 'config', 'user.name', 't' ]);
+      write(app, 'src/foam.js', ''); write(app, 'src/a/Base.js', BASE[0]);
+      git(repo, [ 'add', '-A' ]); git(repo, [ 'commit', '-qm', 'init' ]); git(repo, [ 'worktree', 'add', '-q', '-b', 'w', wt ]);
+      return manifestLib.owner(app).then(function(o) { return WorktreeIndex.liveKeys(o).then(function(keys) { return { o: o, keys: keys }; }); });
+    }).then(function(got) {
+      test(got.o.rel === 'app' && got.keys.size === 2, 'a project in a subfolder: prune reads that folder in every worktree (' + got.keys.size + ' keys)');
     });
   });
 }).then(function() {
