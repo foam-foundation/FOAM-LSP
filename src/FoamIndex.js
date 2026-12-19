@@ -1718,27 +1718,18 @@ foam.CLASS({
 
     function sourceKey_() {
       /**
-       * Hash of the LSP's src/*.js and foam3's src/foam/parse/*.js, which the
-       * grammars extend. Taken once, by buildFileIndex at boot; null, with a
-       * log line, when a file changed after this process started (it may not
-       * be the code that loaded) or can't be read, so the caches stay off.
-       * The whole parse folder, so a class moving between its files still
-       * counts.
+       * The source part of the disk cache key (src/sourceHash.js), taken once
+       * by buildFileIndex at boot. Null, with a log line, when it differs from
+       * the hash LSPMaker.init took before pmake loaded the sources: a file
+       * changed during boot, so the loaded code may not match it, and the
+       * cache stays off for the session.
        */
       if ( this.sourceKey__ !== undefined ) return this.sourceKey__;
       this.sourceKey__ = null;
       try {
-        var fs_ = require('fs'), path_ = require('path');
-        var h = require('crypto').createHash('sha1');
-        var bootTime = Date.now() - process.uptime() * 1000;
-        [ __dirname, path_.join(globalThis.__foamLSPRoots__.foam3, 'src', 'foam', 'parse') ].forEach(function(dir) {
-          fs_.readdirSync(dir).filter(function(f) { return /\.js$/.test(f); }).sort().forEach(function(f) {
-            var file = path_.join(dir, f);
-            if ( fs_.statSync(file).mtimeMs > bootTime ) throw new Error(file + ' changed after the LSP started');
-            h.update(f); h.update(fs_.readFileSync(file));
-          });
-        });
-        this.sourceKey__ = h.digest('hex');
+        var key = require('./sourceHash')(globalThis.__foamLSPRoots__.foam3);
+        if ( key !== globalThis.__foamLSPInitSourceHash__ ) throw new Error('LSP or foam3 parse sources changed while the LSP started');
+        this.sourceKey__ = key;
       } catch ( e ) {
         require('./logError').logLspError('cache source key', e);
       }
