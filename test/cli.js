@@ -287,6 +287,15 @@ var done = manifestLib.manifest(roots).then(function(files) {
   fs.unlinkSync(path.join(r, 'src/c/Child.js'));
   test(run([ 'refs', 'a.Base.SOME_CONSTANT' ]).status === 3, 'refs of an uppercase member of a known class (what a CLASS constant looks like, not indexed) exits 3, not "nothing found"');
   test(run([ 'refs', 'Bases' ]).status === 1, 'refs of a dotless name nothing declares exits 1, even when it is a class name plus a letter');
+  write(r, 'src/a/lib.js', "foam.LIB({ name: 'a', methods: [] });\n");
+  write(r, 'src/a/Uses.java', "import a.Ext;\nclass Uses {}\n");
+  var ext = run([ 'refs', 'a.Ext' ]);
+  test(ext.status === 0 && JSON.parse(ext.stdout).references.length === 1, 'refs of a class id under a recorded id (a LIB) answers its references, not exit 3');
+  write(r, 'src/c/Base.js', "foam.CLASS({ package: 'c', name: 'Base', methods: [ function go() {} ] });\n");
+  write(r, 'src/d/Base.js', "foam.CLASS({ package: 'd', name: 'Base', extends: 'c.Base' });\n");
+  var three = run([ 'refs', 'Base.go' ]);
+  test(three.status === 2 && JSON.parse(three.stdout).length === 2, 'the ambiguity listing names each member once: three classes, two members');
+  [ 'src/a/lib.js', 'src/a/Uses.java', 'src/c/Base.js', 'src/d/Base.js' ].forEach(function(p) { fs.unlinkSync(path.join(r, p)); });
   test(run([ 'def', 'a.Nope' ]).status === 1, 'nothing found exits 1');
   test(run([ 'refs', 'a.Nope' ]).status === 1, 'refs with no declaration and no reference exits 1');
   write(r, 'src/b/Base.js', "foam.CLASS({ package: 'b', name: 'Base' });\n");

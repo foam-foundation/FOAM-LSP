@@ -85,23 +85,22 @@ function render(result) {
 
   var idx = await WorktreeIndex.open(root);
   var out;
-  // A short name several classes share, for a class or for a member (Short.member).
+  var classes = cmd === 'refs' || cmd === 'hierarchy' ? idx.find(arg) : [];
   // An inherited member resolves to the same declaration from each class of that name.
-  var defs = cmd === 'refs' ? idx.definition(arg).filter(function(d, i, all) { return all.findIndex(function(o) { return o.symbol === d.symbol; }) === i; }) : [];
-  var many = cmd === 'refs' || cmd === 'hierarchy' ? idx.find(arg).length || defs.length : 0;
-  if ( many > 1 ) {
-    console.log(render(idx.find(arg).length ? idx.definition(arg) : defs));
-    console.error(arg + ' names ' + many + ' ' + ( idx.find(arg).length ? 'classes' : 'members' ) + ': ask again with one of the ids above.');
+  var defs = cmd === 'refs' && ! classes.length ? Array.from(new Map(idx.definition(arg).map(function(d) { return [ d.symbol, d ]; })).values()) : [];
+  // A short name several classes share, for a class or for a member (Short.member).
+  if ( classes.length > 1 || defs.length > 1 ) {
+    console.log(render(classes.length ? idx.definition(arg) : defs));
+    console.error(arg + ' names ' + Math.max(classes.length, defs.length) + ' ' + ( classes.length ? 'classes' : 'members' ) + ': ask again with one of the ids above.');
     process.exit(2);
   }
   if ( cmd === 'def' ) out = idx.definition(arg);
   else if ( cmd === 'refs' ) {
-    var member = ! idx.find(arg).length && idx.definition(arg).length;
-    out = member ? idx.memberReferences(arg) : idx.references(arg, { subtypes: subtypes });
-    // A member of a known class that this index does not record (a CLASS constant), or a lowercase name nothing declares.
+    out = defs.length ? idx.memberReferences(arg) : idx.references(arg, { subtypes: subtypes });
+    // Nothing found for a member of a known class this index does not record, or a lowercase name nothing declares.
     var dot = arg.lastIndexOf('.'), owner = dot > 0 ? arg.slice(0, dot) : '';
-    if ( ! member && ! idx.find(arg).length && ( ( owner && idx.find(owner).length ) || /\.[a-z]\w*$/.test(arg) && ! out.references.length ) ) {
-      console.error(arg + ' names no member this index records (a CLASS constant or an inner class; for a property\'s constant ask for the property): try foam_references.');
+    if ( ! defs.length && ! classes.length && ! out.references.length && ( ( owner && idx.find(owner).length ) || /\.[a-z]\w*$/.test(arg) ) ) {
+      console.error(arg + ' names no member this index records (a constant or message, an inner class, a member a refinement or mixin adds, or a misspelling; for a property\'s constant ask for the property): try foam_references.');
       process.exit(3);
     }
   }
