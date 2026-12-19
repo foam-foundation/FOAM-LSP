@@ -705,6 +705,57 @@ try {
     index.getFilePosMap_ = orig;
     test(parses === 1, 'a file whose ' + field + ' changed is reparsed (parses: ' + parses + ')');
   });
+
+  function countParses(fn) {
+    var n = 0;
+    index.filePosCache_ = {};
+    index.getFilePosMap_ = function() { n++; return orig.apply(this, arguments); };
+    try { fn(); } finally { index.getFilePosMap_ = orig; }
+    return n;
+  }
+
+  // A class registered since the save can change what an unchanged file
+  // harvests, so a boot with one more class must not use the saved file.
+  index.diskCaches_ = {};
+  parses = countParses(function() { index.usageNames_(viewFile, KINDS); });
+  test(parses === 0, 'fixture: the saved cache answers before a class is added (parses: ' + parses + ')');
+  foam.CLASS({ package: 'lsptest.usagecache', name: 'Added' });
+  index.diskCaches_ = {};
+  parses = countParses(function() { index.usageNames_(viewFile, KINDS); });
+  test(parses === 1, 'a boot with a newly registered class ignores the saved cache (parses: ' + parses + ')');
+  index.saveDiskCaches_();
+
+  // The grammars extend foam3's foam.parse classes: a change to one of their
+  // files is a new key.
+  var fsT = require('fs'), pathT = require('path'), roots = globalThis.__foamLSPRoots__;
+  var realParse = pathT.join(roots.foam3, 'src', 'foam', 'parse');
+  var copyRoot  = pathT.join(process.env.FOAM_LSP_CACHE_DIR, 'foam3');
+  var copyParse = pathT.join(copyRoot, 'src', 'foam', 'parse');
+  fsT.mkdirSync(copyParse, { recursive: true });
+  fsT.readdirSync(realParse).filter(function(f) { return /\.js$/.test(f); }).forEach(function(f) {
+    fsT.copyFileSync(pathT.join(realParse, f), pathT.join(copyParse, f));
+  });
+  function loadedWithFoam3(root) {
+    var real = roots.foam3;
+    roots.foam3 = root;
+    index.diskCaches_ = {};
+    try { return index.diskCache_('usage-names', 'usageCacheKey_').loaded; } finally { roots.foam3 = real; }
+  }
+  test(loadedWithFoam3(roots.foam3) === true, 'fixture: the saved usage cache loads with the real foam3');
+  test(loadedWithFoam3(copyRoot) === true, 'fixture: an unchanged copy of foam3/src/foam/parse loads the same cache');
+  fsT.appendFileSync(pathT.join(copyParse, 'parse.js'), '\n// changed\n');
+  test(loadedWithFoam3(copyRoot) === false, 'a change to a foam3 foam/parse file invalidates the saved usage cache');
+
+  // FOAM_LSP_NO_CACHE: no cache object, every call parses.
+  process.env.FOAM_LSP_NO_CACHE = '1';
+  index.diskCaches_ = {};
+  var noCache = index.diskCache_('usage-names', 'usageCacheKey_');
+  var names;
+  parses = countParses(function() { names = index.usageNames_(viewFile, KINDS); });
+  delete process.env.FOAM_LSP_NO_CACHE;
+  test(noCache === null, 'FOAM_LSP_NO_CACHE turns the disk cache off');
+  test(parses === 1 && names && names.memberRef.length > 0, 'FOAM_LSP_NO_CACHE still harvests by parsing (parses: ' + parses + ')');
+
   index.diskCaches_ = {};
   delete process.env.FOAM_LSP_CACHE_DIR;
 } catch (err) {

@@ -1354,8 +1354,9 @@ foam.CLASS({
       /**
        * An on-disk cache of one result per file, so a restart redoes only the
        * files that changed: <name>-<project hash>.json under FOAM_LSP_CACHE_DIR
-       * (default ~/.cache/foam-lsp). Wholly invalid when the LSP sources, or the
-       * strings the opt_keyMethod method returns, change. get(file, st) answers
+       * (default ~/.cache/foam-lsp). Wholly invalid when the LSP sources, foam3's
+       * foam.parse sources (foamParseSources_), or the strings the opt_keyMethod
+       * method returns, change. get(file, st) answers
        * the value put for the file while its mtime and size match st;
        * saveDiskCaches_ writes the changed ones. Null when FOAM_LSP_NO_CACHE is
        * set or the cache can't be set up.
@@ -1370,6 +1371,7 @@ foam.CLASS({
         fs_.readdirSync(__dirname).filter(function(f) { return /\.js$/.test(f); }).sort().forEach(function(f) {
           h.update(f); h.update(fs_.readFileSync(path_.join(__dirname, f)));
         });
+        h.update(this.foamParseSources_().join('\n'));
         ( opt_keyMethod ? this[opt_keyMethod]() : [] ).forEach(function(s) { h.update(s); });
         var key   = h.digest('hex');
         var roots = globalThis.__foamLSPRoots__ || {};
@@ -1712,6 +1714,19 @@ foam.CLASS({
         this.getAllClassIds().slice().sort().join('\n'),
         this.getClassTypedPropertyNames().slice().sort().join('\n')
       ];
+    },
+
+    function foamParseSources_() {
+      /**
+       * The text of foam3's src/foam/parse/*.js, in name order. The LSP
+       * grammars extend those classes, so a foam3 update that changes one can
+       * change what an unchanged file harvests.
+       */
+      var fs_ = require('fs'), path_ = require('path');
+      var dir = path_.join(globalThis.__foamLSPRoots__.foam3, 'src', 'foam', 'parse');
+      return fs_.readdirSync(dir).filter(function(f) { return /\.js$/.test(f); }).sort().map(function(f) {
+        return f + '\n' + fs_.readFileSync(path_.join(dir, f), 'utf8');
+      });
     },
 
     function getSymbolPosition(classId, memberName, kind) {
