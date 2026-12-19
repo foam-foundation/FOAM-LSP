@@ -2553,8 +2553,9 @@ foam.CLASS({
           var st = fs_.statSync(p), m = st.mtimeMs;
           // A whole-second mtime may come from a file system that drops the fraction.
           var since = m % 1000 === 0 ? bootSecond : bootStartMs;
-          // A file dated in the future (clock skew) would end every daemon at its first connect.
-          if ( m >= since && m <= Date.now() ) return 'boot';
+          // A file dated in the future (clock skew) would end every daemon at its first connect;
+          // the 1 ms is the fraction an APFS mtime keeps and Date.now() drops.
+          if ( m >= since && m <= Date.now() + 1 ) return 'boot';
           return st.mtimeMs + ':' + st.size;
         }
         catch ( e ) { if ( e.code !== 'ENOENT' ) require('./logError').logLspError('snapshot ' + p, e); return null; }
