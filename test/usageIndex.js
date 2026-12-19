@@ -726,29 +726,48 @@ try {
   index.saveDiskCaches_();
 
   // The grammars extend foam3's foam.parse classes: a change to one of their
-  // files is a new key.
+  // files is a new key. The copies keep the real files' mtimes, as a checkout
+  // made before this process started would.
   var fsT = require('fs'), pathT = require('path'), roots = globalThis.__foamLSPRoots__;
   var realParse = pathT.join(roots.foam3, 'src', 'foam', 'parse');
   var copyRoot  = pathT.join(process.env.FOAM_LSP_CACHE_DIR, 'foam3');
   var copyParse = pathT.join(copyRoot, 'src', 'foam', 'parse');
+  var copyParseJs = pathT.join(copyParse, 'parse.js');
   fsT.mkdirSync(copyParse, { recursive: true });
   fsT.readdirSync(realParse).filter(function(f) { return /\.js$/.test(f); }).forEach(function(f) {
+    var st = fsT.statSync(pathT.join(realParse, f));
     fsT.copyFileSync(pathT.join(realParse, f), pathT.join(copyParse, f));
+    fsT.utimesSync(pathT.join(copyParse, f), st.atime, st.mtime);
   });
   // opt_boot: hash the sources again, as a new boot does.
-  function loadedWithFoam3(root, opt_boot) {
+  function cacheWithFoam3(root, opt_boot) {
     var real = roots.foam3, bootKey = index.sourceKey__;
     roots.foam3 = root;
     index.diskCaches_ = {};
     if ( opt_boot ) index.sourceKey__ = undefined;
-    try { return index.diskCache_('usage-names', 'usageCacheKey_').loaded; } finally { roots.foam3 = real; index.sourceKey__ = bootKey; }
+    try { return index.diskCache_('usage-names', 'usageCacheKey_'); } finally { roots.foam3 = real; index.sourceKey__ = bootKey; index.diskCaches_ = {}; }
   }
-  test(loadedWithFoam3(roots.foam3, true) === true, 'fixture: the saved usage cache loads with the real foam3');
-  test(loadedWithFoam3(copyRoot, true) === true, 'fixture: an unchanged copy of foam3/src/foam/parse loads the same cache');
-  fsT.appendFileSync(pathT.join(copyParse, 'parse.js'), '\n// changed\n');
-  test(loadedWithFoam3(copyRoot, true) === false, 'a change to a foam3 foam/parse file invalidates the saved usage cache at the next boot');
+  test(cacheWithFoam3(roots.foam3, true).loaded === true, 'fixture: the saved usage cache loads with the real foam3');
+  test(cacheWithFoam3(copyRoot, true).loaded === true, 'fixture: an unchanged copy of foam3/src/foam/parse loads the same cache');
+  var oldTime = fsT.statSync(copyParseJs).mtime;
+  fsT.appendFileSync(copyParseJs, '\n// changed\n');
+  fsT.utimesSync(copyParseJs, oldTime, oldTime);
+  test(cacheWithFoam3(copyRoot, true).loaded === false, 'a change to a foam3 foam/parse file invalidates the saved usage cache at the next boot');
   // The running process still holds the grammar it loaded at boot.
-  test(loadedWithFoam3(copyRoot) === true, 'a foam/parse file changed after boot does not re-key the running process');
+  test(cacheWithFoam3(copyRoot).loaded === true, 'a foam/parse file changed after boot does not re-key the running process');
+
+  // A source touched after this process started may not be the code it
+  // loaded, and a folder that can't be read gives no hash: no cache either way.
+  function offWithLog(root) {
+    var logs = [], origErr = console.error, cache;
+    console.error = function(m) { logs.push(String(m)); };
+    try { cache = cacheWithFoam3(root, true); } finally { console.error = origErr; }
+    return cache === null && logs.some(function(l) { return l.indexOf('cache source key') !== -1; });
+  }
+  fsT.utimesSync(copyParseJs, new Date(), new Date());
+  test(offWithLog(copyRoot), 'a foam/parse file changed after the LSP started turns the cache off, with a log line');
+  test(offWithLog(pathT.join(copyRoot, 'missing')), 'an unreadable foam3 parse folder turns the cache off, with a log line');
+
   // No pom walk: the hash must come from buildFileIndex itself, not a cache it opens.
   var bootIndex = foam.parse.lsp.FoamIndex.create();
   bootIndex.indexPomFiles_ = bootIndex.walkSkippedProjects_ = function() {};
@@ -768,12 +787,12 @@ try {
   }
   test(noCache === null, 'FOAM_LSP_NO_CACHE turns the disk cache off');
   test(parses === 1 && names && names.memberRef.length > 0, 'FOAM_LSP_NO_CACHE still harvests by parsing (parses: ' + parses + ')');
-
-  index.diskCaches_ = {};
-  require('fs').rmSync(process.env.FOAM_LSP_CACHE_DIR, { recursive: true, force: true });
-  delete process.env.FOAM_LSP_CACHE_DIR;
 } catch (err) {
   test(false, 'usageNames_ cache section threw: ' + err.message);
+} finally {
+  index.diskCaches_ = {};
+  if ( process.env.FOAM_LSP_CACHE_DIR ) require('fs').rmSync(process.env.FOAM_LSP_CACHE_DIR, { recursive: true, force: true });
+  delete process.env.FOAM_LSP_CACHE_DIR;
 }
 
 // buildFileIndex evals every pom file; a restart reads the summary from disk instead.
