@@ -833,10 +833,13 @@ try {
     [ pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(earlyDir, 'params.json') ],
     { stdio: 'ignore', timeout: 6000, killSignal: 'SIGTERM' });
   var early = fsH.existsSync(earlyOut) && JSON.parse(fsH.readFileSync(earlyOut, 'utf8'));
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+  var orphans = require('child_process').spawnSync('pgrep', [ '-f', earlyDir ], { encoding: 'utf8' }).stdout.trim();
   fsH.rmSync(earlyDir, { recursive: true, force: true });
   fsH.rmSync(stallDir, { recursive: true, force: true });
   test(early && /ended before every worker finished/.test(early.failed.join()),
     'a coordinator stopped mid-run still writes its result: ' + JSON.stringify(early));
+  test(orphans === '', 'no worker outlives a coordinator stopped mid-run: ' + orphans);
 
   // waitJob_ leaves a trace whenever a harvest fell short.
   var jobDir  = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-job-'));
@@ -852,13 +855,14 @@ try {
     var shortGot = index.waitJob_(fakeJob(0));
     // The prewarm poll runs the event loop, so it sees the exit code of a coordinator that wrote nothing.
     fsH.mkdirSync(jobDir);
+    var harvestH = index.harvest_;
     index.harvest_ = fakeJob(1);
     var pollDone = index.harvestDone_();
     var t1H   = Date.now();
     var noOut = index.waitJob_(index.harvest_);
     var noOutMs = Date.now() - t1H;
   } finally {
-    index.harvest_ = null;
+    index.harvest_ = harvestH;
     console.error = errH;
   }
   test(shortGot && shortGot.a === 1, 'waitJob_ returns the results part of the file');

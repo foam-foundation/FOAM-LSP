@@ -91,6 +91,8 @@ function coordinator(paramsFile) {
       if ( next.length ) this.send({ files: next });
       else this.send({ done: true });
     });
+    // A send to a worker that just died; its exit reports it.
+    child.on('error', function(e) { this.error = this.error || e.message; });
     child.on('exit', function(code, signal) {
       clearTimeout(this.timer);
       if ( this.stalled ) failed.push('a worker took over ' + deadline + ' ms and was killed with ' + this.batch + ' files');
