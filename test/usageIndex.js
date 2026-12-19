@@ -703,6 +703,50 @@ try {
   index.usageNames_(viewFile, KINDS);
   index.getFilePosMap_ = orig;
   test(parses === 1, 'a file whose mtime changed is reparsed (parses: ' + parses + ')');
+
+  function countParses(fn) {
+    var n = 0;
+    index.filePosCache_ = {};
+    index.getFilePosMap_ = function() { n++; return orig.apply(this, arguments); };
+    try { fn(); } finally { index.getFilePosMap_ = orig; }
+    return n;
+  }
+
+  // A class registered since the save can change what an unchanged file
+  // harvests, so a boot with one more class must not use the saved file.
+  index.diskUsageCache__ = undefined;
+  parses = countParses(function() { index.usageNames_(viewFile, KINDS); });
+  test(parses === 0, 'fixture: the saved cache answers before a class is added (parses: ' + parses + ')');
+  foam.CLASS({ package: 'lsptest.usagecache', name: 'Added' });
+  index.diskUsageCache__ = undefined;
+  parses = countParses(function() { index.usageNames_(viewFile, KINDS); });
+  test(parses === 1, 'a boot with a newly registered class ignores the saved cache (parses: ' + parses + ')');
+
+  // The grammars extend foam3's foam.parse classes: a change to one of their
+  // files is a new key.
+  index.diskUsageCache__ = undefined;
+  var key0 = index.diskUsageCache_().key;
+  var parsePath = index.getFilePath('foam.parse.Grammar');
+  test(!! parsePath, 'fixture: foam.parse.Grammar has a source file');
+  var changed = require('path').join(process.env.FOAM_LSP_CACHE_DIR, 'parse-changed.js');
+  require('fs').writeFileSync(changed, require('fs').readFileSync(parsePath, 'utf8') + '\n// changed\n');
+  var origPath = index.getFilePath;
+  index.getFilePath = function(id) { var p = origPath.call(this, id); return p === parsePath ? changed : p; };
+  index.diskUsageCache__ = undefined;
+  var key1;
+  try { key1 = index.diskUsageCache_().key; } finally { index.getFilePath = origPath; }
+  test(key1 !== key0, 'a changed foam.parse source file changes the usage cache key');
+
+  // FOAM_LSP_NO_CACHE: no cache object, every call parses.
+  process.env.FOAM_LSP_NO_CACHE = '1';
+  index.diskUsageCache__ = undefined;
+  var noCache = index.diskUsageCache_();
+  var names;
+  parses = countParses(function() { names = index.usageNames_(viewFile, KINDS); });
+  delete process.env.FOAM_LSP_NO_CACHE;
+  test(noCache === null, 'FOAM_LSP_NO_CACHE turns the disk cache off');
+  test(parses === 1 && names && names.memberRef.length > 0, 'FOAM_LSP_NO_CACHE still harvests by parsing (parses: ' + parses + ')');
+
   index.diskUsageCache__ = undefined;
   delete process.env.FOAM_LSP_CACHE_DIR;
 } catch (err) {

@@ -1613,7 +1613,8 @@ foam.CLASS({
        * restart reparses only the files that changed. Keyed by file mtime like filePosCache_,
        * and wholly invalid when the grammar source or the registry's class ids
        * change: the grammar matches class references against that id list, so a
-       * new class can change what an UNCHANGED file harvests. Returns null when
+       * new class can change what an UNCHANGED file harvests. foam3's own
+       * foam.parse sources are in the key too (foamParseSources_). Returns null when
        * FOAM_LSP_NO_CACHE is set or the key can't be built;
        * FOAM_LSP_CACHE_DIR moves the file (default ~/.cache/foam-lsp).
        */
@@ -1627,6 +1628,7 @@ foam.CLASS({
         fs_.readdirSync(srcDir).filter(function(f) { return /\.js$/.test(f); }).sort().forEach(function(f) {
           h.update(f); h.update(fs_.readFileSync(path_.join(srcDir, f)));
         });
+        h.update(this.foamParseSources_().join('\n'));
         h.update(this.getAllClassIds().slice().sort().join('\n'));
         h.update(this.getClassTypedPropertyNames().slice().sort().join('\n'));
         var roots = globalThis.__foamLSPRoots__ || {};
@@ -1647,6 +1649,21 @@ foam.CLASS({
         require('./logError').logLspError('usage cache setup', e);
       }
       return this.diskUsageCache__;
+    },
+
+    function foamParseSources_() {
+      /**
+       * The text of every foam3 file that defines a foam.parse class, in path
+       * order. The LSP grammars extend those classes, so a foam3 update that
+       * changes one can change what an unchanged file harvests.
+       */
+      var fs_ = require('fs'), self = this, paths = {};
+      this.getIndexedClassIds().forEach(function(id) {
+        if ( id.indexOf('foam.parse.') !== 0 || id.indexOf('foam.parse.lsp.') === 0 ) return;
+        var p = self.getFilePath(id);
+        if ( p ) paths[p] = true;
+      });
+      return Object.keys(paths).sort().map(function(p) { return fs_.readFileSync(p, 'utf8'); });
     },
 
     function saveDiskUsageCache_() {
