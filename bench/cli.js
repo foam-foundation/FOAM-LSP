@@ -7,6 +7,8 @@
 //   node bench/cli.js accuracy <root> <truth.json>         precision / recall of `refs` against
 //                                                          foam_references (truth.json is written
 //                                                          from the LSP when it does not exist)
+//   node bench/cli.js members <root> <truth.json>          `refs Class.member` against foam_references
+//                                                          (truth.json is written when it does not exist)
 //
 // Each run uses its own FOAM_LSP_CACHE_DIR, so no run reads another's cache.
 'use strict';
@@ -56,7 +58,7 @@ function worktrees(main, wts) {
   }
 }
 
-function lspTruth(root, file) {
+function lspTruth(root, file, onlyRefs) {
   return new Promise(resolve => {
     const child = spawn('node', [ path.join(__dirname, '..', 'editors', 'mcp', 'server.js') ],
       { env: Object.assign({}, process.env, { FOAM_PROJECT_ROOT: root, FOAM_LSP_NO_DAEMON: '1', FOAM_LSP_CACHE_DIR: tmp() }), stdio: [ 'pipe', 'pipe', 'ignore' ] });
@@ -67,6 +69,7 @@ function lspTruth(root, file) {
       await rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'bench', version: '0' } });
       const truth = { refs: {}, def: {}, hier: {} };
       const ask = async (name, symbol) => ( await rpc('tools/call', { name, arguments: { symbol } }) ).result.content.map(x => x.text).join('\n');
+      if ( onlyRefs ) { for ( const m of onlyRefs ) truth.refs[m] = ( await ask('foam_references', m) ).split('\n'); child.kill(); return resolve(truth.refs); }
       for ( const c of CLASSES ) {
         truth.refs[c] = ( await ask('foam_references', c) ).split('\n');
         truth.def[c]  = ( await ask('foam_definition', c) ).split('\n')[0];
@@ -139,8 +142,42 @@ async function accuracy(root, truthFile) {
   console.log('definition (file:line equal): ' + defOk + '/' + n + '; hierarchy supertypes equal: ' + supOk + '/' + n + '; direct subtypes equal: ' + subOk + '/' + n);
 }
 
+const MEMBERS = [ 'foam.u2.Element.addClass', 'foam.u2.Element.start', 'foam.u2.Element.show', 'foam.dao.ArraySink.array',
+  'foam.u2.DetailView.data', 'foam.u2.view.ChoiceView.choices', 'foam.dao.DAO.find', 'foam.dao.DAO.put',
+  'foam.u2.TableView.selection', 'foam.lang.FObject.clone' ];
+
+// foam_references of a member: positioned entries by file:line; the CLI's entries by how.
+async function members(root, truthFile) {
+  let truth;
+  if ( fs.existsSync(truthFile) ) truth = JSON.parse(fs.readFileSync(truthFile, 'utf8'));
+  else {
+    truth = await lspTruth(root, truthFile, MEMBERS);
+    fs.writeFileSync(truthFile, JSON.stringify(truth, null, 1));
+  }
+  const cache = tmp(); cli(root, cache, [ 'status' ]);
+  console.log('member'.padEnd(34), 'ms   LSP lines writing the name  found | CLI entries  in LSP files | by how');
+  const tot = { lsp: 0, hit: 0, cli: 0, inFiles: 0 }, byHow = {};
+  for ( const m of MEMBERS ) {
+    const r = cli(root, cache, [ 'refs', m ]);
+    // The LSP lists subtypes at their class header too; only a line that writes the member name is a usage.
+    const writes = x => { try { return fs.readFileSync(path.join(root, x.p), 'utf8').split('\n')[x.l - 1].includes(m.slice(m.lastIndexOf('.') + 1)); } catch (e) { return false; } };
+    const cliRefs = r.status === 0 ? ( o => o.references.concat(o.candidates) )(JSON.parse(r.out)) : [];
+    const lsp = truth[m].map(l => l.replace(path.resolve(root) + '/', '')).map(l => /^(.+):(\d+):(\d+)$/.exec(l)).filter(Boolean).map(x => ( { p: x[1], l: +x[2] + 1, c: +x[3] + 1 } ))
+      .filter(x => IN_SCOPE(x.p) && ( x.l > 1 || x.c > 1 ));
+    const lspW = lsp.filter(writes);
+    const lines = new Set(cliRefs.map(x => x.path + ':' + x.line)), files = new Set(lsp.map(x => x.p));
+    const lspLines = new Set(lspW.map(x => x.p + ':' + x.l));
+    const hit = [ ...lspLines ].filter(k => lines.has(k)).length, inFiles = cliRefs.filter(x => files.has(x.path)).length;
+    const how = {}; cliRefs.forEach(x => { how[x.how] = ( how[x.how] || 0 ) + 1; byHow[x.how] = ( byHow[x.how] || 0 ) + 1; } );
+    console.log(m.padEnd(34), String(r.ms).padStart(4), String(lspLines.size).padStart(8), String(hit).padStart(6), '|', String(cliRefs.length).padStart(10), String(inFiles).padStart(12), '|', JSON.stringify(how));
+    tot.lsp += lspLines.size; tot.hit += hit; tot.cli += cliRefs.length; tot.inFiles += inFiles;
+  }
+  console.log('LSP file:line entries found: ' + tot.hit + '/' + tot.lsp + '; CLI entries: ' + tot.cli + ', in a file the LSP lists: ' + tot.inFiles + '; by how: ' + JSON.stringify(byHow));
+}
+
 const [ mode, ...rest ] = process.argv.slice(2);
 if ( mode === 'calls' ) calls(rest[0]);
 else if ( mode === 'worktrees' ) worktrees(rest[0], rest.slice(1));
+else if ( mode === 'members' ) members(rest[0], rest[1]);
 else if ( mode === 'accuracy' ) accuracy(rest[0], rest[1]);
-else { console.error('usage: node bench/cli.js calls|worktrees|accuracy ...'); process.exit(2); }
+else { console.error('usage: node bench/cli.js calls|worktrees|accuracy|members ...'); process.exit(2); }
