@@ -530,9 +530,9 @@ section('resident daemon — a start that fails before the daemon runs');
 var failedStart = function(name, setup, reason) {
   var os = require('os'), path = require('path');
   var root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lsp-daemon-start-')));
+  var cleanup = setup(root);
+  // After setup: with FOAM3_ROOT set, a removed root resolves to another socket path.
   var sockPath = require('../src/daemon').socketPath(root);
-  require('../src/daemon').privateDir(sockPath);
-  var cleanup = setup(root, sockPath);
   var once = function() {
     return new Promise(function(resolve) {
       var t0 = Date.now(), child = mcp.connectDaemon(root, path.join(root, 'never-runs.js'));
@@ -553,7 +553,9 @@ var failedStart = function(name, setup, reason) {
 };
 var startDone = dirDone.then(function() {
   // A folder where the log file goes: opening it fails with EISDIR.
-  return failedStart('a log file that cannot be opened', function(root, sockPath) {
+  return failedStart('a log file that cannot be opened', function(root) {
+    var sockPath = require('../src/daemon').socketPath(root);
+    require('../src/daemon').privateDir(sockPath);
     var logPath = sockPath.replace(/\.sock$/, '.log');
     fs.rmSync(logPath, { force: true });
     fs.mkdirSync(logPath);
@@ -561,9 +563,9 @@ var startDone = dirDone.then(function() {
   }, /EISDIR/);
 }).then(function() {
   // A missing working folder: the spawn emits 'error' and 'close', never 'exit'.
-  return failedStart('a spawn that fails', function(root, sockPath) {
+  return failedStart('a spawn that fails', function(root) {
     fs.rmSync(root, { recursive: true, force: true });
-    return function() { fs.rmSync(sockPath.replace(/\.sock$/, '.log'), { force: true }); };
+    return function() { fs.rmSync(require('../src/daemon').socketPath(root).replace(/\.sock$/, '.log'), { force: true }); };
   }, /could not start: spawn node ENOENT/);
 });
 lintSyncDone = Promise.all([ lintSyncDone, startDone ]);

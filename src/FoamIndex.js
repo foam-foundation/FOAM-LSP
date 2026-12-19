@@ -2547,11 +2547,14 @@ foam.CLASS({
        */
       var fs_ = require('fs'), path_ = require('path');
       var own = path_.dirname(__dirname) + path_.sep;
+      var bootSecond = Math.floor(bootStartMs / 1000) * 1000;
       var stamp = function(p) {
         try {
-          var st = fs_.statSync(p);
+          var st = fs_.statSync(p), m = st.mtimeMs;
+          // A whole-second mtime may come from a file system that drops the fraction.
+          var since = m % 1000 === 0 ? bootSecond : bootStartMs;
           // A file dated in the future (clock skew) would end every daemon at its first connect.
-          if ( st.mtimeMs >= bootStartMs && st.mtimeMs <= Date.now() ) return 'boot';
+          if ( m >= since && m <= Date.now() ) return 'boot';
           return st.mtimeMs + ':' + st.size;
         }
         catch ( e ) { if ( e.code !== 'ENOENT' ) require('./logError').logLspError('snapshot ' + p, e); return null; }

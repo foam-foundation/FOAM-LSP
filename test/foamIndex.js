@@ -818,22 +818,24 @@ section('FoamIndex — a file written while the registry booted');
 (function() {
   var os      = require('os');
   var tmpDir  = fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-boot-'));
-  var aPath   = path.join(tmpDir, 'A.js'), bPath = path.join(tmpDir, 'B.js'), cPath = path.join(tmpDir, 'C.js');
+  var p_      = function(n) { return path.join(tmpDir, n + '.js'); };
+  var aPath   = p_('A'), bPath = p_('B'), cPath = p_('C'), dPath = p_('D'), ePath = p_('E');
   var pomPath = path.join(tmpDir, 'pom.js');
-  var pom     = { path: pomPath, location: tmpDir, files: [ { name: 'A' }, { name: 'B' }, { name: 'C' } ] };
+  var pom     = { path: pomPath, location: tmpDir, files: [ 'A', 'B', 'C', 'D', 'E' ].map(function(n) { return { name: n }; }) };
   var realJrl = index.findWorkspaceJrlFiles_;
   try {
-    [ 'A', 'B', 'C' ].forEach(function(n) {
+    [ 'A', 'B', 'C', 'D', 'E' ].forEach(function(n) {
       var p = path.join(tmpDir, n + '.js');
       fs.writeFileSync(p, "foam.CLASS({ package: 'lsp.booted', name: '" + n + "' });\n");
       foam.sourceFile = p; eval(fs.readFileSync(p, 'utf8'));
     });
     foam.sourceFile = undefined;
-    fs.writeFileSync(pomPath, "foam.POM({ name: 'booted', files: [ { name: 'A' }, { name: 'B' }, { name: 'C' } ] });\n");
+    fs.writeFileSync(pomPath, "foam.POM({ name: 'booted', files: [ 'A', 'B', 'C', 'D', 'E' ] });\n");
     var past = new Date(Date.now() - 60000), future = new Date(Date.now() + 3600000);
-    [ bPath, pomPath ].forEach(function(p) { fs.utimesSync(p, past, past); });
+    [ bPath, dPath, ePath, pomPath ].forEach(function(p) { fs.utimesSync(p, past, past); });
     fs.utimesSync(cPath, future, future);
-    var bootStart = Date.now() - 5000;
+    // Half a second into a whole second, five seconds ago.
+    var bootStart = Math.floor(Date.now() / 1000) * 1000 - 4500;
     // Renamed after the registry read it, before the snapshot.
     fs.writeFileSync(aPath, "foam.CLASS({ package: 'lsp.booted', name: 'Renamed' });\n");
     foam.poms.push(pom);
@@ -844,6 +846,15 @@ section('FoamIndex — a file written while the registry booted');
     test(/written while the registry booted: .*A\.js/.test(why || ''), 'a file written since the boot started is stale (got ' + why + ')');
 
     fs.utimesSync(aPath, past, past);
+    // Written 0.3 s before the boot started (a save, then a tool call that starts the daemon).
+    fs.utimesSync(dPath, ( bootStart - 300 ) / 1000, ( bootStart - 300 ) / 1000);
+    // A whole-second mtime in the boot's second, as a file system without fractions keeps it.
+    fs.utimesSync(ePath, ( bootStart - 500 ) / 1000, ( bootStart - 500 ) / 1000);
+    index.snapshotRegistered(bootStart);
+    test(index.registeredStats_[dPath] !== 'boot', 'a file written just before the boot started is not stamped boot (got ' + index.registeredStats_[dPath] + ')');
+    test(index.registeredStats_[ePath] === 'boot', 'a whole-second mtime in the second the boot started is stamped boot (got ' + index.registeredStats_[ePath] + ')');
+
+    fs.utimesSync(ePath, past, past);
     index.snapshotRegistered(bootStart);
     why = index.registryStaleReason();
     test(why === null, 'files dated before the boot, or in the future, are followed as before (got ' + why + ')');

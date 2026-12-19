@@ -1227,7 +1227,7 @@ function spawnDaemon(projectRoot, entry, sockPath) {
     if ( logFd !== null ) fs.closeSync(logFd);
   }
   // A spawn that fails (no node on PATH, a missing cwd) emits 'error' and 'close', not 'exit'.
-  d.on('error', function(e) { d.spawnError = e.message; });
+  d.on('error', function(e) { d.spawnError = e.message; log('resident LSP could not start: ' + e.message); });
   // The daemon removes the lock when it listens, or when it finds another one
   // listening. Still there at its exit (the same folder, not another session's),
   // it died in boot, whatever its exit code: a boot with no pom.js exits 0.
