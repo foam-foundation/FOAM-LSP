@@ -1150,6 +1150,7 @@ function connectDaemon(projectRoot, entry) {
     try { daemon.privateDir(sockPath); } catch ( e ) { return done(1, e.message); }
     const s = net.connect(sockPath);
     s.once('connect', function() {
+      if ( exited ) return s.destroy();   // the connect ended while this attempt was in flight
       s.removeListener('error', onConnectError);
       sock = s;
       sent.forEach(function(c) { s.write(c); });
@@ -1161,13 +1162,14 @@ function connectDaemon(projectRoot, entry) {
       s.on('close', function() {
         sock = null;
         if ( answered || child.killed ) return done(0);
-        // A daemon that exits when it finds the project changed gets one more; one
-        // that keeps closing (a crash on initialize) ends here with its log.
+        // A daemon that exits when it finds the project changed is followed by a
+        // fresh one; after two such resends (a crash on initialize) this ends with its log.
         if ( ++resends > 2 ) return done(1, 'the resident LSP closed ' + resends + ' times before answering:\n' + logTail(sockPath));
         retry();
       });
     });
     const onConnectError = function() {
+      if ( exited ) return;
       if ( ! spawned ) {
         try { spawned = spawnDaemon(projectRoot, entry, sockPath) || booting(earlyDaemon); }
         catch ( e ) { return done(1, e.message); }
