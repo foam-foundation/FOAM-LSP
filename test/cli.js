@@ -166,7 +166,9 @@ var done = manifestLib.manifest(roots).then(function(files) {
     write(r, 'src/a/Other.java', "import a.Base;\nclass Other { void f(Base b) { b.getY(); b.go(); } }\n");
     write(r, 'src/a/Far.js', "var x = {}; x.go(); x.y$;\n");
     write(r, 'src/a/Near.js', "foam.CLASS({ name: 'Near', requires: [ 'a.Base' ], methods: [ function f() { return this.Y || b.Base.Y; } ] });\n");
-    write(r, 'src/a/Two.js', "foam.CLASS({ package: 'a', name: 'Sub2', extends: 'a.Base' });\nfoam.CLASS({ package: 'a', name: 'Lone', methods: [ function f() { this.go(); } ] });\n");
+    write(r, 'src/a/Two.js', "foam.CLASS({ package: 'a', name: 'Sub2', extends: 'a.Base',\n  documentation: 'call this.go() first',\n  javaCode: 'b.getY();',\n" +
+      "  classes: [ { name: 'Inner', methods: [ function f() { return [ this.go() ]; } ] } ],\n  methods: [ function g() { this.go(); } ] });\n" +
+      "foam.CLASS({ package: 'a', name: 'Lone', methods: [ function f() { this.go(); } ] });\n");
     write(r, 'src/a/rows.jrl', 'p({"class":"a.Base","go":1,"note":"go: not a key","code":"""\n  go: 2\n"""})\n');
     return WorktreeIndex.open(r).then(function(idx3) {
       var mr = idx3.memberReferences('a.Base.go');
@@ -177,13 +179,16 @@ var done = manifestLib.manifest(roots).then(function(files) {
       test(mr.references.every(function(x) { return [ 'this', 'constant' ].indexOf(x.how) !== -1; }) && mr.candidates.every(function(x) { return [ 'call', 'accessor', 'slot', 'key', 'this' ].indexOf(x.how) !== -1; }),
         'member refs: sure kinds in references, name matches in candidates');
       test(! got.concat(cand).some(function(g) { return g.indexOf('Far.js') !== -1; }), 'member refs: .go on a receiver in a file that names no class of the hierarchy is not found');
-      test(! got.some(function(g) { return g.indexOf('Two.js:2') !== -1; }) && cand.indexOf('src/a/Two.js:2:this') !== -1,
+      test(! got.some(function(g) { return g.indexOf('Two.js:6') !== -1; }) && cand.indexOf('src/a/Two.js:6:this') !== -1,
         'member refs: this.go() in another class of a subtype\'s file is a candidate, not a reference');
+      test(got.indexOf('src/a/Two.js:5:this') !== -1 && cand.indexOf('src/a/Two.js:2:this') !== -1 && cand.indexOf('src/a/Two.js:4:this') !== -1,
+        'member refs: this.go() in a subtype\'s method is a reference; in its documentation or an inner class, a candidate');
       test(JSON.stringify(mr.candidates.filter(function(x) { return x.path === 'src/a/rows.jrl'; }).map(function(x) { return x.line + ':' + x.col + ':' + x.how; })) === '["1:21:key"]',
         'member refs: the journal key "go" is a candidate; go: inside a string or a """ block is not');
       var ym = idx3.memberReferences('a.Base.y'), y = ym.references.map(how);
       test(y.indexOf('src/a/Use.js:9:this') !== -1 && y.indexOf('src/a/Use.js:9:constant') !== -1 && ym.candidates.map(how).indexOf('src/a/Other.java:2:accessor') !== -1,
         'member refs: the slot self.y$ and the constant Base.Y are references; the java getY() on a receiver is a candidate');
+      test(ym.candidates.map(how).indexOf('src/a/Two.js:3:accessor') !== -1, 'member refs: getY() in java code inside a model is a candidate');
       test(! y.concat(ym.candidates.map(how)).some(function(g) { return g.indexOf('Near.js') !== -1; }), 'member refs: this.Y in a file outside the hierarchy (its own constant) and b.Base.Y (another class) are not found');
     }).then(function() {
     write(r, 'src/a/Base.js', BASE[0] + "foam.CLASS({ package: 'a', name: 'Added' });\n");
@@ -256,6 +261,13 @@ var done = manifestLib.manifest(roots).then(function(files) {
     }).then(function(res) {
       fs.chmodSync(path.dirname(S), 0o755);
       test(res && res.byPath && res.misses === 1, 'a store in a folder it cannot write still answers (' + ( res && res.message || 'ok' ) + ')');
+      fs.chmodSync(S, 0o000);
+      return factStore.factsFor(m0, S).then(function(res) { return res; }, function(e) { return e; });
+    }).then(function(res) {
+      fs.chmodSync(S, 0o644);
+      test(res && res.byPath && res.hits === 0, 'a store it cannot read is answered as empty (' + ( res && res.message || 'ok' ) + ')');
+      var pr = factStore.prune(S, new Set());
+      test(pr.dropped === 0 && pr.kept > 0, 'a prune that no live worktree answered keeps the store');
     });
   });
 }).then(function() {
