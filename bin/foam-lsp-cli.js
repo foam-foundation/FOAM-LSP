@@ -16,10 +16,11 @@
 //                                  --subtypes adds the files that mention a subtype
 //   refs <Class.member>            by name, no types, in the files of the class, its subtypes
 //                                  and the files that name one of them. references: sure
-//                                  hits, this.m / self.m (own files), Class.M constants, java
-//                                  getM()/setM()/isM(). candidates: name matches that may be
-//                                  another class's member, .m on any receiver, m$: and a
-//                                  journal key m: outside a string value. Each entry says `how`
+//                                  hits, this.m / self.m / this.M (own files), Class.M
+//                                  constants. candidates: name matches that may be another
+//                                  class's member, .m on any receiver, java getM()/setM()/isM(),
+//                                  m$: and a journal key m: outside a string value. Each entry
+//                                  says `how`
 //   symbols <query>                classes and members whose name contains the query
 //   hierarchy <Class>              supertypes, implemented interfaces, direct subtypes
 //   changes [path...]              per file: the classes and members it defines and
