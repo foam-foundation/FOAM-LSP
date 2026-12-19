@@ -897,21 +897,36 @@ try {
   test(goneLeft === '' && ! goneKept, 'a job whose LSP exited stops its workers and removes its folder (left: ' + goneLeft + ', folder kept: ' + goneKept + ')');
 
   // startJob_ is what opens that channel, and must not let it hold the LSP open.
-  var cpH = require('child_process'), spawnH = cpH.spawn, spawnOpts = null, unrefd = false;
-  cpH.spawn = function(cmd, args, opts) {
-    spawnOpts = opts;
-    return { pid: 1, on: function() {}, channel: { unref: function() { unrefd = true; } } };
-  };
+  // A spawn that fails (EMFILE) has no pid and no channel: startJob_ must still listen for its error and return null.
+  var cpH = require('child_process'), spawnH = cpH.spawn, spawnOpts = null, unrefd = false, failEvents = [];
+  var noWorkersH = process.env.FOAM_LSP_NO_WORKERS, errL = console.error;
+  delete process.env.FOAM_LSP_NO_WORKERS;
+  var harvestDirs = function() { return fsH.readdirSync(osH.tmpdir()).filter(function(d) { return /^foam-lsp-harvest-/.test(d); }).length; };
   try {
     var fakeFiles = [];
     for ( var ff = 0 ; ff < 200 ; ff++ ) fakeFiles.push('/nonexistent/f' + ff + '.js');
+    cpH.spawn = function(cmd, args, opts) {
+      spawnOpts = opts;
+      return { pid: 1, on: function() {}, channel: { unref: function() { unrefd = true; } } };
+    };
     var ipcJob = index.startJob_('usage', fakeFiles, {});
+    cpH.spawn = function() { return { pid: undefined, channel: undefined, on: function(ev) { failEvents.push(ev); } }; };
+    console.error = function() {};
+    var dirsBefore = harvestDirs();
+    var failedJob  = index.startJob_('usage', fakeFiles, {});
+    var dirsAfter  = harvestDirs();
+  } catch ( e ) {
+    var failedThrew = e.message;
   } finally {
     cpH.spawn = spawnH;
+    console.error = errL;
+    if ( noWorkersH !== undefined ) process.env.FOAM_LSP_NO_WORKERS = noWorkersH;
     if ( ipcJob ) fsH.rmSync(ipcJob.dir, { recursive: true, force: true });
   }
   test(ipcJob && spawnOpts && spawnOpts.stdio[3] === 'ipc' && unrefd,
     'startJob_ gives the job an ipc channel and unrefs it (stdio: ' + JSON.stringify(spawnOpts && spawnOpts.stdio) + ', unref: ' + unrefd + ')');
+  test(! failedThrew && failedJob === null && failEvents.indexOf('error') !== -1 && dirsAfter === dirsBefore,
+    'a spawn with no pid is listened to, cleaned up and answered null (threw: ' + failedThrew + ', events: ' + failEvents + ', folders: ' + dirsBefore + ' -> ' + dirsAfter + ')');
 
   // waitJob_ leaves a trace whenever a harvest fell short.
   var jobDir  = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-job-'));
