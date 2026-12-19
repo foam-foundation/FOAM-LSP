@@ -678,15 +678,15 @@ section('FoamIndex.usageNames_ — on-disk cache');
 
 try {
   process.env.FOAM_LSP_CACHE_DIR = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'foam-lsp-cache-'));
-  index.diskUsageCache__ = undefined;
+  index.diskCaches_ = {};
   var KINDS = ['memberRef', 'instCreateReceiver', 'instTagClass', 'instClassRef'];
   var viewFile = index.getFilePath('foam.u2.DetailView');
   var fresh = index.usageNames_(viewFile, KINDS);
   test(fresh && fresh.memberRef.length > 0, 'usageNames_ harvests the names of a real class file');
-  index.saveDiskUsageCache_();
+  index.saveDiskCaches_();
 
   // A new boot has an empty in-memory state; the saved file must answer.
-  index.diskUsageCache__ = undefined;
+  index.diskCaches_ = {};
   index.filePosCache_ = {};
   var parses = 0, orig = index.getFilePosMap_;
   index.getFilePosMap_ = function() { parses++; return orig.apply(this, arguments); };
@@ -695,16 +695,166 @@ try {
   test(parses === 0, 'a second boot answers from the saved cache with no grammar parse (parses: ' + parses + ')');
   test(JSON.stringify(again) === JSON.stringify(fresh), 'cached names equal the parsed names');
 
-  // An edited file (new mtime) is parsed again.
-  index.diskUsageCache__.files[viewFile].mtimeMs = 1;
-  index.filePosCache_ = {};
-  parses = 0;
-  index.getFilePosMap_ = function() { parses++; return orig.apply(this, arguments); };
-  index.usageNames_(viewFile, KINDS);
-  index.getFilePosMap_ = orig;
-  test(parses === 1, 'a file whose mtime changed is reparsed (parses: ' + parses + ')');
-  index.diskUsageCache__ = undefined;
+  // An edited file (new mtime, or new size alone) is parsed again.
+  [ 'mtimeMs', 'size' ].forEach(function(field) {
+    index.diskCaches_['usage-names'].files[viewFile][field] = 1;
+    index.filePosCache_ = {};
+    parses = 0;
+    index.getFilePosMap_ = function() { parses++; return orig.apply(this, arguments); };
+    index.usageNames_(viewFile, KINDS);
+    index.getFilePosMap_ = orig;
+    test(parses === 1, 'a file whose ' + field + ' changed is reparsed (parses: ' + parses + ')');
+  });
+  index.diskCaches_ = {};
   delete process.env.FOAM_LSP_CACHE_DIR;
 } catch (err) {
   test(false, 'usageNames_ cache section threw: ' + err.message);
+}
+
+// buildFileIndex evals every pom file; a restart reads the summary from disk instead.
+section('FoamIndex.fileModelSummary_ — on-disk cache');
+
+try {
+  process.env.FOAM_LSP_CACHE_DIR = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'foam-lsp-cache-'));
+  index.diskCaches_ = {};
+  var fs2 = require('fs');
+  var viewFile2 = index.getFilePath('foam.u2.DetailView');
+  var rows = index.fileModelSummary_(viewFile2, fs2);
+  test(rows.length > 0 && rows[0].name === 'DetailView', 'fileModelSummary_ names the models of a real class file');
+  index.saveDiskCaches_();
+
+  index.diskCaches_ = {};
+  var evals = 0, origParse = foam.parse.lsp.FileModelCache.prototype.parseFileModels;
+  foam.parse.lsp.FileModelCache.prototype.parseFileModels = function() { evals++; return origParse.apply(this, arguments); };
+  var rows2 = index.fileModelSummary_(viewFile2, fs2);
+  test(evals === 0, 'a second boot answers from the saved cache with no eval (evals: ' + evals + ')');
+  test(JSON.stringify(rows2) === JSON.stringify(rows), 'cached rows equal the evaluated rows');
+
+  index.diskCaches_['file-models'].files[viewFile2].mtimeMs = 1;
+  index.fileModelSummary_(viewFile2, fs2);
+  test(evals === 1, 'a file whose mtime changed is evaluated again (evals: ' + evals + ')');
+  foam.parse.lsp.FileModelCache.prototype.parseFileModels = origParse;
+  index.diskCaches_ = {};
+  delete process.env.FOAM_LSP_CACHE_DIR;
+} catch (err) {
+  test(false, 'fileModelSummary_ cache section threw: ' + err.message);
+}
+
+// The jrl usage index reads a journal again only when its mtime or size changed.
+section('FoamIndex.buildJrlUsageIndex_ — on-disk cache');
+
+try {
+  var fsJ = require('fs'), pathJ = require('path'), osJ = require('os');
+  process.env.FOAM_LSP_CACHE_DIR = fsJ.mkdtempSync(pathJ.join(osJ.tmpdir(), 'foam-lsp-cache-'));
+  var jdir = fsJ.mkdtempSync(pathJ.join(osJ.tmpdir(), 'foam-lsp-jrl-'));
+  var jf = pathJ.join(jdir, 'a.jrl');
+  fsJ.writeFileSync(jf, 'p({"class":"foam.u2.DetailView","id":"x"})\n');
+  index.diskCaches_ = {};
+  index.buildJrlUsageIndex_([jf]);
+  var first = JSON.stringify(index.jrlUsageIndex_.byTarget['foam.u2.DetailView']);
+  test(first && first.indexOf('a.jrl') > 0, 'a journal row naming a class is indexed');
+
+  index.diskCaches_ = {};
+  var reads = 0, origRead = index.jrlFileUsages_;
+  index.jrlFileUsages_ = function() { reads++; return origRead.apply(this, arguments); };
+  index.buildJrlUsageIndex_([jf]);
+  test(reads === 0, 'a second boot answers from the saved cache with no read (reads: ' + reads + ')');
+  test(JSON.stringify(index.jrlUsageIndex_.byTarget['foam.u2.DetailView']) === first, 'cached refs equal the scanned refs');
+
+  fsJ.writeFileSync(jf, 'p({"class":"foam.u2.DetailView","id":"x"})\np({"class":"foam.u2.DetailView","id":"y"})\n');
+  index.buildJrlUsageIndex_([jf]);
+  test(reads === 1 && index.jrlUsageIndex_.byTarget['foam.u2.DetailView'].length === 2, 'an edited journal is read again (reads: ' + reads + ')');
+  index.jrlFileUsages_ = origRead;
+
+  // A class registered after the first build (the save of a new class file)
+  // must show in the usages of a journal that has not changed since.
+  var lf = pathJ.join(jdir, 'later.jrl');
+  fsJ.writeFileSync(lf, 'p({"class":"lsptest.jrlcache.Later","id":"one"})\n');
+  index.buildJrlUsageIndex_([lf]);
+  test(! index.jrlUsageIndex_.byTarget['lsptest.jrlcache.Later'], 'an unregistered class id is not a journal usage');
+  foam.CLASS({ package: 'lsptest.jrlcache', name: 'Later' });
+  index.invalidate('lsptest.jrlcache.Later');
+  index.buildJrlUsageIndex_([lf]);
+  var later = index.jrlUsageIndex_.byTarget['lsptest.jrlcache.Later'] || [];
+  test(later.length === 1, 'a class registered after the first build is found in an unchanged journal (usages: ' + later.length + ')');
+
+  // A journal save (server.js didSave) drops the indexes but must not
+  // throw away the cached refs of the journals that did not change.
+  index.buildJrlUsageIndex_([jf, lf]);
+  index.invalidateSymbolIndex_();
+  index.invalidateJrlUsageIndex(jf);
+  reads = 0;
+  index.jrlFileUsages_ = function() { reads++; return origRead.apply(this, arguments); };
+  index.buildJrlUsageIndex_([jf, lf]);
+  index.jrlFileUsages_ = origRead;
+  test(reads === 0, 'a journal save keeps the cached refs of unchanged journals (reads: ' + reads + ')');
+
+  // The save of a class file that registers no new class (reindexFile calls
+  // invalidate for each class in the file) keeps them too.
+  index.invalidate('foam.u2.DetailView');
+  reads = 0;
+  index.jrlFileUsages_ = function() { reads++; return origRead.apply(this, arguments); };
+  index.buildJrlUsageIndex_([jf, lf]);
+  index.jrlFileUsages_ = origRead;
+  test(reads === 0, 'saving an existing class keeps the cached journal refs (reads: ' + reads + ')');
+  index.diskCaches_ = {};
+  delete process.env.FOAM_LSP_CACHE_DIR;
+} catch (err) {
+  test(false, 'jrl usage cache section threw: ' + err.message);
+}
+
+// The CSpec rows of a services.jrl are read again when the file changes.
+section('FoamIndex.cspecRows_ — on-disk cache');
+
+var origSvc = index.getServiceJournalFiles;
+try {
+  var fsS = require('fs'), pathS = require('path'), osS = require('os');
+  process.env.FOAM_LSP_CACHE_DIR = fsS.mkdtempSync(pathS.join(osS.tmpdir(), 'foam-lsp-cache-'));
+  var sf = pathS.join(fsS.mkdtempSync(pathS.join(osS.tmpdir(), 'foam-lsp-svc-')), 'services.jrl');
+  fsS.writeFileSync(sf, 'p({"class":"foam.core.boot.CSpec","name":"lsptestSvcOne"})\n');
+  index.getServiceJournalFiles = function() { return [ sf ]; };
+  index.diskCaches_ = {};
+  index.stringUsageIndex_ = null;
+  test(index.getStringUsages('lsptestSvcOne').length === 1, 'a CSpec name in a services.jrl is a string usage');
+  index.saveDiskCaches_();
+
+  // A restart, then the save of an edited services.jrl (what reindexFile calls).
+  index.diskCaches_ = {};
+  fsS.writeFileSync(sf, 'p({"class":"foam.core.boot.CSpec","name":"lsptestSvcOne"})\np({"class":"foam.core.boot.CSpec","name":"lsptestSvcTwo"})\n');
+  index.invalidateJrlUsageIndex(sf);
+  test(index.getStringUsages('lsptestSvcTwo').length === 1, 'a CSpec added to a services.jrl shows in getStringUsages after the save');
+  test(index.getStringUsages('lsptestSvcOne').length === 1, 'the CSpec already there still shows');
+  index.getServiceJournalFiles = origSvc;
+  index.stringUsageIndex_ = null;
+  index.diskCaches_ = {};
+  delete process.env.FOAM_LSP_CACHE_DIR;
+} catch (err) {
+  index.getServiceJournalFiles = origSvc;
+  test(false, 'cspecRows_ cache section threw: ' + err.message);
+}
+
+// The prewarm runs only on a warm cache: on a cold one a build blocks for ~20 s.
+section('FoamIndex.prewarmUsageIndexes — cold and warm cache');
+
+var origImmediate = global.setImmediate;
+try {
+  var fsP = require('fs'), pathP = require('path'), osP = require('os');
+  process.env.FOAM_LSP_CACHE_DIR = fsP.mkdtempSync(pathP.join(osP.tmpdir(), 'foam-lsp-cache-'));
+  var scheduled = 0;
+  global.setImmediate = function() { scheduled++; };
+  index.diskCaches_ = {};
+  index.prewarmUsageIndexes();
+  test(scheduled === 0, 'a cold cache schedules no prewarm (scheduled: ' + scheduled + ')');
+
+  index.usageNames_(index.getFilePath('foam.u2.DetailView'), [ 'memberRef' ]);
+  index.saveDiskCaches_();
+  index.diskCaches_ = {};
+  index.prewarmUsageIndexes();
+  test(scheduled === 1, 'a warm cache schedules the prewarm (scheduled: ' + scheduled + ')');
+  global.setImmediate = origImmediate;
+  index.diskCaches_ = {};
+  delete process.env.FOAM_LSP_CACHE_DIR;
+} catch (err) {
+  global.setImmediate = origImmediate;
+  test(false, 'prewarm section threw: ' + err.message);
 }

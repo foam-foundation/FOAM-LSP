@@ -1183,6 +1183,7 @@ foam.CLASS({
       for ( var p = 0 ; p < poms.length ; p++ ) {
         this.walkSkippedProjects_(poms[p], path_, fs_, visited);
       }
+      this.saveDiskCaches_();
     },
 
     function indexPomFiles_(pom, path_, fs_) {
@@ -1258,9 +1259,8 @@ foam.CLASS({
        */
       try {
         if ( ! fs_.existsSync(filePath) ) return;
-        var content = fs_.readFileSync(filePath, 'utf8');
         if ( ! this.libIndex_ ) this.libIndex_ = {};
-        var models = foam.parse.lsp.FileModelCache.create().parseFileModels(content);
+        var models = this.fileModelSummary_(filePath, fs_);
         if ( ! this.refinementIndex_ ) this.refinementIndex_ = {};
         // The first row THIS pass writes owns the path. Without the drop the
         // boot row answers findOwnerEntry_ forever, so a pom save that
@@ -1282,8 +1282,8 @@ foam.CLASS({
             this.libIndex_[m.name] = {
               path:      filePath,
               line:      m.sourceLine_ || 0,
-              methods:   this.extractLIBMethodNames_(m.methods),
-              constants: this.extractLIBConstantNames_(m.constants)
+              methods:   m.methods,
+              constants: m.constants
             };
             continue;
           }
@@ -1320,6 +1320,101 @@ foam.CLASS({
         }
       } catch ( e ) {
         require('./logError').logLspError('indexFileClasses ' + filePath, e);
+      }
+    },
+
+    function fileModelSummary_(filePath, fs_) {
+      /**
+       * The fields buildFileIndex reads from a file's models, one row per model:
+       * { type_, name, package, refines, sourceLine_, methods, constants } (the last two
+       * for a LIB). Taken from the on-disk cache when the file's mtime and size match,
+       * else from an eval of the file (FileModelCache.parseFileModels), which then
+       * refreshes the cache.
+       */
+      var disk = this.diskCache_('file-models');
+      var st   = fs_.statSync(filePath);
+      var hit  = disk && disk.get(filePath, st);
+      if ( hit ) return hit;
+      var models = foam.parse.lsp.FileModelCache.create().parseFileModels(fs_.readFileSync(filePath, 'utf8'));
+      var rows = [];
+      for ( var i = 0 ; i < models.length ; i++ ) {
+        var m = models[i];
+        var row = { type_: m.type_, name: m.name, package: m.package, refines: m.refines, sourceLine_: m.sourceLine_ };
+        if ( m.type_ === 'LIB' ) {
+          row.methods   = this.extractLIBMethodNames_(m.methods);
+          row.constants = this.extractLIBConstantNames_(m.constants);
+        }
+        rows.push(row);
+      }
+      if ( disk ) disk.put(filePath, st, rows);
+      return rows;
+    },
+
+    function diskCache_(name, opt_keyMethod) {
+      /**
+       * An on-disk cache of one result per file, so a restart redoes only the
+       * files that changed: <name>-<project hash>.json under FOAM_LSP_CACHE_DIR
+       * (default ~/.cache/foam-lsp). Wholly invalid when the LSP sources, or the
+       * strings the opt_keyMethod method returns, change. get(file, st) answers
+       * the value put for the file while its mtime and size match st;
+       * saveDiskCaches_ writes the changed ones. Null when FOAM_LSP_NO_CACHE is
+       * set or the cache can't be set up.
+       */
+      var caches = this.diskCaches_ || ( this.diskCaches_ = {} );
+      if ( caches[name] !== undefined ) return caches[name];
+      caches[name] = null;
+      if ( process.env.FOAM_LSP_NO_CACHE ) return null;
+      try {
+        var fs_ = require('fs'), crypto = require('crypto'), os = require('os'), path_ = require('path');
+        var h = crypto.createHash('sha1');
+        fs_.readdirSync(__dirname).filter(function(f) { return /\.js$/.test(f); }).sort().forEach(function(f) {
+          h.update(f); h.update(fs_.readFileSync(path_.join(__dirname, f)));
+        });
+        ( opt_keyMethod ? this[opt_keyMethod]() : [] ).forEach(function(s) { h.update(s); });
+        var key   = h.digest('hex');
+        var roots = globalThis.__foamLSPRoots__ || {};
+        var dir   = process.env.FOAM_LSP_CACHE_DIR || path_.join(os.homedir(), '.cache', 'foam-lsp');
+        var file  = path_.join(dir, name + '-' + crypto.createHash('sha1').update(String(roots.project)).digest('hex').slice(0, 12) + '.json');
+        var cache = {
+          files: {}, dirty: true, loaded: false,
+          get: function(f, st) {
+            var hit = this.files[f];
+            return hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size ? hit.value : undefined;
+          },
+          put: function(f, st, value) {
+            this.files[f] = { mtimeMs: st.mtimeMs, size: st.size, value: value };
+            this.dirty = true;
+          },
+          save: function() {
+            if ( ! this.dirty ) return;
+            try {
+              fs_.mkdirSync(dir, { recursive: true });
+              var tmp = file + '.' + process.pid + '.tmp';
+              fs_.writeFileSync(tmp, JSON.stringify({ key: key, files: this.files }));
+              fs_.renameSync(tmp, file);
+              this.dirty = false;
+            } catch ( e ) {
+              require('./logError').logLspError(name + ' cache write', e);
+            }
+          }
+        };
+        try {
+          var saved = JSON.parse(fs_.readFileSync(file, 'utf8'));
+          if ( saved.key === key ) { cache.files = saved.files; cache.dirty = false; cache.loaded = true; }
+        } catch ( e ) {
+          if ( e.code !== 'ENOENT' ) require('./logError').logLspError(name + ' cache read', e);
+        }
+        caches[name] = cache;
+      } catch ( e ) {
+        require('./logError').logLspError(name + ' cache setup', e);
+      }
+      return caches[name];
+    },
+
+    function saveDiskCaches_() {
+      /** Write every on-disk cache a put changed. */
+      for ( var name in this.diskCaches_ ) {
+        if ( this.diskCaches_[name] ) this.diskCaches_[name].save();
       }
     },
 
@@ -1590,79 +1685,33 @@ foam.CLASS({
     function usageNames_(filePath, kinds) {
       /**
        * { kind: [names] } for the usage-index kinds of one file: from the
-       * on-disk cache when the file's mtime matches, else from a grammar parse
+       * on-disk cache when the file is unchanged, else from a grammar parse
        * (getFilePosMap_), which then refreshes the cache. Null when the file
        * can't be read or parsed.
        */
-      var disk = this.diskUsageCache_();
-      var mtime;
-      try { mtime = require('fs').statSync(filePath).mtimeMs; } catch ( e ) { return null; }
-      var hit = disk && disk.files[filePath];
-      if ( hit && hit.mtimeMs === mtime ) return hit.names;
+      var disk = this.diskCache_('usage-names', 'usageCacheKey_');
+      var st;
+      try { st = require('fs').statSync(filePath); } catch ( e ) { return null; }
+      var hit = disk && disk.get(filePath, st);
+      if ( hit ) return hit;
       var posMap = this.getFilePosMap_(filePath);
       if ( ! posMap ) return null;
       var names = {};
       for ( var k = 0 ; k < kinds.length ; k++ ) names[kinds[k]] = Object.keys(posMap[kinds[k]] || {});
-      if ( disk ) { disk.files[filePath] = { mtimeMs: mtime, names: names }; disk.dirty = true; }
+      if ( disk ) disk.put(filePath, st, names);
       return names;
     },
 
-    function diskUsageCache_() {
+    function usageCacheKey_() {
       /**
-       * The on-disk cache of what the usage index harvests per file, so a
-       * restart reparses only the files that changed. Keyed by file mtime like filePosCache_,
-       * and wholly invalid when the grammar source or the registry's class ids
-       * change: the grammar matches class references against that id list, so a
-       * new class can change what an UNCHANGED file harvests. Returns null when
-       * FOAM_LSP_NO_CACHE is set or the key can't be built;
-       * FOAM_LSP_CACHE_DIR moves the file (default ~/.cache/foam-lsp).
+       * The extra key of the usage caches: what a file harvests can depend on
+       * the registry's class ids (scanJrlClassRefs keeps only registered ones),
+       * so a new class can change the harvest of an UNCHANGED file.
        */
-      if ( this.diskUsageCache__ !== undefined ) return this.diskUsageCache__;
-      this.diskUsageCache__ = null;
-      if ( process.env.FOAM_LSP_NO_CACHE ) return null;
-      try {
-        var fs_ = require('fs'), crypto = require('crypto'), os = require('os'), path_ = require('path');
-        var h = crypto.createHash('sha1');
-        var srcDir = __dirname;
-        fs_.readdirSync(srcDir).filter(function(f) { return /\.js$/.test(f); }).sort().forEach(function(f) {
-          h.update(f); h.update(fs_.readFileSync(path_.join(srcDir, f)));
-        });
-        h.update(this.getAllClassIds().slice().sort().join('\n'));
-        h.update(this.getClassTypedPropertyNames().slice().sort().join('\n'));
-        var roots = globalThis.__foamLSPRoots__ || {};
-        var dir   = process.env.FOAM_LSP_CACHE_DIR || path_.join(os.homedir(), '.cache', 'foam-lsp');
-        var file  = path_.join(dir, 'usage-names-' + crypto.createHash('sha1').update(String(roots.project)).digest('hex').slice(0, 12) + '.json');
-        var cache = { key: h.digest('hex'), file: file, dir: dir, files: {}, dirty: true };
-        try {
-          var saved = JSON.parse(fs_.readFileSync(file, 'utf8'));
-          if ( saved.key === cache.key ) {
-            cache.files = saved.files;
-            cache.dirty = false;
-          }
-        } catch ( e ) {
-          if ( e.code !== 'ENOENT' ) require('./logError').logLspError('usage cache read', e);
-        }
-        this.diskUsageCache__ = cache;
-      } catch ( e ) {
-        require('./logError').logLspError('usage cache setup', e);
-      }
-      return this.diskUsageCache__;
-    },
-
-    function saveDiskUsageCache_() {
-      /** Write the on-disk usage cache if a parse added to it. */
-      var c = this.diskUsageCache__;
-      if ( ! c || ! c.dirty ) return;
-      try {
-        var fs_ = require('fs');
-        fs_.mkdirSync(c.dir, { recursive: true });
-        var tmp = c.file + '.' + process.pid + '.tmp';
-        fs_.writeFileSync(tmp, JSON.stringify({ key: c.key, files: c.files }));
-        fs_.renameSync(tmp, c.file);
-        c.dirty = false;
-      } catch ( e ) {
-        require('./logError').logLspError('usage cache write', e);
-      }
+      return [
+        this.getAllClassIds().slice().sort().join('\n'),
+        this.getClassTypedPropertyNames().slice().sort().join('\n')
+      ];
     },
 
     function getSymbolPosition(classId, memberName, kind) {
@@ -2397,6 +2446,31 @@ foam.CLASS({
     // call-hierarchy handler refines to per-method offsets where it needs
     // them.
 
+    function prewarmUsageIndexes() {
+      /**
+       * Builds the four usage indexes one after another in the idle time after
+       * a client connects (server.js, on 'initialized', which lint-cli never
+       * sends), so the first references query finds them built. Only when the
+       * on-disk cache is warm (every build is then about a second); a cold one
+       * costs ~20 s in a single blocking call, which would hold up a query that
+       * does not need it, so a cold start stays lazy. Each step yields to the
+       * event loop first, so a request that arrives mid-warm-up waits for one
+       * build, not all four. FOAM_LSP_NO_PREWARM turns it off.
+       */
+      if ( process.env.FOAM_LSP_NO_PREWARM ) return;
+      var disk = this.diskCache_('usage-names', 'usageCacheKey_');
+      if ( ! disk || ! disk.loaded || ! Object.keys(disk.files).length ) return;
+      var self  = this;
+      var steps = [ 'getJsUsages', 'getJavaUsages', 'getStringUsages', 'getJrlUsages' ];
+      var next  = function() {
+        var step = steps.shift();
+        if ( ! step ) return;
+        try { self[step]('foam.dao.DAO'); } catch (e) { require('./logError').logLspError('prewarm ' + step, e); }
+        setImmediate(next);
+      };
+      setImmediate(next);
+    },
+
     function getJsUsages(classId) {
       /** Return [{ sourceClassId, axiomName, kind }] referencing classId in JS. */
       if ( ! this.usageIndex_ ) this.buildUsageIndex_();
@@ -2514,7 +2588,7 @@ foam.CLASS({
       }
 
       this.usageIndex_ = { byTarget: byTarget };
-      this.saveDiskUsageCache_();
+      this.saveDiskCaches_();
     },
 
     // ----- View-spec usage index --------------------------------------------
@@ -2835,41 +2909,63 @@ foam.CLASS({
       var byTarget = {};
       var files    = opt_files || this.findWorkspaceJrlFiles_();
 
+      var disk = this.diskCache_('jrl-refs', 'usageCacheKey_');
+      // scanJrlClassRefs keeps only registered ids, so the cached refs miss a
+      // class registered since the last build. FOAM never unregisters a class,
+      // so a changed count means a new one.
+      var idCount = this.getAllClassIds().length;
+      if ( disk && this.jrlIdCount_ !== undefined && this.jrlIdCount_ !== idCount ) disk.files = {};
+      this.jrlIdCount_ = idCount;
       for ( var f = 0 ; f < files.length ; f++ ) {
-        var text;
-        try {
-          if ( fs_.statSync(files[f]).size > 2 * 1024 * 1024 ) {
-            console.error('[foam-lsp] jrl usage index: skipping >2MB journal ' + files[f]);
-            continue;
-          }
-          text = fs_.readFileSync(files[f], 'utf8');
-        } catch (e) { continue; }
-
-        var refs = this.scanJrlClassRefs(text);
-        if ( ! refs.length ) continue;
-
-        var lineOffs = [ 0 ];
-        for ( var c = 0 ; c < text.length ; c++ ) {
-          if ( text.charCodeAt(c) === 10 ) lineOffs.push(c + 1);
+        var st, refs;
+        try { st = fs_.statSync(files[f]); } catch (e) { continue; }
+        if ( st.size > 2 * 1024 * 1024 ) {
+          console.error('[foam-lsp] jrl usage index: skipping >2MB journal ' + files[f]);
+          continue;
+        }
+        refs = disk && disk.get(files[f], st);
+        if ( ! refs ) {
+          refs = this.jrlFileUsages_(files[f]);
+          if ( ! refs ) continue;
+          if ( disk ) disk.put(files[f], st, refs);
         }
         for ( var r = 0 ; r < refs.length ; r++ ) {
           var ref = refs[r];
-          var lo = 0, hi = lineOffs.length - 1;
-          while ( lo < hi ) {
-            var mid = (lo + hi + 1) >> 1;
-            if ( lineOffs[mid] <= ref.offset ) lo = mid; else hi = mid - 1;
-          }
-          var arr = byTarget[ref.classId] || (byTarget[ref.classId] = []);
-          arr.push({
+          ( byTarget[ref.classId] || (byTarget[ref.classId] = []) ).push({
             file:      files[f],
-            line:      lo,
-            character: ref.offset - lineOffs[lo],
+            line:      ref.line,
+            character: ref.character,
             length:    ref.length,
             kind:      'usage-jrl'
           });
         }
       }
+      this.saveDiskCaches_();
       this.jrlUsageIndex_ = { byTarget: byTarget };
+    },
+
+    function jrlFileUsages_(file) {
+      /** [{ classId, line, character, length }] for the class references in one
+          journal, or null when it can't be read. */
+      var text;
+      try { text = require('fs').readFileSync(file, 'utf8'); } catch (e) { return null; }
+      var refs = this.scanJrlClassRefs(text);
+      var out  = [];
+      if ( ! refs.length ) return out;
+      var lineOffs = [ 0 ];
+      for ( var c = 0 ; c < text.length ; c++ ) {
+        if ( text.charCodeAt(c) === 10 ) lineOffs.push(c + 1);
+      }
+      for ( var r = 0 ; r < refs.length ; r++ ) {
+        var ref = refs[r];
+        var lo = 0, hi = lineOffs.length - 1;
+        while ( lo < hi ) {
+          var mid = (lo + hi + 1) >> 1;
+          if ( lineOffs[mid] <= ref.offset ) lo = mid; else hi = mid - 1;
+        }
+        out.push({ classId: ref.classId, line: lo, character: ref.offset - lineOffs[lo], length: ref.length });
+      }
+      return out;
     },
 
     function findWorkspaceJrlFiles_(opt_root) {
@@ -3017,25 +3113,14 @@ foam.CLASS({
         var services = this.getServiceJournalFiles();
         for ( var s = 0 ; s < services.length ; s++ ) {
           try {
-            // With lines, because a CSpec row is worth pointing AT: it is the
-            // one place the service is registered.
-            var entries = jrlLoader.loadStringWithLines(
-              fs_.readFileSync(services[s], 'utf8'));
-            for ( var e = 0 ; e < entries.length ; e++ ) {
-              var ent = entries[e].obj;
-              if ( ! ent ) continue;
-              // A CSpec's identity is its `name`, not `id` — that is what an
-              // import key is matched against. Requiring `id` skipped every
-              // row in every services.jrl in the repo.
-              var entId = typeof ent.id === 'string' ? ent.id
-                        : ( typeof ent.name === 'string' ? ent.name : null );
-              if ( ! entId ) continue;
-              record(entId, {
+            var rows = this.cspecRows_(jrlLoader, services[s]);
+            for ( var e = 0 ; e < rows.length ; e++ ) {
+              record(rows[e].id, {
                 sourceClassId: null,
                 axiomName:     'services.jrl',
                 kind:          'cspec',
                 file:          services[s],
-                line:          entries[e].line
+                line:          rows[e].line
               });
             }
           } catch (e) {
@@ -3047,6 +3132,33 @@ foam.CLASS({
       }
 
       this.stringUsageIndex_ = { byName: byName };
+      this.saveDiskCaches_();
+    },
+
+    function cspecRows_(jrlLoader, file) {
+      /** [{ id, line }] for the CSpec rows of one services.jrl, from the on-disk
+          cache when the file's mtime and size match, else from a JrlLoader read.
+          With lines, because a CSpec row is worth pointing AT: it is the one
+          place the service is registered. */
+      var fs_  = require('fs');
+      var disk = this.diskCache_('cspec-rows');
+      var st   = fs_.statSync(file);
+      var hit  = disk && disk.get(file, st);
+      if ( hit ) return hit;
+      var entries = jrlLoader.loadStringWithLines(fs_.readFileSync(file, 'utf8'));
+      var rows = [];
+      for ( var e = 0 ; e < entries.length ; e++ ) {
+        var ent = entries[e].obj;
+        if ( ! ent ) continue;
+        // A CSpec's identity is its `name`, not `id` — that is what an
+        // import key is matched against. Requiring `id` skipped every
+        // row in every services.jrl in the repo.
+        var entId = typeof ent.id === 'string' ? ent.id
+                  : ( typeof ent.name === 'string' ? ent.name : null );
+        if ( entId ) rows.push({ id: entId, line: entries[e].line });
+      }
+      if ( disk ) disk.put(file, st, rows);
+      return rows;
     },
 
     function getServiceJournalFiles() {
