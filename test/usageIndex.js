@@ -788,6 +788,15 @@ try {
   index.buildJrlUsageIndex_([jf, lf]);
   index.jrlFileUsages_ = origRead;
   test(reads === 0, 'a journal save keeps the cached refs of unchanged journals (reads: ' + reads + ')');
+
+  // The save of a class file that registers no new class (reindexFile calls
+  // invalidate for each class in the file) keeps them too.
+  index.invalidate('foam.u2.DetailView');
+  reads = 0;
+  index.jrlFileUsages_ = function() { reads++; return origRead.apply(this, arguments); };
+  index.buildJrlUsageIndex_([jf, lf]);
+  index.jrlFileUsages_ = origRead;
+  test(reads === 0, 'saving an existing class keeps the cached journal refs (reads: ' + reads + ')');
   index.diskCaches_ = {};
   delete process.env.FOAM_LSP_CACHE_DIR;
 } catch (err) {
@@ -797,12 +806,12 @@ try {
 // The CSpec rows of a services.jrl are read again when the file changes.
 section('FoamIndex.cspecRows_ — on-disk cache');
 
+var origSvc = index.getServiceJournalFiles;
 try {
   var fsS = require('fs'), pathS = require('path'), osS = require('os');
   process.env.FOAM_LSP_CACHE_DIR = fsS.mkdtempSync(pathS.join(osS.tmpdir(), 'foam-lsp-cache-'));
   var sf = pathS.join(fsS.mkdtempSync(pathS.join(osS.tmpdir(), 'foam-lsp-svc-')), 'services.jrl');
   fsS.writeFileSync(sf, 'p({"class":"foam.core.boot.CSpec","name":"lsptestSvcOne"})\n');
-  var origSvc = index.getServiceJournalFiles;
   index.getServiceJournalFiles = function() { return [ sf ]; };
   index.diskCaches_ = {};
   index.stringUsageIndex_ = null;
@@ -820,6 +829,7 @@ try {
   index.diskCaches_ = {};
   delete process.env.FOAM_LSP_CACHE_DIR;
 } catch (err) {
+  index.getServiceJournalFiles = origSvc;
   test(false, 'cspecRows_ cache section threw: ' + err.message);
 }
 

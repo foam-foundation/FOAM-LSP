@@ -1127,10 +1127,6 @@ foam.CLASS({
       for ( var key of Object.keys(this.cache_) ) {
         if ( key.startsWith('impl_') || key.startsWith('req_') || key.startsWith('of_') ) delete this.cache_[key];
       }
-      // scanJrlClassRefs keeps only registered ids, so a journal's cached refs
-      // miss a class registered since; a rescan is one regex pass per journal.
-      var jrlDisk = this.diskCaches_ && this.diskCaches_['jrl-refs'];
-      if ( jrlDisk ) jrlDisk.clear();
       this.invalidateSymbolIndex_();
     },
 
@@ -1389,7 +1385,6 @@ foam.CLASS({
             this.files[f] = { mtimeMs: st.mtimeMs, size: st.size, value: value };
             this.dirty = true;
           },
-          clear: function() { this.files = {}; this.dirty = true; },
           save: function() {
             if ( ! this.dirty ) return;
             try {
@@ -2454,8 +2449,8 @@ foam.CLASS({
     function prewarmUsageIndexes() {
       /**
        * Builds the four usage indexes one after another in the idle time after
-       * a client connects (server.js, on 'initialized'; lint-cli and the test
-       * harness never send it), so the first references query finds them built. Only when the
+       * a client connects (server.js, on 'initialized', which lint-cli never
+       * sends), so the first references query finds them built. Only when the
        * on-disk cache is warm (every build is then about a second); a cold one
        * costs ~20 s in a single blocking call, which would hold up a query that
        * does not need it, so a cold start stays lazy. Each step yields to the
@@ -2915,6 +2910,12 @@ foam.CLASS({
       var files    = opt_files || this.findWorkspaceJrlFiles_();
 
       var disk = this.diskCache_('jrl-refs', 'usageCacheKey_');
+      // scanJrlClassRefs keeps only registered ids, so the cached refs miss a
+      // class registered since the last build. FOAM never unregisters a class,
+      // so a changed count means a new one.
+      var idCount = this.getAllClassIds().length;
+      if ( disk && this.jrlIdCount_ !== undefined && this.jrlIdCount_ !== idCount ) disk.files = {};
+      this.jrlIdCount_ = idCount;
       for ( var f = 0 ; f < files.length ; f++ ) {
         var st, refs;
         try { st = fs_.statSync(files[f]); } catch (e) { continue; }
@@ -3140,7 +3141,7 @@ foam.CLASS({
           With lines, because a CSpec row is worth pointing AT: it is the one
           place the service is registered. */
       var fs_  = require('fs');
-      var disk = this.diskCache_('cspec-rows', 'usageCacheKey_');
+      var disk = this.diskCache_('cspec-rows');
       var st   = fs_.statSync(file);
       var hit  = disk && disk.get(file, st);
       if ( hit ) return hit;
