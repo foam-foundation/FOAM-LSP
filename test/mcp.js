@@ -429,7 +429,8 @@ var resendDone = bootDone.then(function() {
   var sockPath = daemon.socketPath(root), n = 0;
   daemon.privateDir(sockPath);
   var server = net.createServer(function(sock) {
-    if ( ++n === 1 ) return;   // the client's end errors below, as a reset would
+    sock.on('error', function() {});   // the client end's reset reaches this side too
+    if ( ++n === 1 ) return;           // the client's end errors below, as a reset would
 
     sock.on('data', function(d) { sock.write('got:' + d); });
   });
@@ -449,13 +450,17 @@ var resendDone = bootDone.then(function() {
       setTimeout(function() { net.connect = realConnect; }, 500);
       child.stdout.on('data', function(c) { got += c; });
       child.stdin.write('hello');
-      setTimeout(function() {
-        test(got === 'got:hello' && n === 2, 'the request reaches the second daemon once (got "' + got + '" over ' + n + ' connects)');
-        child.kill();
-        server.close();
-        fs.rmSync(root, { recursive: true, force: true });
-        resolve();
-      }, 1000);
+      var t0 = Date.now();
+      (function check() {
+        if ( got === '' && Date.now() - t0 < 10000 ) return setTimeout(check, 50);
+        setTimeout(function() {      // a second copy would arrive in this time
+          test(got === 'got:hello' && n === 2, 'the request reaches the second daemon once (got "' + got + '" over ' + n + ' connects)');
+          child.kill();
+          server.close();
+          fs.rmSync(root, { recursive: true, force: true });
+          resolve();
+        }, 300);
+      })();
     });
   });
 });
@@ -467,7 +472,7 @@ var loopDone = resendDone.then(function() {
   var root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lsp-daemon-loop-')));
   var sockPath = daemon.socketPath(root), n = 0;
   daemon.privateDir(sockPath);
-  var server = net.createServer(function(sock) { n++; sock.once('data', function() { sock.destroy(); }); });
+  var server = net.createServer(function(sock) { n++; sock.on('error', function() {}); sock.once('data', function() { sock.destroy(); }); });
   return new Promise(function(resolve) {
     server.listen(sockPath, function() {
       var t0 = Date.now(), child = mcp.connectDaemon(root, path.join(root, 'never-spawned.js'));
