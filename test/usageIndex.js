@@ -834,7 +834,7 @@ try {
     { stdio: 'ignore', timeout: 6000, killSignal: 'SIGTERM' });
   var early = fsH.existsSync(earlyOut) && JSON.parse(fsH.readFileSync(earlyOut, 'utf8'));
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
-  var orphans = require('child_process').spawnSync('pgrep', [ '-f', earlyDir ], { encoding: 'utf8' }).stdout.trim();
+  var orphans = ( require('child_process').spawnSync('pgrep', [ '-f', earlyDir ], { encoding: 'utf8' }).stdout || '' ).trim();
   fsH.rmSync(earlyDir, { recursive: true, force: true });
   fsH.rmSync(stallDir, { recursive: true, force: true });
   test(early && /ended before every worker finished/.test(early.failed.join()),

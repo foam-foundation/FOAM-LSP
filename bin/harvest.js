@@ -91,9 +91,10 @@ function coordinator(paramsFile) {
       if ( next.length ) this.send({ files: next });
       else this.send({ done: true });
     });
-    // A send to a worker that just died; its exit reports it.
+    // A failed fork or a send to a worker that just died; 'close' reports it.
+    // A failed fork emits 'close' but never 'exit'.
     child.on('error', function(e) { this.error = this.error || e.message; });
-    child.on('exit', function(code, signal) {
+    child.on('close', function(code, signal) {
       clearTimeout(this.timer);
       if ( this.stalled ) failed.push('a worker took over ' + deadline + ' ms and was killed with ' + this.batch + ' files');
       else if ( code !== 0 ) failed.push('a worker exited with ' + ( signal || code ) + ' holding ' + this.batch + ' files' + ( this.error ? ': ' + this.error : '' ));
