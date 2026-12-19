@@ -2537,17 +2537,23 @@ foam.CLASS({
       return ids;
     },
 
-    function snapshotRegistered() {
+    function snapshotRegistered(bootStartMs) {
       /**
        * Remember what the registry was built from: each indexed file's mtime, size and
        * class ids, each pom's mtime and size, and each journal's. The LSP's own files are
        * left out: its classes are the running code, and an update to them reaches a new
-       * daemon (lib/lspVersion.js).
+       * daemon (lib/lspVersion.js). A file written since bootStartMs may have changed after
+       * the boot read it, so it is stamped 'boot', which no file on disk matches.
        */
       var fs_ = require('fs'), path_ = require('path');
-      var own = path_.dirname(__dirname) + path_.sep;
+      var own = path_.dirname(__dirname) + path_.sep, now = Date.now();
       var stamp = function(p) {
-        try { var st = fs_.statSync(p); return st.mtimeMs + ':' + st.size; }
+        try {
+          var st = fs_.statSync(p);
+          // A file dated in the future (clock skew) would end every daemon at its first connect.
+          if ( st.mtimeMs >= bootStartMs && st.mtimeMs <= now ) return 'boot';
+          return st.mtimeMs + ':' + st.size;
+        }
         catch ( e ) { if ( e.code !== 'ENOENT' ) require('./logError').logLspError('snapshot ' + p, e); return null; }
       };
       var snap = this.registeredStats_ = {}, ids = this.registeredIds_ = {};
@@ -2587,6 +2593,8 @@ foam.CLASS({
       for ( var p in snap ) {
         var s = stamp(p);
         if ( s === snap[p] ) continue;
+        // Its class ids came from the index, which may have read the file after the registry did.
+        if ( snap[p] === 'boot' ) return 'written while the registry booted: ' + p;
         var ids = this.registeredIds_[p].filter(registered);
         if ( ! s ) { if ( ids.length ) return 'file gone: ' + p; continue; }
         for ( var i = 0 ; i < ids.length ; i++ ) {

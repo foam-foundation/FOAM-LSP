@@ -47,7 +47,8 @@ function listen(sockPath) {
   var idleMs = Number(process.env.FOAM_LSP_DAEMON_IDLE_MS) || 30 * 60 * 1000;
   var clients = 0, lastClosed = Date.now(), ino = null;
   var index = globalThis.__foamLSPIndex__;
-  index.snapshotRegistered();
+  // Floored to the second: some file systems keep mtimes in whole seconds.
+  index.snapshotRegistered(Math.floor(require('perf_hooks').performance.timeOrigin / 1000) * 1000);
 
   // Removes the socket only while it is still the one this daemon bound.
   var exit = function(code, why) {

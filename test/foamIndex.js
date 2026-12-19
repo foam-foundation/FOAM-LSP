@@ -811,6 +811,50 @@ section('FoamIndex — registryStaleReason and refreshJournals');
   }
 })();
 
+// An edit made while the daemon boots may land after the registry read the file
+// and before the snapshot: the snapshot would hold the new stamp over the old
+// classes, and the rename below would never be seen.
+section('FoamIndex — a file written while the registry booted');
+(function() {
+  var os      = require('os');
+  var tmpDir  = fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-boot-'));
+  var aPath   = path.join(tmpDir, 'A.js'), bPath = path.join(tmpDir, 'B.js'), cPath = path.join(tmpDir, 'C.js');
+  var pomPath = path.join(tmpDir, 'pom.js');
+  var pom     = { path: pomPath, location: tmpDir, files: [ { name: 'A' }, { name: 'B' }, { name: 'C' } ] };
+  var realJrl = index.findWorkspaceJrlFiles_;
+  try {
+    [ 'A', 'B', 'C' ].forEach(function(n) {
+      var p = path.join(tmpDir, n + '.js');
+      fs.writeFileSync(p, "foam.CLASS({ package: 'lsp.booted', name: '" + n + "' });\n");
+      foam.sourceFile = p; eval(fs.readFileSync(p, 'utf8'));
+    });
+    foam.sourceFile = undefined;
+    fs.writeFileSync(pomPath, "foam.POM({ name: 'booted', files: [ { name: 'A' }, { name: 'B' }, { name: 'C' } ] });\n");
+    var past = new Date(Date.now() - 60000), future = new Date(Date.now() + 3600000);
+    [ bPath, pomPath ].forEach(function(p) { fs.utimesSync(p, past, past); });
+    fs.utimesSync(cPath, future, future);
+    var bootStart = Date.now() - 5000;
+    // Renamed after the registry read it, before the snapshot.
+    fs.writeFileSync(aPath, "foam.CLASS({ package: 'lsp.booted', name: 'Renamed' });\n");
+    foam.poms.push(pom);
+    index.findWorkspaceJrlFiles_ = function() { return []; };
+    index.buildFileIndex();
+    index.snapshotRegistered(bootStart);
+    var why = index.registryStaleReason();
+    test(/written while the registry booted: .*A\.js/.test(why || ''), 'a file written since the boot started is stale (got ' + why + ')');
+
+    fs.utimesSync(aPath, past, past);
+    index.snapshotRegistered(bootStart);
+    why = index.registryStaleReason();
+    test(why === null, 'files dated before the boot, or in the future, are followed as before (got ' + why + ')');
+  } finally {
+    foam.poms.splice(foam.poms.indexOf(pom), 1);
+    index.findWorkspaceJrlFiles_ = realJrl;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    index.buildFileIndex();
+  }
+})();
+
 // A sub-pom's own save must rebuild the flag set the boot walk gave it: the
 // project flags live on the PARENT's projects entry, which the saved file
 // does not carry.
