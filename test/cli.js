@@ -282,9 +282,11 @@ var done = manifestLib.manifest(roots).then(function(files) {
   test(amb.status === 2 && JSON.parse(amb.stdout).length === 2, 'refs Short.member that two classes declare exits 2 and lists both');
   fs.unlinkSync(path.join(r, 'src/c/Base.js'));
   write(r, 'src/c/Child.js', "foam.CLASS({ package: 'c', name: 'Child', extends: 'a.Base' });\n");
-  test(run([ 'refs', 'Child.go' ]).status === 0, 'refs Short.member where two classes of that name inherit one member answers it');
+  var inh = run([ 'refs', 'Child.go' ]);
+  test(inh.status === 0 && JSON.parse(inh.stdout).symbol === 'a.Base.go', 'refs Short.member where two classes of that name inherit one member answers it');
   fs.unlinkSync(path.join(r, 'src/c/Child.js'));
-  test(run([ 'refs', 'a.Base.SOME_CONSTANT' ]).status === 3, 'refs of a member of a known class that is not indexed (a CLASS constant) exits 3, not "nothing found"');
+  test(run([ 'refs', 'a.Base.SOME_CONSTANT' ]).status === 3, 'refs of an uppercase member of a known class (what a CLASS constant looks like, not indexed) exits 3, not "nothing found"');
+  test(run([ 'refs', 'Bases' ]).status === 1, 'refs of a dotless name nothing declares exits 1, even when it is a class name plus a letter');
   test(run([ 'def', 'a.Nope' ]).status === 1, 'nothing found exits 1');
   test(run([ 'refs', 'a.Nope' ]).status === 1, 'refs with no declaration and no reference exits 1');
   write(r, 'src/b/Base.js', "foam.CLASS({ package: 'b', name: 'Base' });\n");

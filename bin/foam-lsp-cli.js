@@ -22,7 +22,8 @@
 //                                  .m on any receiver, java getM()/setM()/isM(), m$:, a journal
 //                                  key m: outside a string value, and this.m elsewhere. Each
 //                                  entry says `how`. Java inside a journal string (a
-//                                  serviceScript) is not searched
+//                                  serviceScript) is not searched; a CLASS constants: entry
+//                                  is not indexed (exit 3)
 //   symbols <query>                classes and members whose name contains the query
 //   hierarchy <Class>              supertypes, implemented interfaces, direct subtypes
 //   changes [path...]              per file: the classes and members it defines and
@@ -30,8 +31,8 @@
 //                                  the files that differ from HEAD: staged, unstaged,
 //                                  untracked, and deleted, described from HEAD)
 //   status [--prune]               files, cache hits, timings; --prune drops the cached facts
-//                                  that no live worktree of the repository holds any more, and
-//                                  any other store (repository or version) unused for 7 days
+//                                  that no live worktree of the project holds any more, and any
+//                                  other store (project, repository or version) unused for 7 days
 //
 // Hover, diagnostics and a member's usages through a receiver whose type only the
 // registry knows need the foam-lsp MCP tools (the resident per-worktree daemon). Exit 0
@@ -86,10 +87,10 @@ function render(result) {
   var out;
   // A short name several classes share, for a class or for a member (Short.member).
   // An inherited member resolves to the same declaration from each class of that name.
-  var members = cmd === 'refs' ? new Set(idx.definition(arg).map(function(d) { return d.symbol; })).size : 0;
-  var many = cmd === 'refs' || cmd === 'hierarchy' ? idx.find(arg).length || members : 0;
+  var defs = cmd === 'refs' ? idx.definition(arg).filter(function(d, i, all) { return all.findIndex(function(o) { return o.symbol === d.symbol; }) === i; }) : [];
+  var many = cmd === 'refs' || cmd === 'hierarchy' ? idx.find(arg).length || defs.length : 0;
   if ( many > 1 ) {
-    console.log(render(idx.definition(arg)));
+    console.log(render(idx.find(arg).length ? idx.definition(arg) : defs));
     console.error(arg + ' names ' + many + ' ' + ( idx.find(arg).length ? 'classes' : 'members' ) + ': ask again with one of the ids above.');
     process.exit(2);
   }
@@ -98,9 +99,9 @@ function render(result) {
     var member = ! idx.find(arg).length && idx.definition(arg).length;
     out = member ? idx.memberReferences(arg) : idx.references(arg, { subtypes: subtypes });
     // A member of a known class that this index does not record (a CLASS constant), or a lowercase name nothing declares.
-    var owner = arg.slice(0, arg.lastIndexOf('.'));
+    var dot = arg.lastIndexOf('.'), owner = dot > 0 ? arg.slice(0, dot) : '';
     if ( ! member && ! idx.find(arg).length && ( ( owner && idx.find(owner).length ) || /\.[a-z]\w*$/.test(arg) && ! out.references.length ) ) {
-      console.error(arg + ' is not a class or a member of one this worktree declares: try foam_references.');
+      console.error(arg + ' names no member this index records (a CLASS constant or an inner class; for a property\'s constant ask for the property): try foam_references.');
       process.exit(3);
     }
   }
