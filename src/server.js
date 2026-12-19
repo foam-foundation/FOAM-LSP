@@ -7,6 +7,16 @@
 // FOAM LSP Server — JSON-RPC over stdio.
 // Started by LSPMaker.end() after all FOAM models are loaded.
 
+// Per process, not per server: a daemon starts one server per client.
+var headWatched = false;
+
+// One FTypechecks watcher per process: the first server that wants one owns it,
+// and when that server stops the next one in line takes it over.
+var ftcLine = [];
+function ftcNextTurn_() {
+  if ( ftcLine.length && ! ftcLine[0].unwatch ) ftcLine[0].unwatch = ftcLine[0].watch();
+}
+
 function start(opts) {
   // One server per connection: stdio by default, or any stream pair (src/daemon.js
   // serves each socket client this way, sharing the booted index).
@@ -28,7 +38,7 @@ function start(opts) {
   var FeatureConfig = require('./FeatureConfig');
   // EXPERIMENT: FTypechecks types file, written from this server's live FOAM.
   var FTypechecks = require('./FTypechecks');
-  var ftc = null;
+  var ftc = null, ftcTurn = null;
   var featureConfig = FeatureConfig.load({});
 
   var index = globalThis.__foamLSPIndex__ || foam.parse.lsp.FoamIndex.create();
@@ -149,7 +159,8 @@ function start(opts) {
     try { return fs_.readFileSync(p, 'utf8'); } catch (e) { return ''; }
   }
 
-  if ( process.env.FOAM_LSP_EXIT_ON_HEAD_CHANGE ) {
+  if ( process.env.FOAM_LSP_EXIT_ON_HEAD_CHANGE && ! headWatched ) {
+    headWatched = true;
     // Watch the project repo and its foam3; they are one directory when the
     // project is foam3 itself.
     var roots = globalThis.__foamLSPRoots__;
@@ -170,17 +181,18 @@ function start(opts) {
   // LSP spec: initialize.processId is the client's pid; the server should
   // exit when that process dies. Covers parents killed with SIGKILL, where
   // stdin 'end' may never be observed before the next write EPIPEs.
+  var clientWatchTimer = null;
   function watchClientProcess(pid) {
     if ( typeof pid !== 'number' ) return;
-    var timer = setInterval(function() {
+    clientWatchTimer = setInterval(function() {
       try {
         process.kill(pid, 0);
       } catch (e) {
-        clearInterval(timer);
+        clearInterval(clientWatchTimer);
         quit();
       }
     }, 30000);
-    timer.unref();
+    clientWatchTimer.unref();
   }
 
   function processBuffer() {
@@ -741,8 +753,12 @@ function start(opts) {
         });
         featureConfig.warnings.forEach(function(w) { console.error('[LSP] config: ' + w); });
         if ( ftc ) {
-          ftc.watch(reindexFromDisk_);
-          setTimeout(function() { ftc.write(null); }, 0);   // after initialize is answered
+          ftcTurn = { watch: function() {
+            setTimeout(function() { ftc.write(null); }, 0);   // after initialize is answered
+            return ftc.watch(reindexFromDisk_);
+          } };
+          ftcLine.push(ftcTurn);
+          ftcNextTurn_();
         }
         diagnosticsHandler.featureConfig = featureConfig;
         // Diagnostic tags (faded unused code, struck-through deprecated
@@ -1472,6 +1488,19 @@ function start(opts) {
   }
 
   console.error('FOAM LSP server started. ' + index.getAllClassIds().length + ' classes indexed.');
+
+  // Stops what this server keeps running, so a client that left holds nothing.
+  function stop() {
+    clearInterval(clientWatchTimer);
+    clearTimeout(affectedReanalyzeTimer_);
+    var i = ftcLine.indexOf(ftcTurn);
+    if ( i === -1 ) return;
+    ftcLine.splice(i, 1);
+    if ( ftcTurn.unwatch ) ftcTurn.unwatch();
+    ftcNextTurn_();
+  }
+
+  return { stop: stop };
 }
 
 module.exports = { start: start };

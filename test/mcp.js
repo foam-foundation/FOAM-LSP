@@ -325,4 +325,198 @@ var daemonDone = new Promise(function(resolve) {
 });
 lintSyncDone = Promise.all([ lintSyncDone, daemonDone ]);
 
+var fs = require('fs');
+
+// The daemon serves many clients from one process: what a server starts must stop
+// with it, and the FTypechecks watcher exists once, not once per client.
+section('resident daemon — a stopped server holds no watcher');
+var stopDone = daemonDone.then(async function() {
+  var os = require('os'), path = require('path');
+  var PassThrough = require('stream').PassThrough;
+  var ws = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lsp-daemon-stop-')));
+  var watchers = function() { return process.getActiveResourcesInfo().filter(function(r) { return r === 'FSEventWrap'; }).length; };
+  var settle = function() { return new Promise(function(r) { setTimeout(r, 100); }); };
+  try {
+    fs.mkdirSync(path.join(ws, 'src'));
+    fs.writeFileSync(path.join(ws, 'foam-check.config.json'), JSON.stringify({ app: '.', 'package': 'lsp.stop', sources: [ 'src' ] }));
+    var base = watchers();
+    var open = function() {
+      var input = new PassThrough(), output = new PassThrough();
+      var server = require('../src/server').start({ input: input, output: output, quit: function() {} });
+      var body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { rootUri: 'file://' + ws, capabilities: {} } });
+      input.write('Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body);
+      return server;
+    };
+    var a = open(), b = open();
+    await settle();
+    test(watchers() === base + 1, 'two clients of one process share one FTypechecks watcher (got ' + ( watchers() - base ) + ')');
+    a.stop();
+    await settle();
+    test(watchers() === base + 1, 'when its owner stops, the other client takes the watcher over (got ' + ( watchers() - base ) + ')');
+    b.stop();
+    await settle();
+    test(watchers() === base, 'when every client stopped, no watcher is left (got ' + ( watchers() - base ) + ')');
+  } catch ( e ) {
+    test(false, 'stop threw: ' + ( e && e.stack || e ));
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+section('resident daemon — socket folder and key');
+(function() {
+  var os = require('os'), path = require('path');
+  var daemon = require('../src/daemon');
+  var tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lsp-daemon-dir-')));
+  try {
+    var open = path.join(tmp, 'open');
+    fs.mkdirSync(open, { mode: 0o755 }); fs.chmodSync(open, 0o755);
+    var refused = null;
+    try { daemon.privateDir(path.join(open, 'x.sock')); } catch ( e ) { refused = e.message; }
+    test(/not a private folder/.test(refused || ''), 'a socket folder others can open is refused (got ' + refused + ')');
+    var mine = path.join(tmp, 'mine');
+    test(daemon.privateDir(path.join(mine, 'x.sock')) === mine && ( fs.statSync(mine).mode & 0o777 ) === 0o700,
+      'a missing socket folder is made, mode 0700');
+
+    // Two fake foam3 checkouts: FOAM3_ROOT picks which one a project builds with.
+    [ 'f1', 'f2' ].forEach(function(n) { fs.mkdirSync(path.join(tmp, n, 'src'), { recursive: true }); fs.writeFileSync(path.join(tmp, n, 'src', 'foam.js'), ''); });
+    var was = process.env.FOAM3_ROOT;
+    try {
+      process.env.FOAM3_ROOT = path.join(tmp, 'f1'); var p1 = daemon.socketPath(tmp);
+      process.env.FOAM3_ROOT = path.join(tmp, 'f2'); var p2 = daemon.socketPath(tmp);
+    } finally {
+      if ( was === undefined ) delete process.env.FOAM3_ROOT; else process.env.FOAM3_ROOT = was;
+    }
+    test(p1 !== p2, 'another FOAM3_ROOT on one project reaches another daemon');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+})();
+
+// A boot that dies must fail the connect at once with what it logged, not after 180 s.
+section('resident daemon — a failed boot');
+var failedBoot = function(exitCode) {
+  var os = require('os'), path = require('path');
+  var root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lsp-daemon-boot-')));
+  var entry = path.join(root, 'dies.js');
+  fs.writeFileSync(entry, "console.error('boot failed: no pom here'); process.exit(" + exitCode + ");\n");
+  var sockPath = require('../src/daemon').socketPath(root);
+  return new Promise(function(resolve) {
+    var t0 = Date.now(), child = mcp.connectDaemon(root, entry), timer;
+    var finish = function(code) {
+      clearTimeout(timer);
+      test(code === ( exitCode || 1 ) && Date.now() - t0 < 10000, 'a boot that exits ' + exitCode + ' without listening ends the connect at once (code ' + code + ', ' + ( Date.now() - t0 ) + ' ms)');
+      test(/boot failed: no pom here/.test(child.exitReason || ''), 'the error carries the last lines of the daemon log');
+      test(! fs.existsSync(sockPath + '.lock'), 'the failed boot leaves no lock behind');
+      fs.rmSync(sockPath.replace(/\.sock$/, '.log'), { force: true });
+      fs.rmSync(sockPath + '.lock', { recursive: true, force: true });
+      fs.rmSync(root, { recursive: true, force: true });
+      resolve();
+    };
+    child.on('exit', finish);
+    timer = setTimeout(function() { child.removeAllListeners('exit'); child.kill(); finish('none'); }, 10000);
+  });
+};
+var bootDone = stopDone.then(function() { return failedBoot(3); }).then(function() { return failedBoot(0); });
+
+// A daemon that closes before it answers (it found a pom changed) loses nothing:
+// the next one gets the same requests.
+section('resident daemon — a daemon that closes before answering');
+var resendDone = bootDone.then(function() {
+  var os = require('os'), path = require('path'), net = require('net');
+  var daemon = require('../src/daemon');
+  var root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lsp-daemon-resend-')));
+  var sockPath = daemon.socketPath(root), n = 0;
+  daemon.privateDir(sockPath);
+  var server = net.createServer(function(sock) {
+    sock.on('error', function() {});   // the client end's reset reaches this side too
+    if ( ++n === 1 ) return;           // the client's end errors below, as a reset would
+
+    sock.on('data', function(d) { sock.write('got:' + d); });
+  });
+  return new Promise(function(resolve) {
+    server.listen(sockPath, function() {
+      // The first socket fails with an error and then closes, as a reset does
+      // (a daemon that destroys a socket with unread data, on Linux).
+      var realConnect = net.connect, k = 0;
+      net.connect = function() {
+        var sock = realConnect.apply(net, arguments);
+        if ( ++k === 1 ) sock.once('connect', function() {
+          setTimeout(function() { sock.destroy(Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })); }, 50);
+        });
+        return sock;
+      };
+      var child = mcp.connectDaemon(root, path.join(root, 'never-spawned.js')), got = '';
+      setTimeout(function() { net.connect = realConnect; }, 500);
+      child.stdout.on('data', function(c) { got += c; });
+      child.stdin.write('hello');
+      var t0 = Date.now();
+      (function check() {
+        if ( got === '' && Date.now() - t0 < 10000 ) return setTimeout(check, 50);
+        setTimeout(function() {      // a second copy would arrive in this time
+          test(got === 'got:hello' && n === 2, 'the request reaches the second daemon once (got "' + got + '" over ' + n + ' connects)');
+          child.kill();
+          server.close();
+          fs.rmSync(root, { recursive: true, force: true });
+          resolve();
+        }, 300);
+      })();
+    });
+  });
+});
+
+section('resident daemon — a daemon that keeps closing before answering');
+var loopDone = resendDone.then(function() {
+  var os = require('os'), path = require('path'), net = require('net');
+  var daemon = require('../src/daemon');
+  var root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lsp-daemon-loop-')));
+  var sockPath = daemon.socketPath(root), n = 0;
+  daemon.privateDir(sockPath);
+  var server = net.createServer(function(sock) { n++; sock.on('error', function() {}); sock.once('data', function() { sock.destroy(); }); });
+  return new Promise(function(resolve) {
+    server.listen(sockPath, function() {
+      var t0 = Date.now(), child = mcp.connectDaemon(root, path.join(root, 'never-spawned.js'));
+      var timer = setTimeout(function() { child.kill(); }, 5000);
+      child.stdin.write('hello');
+      child.once('exit', function(code) {
+        clearTimeout(timer);
+        test(code === 1 && n === 3 && /closed 3 times before answering/.test(child.exitReason || ''),
+          'the connect ends after two resends (code ' + code + ', ' + n + ' connects, ' + ( Date.now() - t0 ) + ' ms)');
+        server.close();
+        fs.rmSync(sockPath.replace(/\.sock$/, '.log'), { force: true });
+        fs.rmSync(root, { recursive: true, force: true });
+        resolve();
+      });
+    });
+  });
+});
+
+section('resident daemon — a connect checks the socket folder');
+var dirDone = loopDone.then(function() {
+  var os = require('os'), path = require('path');
+  var tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lsp-daemon-tmp-')));
+  var was = process.env.TMPDIR;
+  process.env.TMPDIR = tmp;
+  var sockPath = require('../src/daemon').socketPath(tmp), seen = 0;
+  fs.mkdirSync(path.dirname(sockPath)); fs.chmodSync(path.dirname(sockPath), 0o755);
+  // A socket someone else could have bound in that folder.
+  var other = require('net').createServer(function(sock) { seen++; sock.destroy(); });
+  return new Promise(function(resolve) {
+    other.listen(sockPath, function() {
+      var child = mcp.connectDaemon(tmp, path.join(tmp, 'never-spawned.js'));
+      if ( was === undefined ) delete process.env.TMPDIR; else process.env.TMPDIR = was;
+      var timer = setTimeout(function() { child.kill(); }, 3000);
+      child.once('exit', function(code) {
+        clearTimeout(timer);
+        test(code === 1 && /not a private folder/.test(child.exitReason || '') && seen === 0,
+          'a socket in an open folder is never connected to (code ' + code + ', ' + seen + ' connects)');
+        other.close();
+        fs.rmSync(tmp, { recursive: true, force: true });
+        resolve();
+      });
+    });
+  });
+});
+lintSyncDone = Promise.all([ lintSyncDone, dirDone ]);
+
 module.exports = { done: lintSyncDone };

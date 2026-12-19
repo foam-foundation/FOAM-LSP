@@ -774,18 +774,20 @@ section('bin/harvest.js — parallel cold-start parse');
 
 try {
   var fsH = require('fs'), osH = require('os'), pathH = require('path');
-  var runHarvest = function(mode, files, extra) {
+  // The whole result file: { results, skipped, failed }.
+  var runHarvestFull = function(mode, files, extra) {
     var dir = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-harvest-test-'));
     var out = pathH.join(dir, 'out.json');
     fsH.writeFileSync(pathH.join(dir, 'params.json'), JSON.stringify(Object.assign({
       mode: mode, roots: globalThis.__foamLSPRoots__, files: files, out: out, workers: 2
     }, extra)));
     require('child_process').spawnSync(process.execPath,
-      [ pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(dir, 'params.json') ], { stdio: 'ignore' });
+      [ pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(dir, 'params.json') ], { stdio: 'ignore', timeout: 60000 });
     var got = JSON.parse(fsH.readFileSync(out, 'utf8'));
     fsH.rmSync(dir, { recursive: true, force: true });
     return got;
   };
+  var runHarvest = function(mode, files, extra) { return runHarvestFull(mode, files, extra).results; };
   var sample = [ 'foam.u2.DetailView', 'foam.u2.View', 'foam.dao.EasyDAO', 'foam.lang.Property' ]
     .map(function(id) { return index.getFilePath(id); });
   var KINDS_H = index.USAGE_GRAMMAR_KINDS;
@@ -805,12 +807,71 @@ try {
 
   var models = runHarvest('models', sample, {});
   test(sample.every(function(f) {
-    return ! models[f] || JSON.stringify(models[f].models) === JSON.stringify(index.fileModelSummary_(f, fsH));
-  }), 'worker model rows equal the in-process rows');
-  test(Object.keys(models).length > 0, 'workers return model rows');
+    return models[f] && JSON.stringify(models[f].models) === JSON.stringify(index.fileModelSummary_(f, fsH));
+  }), 'workers return a model row for every sample file, equal to the in-process row');
   var grid = index.getFilePath('foam.demos.grid.Controller');
   if ( grid ) test(! ( grid in runHarvest('models', [ grid ], {}) ),
     'a file whose eval needs classes the worker lacks is left for the LSP (Grid.js)');
+
+  // A file whose eval never returns stalls its worker; the coordinator must still finish.
+  var stallDir  = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-stall-'));
+  var stallFile = pathH.join(stallDir, 'Stall.js');
+  fsH.writeFileSync(stallFile, "foam.CLASS({ package: 'test.stall', name: 'Stall' });\nwhile ( true ) {}\n");
+  var t0H     = Date.now();
+  var stalled = runHarvestFull('models', [ stallFile ], { workers: 1, deadlineMs: 8000 });
+  test(Date.now() - t0H < 60000, 'a stalled worker does not hold the coordinator past its deadline');
+  test(! ( stallFile in stalled.results ), 'the stalled file is left for the LSP');
+  test(stalled.failed.length === 1 && /was killed with 1 files/.test(stalled.failed[0]),
+    'the result says the worker was killed holding the stalled file: ' + JSON.stringify(stalled.failed));
+
+  // The LSP's blocking wait sees only the result file, so a coordinator stopped mid-run must still write one.
+  var earlyDir = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-early-'));
+  var earlyOut = pathH.join(earlyDir, 'out.json');
+  fsH.writeFileSync(pathH.join(earlyDir, 'params.json'), JSON.stringify({
+    mode: 'models', roots: globalThis.__foamLSPRoots__, files: [ stallFile ], out: earlyOut, workers: 1, deadlineMs: 60000 }));
+  require('child_process').spawnSync(process.execPath,
+    [ pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(earlyDir, 'params.json') ],
+    { stdio: 'ignore', timeout: 6000, killSignal: 'SIGTERM' });
+  var early = fsH.existsSync(earlyOut) && JSON.parse(fsH.readFileSync(earlyOut, 'utf8'));
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+  var orphans = ( require('child_process').spawnSync('pgrep', [ '-f', earlyDir ], { encoding: 'utf8' }).stdout || '' ).trim();
+  fsH.rmSync(earlyDir, { recursive: true, force: true });
+  fsH.rmSync(stallDir, { recursive: true, force: true });
+  test(early && /ended before every worker finished/.test(early.failed.join()),
+    'a coordinator stopped mid-run still writes its result: ' + JSON.stringify(early));
+  test(orphans === '', 'no worker outlives a coordinator stopped mid-run: ' + orphans);
+
+  // waitJob_ leaves a trace whenever a harvest fell short.
+  var jobDir  = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-job-'));
+  var fakeJob = function(exitCode) {
+    return { mode: 'models', dir: jobDir, out: pathH.join(jobDir, 'out.json'), startedAt: Date.now(),
+      child: { exitCode: exitCode, signalCode: null, kill: function() {} } };
+  };
+  var traces = [], errH = console.error;
+  console.error = function(m) { traces.push(String(m)); };
+  try {
+    fsH.writeFileSync(pathH.join(jobDir, 'out.json'), JSON.stringify({
+      results: { a: 1 }, skipped: 2, failed: [ 'a worker exited with 1 holding 40 files: boom' ] }));
+    var shortGot = index.waitJob_(fakeJob(0));
+    // The prewarm poll runs the event loop, so it sees the exit code of a coordinator that wrote nothing.
+    fsH.mkdirSync(jobDir);
+    var harvestH = index.harvest_;
+    index.harvest_ = fakeJob(1);
+    var pollDone = index.harvestDone_();
+    var t1H   = Date.now();
+    var noOut = index.waitJob_(index.harvest_);
+    var noOutMs = Date.now() - t1H;
+  } finally {
+    index.harvest_ = harvestH;
+    console.error = errH;
+  }
+  test(shortGot && shortGot.a === 1, 'waitJob_ returns the results part of the file');
+  test(traces.some(function(t) { return /harvest models: 2 files skipped; a worker exited with 1 holding 40 files: boom/.test(t); }),
+    'skipped files and a dead worker are logged as harvest models: ' + JSON.stringify(traces));
+  test(pollDone && noOut === null && noOutMs < 5000,
+    'the prewarm poll stops at a coordinator that exited without a result (' + noOutMs + ' ms)');
+  test(traces.some(function(t) { return /harvest models: no result after/.test(t); }), 'a missing result is logged');
+  fsH.rmSync(jobDir, { recursive: true, force: true });
 
   index.diskUsageCache__ = undefined;
   delete process.env.FOAM_LSP_CACHE_DIR;

@@ -742,6 +742,75 @@ section('FoamIndex — reregisterChanged: an edited model answers with its new p
   }
 })();
 
+// What registering changed files again cannot follow ends the daemon instead:
+// a renamed class would stay registered, a gone file's classes too, and a pom's
+// file list was read at boot. A journal edit only drops the journal indexes.
+section('FoamIndex — registryStaleReason and refreshJournals');
+(function() {
+  var os      = require('os');
+  var tmpDir  = fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-gone-'));
+  var aPath   = path.join(tmpDir, 'A.js'), bPath = path.join(tmpDir, 'B.js');
+  var pomPath = path.join(tmpDir, 'pom.js'), jrlPath = path.join(tmpDir, 'rows.jrl');
+  var aText   = "foam.CLASS({ package: 'lsp.gone', name: 'A' });\n";
+  var bText   = "foam.CLASS({ package: 'lsp.gone', name: 'B' });\n";
+  var cPath   = path.join(tmpDir, 'C.js'), cText = "foam.CLASS({ package: 'lsp.gone', name: 'NeverLoaded' });\n";
+  var pom     = { path: pomPath, location: tmpDir, files: [ { name: 'A' }, { name: 'B' }, { name: 'C' } ] };
+  var realJrl = index.findWorkspaceJrlFiles_;
+  try {
+    fs.writeFileSync(aPath, aText);
+    fs.writeFileSync(bPath, bText);
+    fs.writeFileSync(cPath, cText);
+    fs.writeFileSync(pomPath, "foam.POM({ name: 'gone', files: [ { name: 'A' }, { name: 'B' } ] });\n");
+    fs.writeFileSync(jrlPath, "p({ class: 'lsp.gone.Missing' })\n");
+    [ aPath, bPath ].forEach(function(p) { foam.sourceFile = p; eval(fs.readFileSync(p, 'utf8')); });
+    foam.sourceFile = undefined;
+    foam.poms.push(pom);
+    index.findWorkspaceJrlFiles_ = function() { return [ jrlPath ]; };
+    index.buildFileIndex();
+    index.snapshotRegistered();
+    test(index.registryStaleReason() === null, 'nothing changed: the registry can follow');
+
+    test(index.getJrlUsages('lsp.gone.A').length === 0, 'before the journal edit: no row names lsp.gone.A');
+    fs.writeFileSync(jrlPath, "p({ class: 'lsp.gone.A' })\n");
+    test(index.refreshJournals() === 1, 'refreshJournals: the edited journal is seen');
+    test(index.getJrlUsages('lsp.gone.A').length === 1, 'after the journal edit: the row naming lsp.gone.A is found');
+    test(index.refreshJournals() === 0, 'refreshJournals: a second call finds nothing new');
+
+    fs.writeFileSync(aPath, "foam.CLASS({ package: 'lsp.gone', name: 'A', properties: [ 'x' ] });\n");
+    index.buildFileIndex();
+    test(index.registryStaleReason() === null, 'an edit in place: the registry can follow');
+
+    fs.writeFileSync(aPath, "foam.CLASS({ package: 'lsp.gone', name: 'Renamed' });\n");
+    index.buildFileIndex();
+    var why = index.registryStaleReason();
+    test(/lsp\.gone\.A no longer defined/.test(why || ''), 'a renamed class is stale (got ' + why + ')');
+    fs.writeFileSync(aPath, aText);
+
+    fs.unlinkSync(bPath);
+    index.buildFileIndex();
+    why = index.registryStaleReason();
+    test(/file gone: .*B\.js/.test(why || ''), 'a deleted file is stale (got ' + why + ')');
+    fs.writeFileSync(bPath, bText);
+
+    // C.js is in the pom but its class was never loaded, as a test file flagged out of a boot.
+    fs.unlinkSync(cPath);
+    index.buildFileIndex();
+    test(index.registryStaleReason() === null, 'a deleted file whose classes were never loaded is not stale');
+    fs.writeFileSync(cPath, cText);
+
+    fs.writeFileSync(pomPath, "foam.POM({ name: 'gone', files: [ { name: 'A' } ] });\n");
+    index.buildFileIndex();
+    why = index.registryStaleReason();
+    test(/pom changed/.test(why || ''), 'an edited pom is stale (got ' + why + ')');
+  } finally {
+    foam.poms.splice(foam.poms.indexOf(pom), 1);
+    index.findWorkspaceJrlFiles_ = realJrl;
+    index.invalidateJrlUsageIndex();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    index.buildFileIndex();
+  }
+})();
+
 // A sub-pom's own save must rebuild the flag set the boot walk gave it: the
 // project flags live on the PARENT's projects entry, which the saved file
 // does not carry.

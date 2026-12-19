@@ -1394,10 +1394,7 @@ foam.CLASS({
       if ( process.env.FOAM_LSP_NO_CACHE ) return null;
       try {
         var fs_ = require('fs'), crypto = require('crypto'), os = require('os'), path_ = require('path');
-        var h = crypto.createHash('sha1');
-        fs_.readdirSync(__dirname).filter(function(f) { return /\.js$/.test(f); }).sort().forEach(function(f) {
-          h.update(f); h.update(fs_.readFileSync(path_.join(__dirname, f)));
-        });
+        var h = crypto.createHash('sha1').update(require('../lib/lspVersion')());
         var roots = globalThis.__foamLSPRoots__ || {};
         var dir   = process.env.FOAM_LSP_CACHE_DIR || path_.join(os.homedir(), '.cache', 'foam-lsp');
         var file  = path_.join(dir, 'file-models-' + crypto.createHash('sha1').update(String(roots.project)).digest('hex').slice(0, 12) + '.json');
@@ -1754,8 +1751,13 @@ foam.CLASS({
     },
 
     function harvestDone_() {
-      /** Whether the running harvest has written its result file. */
-      return !! this.harvest_ && require('fs').existsSync(this.harvest_.out);
+      /** Whether the running harvest has written its result file, or stopped without one. */
+      return !! this.harvest_ && ( require('fs').existsSync(this.harvest_.out) || this.jobEnded_(this.harvest_) );
+    },
+
+    function jobEnded_(job) {
+      /** Whether a startJob_ job's process has exited or run past two minutes. */
+      return job.child.exitCode !== null || job.child.signalCode !== null || Date.now() - job.startedAt >= 120000;
     },
 
     function waitHarvest_() {
@@ -1791,8 +1793,10 @@ foam.CLASS({
         }, extra)));
         var child = require('child_process').spawn(process.execPath,
           [ path_.join(__dirname, '..', 'bin', 'harvest.js'), params ], { stdio: 'ignore' });
-        child.on('error', function() {});
-        return { dir: dir, out: out, child: child, startedAt: Date.now() };
+        child.on('error', function(e) { require('./logError').logLspError('harvest ' + mode, e); });
+        // A failed spawn has no pid; its 'error' event comes too late for a caller that waits at once.
+        if ( ! child.pid ) throw new Error('could not start ' + process.execPath);
+        return { mode: mode, dir: dir, out: out, child: child, startedAt: Date.now() };
       } catch ( e ) {
         fs_.rmSync(dir, { recursive: true, force: true });
         require('./logError').logLspError('harvest start', e);
@@ -1808,16 +1812,25 @@ foam.CLASS({
        * what is left itself.
        */
       var fs_ = require('fs');
+      var logLspError = require('./logError').logLspError;
       var nap = new Int32Array(new SharedArrayBuffer(4));
       try {
-        while ( ! fs_.existsSync(job.out) && Date.now() - job.startedAt < 120000 ) Atomics.wait(nap, 0, 0, 50);
-        if ( ! fs_.existsSync(job.out) ) { job.child.kill(); return null; }
+        while ( ! fs_.existsSync(job.out) && ! this.jobEnded_(job) ) Atomics.wait(nap, 0, 0, 50);
+        if ( ! fs_.existsSync(job.out) ) {
+          job.child.kill();
+          logLspError('harvest ' + job.mode, 'no result after ' + ( Date.now() - job.startedAt ) + ' ms; the LSP parses every file itself');
+          return null;
+        }
         if ( process.env.FOAM_LSP_TIMING ) {
           if ( fs_.existsSync(job.out + '.log' ) ) console.error('[LSP] [timing] harvest ' + fs_.readFileSync(job.out + '.log', 'utf8').replace(/\n/g, ' ; '));
         }
-        return JSON.parse(fs_.readFileSync(job.out, 'utf8'));
+        var got = JSON.parse(fs_.readFileSync(job.out, 'utf8'));
+        if ( got.skipped || got.failed.length ) {
+          logLspError('harvest ' + job.mode, got.skipped + ' files skipped; ' + ( got.failed.join('; ') || 'no worker failed' ) + '; the LSP parses those files itself');
+        }
+        return got.results;
       } catch ( e ) {
-        require('./logError').logLspError('harvest read', e);
+        logLspError('harvest read', e);
         return null;
       } finally {
         fs_.rmSync(job.dir, { recursive: true, force: true });
@@ -1839,11 +1852,7 @@ foam.CLASS({
       if ( process.env.FOAM_LSP_NO_CACHE ) return null;
       try {
         var fs_ = require('fs'), crypto = require('crypto'), os = require('os'), path_ = require('path');
-        var h = crypto.createHash('sha1');
-        var srcDir = __dirname;
-        fs_.readdirSync(srcDir).filter(function(f) { return /\.js$/.test(f); }).sort().forEach(function(f) {
-          h.update(f); h.update(fs_.readFileSync(path_.join(srcDir, f)));
-        });
+        var h = crypto.createHash('sha1').update(require('../lib/lspVersion')());
         h.update(this.getAllClassIds().slice().sort().join('\n'));
         h.update(this.getClassTypedPropertyNames().slice().sort().join('\n'));
         var roots = globalThis.__foamLSPRoots__ || {};
@@ -2529,12 +2538,80 @@ foam.CLASS({
     },
 
     function snapshotRegistered() {
-      /** Remember each indexed file's mtime and size: the text the registry was built from. */
-      var fs_ = require('fs'), snap = this.registeredStats_ = {};
+      /**
+       * Remember what the registry was built from: each indexed file's mtime, size and
+       * class ids, each pom's mtime and size, and each journal's. The LSP's own files are
+       * left out: its classes are the running code, and an update to them reaches a new
+       * daemon (lib/lspVersion.js).
+       */
+      var fs_ = require('fs'), path_ = require('path');
+      var own = path_.dirname(__dirname) + path_.sep;
+      var stamp = function(p) {
+        try { var st = fs_.statSync(p); return st.mtimeMs + ':' + st.size; }
+        catch ( e ) { if ( e.code !== 'ENOENT' ) require('./logError').logLspError('snapshot ' + p, e); return null; }
+      };
+      var snap = this.registeredStats_ = {}, ids = this.registeredIds_ = {};
       for ( var p in this.pathIndex_ || {} ) {
-        try { var st = fs_.statSync(p); snap[p] = st.mtimeMs + ':' + st.size; }
-        catch ( e ) { if ( e.code !== 'ENOENT' ) require('./logError').logLspError('snapshot ' + p, e); }
+        if ( p.indexOf(own) === 0 ) continue;
+        var s = stamp(p);
+        if ( s ) { snap[p] = s; ids[p] = []; }
       }
+      for ( var id in this.fileIndex_ || {} ) {
+        if ( ids[this.fileIndex_[id].path] ) ids[this.fileIndex_[id].path].push(id);
+      }
+      var poms = this.registeredPoms_ = {};
+      ( foam.poms || [] ).map(function(pom) { return pom.path; }).
+        concat(Object.keys(this.pomProjectFlags_ || {})).
+        forEach(function(p) { if ( p && p.indexOf(own) !== 0 ) poms[p] = stamp(p); });
+      var jrl = this.registeredJournals_ = {};
+      this.findWorkspaceJrlFiles_().forEach(function(p) { jrl[p] = stamp(p); });
+    },
+
+    function registryStaleReason() {
+      /**
+       * Why the registry can no longer follow the files on disk by registering changed
+       * files again, or null when it can: a pom changed (its file list was read at boot),
+       * an indexed file is gone, or a changed file no longer defines a class it did (the
+       * old class would stay registered). Call after buildFileIndex.
+       */
+      var fs_ = require('fs'), snap = this.registeredStats_;
+      if ( ! snap ) return null;
+      var stamp = function(p) {
+        try { var st = fs_.statSync(p); return st.mtimeMs + ':' + st.size; } catch ( e ) { return null; }
+      };
+      for ( var pom in this.registeredPoms_ ) {
+        if ( stamp(pom) !== this.registeredPoms_[pom] ) return 'pom changed: ' + pom;
+      }
+      // A class this boot flagged out (a test, swift or node file) is not registered.
+      var registered = function(id) { return foam.USED[id] || foam.UNUSED[id]; };
+      for ( var p in snap ) {
+        var s = stamp(p);
+        if ( s === snap[p] ) continue;
+        var ids = this.registeredIds_[p].filter(registered);
+        if ( ! s ) { if ( ids.length ) return 'file gone: ' + p; continue; }
+        for ( var i = 0 ; i < ids.length ; i++ ) {
+          var e = this.fileIndex_[ids[i]];
+          if ( ! e || e.path !== p ) return ids[i] + ' no longer defined in ' + p;
+        }
+      }
+      return null;
+    },
+
+    function refreshJournals() {
+      /**
+       * Drop the journal indexes when a journal changed, appeared or went away since
+       * snapshotRegistered or the last call. Returns how many changed.
+       */
+      var fs_ = require('fs'), was = this.registeredJournals_;
+      if ( ! was ) return 0;
+      var now = {}, n = 0;
+      this.findWorkspaceJrlFiles_().forEach(function(p) {
+        try { var st = fs_.statSync(p); now[p] = st.mtimeMs + ':' + st.size; } catch ( e ) { now[p] = null; }
+      });
+      for ( var p in now ) if ( now[p] !== was[p] ) { this.invalidateJrlUsageIndex(p); n++; }
+      for ( var q in was ) if ( ! ( q in now ) ) { this.invalidateJrlUsageIndex(q); n++; }
+      this.registeredJournals_ = now;
+      return n;
     },
 
     function reregisterChanged() {
@@ -2547,13 +2624,14 @@ foam.CLASS({
        */
       var fs_ = require('fs'), snap = this.registeredStats_;
       if ( ! snap ) return 0;
-      var n = 0, changed = {};
-      for ( var p in this.pathIndex_ || {} ) {
+      var n = 0, changed = {}, self = this;
+      for ( var p in snap ) {
         var st;
         try { st = fs_.statSync(p); } catch ( e ) { continue; }
         var stamp = st.mtimeMs + ':' + st.size;
         if ( snap[p] === stamp ) continue;
         snap[p] = stamp;
+        this.registeredIds_[p] = Object.keys(this.fileIndex_).filter(function(id) { return self.fileIndex_[id].path === p; });
         try {
           var models = foam.parse.lsp.FileModelCache.create().parseFileModels(fs_.readFileSync(p, 'utf8'));
           var loaded = models.some(function(m) {
