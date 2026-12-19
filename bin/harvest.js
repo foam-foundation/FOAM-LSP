@@ -143,7 +143,7 @@ function worker(paramsFile) {
         var map   = grammar.collectAxiomPositions(text);
         var names = {};
         params.kinds.forEach(function(k) { names[k] = Object.keys(map[k] || {}); });
-        return { names: names };
+        return names;
       },
       // FoamIndex.fileModelSummary_'s rows.
       // The eval needs the classes a file builds on, which a worker does not
@@ -156,7 +156,7 @@ function worker(paramsFile) {
         });
         var rows = index.modelRows_(text);
         if ( rows.length !== calls.length ) return null;
-        return { size: fs.statSync(file).size, models: rows };
+        return rows;
       }
     };
     var handle = handlers[params.mode];
@@ -166,11 +166,12 @@ function worker(paramsFile) {
       var results = {}, skipped = 0;
       msg.files.forEach(function(file) {
         try {
-          var mtimeMs = fs.statSync(file).mtimeMs;
-          var text    = fs.readFileSync(file, 'utf8');
+          var st   = fs.statSync(file);
+          var text = fs.readFileSync(file, 'utf8');
           if ( params.mode === 'usage' && text.length > 2 * 1024 * 1024 ) return;
-          var row = handle(file, text);
-          if ( row ) results[file] = Object.assign({ mtimeMs: mtimeMs }, row);
+          var value = handle(file, text);
+          // The row FoamIndex.diskCache_ stores for a file.
+          if ( value ) results[file] = { mtimeMs: st.mtimeMs, size: st.size, value: value };
         } catch (e) { skipped++; /* left out: the caller parses it itself */ }
       });
       process.send({ results: results, skipped: skipped });
