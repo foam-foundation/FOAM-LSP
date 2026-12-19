@@ -494,7 +494,8 @@ var loopDone = resendDone.then(function() {
 section('resident daemon — a connect checks the socket folder');
 var dirDone = loopDone.then(function() {
   var os = require('os'), path = require('path');
-  var tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lsp-daemon-tmp-')));
+  // Under the Mac's default TMPDIR the socket path passes the 104-character limit.
+  var tmp = fs.realpathSync(fs.mkdtempSync(path.join(process.platform === 'win32' ? os.tmpdir() : '/tmp', 'lsp-')));
   var was = process.env.TMPDIR;
   process.env.TMPDIR = tmp;
   var sockPath = require('../src/daemon').socketPath(tmp), seen = 0;
@@ -502,6 +503,12 @@ var dirDone = loopDone.then(function() {
   // A socket someone else could have bound in that folder.
   var other = require('net').createServer(function(sock) { seen++; sock.destroy(); });
   return new Promise(function(resolve) {
+    other.once('error', function(e) {
+      if ( was === undefined ) delete process.env.TMPDIR; else process.env.TMPDIR = was;
+      test(false, 'a socket in an open folder is never connected to (listen failed: ' + e.message + ', ' + sockPath.length + ' characters)');
+      fs.rmSync(tmp, { recursive: true, force: true });
+      resolve();
+    });
     other.listen(sockPath, function() {
       var child = mcp.connectDaemon(tmp, path.join(tmp, 'never-spawned.js'));
       if ( was === undefined ) delete process.env.TMPDIR; else process.env.TMPDIR = was;
