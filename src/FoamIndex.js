@@ -2566,14 +2566,14 @@ foam.CLASS({
       for ( var pom in this.registeredPoms_ ) {
         if ( stamp(pom) !== this.registeredPoms_[pom] ) return 'pom changed: ' + pom;
       }
+      // A class this boot flagged out (a test, swift or node file) is not registered.
+      var registered = function(id) { return foam.USED[id] || foam.UNUSED[id]; };
       for ( var p in snap ) {
         var s = stamp(p);
-        if ( ! s ) return 'file gone: ' + p;
         if ( s === snap[p] ) continue;
-        var ids = this.registeredIds_[p];
+        var ids = this.registeredIds_[p].filter(registered);
+        if ( ! s ) { if ( ids.length ) return 'file gone: ' + p; continue; }
         for ( var i = 0 ; i < ids.length ; i++ ) {
-          // A class this boot flagged out (a test, swift or node file) is not registered.
-          if ( ! ( foam.USED[ids[i]] || foam.UNUSED[ids[i]] ) ) continue;
           var e = this.fileIndex_[ids[i]];
           if ( ! e || e.path !== p ) return ids[i] + ' no longer defined in ' + p;
         }

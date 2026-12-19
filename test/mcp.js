@@ -460,8 +460,34 @@ var resendDone = bootDone.then(function() {
   });
 });
 
+section('resident daemon — a daemon that keeps closing before answering');
+var loopDone = resendDone.then(function() {
+  var os = require('os'), path = require('path'), net = require('net');
+  var daemon = require('../src/daemon');
+  var root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lsp-daemon-loop-')));
+  var sockPath = daemon.socketPath(root), n = 0;
+  daemon.privateDir(sockPath);
+  var server = net.createServer(function(sock) { n++; sock.once('data', function() { sock.destroy(); }); });
+  return new Promise(function(resolve) {
+    server.listen(sockPath, function() {
+      var t0 = Date.now(), child = mcp.connectDaemon(root, path.join(root, 'never-spawned.js'));
+      var timer = setTimeout(function() { child.kill(); }, 5000);
+      child.stdin.write('hello');
+      child.once('exit', function(code) {
+        clearTimeout(timer);
+        test(code === 1 && n === 3 && /closed 3 times before answering/.test(child.exitReason || ''),
+          'the connect ends after two resends (code ' + code + ', ' + n + ' connects, ' + ( Date.now() - t0 ) + ' ms)');
+        server.close();
+        fs.rmSync(sockPath.replace(/\.sock$/, '.log'), { force: true });
+        fs.rmSync(root, { recursive: true, force: true });
+        resolve();
+      });
+    });
+  });
+});
+
 section('resident daemon — a connect checks the socket folder');
-var dirDone = resendDone.then(function() {
+var dirDone = loopDone.then(function() {
   var os = require('os'), path = require('path');
   var tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lsp-daemon-tmp-')));
   var was = process.env.TMPDIR;

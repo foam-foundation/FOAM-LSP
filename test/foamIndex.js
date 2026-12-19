@@ -753,11 +753,13 @@ section('FoamIndex — registryStaleReason and refreshJournals');
   var pomPath = path.join(tmpDir, 'pom.js'), jrlPath = path.join(tmpDir, 'rows.jrl');
   var aText   = "foam.CLASS({ package: 'lsp.gone', name: 'A' });\n";
   var bText   = "foam.CLASS({ package: 'lsp.gone', name: 'B' });\n";
-  var pom     = { path: pomPath, location: tmpDir, files: [ { name: 'A' }, { name: 'B' } ] };
+  var cPath   = path.join(tmpDir, 'C.js'), cText = "foam.CLASS({ package: 'lsp.gone', name: 'NeverLoaded' });\n";
+  var pom     = { path: pomPath, location: tmpDir, files: [ { name: 'A' }, { name: 'B' }, { name: 'C' } ] };
   var realJrl = index.findWorkspaceJrlFiles_;
   try {
     fs.writeFileSync(aPath, aText);
     fs.writeFileSync(bPath, bText);
+    fs.writeFileSync(cPath, cText);
     fs.writeFileSync(pomPath, "foam.POM({ name: 'gone', files: [ { name: 'A' }, { name: 'B' } ] });\n");
     fs.writeFileSync(jrlPath, "p({ class: 'lsp.gone.Missing' })\n");
     [ aPath, bPath ].forEach(function(p) { foam.sourceFile = p; eval(fs.readFileSync(p, 'utf8')); });
@@ -789,6 +791,12 @@ section('FoamIndex — registryStaleReason and refreshJournals');
     why = index.registryStaleReason();
     test(/file gone: .*B\.js/.test(why || ''), 'a deleted file is stale (got ' + why + ')');
     fs.writeFileSync(bPath, bText);
+
+    // C.js is in the pom but its class was never loaded, as a test file flagged out of a boot.
+    fs.unlinkSync(cPath);
+    index.buildFileIndex();
+    test(index.registryStaleReason() === null, 'a deleted file whose classes were never loaded is not stale');
+    fs.writeFileSync(cPath, cText);
 
     fs.writeFileSync(pomPath, "foam.POM({ name: 'gone', files: [ { name: 'A' } ] });\n");
     index.buildFileIndex();

@@ -1125,10 +1125,11 @@ function connectDaemon(projectRoot, entry) {
   const child = new EventEmitter();
   child.stdin = new PassThrough(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
   child.killed = false;
-  let sock = null, exited = false, answered = false, sent = [];
+  let sock = null, exited = false, answered = false, sent = [], resends = 0;
   const done = function(code, why) {
     if ( exited ) return;
     exited = true; child.killed = true;
+    if ( sock ) sock.destroy();
     if ( why ) { child.exitReason = why; child.stderr.write(why + '\n'); }
     // Next tick: the caller attaches its listeners after connectDaemon returns.
     process.nextTick(function() { child.emit('exit', code, null); });
@@ -1159,12 +1160,16 @@ function connectDaemon(projectRoot, entry) {
       s.on('error', function() { s.destroy(); });
       s.on('close', function() {
         sock = null;
-        if ( answered || child.killed ) done(0); else retry();
+        if ( answered || child.killed ) return done(0);
+        // A daemon that exits when it finds the project changed gets one more; one
+        // that keeps closing (a crash on initialize) ends here with its log.
+        if ( ++resends > 2 ) return done(1, 'the resident LSP closed ' + resends + ' times before answering:\n' + logTail(sockPath));
+        retry();
       });
     });
     const onConnectError = function() {
       if ( ! spawned ) {
-        try { spawned = spawnDaemon(projectRoot, entry, sockPath); }
+        try { spawned = spawnDaemon(projectRoot, entry, sockPath) || booting(earlyDaemon); }
         catch ( e ) { return done(1, e.message); }
         // A boot that fails ends this connect at once, with what the daemon logged.
         const d = spawned;
@@ -1180,6 +1185,11 @@ function connectDaemon(projectRoot, entry) {
   attempt();
   return child;
 }
+
+// The daemon main() started early, while it may still be booting: its death fails
+// the first tool call at once too.
+let earlyDaemon = null;
+function booting(d) { return d && d.exitCode === null && d.signalCode === null ? d : null; }
 
 function logTail(sockPath) {
   try {
@@ -1229,7 +1239,7 @@ function ensureDaemon(projectRoot, entry) {
   const s = require('net').connect(sockPath);
   s.once('connect', function() { s.destroy(); });
   s.once('error', function() {
-    try { spawnDaemon(projectRoot, entry, sockPath); }
+    try { earlyDaemon = spawnDaemon(projectRoot, entry, sockPath); }
     catch ( e ) { log('resident LSP not started: ' + e.message); }
   });
 }
