@@ -1162,6 +1162,7 @@ foam.CLASS({
        *   'foam.u2.Element':     { path: '/.../Element2.js', flags: ['web'] }
        * }
        */
+      // The disk caches' source hash, taken at boot (sourceKey_).
       this.sourceKey_();
       this.fileIndex_ = {};
       this.libIndex_ = {};
@@ -1652,19 +1653,23 @@ foam.CLASS({
     function sourceKey_() {
       /**
        * Hash of the LSP's src/*.js and foam3's src/foam/parse/*.js, which the
-       * grammars extend. Taken once, by buildFileIndex at boot, so a file
-       * edited while the LSP runs never keys what the loaded code harvested.
+       * grammars extend. Taken once, by buildFileIndex at boot; null, with a
+       * log line, when a file changed after this process started (it may not
+       * be the code that loaded) or can't be read, so the caches stay off.
        * The whole parse folder, so a class moving between its files still
-       * counts. Null, with a log line, when a file can't be read.
+       * counts.
        */
       if ( this.sourceKey__ !== undefined ) return this.sourceKey__;
       this.sourceKey__ = null;
       try {
         var fs_ = require('fs'), path_ = require('path');
         var h = require('crypto').createHash('sha1');
+        var bootTime = Date.now() - process.uptime() * 1000;
         [ __dirname, path_.join(globalThis.__foamLSPRoots__.foam3, 'src', 'foam', 'parse') ].forEach(function(dir) {
           fs_.readdirSync(dir).filter(function(f) { return /\.js$/.test(f); }).sort().forEach(function(f) {
-            h.update(f); h.update(fs_.readFileSync(path_.join(dir, f)));
+            var file = path_.join(dir, f);
+            if ( fs_.statSync(file).mtimeMs > bootTime ) throw new Error(file + ' changed after the LSP started');
+            h.update(f); h.update(fs_.readFileSync(file));
           });
         });
         this.sourceKey__ = h.digest('hex');
