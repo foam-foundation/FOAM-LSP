@@ -1175,8 +1175,9 @@ function connectDaemon(projectRoot, entry) {
         catch ( e ) { return done(1, e.message); }
         // A boot that fails ends this connect at once, with what the daemon logged.
         const d = spawned;
-        if ( d ) d.on('exit', function(code) {
+        if ( d ) d.on('close', function(code) {
           spawned = null;
+          if ( d.spawnError && ! answered ) return done(1, 'the resident LSP could not start: ' + d.spawnError);
           if ( d.diedInBoot && ! answered ) done(code || 1, 'the resident LSP exited during boot (code=' + code + '):\n' + logTail(sockPath));
         });
       }
@@ -1212,16 +1213,25 @@ function spawnDaemon(projectRoot, entry, sockPath) {
   const lockIno = fs.statSync(lock).ino;
   log('starting the resident LSP: ' + sockPath);
   const c = fs.constants;
-  const logFd = fs.openSync(sockPath.replace(/\.sock$/, '.log'), c.O_WRONLY | c.O_CREAT | c.O_APPEND | ( c.O_NOFOLLOW || 0 ), 0o600);
-  const d = spawn('node', [entry], {
-    cwd: projectRoot, detached: true, stdio: ['ignore', 'ignore', logFd],
-    env: Object.assign({}, process.env, { FOAM_LSP_EXIT_ON_HEAD_CHANGE: '1', FOAM_LSP_DAEMON: sockPath })
-  });
-  fs.closeSync(logFd);
+  let d, logFd = null;
+  try {
+    logFd = fs.openSync(sockPath.replace(/\.sock$/, '.log'), c.O_WRONLY | c.O_CREAT | c.O_APPEND | ( c.O_NOFOLLOW || 0 ), 0o600);
+    d = spawn('node', [entry], {
+      cwd: projectRoot, detached: true, stdio: ['ignore', 'ignore', logFd],
+      env: Object.assign({}, process.env, { FOAM_LSP_EXIT_ON_HEAD_CHANGE: '1', FOAM_LSP_DAEMON: sockPath })
+    });
+  } catch ( e ) {
+    fs.rmdirSync(lock);
+    throw e;
+  } finally {
+    if ( logFd !== null ) fs.closeSync(logFd);
+  }
+  // A spawn that fails (no node on PATH, a missing cwd) emits 'error' and 'close', not 'exit'.
+  d.on('error', function(e) { d.spawnError = e.message; });
   // The daemon removes the lock when it listens, or when it finds another one
   // listening. Still there at its exit (the same folder, not another session's),
   // it died in boot, whatever its exit code: a boot with no pom.js exits 0.
-  d.on('exit', function() {
+  d.on('close', function() {
     try {
       if ( fs.statSync(lock).ino !== lockIno ) return;
       fs.rmdirSync(lock);

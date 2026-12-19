@@ -524,6 +524,48 @@ var dirDone = loopDone.then(function() {
     });
   });
 });
-lintSyncDone = Promise.all([ lintSyncDone, dirDone ]);
+// A start that fails before the daemon runs must not leave the lock: the next
+// connect would wait for it to go stale (120 s).
+section('resident daemon — a start that fails before the daemon runs');
+var failedStart = function(name, setup, reason) {
+  var os = require('os'), path = require('path');
+  var root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lsp-daemon-start-')));
+  var sockPath = require('../src/daemon').socketPath(root);
+  require('../src/daemon').privateDir(sockPath);
+  var cleanup = setup(root, sockPath);
+  var once = function() {
+    return new Promise(function(resolve) {
+      var t0 = Date.now(), child = mcp.connectDaemon(root, path.join(root, 'never-runs.js'));
+      var timer = setTimeout(function() { child.kill(); }, 5000);
+      child.once('exit', function(code) { clearTimeout(timer); resolve({ code: code, ms: Date.now() - t0, why: child.exitReason || '' }); });
+    });
+  };
+  return once().then(function(first) {
+    test(first.code === 1 && first.ms < 3000 && reason.test(first.why), name + ': the connect ends at once (code ' + first.code + ', ' + first.ms + ' ms, ' + first.why.split('\n')[0] + ')');
+    test(! fs.existsSync(sockPath + '.lock'), name + ': no lock is left behind');
+    return once();
+  }).then(function(second) {
+    test(second.code === 1 && second.ms < 3000, name + ': the next connect ends at once too (code ' + second.code + ', ' + second.ms + ' ms)');
+    cleanup();
+    fs.rmSync(sockPath + '.lock', { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+};
+var startDone = dirDone.then(function() {
+  // A folder where the log file goes: opening it fails with EISDIR.
+  return failedStart('a log file that cannot be opened', function(root, sockPath) {
+    var logPath = sockPath.replace(/\.sock$/, '.log');
+    fs.rmSync(logPath, { force: true });
+    fs.mkdirSync(logPath);
+    return function() { fs.rmSync(logPath, { recursive: true, force: true }); };
+  }, /EISDIR/);
+}).then(function() {
+  // A missing working folder: the spawn emits 'error' and 'close', never 'exit'.
+  return failedStart('a spawn that fails', function(root, sockPath) {
+    fs.rmSync(root, { recursive: true, force: true });
+    return function() { fs.rmSync(sockPath.replace(/\.sock$/, '.log'), { force: true }); };
+  }, /could not start: spawn node ENOENT/);
+});
+lintSyncDone = Promise.all([ lintSyncDone, startDone ]);
 
 module.exports = { done: lintSyncDone };
