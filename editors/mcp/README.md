@@ -102,8 +102,13 @@ MCP agent ──NDJSON──► server.js ──Content-Length JSON-RPC──►
 ```
 
 - `server.js` — pure Node, zero dependencies. Speaks MCP on its own
-  stdin/stdout, spawns the FOAM LSP as a child, translates MCP tool
-  calls into LSP JSON-RPC requests.
+  stdin/stdout, connects to the project's resident FOAM LSP, translates
+  MCP tool calls into LSP JSON-RPC requests.
+- The resident LSP (`src/daemon.js`) is one process per project root,
+  resolved foam3 and LSP version, shared by every session over a unix
+  socket in `$TMPDIR/foam-lsp-<uid>/`, with its log beside it. Other
+  `FOAM_LSP_*` variables are read by the session that starts it.
+  `FOAM_LSP_NO_DAEMON=1` spawns a private LSP per session instead.
 - `install.sh` — resolves the project root, then writes or merges the
   chosen agent's project-scoped MCP config. JSON-config agents (Claude
   Code, Gemini, Cursor, Pi) share one merge path; Codex gets a
@@ -124,8 +129,9 @@ inside a string literal or Java block that the LSP doesn't yet parse).
 
 **Changing `foam.flags`.** The LSP respects `{ js, java, web, test,
 node, swift, debug }` flag state. Toggling flags requires restarting
-the LSP — kill the MCP server (restart the agent or reload its MCP
-view) and it'll respawn the LSP on the next tool call.
+the LSP — stop the resident `node .../bin/lsp-start.js` process (or
+let it exit after 30 minutes with no session) and the next tool call
+starts a fresh one.
 
 **Uninstall.** Remove the `foam-lsp` entry from the agent's config file
 (`.mcp.json`, `.codex/config.toml`, `.gemini/settings.json`,

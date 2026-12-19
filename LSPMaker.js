@@ -48,7 +48,8 @@ exports.end = function() {
   }
 
   console.error('[LSP] ' + Object.keys(foam.USED).length + ' models loaded. Starting server...');
-  require('./src/server').start();
+  if ( process.env.FOAM_LSP_DAEMON ) require('./src/daemon').listen(process.env.FOAM_LSP_DAEMON);
+  else require('./src/server').start();
   index.prewarmUsageIndexes();
 };
 
