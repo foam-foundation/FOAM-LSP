@@ -54,7 +54,7 @@ function coordinator(paramsFile) {
 
   // However this process ends, no worker outlives it, and the result is written:
   // the LSP's blocking wait cannot see this process exit, only the file.
-  // The folder is gone only when the LSP already gave up and removed it.
+  // The folder is gone only when the LSP gave up and removed it, or exited.
   process.on('exit', function() {
     children.forEach(function(c) { c.kill('SIGKILL'); });
     if ( ! written && fs.existsSync(path_.dirname(params.out)) ) {

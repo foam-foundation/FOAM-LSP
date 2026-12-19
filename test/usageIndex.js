@@ -896,6 +896,23 @@ try {
   fsH.rmSync(goneDir, { recursive: true, force: true });
   test(goneLeft === '' && ! goneKept, 'a job whose LSP exited stops its workers and removes its folder (left: ' + goneLeft + ', folder kept: ' + goneKept + ')');
 
+  // startJob_ is what opens that channel, and must not let it hold the LSP open.
+  var cpH = require('child_process'), spawnH = cpH.spawn, spawnOpts = null, unrefd = false;
+  cpH.spawn = function(cmd, args, opts) {
+    spawnOpts = opts;
+    return { pid: 1, on: function() {}, channel: { unref: function() { unrefd = true; } } };
+  };
+  try {
+    var fakeFiles = [];
+    for ( var ff = 0 ; ff < 200 ; ff++ ) fakeFiles.push('/nonexistent/f' + ff + '.js');
+    var ipcJob = index.startJob_('usage', fakeFiles, {});
+  } finally {
+    cpH.spawn = spawnH;
+    if ( ipcJob ) fsH.rmSync(ipcJob.dir, { recursive: true, force: true });
+  }
+  test(ipcJob && spawnOpts && spawnOpts.stdio[3] === 'ipc' && unrefd,
+    'startJob_ gives the job an ipc channel and unrefs it (stdio: ' + JSON.stringify(spawnOpts && spawnOpts.stdio) + ', unref: ' + unrefd + ')');
+
   // waitJob_ leaves a trace whenever a harvest fell short.
   var jobDir  = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-job-'));
   var fakeJob = function(exitCode) {

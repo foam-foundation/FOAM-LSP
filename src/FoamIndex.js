@@ -1818,11 +1818,11 @@ foam.CLASS({
         }, extra)));
         var child = require('child_process').spawn(process.execPath,
           [ path_.join(__dirname, '..', 'bin', 'harvest.js'), params ], { stdio: [ 'ignore', 'ignore', 'ignore', 'ipc' ] });
+        child.on('error', function(e) { require('./logError').logLspError('harvest ' + mode, e); });
+        // A failed spawn has no pid (and no channel); its 'error' event comes too late for a caller that waits at once.
+        if ( ! child.pid ) throw new Error('could not start ' + process.execPath);
         // The channel closes when this process exits, which tells the job to stop; it must not keep the LSP alive.
         child.channel.unref();
-        child.on('error', function(e) { require('./logError').logLspError('harvest ' + mode, e); });
-        // A failed spawn has no pid; its 'error' event comes too late for a caller that waits at once.
-        if ( ! child.pid ) throw new Error('could not start ' + process.execPath);
         return { mode: mode, dir: dir, out: out, child: child, startedAt: Date.now() };
       } catch ( e ) {
         fs_.rmSync(dir, { recursive: true, force: true });
