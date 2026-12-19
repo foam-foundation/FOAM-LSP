@@ -26,14 +26,16 @@
 //   hierarchy <Class>              supertypes, implemented interfaces, direct subtypes
 //   changes [path...]              per file: the classes and members it defines and
 //                                  which other files mention each class (default:
-//                                  the files that differ from the git index)
+//                                  the files that differ from HEAD: staged, unstaged,
+//                                  untracked, and deleted, described from HEAD)
 //   status [--prune]               files, cache hits, timings; --prune drops the cached facts
 //                                  that no live worktree of the repository holds any more, and
 //                                  any other store (repository or version) unused for 7 days
 //
 // Hover, diagnostics and a member's usages through a receiver whose type only the
-// registry knows need the foam-lsp MCP tools (the resident per-worktree daemon). Exit 0 answered, 1 nothing found,
-// 2 usage, 3 not answerable here.
+// registry knows need the foam-lsp MCP tools (the resident per-worktree daemon). Exit 0
+// answered, 1 nothing found, 2 usage or a short name several classes share (refs and
+// hierarchy print the candidates, as def does), 3 not answerable here.
 
 var fs   = require('fs');
 var path = require('path');
@@ -81,6 +83,11 @@ function render(result) {
 
   var idx = await WorktreeIndex.open(root);
   var out;
+  if ( ( cmd === 'refs' || cmd === 'hierarchy' ) && idx.find(arg).length > 1 ) {
+    console.log(render(idx.definition(arg)));
+    console.error(arg + ' names ' + idx.find(arg).length + ' classes: ask again with one of the ids above.');
+    process.exit(2);
+  }
   if ( cmd === 'def' ) out = idx.definition(arg);
   else if ( cmd === 'refs' ) {
     var member = ! idx.find(arg).length && idx.definition(arg).length;
@@ -94,14 +101,15 @@ function render(result) {
   else if ( cmd === 'hierarchy' ) out = idx.hierarchy(arg);
   else if ( cmd === 'changes' ) {
     var paths = argv.length ? argv.map(function(p) { return path.isAbsolute(p) ? path.relative(idx.roots.project, p) : p; }) : idx.dirty;
-    out = paths.map(function(p) { return idx.describe(p, limit) || { path: p, models: [] }; });
+    out = paths.map(function(p) { return idx.describe(p, limit) || { path: p, deleted: idx.gone.has(p), models: [] }; });
   }
   else if ( prune ) out = factStore.prune(idx.store, await WorktreeIndex.liveKeys(idx.owner));
   else out = {
-    project: idx.roots.project, files: idx.files.length, classes: idx.defs.size,
+    project: idx.roots.project, files: idx.files.length - idx.gone.size, classes: idx.defs.size,
     uncommitted: idx.dirty.length, unparsed: idx.broken,
     cacheHits: idx.hits, parsed: idx.misses, workers: idx.workers, store: idx.store, storeBytes: fs.existsSync(idx.store) ? fs.statSync(idx.store).size : 0, timing: idx.timing
   };
   console.log(render(out));
-  process.exitCode = out == null || ( Array.isArray(out) && ! out.length ) ? 1 : 0;
+  var none = out == null || ( Array.isArray(out) && ! out.length ) || ( cmd === 'refs' && ! out.declared && ! out.references.length );
+  process.exitCode = none ? 1 : 0;
 } )().catch(function(e) { console.error('foam-lsp-cli: ' + e.message); process.exit(2); });
