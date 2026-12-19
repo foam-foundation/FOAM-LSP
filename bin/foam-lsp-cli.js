@@ -14,17 +14,20 @@
 //   def <Class | Class.member>     where it is declared
 //   refs <Class>                   every place its id is written, outside comments;
 //                                  --subtypes adds the files that mention a subtype
-//   refs <Class.member>            by name, no types: this.m / self.m / m$ in the class's and
-//                                  its subtypes' files, Class.M constants, java getM()/setM(),
-//                                  .m( on a receiver in a file that names the class or a
-//                                  subtype, `m:` in journals; each entry says `how`
+//   refs <Class.member>            by name, no types, in the files of the class, its subtypes
+//                                  and the files that name one of them. references: sure
+//                                  hits, this.m / self.m (own files), Class.M constants, java
+//                                  getM()/setM()/isM(). candidates: name matches that may be
+//                                  another class's member, .m on any receiver, m$: and a
+//                                  journal key m: outside a string value. Each entry says `how`
 //   symbols <query>                classes and members whose name contains the query
 //   hierarchy <Class>              supertypes, implemented interfaces, direct subtypes
 //   changes [path...]              per file: the classes and members it defines and
 //                                  which other files mention each class (default:
 //                                  the files that differ from the git index)
 //   status [--prune]               files, cache hits, timings; --prune drops the cached facts
-//                                  that no live worktree of the repository holds any more
+//                                  that no live worktree of the repository holds any more, and
+//                                  any other store (repository or version) unused for 7 days
 //
 // Hover, diagnostics and a member's usages through a receiver whose type only the
 // registry knows need the foam-lsp MCP tools (the resident per-worktree daemon). Exit 0 answered, 1 nothing found,
@@ -91,11 +94,11 @@ function render(result) {
     var paths = argv.length ? argv.map(function(p) { return path.isAbsolute(p) ? path.relative(idx.roots.project, p) : p; }) : idx.dirty;
     out = paths.map(function(p) { return idx.describe(p, limit) || { path: p, models: [] }; });
   }
-  else if ( prune ) out = factStore.prune(await WorktreeIndex.liveKeys(root));
+  else if ( prune ) out = factStore.prune(idx.store, await WorktreeIndex.liveKeys(idx.owner));
   else out = {
     project: idx.roots.project, files: idx.files.length, classes: idx.defs.size,
     uncommitted: idx.dirty.length, unparsed: idx.broken,
-    cacheHits: idx.hits, parsed: idx.misses, storeBytes: fs.existsSync(factStore.storeFile()) ? fs.statSync(factStore.storeFile()).size : 0, timing: idx.timing
+    cacheHits: idx.hits, parsed: idx.misses, workers: idx.workers, store: idx.store, storeBytes: fs.existsSync(idx.store) ? fs.statSync(idx.store).size : 0, timing: idx.timing
   };
   console.log(render(out));
   process.exitCode = out == null || ( Array.isArray(out) && ! out.length ) ? 1 : 0;

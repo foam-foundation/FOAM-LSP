@@ -84,31 +84,40 @@ var done = manifestLib.manifest(roots).then(function(files) {
   test(by['src/foam.js'] && Object.keys(by).every(function(p) { return /^src\//.test(p); }), 'only files under src/ are listed');
   return repo;
 }).then(function() {
-  section('CLI - shared content-keyed cache');
+  section('CLI - content-keyed cache, one per repository');
   process.env.FOAM_LSP_CACHE_DIR = tmp();
-  var repo2 = makeRepo();
-  return Promise.all([ manifestLib.manifest({ project: repo, foam3: repo }), manifestLib.manifest({ project: repo2, foam3: repo2 }) ]).then(function(m) {
-    return factStore.factsFor(m[0]).then(function(first) {
+  var repo2 = makeRepo(), wt2 = path.join(tmp(), 'wt2');
+  git(repo2, [ 'worktree', 'add', '-q', '-b', 'side2', wt2 ]);
+  var S1, S2;
+  return Promise.all([ manifestLib.manifest({ project: repo, foam3: repo }), manifestLib.manifest({ project: repo2, foam3: repo2 }),
+                       manifestLib.owner(repo), manifestLib.owner(repo2), manifestLib.owner(wt2) ]).then(function(m) {
+    S1 = factStore.storeFile(m[2].common); S2 = factStore.storeFile(m[3].common);
+    test(S1 !== S2 && factStore.storeFile(m[4].common) === S2, 'each repository has its own store, shared by its worktrees');
+    return factStore.factsFor(m[0], S1).then(function(first) {
       test(first.misses === m[0].length && first.hits === 0, 'an empty store parses every file');
-      return factStore.factsFor(m[0]);
+      return factStore.factsFor(m[0], S1);
     }).then(function(again) {
       test(again.hits === m[0].length && again.misses === 0, 'a second run parses nothing');
-      return factStore.factsFor(m[1]);
+      return factStore.factsFor(m[1], S2);
     }).then(function() {
-      var repo3 = makeRepo();
-      return manifestLib.manifest({ project: repo3, foam3: repo3 }).then(function(m3) {
-        return factStore.factsFor(m3);
-      });
-    }).then(function(r3) {
-      test(r3.misses === 0, 'a different checkout (other path, other mtimes) with the same bytes parses nothing');
-      fs.appendFileSync(factStore.storeFile(), '{"k":"torn');
-      return factStore.factsFor(m[1]);
+      return manifestLib.manifest({ project: wt2, foam3: wt2 }).then(function(mw) { return factStore.factsFor(mw, S2); });
+    }).then(function(rw) {
+      test(rw.misses === 0, 'another worktree (other path, other mtimes) with the same bytes parses nothing');
+      fs.appendFileSync(S2, '{"k":"torn');
+      return factStore.factsFor(m[1], S2);
     }).then(function(torn) {
       test(torn.hits === m[1].length, 'a torn last line is skipped');
       write(repo2, 'src/a/Base.js', BASE[0] + 'var changed = 1;\n');
       return manifestLib.manifest({ project: repo2, foam3: repo2 });
-    }).then(function(m2) { return factStore.factsFor(m2); }).then(function(edited) {
+    }).then(function(m2) { return factStore.factsFor(m2, S2); }).then(function(edited) {
       test(edited.misses === 1, 'one edited file is the only miss');
+      // A submodule checked out in a linked worktree has a git dir of its own there.
+      var sub = makeRepo(), sup = makeRepo(), wts = path.join(tmp(), 'wts'), g = [ '-c', 'protocol.file.allow=always' ];
+      git(sup, g.concat([ 'submodule', 'add', '-q', sub, 'foam3' ])); git(sup, [ 'commit', '-qm', 'sub' ]);
+      git(sup, [ 'worktree', 'add', '-q', '-b', 'subwt', wts ]); git(wts, g.concat([ 'submodule', 'update', '-q', '--init' ]));
+      return Promise.all([ sup, path.join(sup, 'foam3'), path.join(wts, 'foam3') ].map(manifestLib.owner)).then(function(o) {
+        test(o[1].dir === o[0].dir && o[2].common === o[0].common, 'a submodule root, in any worktree, uses its superproject\'s store');
+      });
     });
   }).then(function() {
     var big = makeRepo();
@@ -116,7 +125,19 @@ var done = manifestLib.manifest(roots).then(function(files) {
     git(big, [ 'add', '-A' ]); git(big, [ 'commit', '-qm', 'many' ]);
     process.env.FOAM_LSP_CACHE_DIR = tmp();
     return WorktreeIndex.open(big).then(function(idx) {
-      test(idx.misses > 320 && idx.defs.has('b.M319') && idx.defs.get('b.M7').ln === 1, 'a cold cache of 320+ files is extracted on worker threads, same facts');
+      test(idx.misses > 320 && idx.defs.has('b.M319') && idx.defs.get('b.M7').ln === 1, 'a cold cache of 320+ files is extracted, same facts');
+      test(os.cpus().length < 2 || idx.workers >= 2, '... on worker threads (' + idx.workers + ')');
+      // A worker that stops before it answers: the open must settle, never hang.
+      write(big, 'src/b/Exit.js', "foam.CLASS({ package: 'b', name: 'Exit' });\nglobalThis.process.exit(0);\n");
+      process.env.FOAM_LSP_CACHE_DIR = tmp();
+      var timer;
+      return Promise.race([
+        WorktreeIndex.open(big).then(function() { return 'resolved'; }, function(e) { return e.message; }),
+        new Promise(function(r) { timer = setTimeout(function() { r('never settled'); }, 30000); })
+      ]).then(function(how) {
+        clearTimeout(timer);
+        test(how === 'resolved' || /fact worker exited/.test(how), 'a worker that exits before it answers fails the call, not a silent exit 0 (' + how + ')');
+      });
     });
   });
 }).then(function() {
@@ -140,12 +161,19 @@ var done = manifestLib.manifest(roots).then(function(files) {
     test(ds.models[0].id === 'a.Base' && ds.models[0].members.length === 3 && ds.models[0].referencedByCount === 2, 'describe: members and the other files mentioning the class');
     write(r, 'src/a/Use.js', "foam.CLASS({\n  package: 'a',\n  name: 'Use',\n  extends: 'a.Base',\n  methods: [\n    function m() {\n      // this.go() in a comment\n      this.go();\n      return self.y$.map(a.Base.Y);\n    }\n  ]\n});\n");
     write(r, 'src/a/Other.java', "import a.Base;\nclass Other { void f(Base b) { b.getY(); b.go(); } }\n");
+    write(r, 'src/a/Far.js', "var x = {}; x.go(); x.y$;\n");
+    write(r, 'src/a/rows.jrl', 'p({"class":"a.Base","go":1,"note":"go: not a key","code":"""\n  go: 2\n"""})\n');
     return WorktreeIndex.open(r).then(function(idx3) {
       var mr = idx3.memberReferences('a.Base.go');
       var how = function(x) { return x.path + ':' + x.line + ':' + x.how; };
-      var got = mr.references.map(how);
-      test(got.indexOf('src/a/Use.js:8:this') !== -1 && got.indexOf('src/a/Other.java:2:call') !== -1 && ! got.some(function(g) { return g.indexOf('Use.js:7') !== -1; }),
-        'member refs: this.m in a subtype, .m( on a receiver in a file naming the class, none in a comment');
+      var got = mr.references.map(how), cand = mr.candidates.map(how);
+      test(got.indexOf('src/a/Use.js:8:this') !== -1 && cand.indexOf('src/a/Other.java:2:call') !== -1 && ! got.concat(cand).some(function(g) { return g.indexOf('Use.js:7') !== -1; }),
+        'member refs: this.m in a subtype; .m on a receiver in a file naming the class is a candidate; none in a comment');
+      test(mr.references.every(function(x) { return [ 'this', 'constant', 'accessor' ].indexOf(x.how) !== -1; }) && mr.candidates.every(function(x) { return [ 'call', 'slot', 'key' ].indexOf(x.how) !== -1; }),
+        'member refs: sure kinds in references, name matches in candidates');
+      test(! got.concat(cand).some(function(g) { return g.indexOf('Far.js') !== -1; }), 'member refs: .go on a receiver in a file that names no class of the hierarchy is not found');
+      test(JSON.stringify(mr.candidates.filter(function(x) { return x.path === 'src/a/rows.jrl'; }).map(function(x) { return x.line + ':' + x.col + ':' + x.how; })) === '["1:21:key"]',
+        'member refs: the journal key "go" is a candidate; go: inside a string or a """ block is not');
       var y = idx3.memberReferences('a.Base.y').references.map(how);
       test(y.indexOf('src/a/Use.js:9:this') !== -1 && y.indexOf('src/a/Use.js:9:constant') !== -1 && y.indexOf('src/a/Other.java:2:accessor') !== -1,
         'member refs: the slot self.y$, the constant Base.Y and the java getY()');
@@ -170,25 +198,41 @@ var done = manifestLib.manifest(roots).then(function(files) {
   var ch = JSON.parse(run([ 'changes' ]).stdout || '[]');
   test(Array.isArray(ch), 'changes with no path reads the files that differ from the index');
 }).then(function() {
-  section('CLI - fact store compaction');
+  section('CLI - fact store prune and compaction');
   process.env.FOAM_LSP_CACHE_DIR = tmp();
-  var r = makeRepo(), wt = path.join(tmp(), 'wt');
+  var r = makeRepo(), wt = path.join(tmp(), 'wt'), S;
   git(r, [ 'worktree', 'add', '-q', '-b', 'side', wt ]);
   write(wt, 'src/a/Iface.js', BASE[2] + '// side\n');
   git(wt, [ 'add', '-A' ]); git(wt, [ 'commit', '-qm', 'side' ]);
   write(r, 'src/a/Base.js', BASE[0] + '// edited in place\n');   // the old Base.js blob lives on nowhere
   git(r, [ 'add', '-A' ]); git(r, [ 'commit', '-qm', 'edit' ]);
-  var old = path.join(path.dirname(factStore.storeFile()), 'facts-000000000000.jsonl');
-  fs.writeFileSync(old, '{"k":"x","f":{}}\n');
-  return manifestLib.manifest({ project: r, foam3: r }).then(function(m) { return factStore.factsFor(m.concat([ { path: 'src/a/Gone.js', abs: path.join(r, 'src/a/Base.js'), sha: 'dead' } ])); }).then(function() {
-    return WorktreeIndex.liveKeys(r);
-  }).then(function(keys) {
-    var res = factStore.prune(keys);
-    test(res.dropped === 1 && res.kept === 5 && res.bytesAfter < res.bytesBefore, 'prune drops the facts no live worktree holds (' + JSON.stringify(res) + ')');
-    test(res.oldStoresRemoved === 1 && ! fs.existsSync(old), 'prune removes the stores of older extraction versions');
-    return WorktreeIndex.open(r);
+  var m0;
+  return Promise.all([ manifestLib.manifest({ project: r, foam3: r }), manifestLib.owner(r) ]).then(function(got) {
+    m0 = got[0]; S = factStore.storeFile(got[1].common);
+    var dir = path.dirname(S), mine = S.slice(S.lastIndexOf('-')), month = new Date(Date.now() - 30 * 864e5);
+    var stores = { oldMine: 'facts-000000000000' + mine, mineNew: 'facts-111111111111' + mine, unnamed: 'facts-000000000000.jsonl', otherRepo: 'facts-000000000000-0123456789ab.jsonl', otherRepoNew: 'facts-111111111111-0123456789ab.jsonl' };
+    fs.mkdirSync(dir, { recursive: true });
+    Object.keys(stores).forEach(function(k) {
+      stores[k] = path.join(dir, stores[k]);
+      fs.writeFileSync(stores[k], '{"k":"x","f":{}}\n');
+      if ( ! /New$/.test(k) ) fs.utimesSync(stores[k], month, month);
+    });
+    return factStore.factsFor(m0.concat([ { path: 'src/a/Gone.js', abs: path.join(r, 'src/a/Base.js'), sha: 'dead' } ]), S).then(function() {
+      return WorktreeIndex.liveKeys(r);
+    }).then(function(keys) {
+      var res = factStore.prune(S, keys);
+      test(res.dropped === 1 && res.kept === 5 && res.bytesAfter < res.bytesBefore, 'prune drops the facts no live worktree holds (' + JSON.stringify(res) + ')');
+      test(res.oldStoresRemoved === 3 && ! fs.existsSync(stores.oldMine) && ! fs.existsSync(stores.unnamed) && ! fs.existsSync(stores.otherRepo), 'prune removes every other store unused for a week: another version, another repository, unnamed');
+      test(fs.existsSync(stores.mineNew) && fs.existsSync(stores.otherRepoNew), '... and keeps the ones used this week');
+      return WorktreeIndex.open(r);
+    });
   }).then(function(idx) {
     test(idx.misses === 0, 'a live worktree still parses nothing after a prune');
+    var lines = fs.readFileSync(S, 'utf8').split('\n').filter(Boolean);
+    fs.writeFileSync(S, lines.concat(lines).join('\n') + '\n');   // two cold runs at once
+    return factStore.factsFor(m0, S).then(function(res) {
+      test(res.misses === 0 && fs.readFileSync(S, 'utf8').split('\n').filter(Boolean).length === lines.length, 'a store with twice as many lines as keys is compacted on load');
+    });
   });
 }).then(function() {
   section('CLI - one daemon per worktree, early start only for the main checkout');

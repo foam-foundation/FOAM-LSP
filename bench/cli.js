@@ -161,7 +161,7 @@ async function members(root, truthFile) {
     const r = cli(root, cache, [ 'refs', m ]);
     // The LSP lists subtypes at their class header too; only a line that writes the member name is a usage.
     const writes = x => { try { return fs.readFileSync(path.join(root, x.p), 'utf8').split('\n')[x.l - 1].includes(m.slice(m.lastIndexOf('.') + 1)); } catch (e) { return false; } };
-    const cliRefs = r.status === 0 ? JSON.parse(r.out).references : [];
+    const cliRefs = r.status === 0 ? ( o => o.references.concat(o.candidates) )(JSON.parse(r.out)) : [];
     const lsp = truth[m].map(l => l.replace(path.resolve(root) + '/', '')).map(l => /^(.+):(\d+):(\d+)$/.exec(l)).filter(Boolean).map(x => ( { p: x[1], l: +x[2] + 1, c: +x[3] + 1 } ))
       .filter(x => IN_SCOPE(x.p) && ( x.l > 1 || x.c > 1 ));
     const lspW = lsp.filter(writes);
