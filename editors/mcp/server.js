@@ -1180,10 +1180,13 @@ function ensureDaemon(projectRoot, entry) {
   s.once('error', function() { spawnDaemon(projectRoot, entry, sockPath); });
 }
 
-// A linked worktree has a .git file; the main checkout (and a plain clone) a .git directory.
+// A linked worktree's git dir is not the repository's common dir; the main checkout's
+// is. Asking git answers for a project at any depth in its repository.
 function isMainCheckout(root) {
-  try { return fs.statSync(path.join(root, '.git')).isDirectory(); }
-  catch (e) { return false; }
+  try {
+    const dirs = execFileSync('git', ['-C', root, 'rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim().split('\n');
+    return dirs.length === 2 && dirs[0] === dirs[1];
+  } catch (e) { return false; }
 }
 
 // --- exports (for tests) + entrypoint guard ------------------------------

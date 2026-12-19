@@ -36,12 +36,12 @@ The LSP boots the FOAM runtime via `pmake` (same as `build.sh`), loading all mod
 
 | File | Purpose |
 |---|---|
-| `lib/manifest.js` | A worktree's `src/` .js/.java/.jrl files (project and foam3) as `{ path, sha, dirty }`: git's blob sha from `ls-files -s`; only a file that differs from the index is read and hashed (git's blob hash, so one key serves both) |
-| `lib/facts.js` | One file's facts from its bytes alone: class-id-shaped tokens, and model rows from the eval-intercept run with a stand-in `foam` (a model's line comes from the eval's stack, a method's from where its source sits in the text). Editing it starts a new store |
-| `lib/factStore.js` | The facts keyed by blob sha in `~/.cache/foam-lsp/facts-<hash of facts.js>.jsonl`, shared by every worktree and checkout path (`FOAM_LSP_CACHE_DIR`, `FOAM_LSP_NO_CACHE`). A new worktree parses only the files whose bytes the store has not seen: 84-97% hit across the worktrees of a large app |
+| `lib/manifest.js` | A worktree's `src/` .js/.java/.jrl files (project and foam3) as `{ path, sha, dirty }`: git's blob sha from `ls-files -s -z`; only a file that differs from the index is read and hashed (git's blob hash, so one key serves both). `dirty` is "differs from HEAD" (staged, unstaged, untracked); a file deleted since HEAD is an entry with `deleted: true` and its HEAD blob sha, so `changes` can say which classes went away and who still names them |
+| `lib/facts.js` | One file's facts from its bytes alone: class-id-shaped tokens, and model rows from the eval-intercept run with a stand-in `foam` (a model's line comes from the eval's stack, a method's from where its source sits in the text). Each file runs in a fresh `vm` context with a 1 s limit and stand-ins built inside it, so `process`, `fetch` and a changed builtin stay out of reach; about 0.25 ms of CPU a file, paid only on a store miss. A syntax error, a throw or a timeout sets `x` (`unparsed` in `status`), keeping the models before it. Editing it starts a new store |
+| `lib/factStore.js` | The facts keyed by blob sha in `~/.cache/foam-lsp/facts-<hash of facts.js>.jsonl`, shared by every worktree and checkout path (`FOAM_LSP_CACHE_DIR`, `FOAM_LSP_NO_CACHE`). A new worktree parses only the files whose bytes the store has not seen: 84-97% hit across the worktrees of a large app. A miss is stored under the sha of the bytes read, not the manifest's, so a save in between cannot file new facts under the old sha |
 | `lib/WorktreeIndex.js` | The queries over manifest + facts: class graph, token index, positions (comments skipped by `lib/jsScan.js`), hierarchy, symbols, `describe` (what a file defines and who mentions it) |
 
-Known gaps against the LSP: a property's or method's usages (needs types), file-level references that come from a subtype (`refs --subtypes` finds about a quarter), deployment journals (not indexed), and a file that does not parse as JS lists no models (`unparsed` in `status`).
+Known gaps against the LSP: a property's or method's usages (needs types), file-level references that come from a subtype (`refs --subtypes` finds about a quarter), deployment journals (not indexed), and a file whose top-level code stops early (a syntax error, a throw, a timeout) lists only the models before the stop (`unparsed` in `status`).
 
 ### Handlers
 | Handler | LSP Method | What It Does |

@@ -18,12 +18,14 @@
 //   hierarchy <Class>              supertypes, implemented interfaces, direct subtypes
 //   changes [path...]              per file: the classes and members it defines and
 //                                  which other files mention each class (default:
-//                                  the files that differ from the git index)
+//                                  the files that differ from HEAD: staged, unstaged,
+//                                  untracked, and deleted, described from HEAD)
 //   status                         files, cache hits, timings
 //
 // Hover, a property's usages and diagnostics need the registry: use the foam-lsp
 // MCP tools (the resident per-worktree daemon). Exit 0 answered, 1 nothing found,
-// 2 usage, 3 not answerable here.
+// 2 usage or a short name several classes share (refs and hierarchy print the
+// candidates, as def does), 3 not answerable here.
 
 var path = require('path');
 
@@ -68,6 +70,11 @@ function render(result) {
 
   var idx = await WorktreeIndex.open(root);
   var out;
+  if ( ( cmd === 'refs' || cmd === 'hierarchy' ) && idx.find(arg).length > 1 ) {
+    console.log(render(idx.definition(arg)));
+    console.error(arg + ' names ' + idx.find(arg).length + ' classes: ask again with one of the ids above.');
+    process.exit(2);
+  }
   if ( cmd === 'def' ) out = idx.definition(arg);
   else if ( cmd === 'refs' ) {
     out = idx.references(arg, { subtypes: subtypes });
@@ -83,10 +90,11 @@ function render(result) {
     out = paths.map(function(p) { return idx.describe(p, limit) || { path: p, models: [] }; });
   }
   else out = {
-    project: idx.roots.project, files: idx.files.length, classes: idx.defs.size,
+    project: idx.roots.project, files: idx.files.length - idx.gone.size, classes: idx.defs.size,
     uncommitted: idx.dirty.length, unparsed: idx.broken,
     cacheHits: idx.hits, parsed: idx.misses, timing: idx.timing
   };
   console.log(render(out));
-  process.exitCode = out == null || ( Array.isArray(out) && ! out.length ) ? 1 : 0;
+  var none = out == null || ( Array.isArray(out) && ! out.length ) || ( cmd === 'refs' && ! out.declared && ! out.references.length );
+  process.exitCode = none ? 1 : 0;
 } )().catch(function(e) { console.error('foam-lsp-cli: ' + e.message); process.exit(2); });
