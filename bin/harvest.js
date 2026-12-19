@@ -63,6 +63,11 @@ function coordinator(paramsFile) {
     }
   });
   process.on('SIGTERM', function() { process.exit(1); });
+  // The LSP that started this job exited: nobody will read the result, so drop the folder too.
+  process.on('disconnect', function() {
+    fs.rmSync(path_.dirname(params.out), { recursive: true, force: true });
+    process.exit(1);
+  });
   process.on('uncaughtException', function(e) { failed.push('coordinator: ' + e.message); process.exit(1); });
 
   // A worker that stops answering (a file whose eval never returns) is killed,

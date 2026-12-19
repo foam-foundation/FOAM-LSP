@@ -1196,11 +1196,9 @@ foam.CLASS({
         walk();
         var listed = this.collectedFiles_;
         this.collectedFiles_ = null;
-        var job = this.startJob_('models', listed.filter(function(f) {
-          try { return disk.get(f, fs_.statSync(f)) === undefined; } catch ( e ) { return false; }
-        }), {});
+        var job = this.startJob_('models', disk.missing(listed), {});
         var got = job && this.waitJob_(job);
-        if ( got ) { for ( var f in got ) disk.files[f] = got[f]; disk.dirty = true; }
+        if ( got ) disk.merge(got);
         this.fileIndex_ = {}; this.libIndex_ = {}; this.refinementIndex_ = {};
         this.refinedBy_ = {}; this.pomProjectFlags_ = {}; this.pathIndex_ = {};
       }
@@ -1383,9 +1381,11 @@ foam.CLASS({
       /**
        * An on-disk cache of one result per file, so a restart redoes only the
        * files that changed: <name>-<project hash>.json under FOAM_LSP_CACHE_DIR
-       * (default ~/.cache/foam-lsp). Wholly invalid when the LSP sources, or the
-       * strings the opt_keyMethod method returns, change. get(file, st) answers
-       * the value put for the file while its mtime and size match st;
+       * (default ~/.cache/foam-lsp). Wholly invalid when the LSP sources (src/ and
+       * the harvest worker, which writes rows too), or the strings the
+       * opt_keyMethod method returns, change. get(file, st) answers the value put
+       * for the file while its mtime and size match st; missing(files) lists the
+       * files get misses; merge(rows) adds rows a harvest worker wrote;
        * saveDiskCaches_ writes the changed ones. Null when FOAM_LSP_NO_CACHE is
        * set or the cache can't be set up.
        */
@@ -1398,6 +1398,9 @@ foam.CLASS({
         var h = crypto.createHash('sha1');
         fs_.readdirSync(__dirname).filter(function(f) { return /\.js$/.test(f); }).sort().forEach(function(f) {
           h.update(f); h.update(fs_.readFileSync(path_.join(__dirname, f)));
+        });
+        [ 'bin/harvest.js', 'HarvestMaker.js' ].forEach(function(f) {
+          h.update(f); h.update(fs_.readFileSync(path_.join(__dirname, '..', f)));
         });
         ( opt_keyMethod ? this[opt_keyMethod]() : [] ).forEach(function(s) { h.update(s); });
         var key   = h.digest('hex');
@@ -1413,6 +1416,15 @@ foam.CLASS({
           put: function(f, st, value) {
             this.files[f] = { mtimeMs: st.mtimeMs, size: st.size, value: value };
             this.dirty = true;
+          },
+          missing: function(files) {
+            var self = this;
+            return files.filter(function(f) {
+              try { return self.get(f, fs_.statSync(f)) === undefined; } catch ( e ) { return false; }
+            });
+          },
+          merge: function(rows) {
+            for ( var f in rows ) { this.files[f] = rows[f]; this.dirty = true; }
           },
           save: function() {
             if ( ! this.dirty ) return;
@@ -1750,15 +1762,14 @@ foam.CLASS({
        * cache lacks, when enough are missing to be worth it (a cold start: ~3000
        * files, ~20 s parsed one by one). waitHarvest_ merges the result.
        * Returns true when a harvest is running. Nothing starts when the cache is
-       * warm or off, or FOAM_LSP_NO_WORKERS is set.
+       * warm or off, FOAM_LSP_NO_WORKERS is set, or an earlier harvest returned
+       * nothing (its wait would block the LSP a second time).
        */
       if ( this.harvest_ ) return true;
+      if ( this.harvestFailed_ ) return false;
       var disk = this.diskCache_('usage-names', 'usageCacheKey_');
       if ( ! disk ) return false;
-      var fs_ = require('fs');
-      var missing = Object.keys(this.usageFileClasses_().fileToClasses).filter(function(f) {
-        try { return disk.get(f, fs_.statSync(f)) === undefined; } catch ( e ) { return false; }
-      });
+      var missing = disk.missing(Object.keys(this.usageFileClasses_().fileToClasses));
       this.harvest_ = this.startJob_('usage', missing, {
         kinds: this.USAGE_GRAMMAR_KINDS, classIds: this.getAllClassIds(),
         propTypes: this.getPropertyTypes(), slotNames: this.getClassTypedPropertyNames()
@@ -1782,10 +1793,8 @@ foam.CLASS({
       if ( ! job ) return;
       this.harvest_ = null;
       var got = this.waitJob_(job);
-      if ( ! got ) return;
-      var disk = this.diskCache_('usage-names', 'usageCacheKey_');
-      for ( var f in got ) disk.files[f] = got[f];
-      disk.dirty = true;
+      if ( ! got || ! Object.keys(got).length ) { this.harvestFailed_ = true; return; }
+      this.diskCache_('usage-names', 'usageCacheKey_').merge(got);
     },
 
     function startJob_(mode, files, extra) {
@@ -1808,7 +1817,9 @@ foam.CLASS({
           workers: Math.min(8, Math.max(2, os.cpus().length - 2))
         }, extra)));
         var child = require('child_process').spawn(process.execPath,
-          [ path_.join(__dirname, '..', 'bin', 'harvest.js'), params ], { stdio: 'ignore' });
+          [ path_.join(__dirname, '..', 'bin', 'harvest.js'), params ], { stdio: [ 'ignore', 'ignore', 'ignore', 'ipc' ] });
+        // The channel closes when this process exits, which tells the job to stop; it must not keep the LSP alive.
+        child.channel.unref();
         child.on('error', function(e) { require('./logError').logLspError('harvest ' + mode, e); });
         // A failed spawn has no pid; its 'error' event comes too late for a caller that waits at once.
         if ( ! child.pid ) throw new Error('could not start ' + process.execPath);

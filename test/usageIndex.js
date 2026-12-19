@@ -875,6 +875,27 @@ try {
     'a coordinator stopped mid-run still writes its result: ' + JSON.stringify(early));
   test(orphans === '', 'no worker outlives a coordinator stopped mid-run: ' + orphans);
 
+  // The LSP that started a job exits mid-run: the job stops and removes its folder (startJob_'s ipc channel).
+  var goneDir = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-gone-'));
+  var goneStall = pathH.join(goneDir, 'Stall.js');
+  fsH.writeFileSync(goneStall, "foam.CLASS({ package: 'test.stall', name: 'Stall' });\nwhile ( true ) {}\n");
+  fsH.writeFileSync(pathH.join(goneDir, 'params.json'), JSON.stringify({
+    mode: 'models', roots: globalThis.__foamLSPRoots__, files: [ goneStall ], out: pathH.join(goneDir, 'out.json'), workers: 1, deadlineMs: 60000 }));
+  require('child_process').spawnSync(process.execPath, [ '-e',
+    'require("child_process").spawn(process.execPath, process.argv.slice(1), { stdio: [ "ignore", "ignore", "ignore", "ipc" ] }).channel.unref();' +
+    'setTimeout(function() { process.exit(0); }, 3000);',
+    pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(goneDir, 'params.json') ], { stdio: 'ignore', timeout: 20000 });
+  var goneLeft = '';
+  for ( var g = 0 ; g < 50 ; g++ ) {
+    goneLeft = ( require('child_process').spawnSync('pgrep', [ '-f', goneDir ], { encoding: 'utf8' }).stdout || '' ).trim();
+    if ( ! goneLeft && ! fsH.existsSync(goneDir) ) break;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+  }
+  var goneKept = fsH.existsSync(goneDir);
+  if ( goneLeft ) require('child_process').spawnSync('pkill', [ '-9', '-f', goneDir ]);
+  fsH.rmSync(goneDir, { recursive: true, force: true });
+  test(goneLeft === '' && ! goneKept, 'a job whose LSP exited stops its workers and removes its folder (left: ' + goneLeft + ', folder kept: ' + goneKept + ')');
+
   // waitJob_ leaves a trace whenever a harvest fell short.
   var jobDir  = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-job-'));
   var fakeJob = function(exitCode) {
@@ -895,10 +916,21 @@ try {
     var t1H   = Date.now();
     var noOut = index.waitJob_(index.harvest_);
     var noOutMs = Date.now() - t1H;
+
+    // A harvest that returned nothing is not started again: its wait would block the LSP a second time.
+    fsH.mkdirSync(jobDir);
+    var jobs = 0;
+    index.startJob_ = function() { jobs++; return null; };
+    index.harvest_ = fakeJob(1);
+    index.waitHarvest_();
+    var retried = index.startHarvest_();
   } finally {
     index.harvest_ = harvestH;
+    delete index.startJob_;
+    index.harvestFailed_ = false;
     console.error = errH;
   }
+  test(retried === false && jobs === 0, 'a harvest that returned nothing is not started again (jobs: ' + jobs + ')');
   test(shortGot && shortGot.a === 1, 'waitJob_ returns the results part of the file');
   test(traces.some(function(t) { return /harvest models: 2 files skipped; a worker exited with 1 holding 40 files: boom/.test(t); }),
     'skipped files and a dead worker are logged as harvest models: ' + JSON.stringify(traces));
