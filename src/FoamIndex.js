@@ -2546,12 +2546,12 @@ foam.CLASS({
        * the boot read it, so it is stamped 'boot', which no file on disk matches.
        */
       var fs_ = require('fs'), path_ = require('path');
-      var own = path_.dirname(__dirname) + path_.sep, now = Date.now();
+      var own = path_.dirname(__dirname) + path_.sep;
       var stamp = function(p) {
         try {
           var st = fs_.statSync(p);
           // A file dated in the future (clock skew) would end every daemon at its first connect.
-          if ( st.mtimeMs >= bootStartMs && st.mtimeMs <= now ) return 'boot';
+          if ( st.mtimeMs >= bootStartMs && st.mtimeMs <= Date.now() ) return 'boot';
           return st.mtimeMs + ':' + st.size;
         }
         catch ( e ) { if ( e.code !== 'ENOENT' ) require('./logError').logLspError('snapshot ' + p, e); return null; }
