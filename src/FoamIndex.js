@@ -1162,6 +1162,7 @@ foam.CLASS({
        *   'foam.u2.Element':     { path: '/.../Element2.js', flags: ['web'] }
        * }
        */
+      this.sourceKey_();
       this.fileIndex_ = {};
       this.libIndex_ = {};
       this.refinementIndex_ = {};
@@ -1613,22 +1614,19 @@ foam.CLASS({
        * restart reparses only the files that changed. Keyed by file mtime like filePosCache_,
        * and wholly invalid when the grammar source or the registry's class ids
        * change: the grammar matches class references against that id list, so a
-       * new class can change what an UNCHANGED file harvests. foam3's own
-       * foam.parse sources are in the key too (foamParseSources_). Returns null when
-       * FOAM_LSP_NO_CACHE is set or the key can't be built;
-       * FOAM_LSP_CACHE_DIR moves the file (default ~/.cache/foam-lsp).
+       * new class can change what an UNCHANGED file harvests. The source part
+       * is sourceKey_. Returns null when FOAM_LSP_NO_CACHE is set or the key
+       * can't be built; FOAM_LSP_CACHE_DIR moves the file (default ~/.cache/foam-lsp).
        */
       if ( this.diskUsageCache__ !== undefined ) return this.diskUsageCache__;
       this.diskUsageCache__ = null;
       if ( process.env.FOAM_LSP_NO_CACHE ) return null;
       try {
         var fs_ = require('fs'), crypto = require('crypto'), os = require('os'), path_ = require('path');
+        var source = this.sourceKey_();
+        if ( ! source ) return null;
         var h = crypto.createHash('sha1');
-        var srcDir = __dirname;
-        fs_.readdirSync(srcDir).filter(function(f) { return /\.js$/.test(f); }).sort().forEach(function(f) {
-          h.update(f); h.update(fs_.readFileSync(path_.join(srcDir, f)));
-        });
-        h.update(this.foamParseSources_().join('\n'));
+        h.update(source);
         h.update(this.getAllClassIds().slice().sort().join('\n'));
         h.update(this.getClassTypedPropertyNames().slice().sort().join('\n'));
         var roots = globalThis.__foamLSPRoots__ || {};
@@ -1651,17 +1649,29 @@ foam.CLASS({
       return this.diskUsageCache__;
     },
 
-    function foamParseSources_() {
+    function sourceKey_() {
       /**
-       * The text of foam3's src/foam/parse/*.js, in name order. The LSP
-       * grammars extend those classes, so a foam3 update that changes one can
-       * change what an unchanged file harvests.
+       * Hash of the LSP's src/*.js and foam3's src/foam/parse/*.js, which the
+       * grammars extend. Taken once, by buildFileIndex at boot, so a file
+       * edited while the LSP runs never keys what the loaded code harvested.
+       * The whole parse folder, so a class moving between its files still
+       * counts. Null, with a log line, when a file can't be read.
        */
-      var fs_ = require('fs'), path_ = require('path');
-      var dir = path_.join(globalThis.__foamLSPRoots__.foam3, 'src', 'foam', 'parse');
-      return fs_.readdirSync(dir).filter(function(f) { return /\.js$/.test(f); }).sort().map(function(f) {
-        return f + '\n' + fs_.readFileSync(path_.join(dir, f), 'utf8');
-      });
+      if ( this.sourceKey__ !== undefined ) return this.sourceKey__;
+      this.sourceKey__ = null;
+      try {
+        var fs_ = require('fs'), path_ = require('path');
+        var h = require('crypto').createHash('sha1');
+        [ __dirname, path_.join(globalThis.__foamLSPRoots__.foam3, 'src', 'foam', 'parse') ].forEach(function(dir) {
+          fs_.readdirSync(dir).filter(function(f) { return /\.js$/.test(f); }).sort().forEach(function(f) {
+            h.update(f); h.update(fs_.readFileSync(path_.join(dir, f)));
+          });
+        });
+        this.sourceKey__ = h.digest('hex');
+      } catch ( e ) {
+        require('./logError').logLspError('cache source key', e);
+      }
+      return this.sourceKey__;
     },
 
     function saveDiskUsageCache_() {

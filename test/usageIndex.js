@@ -732,28 +732,39 @@ try {
   fsT.readdirSync(realParse).filter(function(f) { return /\.js$/.test(f); }).forEach(function(f) {
     fsT.copyFileSync(pathT.join(realParse, f), pathT.join(copyParse, f));
   });
-  function keyWithFoam3(root) {
-    var real = roots.foam3;
+  // opt_boot: hash the sources again, as a new boot does.
+  function keyWithFoam3(root, opt_boot) {
+    var real = roots.foam3, bootKey = index.sourceKey__;
     roots.foam3 = root;
     index.diskUsageCache__ = undefined;
-    try { return index.diskUsageCache_().key; } finally { roots.foam3 = real; }
+    if ( opt_boot ) index.sourceKey__ = undefined;
+    try { return index.diskUsageCache_().key; } finally { roots.foam3 = real; index.sourceKey__ = bootKey; }
   }
-  var key0 = keyWithFoam3(roots.foam3);
-  test(keyWithFoam3(copyRoot) === key0, 'fixture: an unchanged copy of foam3/src/foam/parse gives the same key');
+  var key0 = keyWithFoam3(roots.foam3, true);
+  test(keyWithFoam3(copyRoot, true) === key0, 'fixture: an unchanged copy of foam3/src/foam/parse gives the same key');
   fsT.appendFileSync(pathT.join(copyParse, 'parse.js'), '\n// changed\n');
-  test(keyWithFoam3(copyRoot) !== key0, 'a change to a foam3 foam/parse file changes the usage cache key');
+  test(keyWithFoam3(copyRoot, true) !== key0, 'a change to a foam3 foam/parse file changes the usage cache key at the next boot');
+  // The running process still holds the grammar it loaded at boot.
+  test(keyWithFoam3(copyRoot) === key0, 'a foam/parse file changed after boot does not re-key the running process');
+  var bootIndex = foam.parse.lsp.FoamIndex.create();
+  bootIndex.buildFileIndex();
+  test(bootIndex.sourceKey__ === index.sourceKey_(), 'buildFileIndex takes the source hash at boot, before any cache opens');
 
   // FOAM_LSP_NO_CACHE: no cache object, every call parses.
   process.env.FOAM_LSP_NO_CACHE = '1';
-  index.diskUsageCache__ = undefined;
-  var noCache = index.diskUsageCache_();
-  var names;
-  parses = countParses(function() { names = index.usageNames_(viewFile, KINDS); });
-  delete process.env.FOAM_LSP_NO_CACHE;
+  var noCache, names;
+  try {
+    index.diskUsageCache__ = undefined;
+    noCache = index.diskUsageCache_();
+    parses = countParses(function() { names = index.usageNames_(viewFile, KINDS); });
+  } finally {
+    delete process.env.FOAM_LSP_NO_CACHE;
+  }
   test(noCache === null, 'FOAM_LSP_NO_CACHE turns the disk cache off');
   test(parses === 1 && names && names.memberRef.length > 0, 'FOAM_LSP_NO_CACHE still harvests by parsing (parses: ' + parses + ')');
 
   index.diskUsageCache__ = undefined;
+  require('fs').rmSync(process.env.FOAM_LSP_CACHE_DIR, { recursive: true, force: true });
   delete process.env.FOAM_LSP_CACHE_DIR;
 } catch (err) {
   test(false, 'usageNames_ cache section threw: ' + err.message);
