@@ -749,9 +749,12 @@ try {
   test(loadedWithFoam3(copyRoot, true) === false, 'a change to a foam3 foam/parse file invalidates the saved usage cache at the next boot');
   // The running process still holds the grammar it loaded at boot.
   test(loadedWithFoam3(copyRoot) === true, 'a foam/parse file changed after boot does not re-key the running process');
+  // No pom walk: the hash must come from buildFileIndex itself, not a cache it opens.
   var bootIndex = foam.parse.lsp.FoamIndex.create();
+  bootIndex.indexPomFiles_ = bootIndex.walkSkippedProjects_ = function() {};
   bootIndex.buildFileIndex();
-  test(bootIndex.sourceKey__ === index.sourceKey_(), 'buildFileIndex takes the source hash at boot, before any cache opens');
+  test(typeof bootIndex.sourceKey__ === 'string' && bootIndex.sourceKey__ === index.sourceKey_(),
+    'buildFileIndex takes the source hash at boot, before any cache opens');
 
   // FOAM_LSP_NO_CACHE: no cache object, every call parses.
   process.env.FOAM_LSP_NO_CACHE = '1';
