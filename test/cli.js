@@ -78,6 +78,8 @@ facts.extract('src/a/Map.js', "Array.prototype.map = function(f) { f.constructor
 test(globalThis.leakedByMap === undefined, 'a file\'s own Array methods are never handed a function of the CLI\'s realm');
 var forged = facts.extract('src/a/Forge.js', 'JSON.stringify = function() { return \'{"models":[{"package":{"toString":1},"name":"Z"},{"type":"CLASS","line":1,"methods":[[{"a":1}]],"properties":[{"x":1}],"requires":"no"}]}\'; }; foam.CLASS({ name: "A" });');
 test(Array.isArray(forged.m), 'a forged dump (the file replaced JSON.stringify) does not throw out of extract');
+var slow = facts.extract('src/a/Slow.js', "foam.CLASS({ package: 'a', name: 'T' }); foam.CLASS({ package: 'a', name: 'U', methods: [ { name: 'm', get code() { for (;;) {} } } ] }); foam.CLASS({ package: 'a', name: 'V' });");
+test(slow.m.map(function(r) { return r.id; }).join() === 'a.T,a.V' && slow.x, 'a getter that spins loses its own model only, and flags the file');
 test(facts.extract('src/a/Get.js', 'foam.CLASS({ get name() { for (;;) {} } });').x !== undefined, 'a getter that never returns stops at the time limit instead of hanging the CLI');
 test(facts.extract('src/a/Loop.js', "foam.CLASS({ package: 'a', name: 'L' });\nfor (;;) {}").x === 'timeout', 'an endless loop stops at the time limit and flags the file');
 var isArray = Array.isArray;
@@ -108,7 +110,14 @@ var done = manifestLib.manifest(roots).then(function(files) {
   test(by['src/a/New.js'] && by['src/a/New.js'].dirty, 'an untracked file is listed');
   test(by['src/a/Iface.js'] && by['src/a/Iface.js'].deleted && by['src/a/Iface.js'].sha === ifaceSha, 'a file deleted in the working tree is listed as deleted, with its HEAD blob');
   test(by['src/foam.js'] && Object.keys(by).every(function(p) { return /^src\//.test(p); }), 'only files under src/ are listed');
-  return repo;
+  var fresh = tmp();
+  git(fresh, [ 'init', '-q' ]);
+  write(fresh, 'src/a/S.js', "foam.CLASS({ package: 'a', name: 'S' });\n");
+  git(fresh, [ 'add', '-A' ]);
+  return manifestLib.manifest({ project: fresh, foam3: fresh }).then(function(nf) {
+    test(nf.length === 1 && nf[0].dirty, 'a repository with no commit yet lists its staged files as changed');
+    return repo;
+  });
 }).then(function() {
   section('CLI - shared content-keyed cache');
   process.env.FOAM_LSP_CACHE_DIR = tmp();
@@ -140,6 +149,9 @@ var done = manifestLib.manifest(roots).then(function(files) {
   }).then(function(m2) {
     var edited = factStore.factsFor(m2);
     test(edited.misses === 1, 'one edited file is the only miss');
+    write(repo2, 'src/a/Loop.js', "foam.CLASS({ package: 'a', name: 'L' });\nfor (;;) {}\n");
+    var loop = [ { path: 'src/a/Loop.js', abs: path.join(repo2, 'src/a/Loop.js'), sha: git(repo2, [ 'hash-object', 'src/a/Loop.js' ]).trim(), dirty: true } ];
+    test(factStore.factsFor(loop).byPath.get('src/a/Loop.js').x === 'timeout' && factStore.factsFor(loop).misses === 1, 'a timeout is not stored: it depends on the load, not on the bytes');
   });
 }).then(function() {
   section('CLI - worktree index');

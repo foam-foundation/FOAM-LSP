@@ -87,7 +87,7 @@ function render(result) {
   else if ( cmd === 'hierarchy' ) out = idx.hierarchy(arg);
   else if ( cmd === 'changes' ) {
     var paths = argv.length ? argv.map(function(p) { return path.isAbsolute(p) ? path.relative(idx.roots.project, p) : p; }) : idx.dirty;
-    out = paths.map(function(p) { return idx.describe(p, limit) || { path: p, models: [] }; });
+    out = paths.map(function(p) { return idx.describe(p, limit) || { path: p, deleted: idx.gone.has(p), models: [] }; });
   }
   else out = {
     project: idx.roots.project, files: idx.files.length - idx.gone.size, classes: idx.defs.size,
