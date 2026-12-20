@@ -44,7 +44,7 @@ positions 0-based) rather than raw LSP JSON.
 |---|---|---|
 | `foam_hover` | `symbol` \| `uri`+`line`+`character` | Class docs, property types, method signatures, short-name resolution |
 | `foam_definition` | `symbol` \| `uri`+`line`+`character` | Source location for classes in `extends:`, `requires:`, `of:`, property types |
-| `foam_references` | `symbol` \| `uri`+`line`+`character` | Direct subclasses and implementors, and JS/javaCode/string/journal (.jrl) usages; no hand-written `.java` callers |
+| `foam_references` | `symbol` \| `uri`+`line`+`character` | Direct subclasses and implementors, and JS/javaCode/string/journal (.jrl) usages; no hand-written `.java` callers, test-flagged files or journals over 2 MB |
 | `foam_implementation` | `symbol` \| `uri`+`line`+`character` | Classes that name the interface in `implements:` (or direct subclasses); not their subclasses |
 | `foam_type_definition` | `symbol` \| `uri`+`line`+`character` | For a property usage, the property's type class |
 | `foam_type_hierarchy` | `symbol` \| position, `direction` (`subtypes`/`supertypes`/`both`) | Supertypes (extends chain, no interfaces) and/or direct subtypes (subclasses + implementors) |

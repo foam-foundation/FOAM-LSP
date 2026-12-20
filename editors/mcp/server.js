@@ -269,7 +269,7 @@ function toolSchemas() {
     },
     {
       name:        'foam_references',
-      description: 'Who uses class X? Use instead of grep for "who extends X", "who implements X", "what uses / references X", "where is X required or imported": returns the direct subclasses and implementors (not their subclasses) and every JS usage, javaCode block, context-key string and .jrl journal row that names X, in one call, with path:line:character. Address by symbol name ("foam.core.ruler.RuleAction") or cursor position.',
+      description: 'Who uses class X? Use instead of grep for "who extends X", "who implements X", "what uses / references X", "where is X required or imported": returns the direct subclasses and implementors (not their subclasses) and the JS usages, javaCode blocks, context-key strings and .jrl journal rows that name X, in one call, with path:line:character. Address by symbol name ("foam.core.ruler.RuleAction") or cursor position.',
       inputSchema: { type: 'object', properties: target }
     },
     {
@@ -1058,6 +1058,7 @@ function main() {
             'grep instead for: property-usage sweeps, refined property types. ' +
             'Hand-written .java files: foam_references lists only the ones that extend or ' +
             'implement X, foam_type_hierarchy and foam_implementation list none; grep *.java for other uses. ' +
+            'Test-flagged files and journals over 2 MB are not indexed; grep those too. ' +
             'Name-addressable: symbol: "DetailView", a class id, or ' +
             '"Class.member". First call boots the LSP (~10-15s). Index reflects the ' +
             'checkout, not uncommitted edits — read changed files directly.'
