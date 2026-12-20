@@ -1791,25 +1791,36 @@ foam.CLASS({
       if ( ! job ) return;
       this.harvest_ = null;
       var got = this.waitJob_(job);
-      if ( ! got || ! Object.keys(got).length ) { this.harvestFailed_ = true; return; }
-      this.diskCache_('usage-names', 'usageCacheKey_').merge(got);
+      // A job that was killed or came back empty is not started again: its wait would block the LSP once more.
+      if ( job.killed || ! got || ! Object.keys(got).length ) this.harvestFailed_ = true;
+      if ( got ) this.diskCache_('usage-names', 'usageCacheKey_').merge(got);
+    },
+
+    function sourceChanged_() {
+      /** Why this checkout no longer matches the code the LSP booted on (a branch switch), or null when it does. */
+      try {
+        return require('./sourceHash')(globalThis.__foamLSPRoots__.foam3) === this.sourceKey_() ? null :
+          'the LSP or foam3 parse sources changed since the LSP started';
+      } catch ( e ) {
+        return e.message;
+      }
     },
 
     function startJob_(mode, files, extra) {
       /**
        * Starts bin/harvest.js on `files` and returns { dir, out, child, startedAt },
        * or null when there are too few files to be worth it (under 200), workers are
-       * off (FOAM_LSP_NO_WORKERS) or the start fails. The script forks workers that
+       * off (FOAM_LSP_NO_WORKERS), the checkout changed since the LSP booted
+       * (sourceChanged_) or the start fails. The script forks workers that
        * each boot foam3's core and the LSP grammar (no project models), and parse
        * their share in the manner `mode` names: 'usage' (the usage index's name
        * lists) or 'models' (fileModelSummary_ rows).
        */
       if ( process.env.FOAM_LSP_NO_WORKERS || files.length < 200 ) return null;
       // After a branch switch the worker would load other code than this LSP runs, and its rows would be cached under this LSP's key.
-      try {
-        if ( require('./sourceHash')(globalThis.__foamLSPRoots__.foam3) !== this.sourceKey_() ) throw new Error('the LSP or foam3 parse sources changed since the LSP started');
-      } catch ( e ) {
-        require('./logError').logLspError('harvest ' + mode, e.message + '; the LSP parses the files itself');
+      var changed = this.sourceChanged_();
+      if ( changed ) {
+        require('./logError').logLspError('harvest ' + mode, changed + '; the LSP parses the files itself');
         return null;
       }
       var fs_ = require('fs'), os = require('os'), path_ = require('path');
@@ -1819,7 +1830,7 @@ foam.CLASS({
         var out    = path_.join(dir, 'out.json');
         fs_.writeFileSync(params, JSON.stringify(Object.assign({
           mode: mode, roots: globalThis.__foamLSPRoots__, files: files, out: out,
-          workers: Math.min(8, Math.max(2, os.cpus().length - 2)), sourceKey: this.sourceKey_()
+          workers: Math.min(8, Math.max(2, os.cpus().length - 2))
         }, extra)));
         var child = require('child_process').spawn(process.execPath,
           [ path_.join(__dirname, '..', 'bin', 'harvest.js'), params ], { stdio: [ 'ignore', 'ignore', 'ignore', 'ipc' ] });
@@ -1851,7 +1862,8 @@ foam.CLASS({
         while ( ! fs_.existsSync(job.out) && ! this.jobEnded_(job) ) Atomics.wait(nap, 0, 0, 50);
         if ( ! fs_.existsSync(job.out) && job.child.exitCode === null && job.child.signalCode === null ) {
           job.child.kill();
-          // The job writes its result on SIGTERM; removing the folder meanwhile would fail.
+          job.killed = true;
+          // The job writes its result on SIGTERM (the rows done so far); removing the folder meanwhile would fail.
           var killedAt = Date.now();
           while ( ! fs_.existsSync(job.out) && Date.now() - killedAt < 1000 ) Atomics.wait(nap, 0, 0, 20);
         }
@@ -1865,6 +1877,12 @@ foam.CLASS({
         var got = JSON.parse(fs_.readFileSync(job.out, 'utf8'));
         if ( got.skipped || got.failed.length ) {
           logLspError('harvest ' + job.mode, got.skipped + ' files skipped; ' + ( got.failed.join('; ') || 'no worker failed' ) + '; the LSP parses those files itself');
+        }
+        // The sources can change while the workers boot, after startJob_ checked them.
+        var changed = this.sourceChanged_();
+        if ( changed ) {
+          logLspError('harvest ' + job.mode, changed + '; its rows are dropped and the LSP parses the files itself');
+          return null;
         }
         return got.results;
       } catch ( e ) {

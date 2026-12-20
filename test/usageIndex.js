@@ -931,10 +931,6 @@ try {
   test(sample.every(function(f) {
     return models[f] && JSON.stringify(models[f].value) === JSON.stringify(index.fileModelSummary_(f, fsH));
   }), 'workers return a model row for every sample file, equal to the in-process row');
-  var stale = runHarvestFull('models', sample, { sourceKey: 'not-this-checkout' });
-  test(Object.keys(stale.results).length === 0 && /sources changed/.test(stale.failed.join()),
-    'a job whose sources differ from the LSP boot key parses nothing: ' + JSON.stringify(stale.failed));
-
   // The LSP itself refuses to start a job once its checkout differs from what it booted on.
   var cpS = require('child_process'), spawnS = cpS.spawn, spawnsS = 0, noWorkersS = process.env.FOAM_LSP_NO_WORKERS, errS = console.error;
   var staleFiles = [];
@@ -942,9 +938,15 @@ try {
   delete process.env.FOAM_LSP_NO_WORKERS;
   cpS.spawn = function() { spawnsS++; return spawnS.apply(this, arguments); };
   index.sourceKey_ = function() { return 'not-this-checkout'; };
-  console.error = function() {};
+  var staleTraces = [];
+  console.error = function(m) { staleTraces.push(String(m)); };
   try {
     var staleJob = index.startJob_('usage', staleFiles, {});
+    // A job whose checkout changed while it ran: its rows are dropped.
+    var staleDir = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-stale-'));
+    fsH.writeFileSync(pathH.join(staleDir, 'out.json'), JSON.stringify({ results: { a: 1 }, skipped: 0, failed: [] }));
+    var staleGot = index.waitJob_({ mode: 'usage', dir: staleDir, out: pathH.join(staleDir, 'out.json'), startedAt: Date.now(),
+      child: { exitCode: 0, signalCode: null, kill: function() {} } });
   } finally {
     cpS.spawn = spawnS;
     delete index.sourceKey_;
@@ -952,7 +954,10 @@ try {
     if ( noWorkersS !== undefined ) process.env.FOAM_LSP_NO_WORKERS = noWorkersS;
     if ( staleJob ) fsH.rmSync(staleJob.dir, { recursive: true, force: true });
   }
-  test(staleJob === null && spawnsS === 0, 'startJob_ spawns nothing once the checkout differs from the boot key (spawns: ' + spawnsS + ')');
+  test(staleJob === null && spawnsS === 0 && staleTraces.some(function(t) { return /harvest usage: the LSP or foam3 parse sources changed.*parses the files itself/.test(t); }),
+    'startJob_ spawns nothing once the checkout differs from the boot key, and says so (spawns: ' + spawnsS + ')');
+  test(staleGot === null && ! fsH.existsSync(staleDir) && staleTraces.some(function(t) { return /its rows are dropped/.test(t); }),
+    'rows that come back after the checkout changed are dropped, and the drop is logged');
 
   // The cache key moves when either harvest worker file changes: their rows are cached too.
   var keyRoot = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-key-'));
@@ -1021,7 +1026,7 @@ try {
   var goneKept = fsH.existsSync(goneDir);
   if ( goneLeft ) require('child_process').spawnSync('pkill', [ '-9', '-f', goneDir ]);
   fsH.rmSync(goneDir, { recursive: true, force: true });
-  // A job past its time is killed and writes its result as it goes: waitJob_ still cleans up and answers null.
+  // A job past its time is killed and writes what it has done (nothing here): waitJob_ still cleans up.
   var lateDir = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-late-'));
   var lateStall = pathH.join(lateDir, 'Stall.js'), lateFiles = [];
   fsH.writeFileSync(lateStall, "foam.CLASS({ package: 'test.stall', name: 'Stall' });\nwhile ( true ) {}\n");
@@ -1050,6 +1055,23 @@ try {
   fsH.rmSync(lateDir, { recursive: true, force: true });
   test(! lateThrew && ( lateGot === null || ( lateGot && Object.keys(lateGot).length === 0 ) ) && ! lateLeft && ! lateListener,
     'a killed late job answers no rows and is cleaned up (threw: ' + lateThrew + ', got: ' + JSON.stringify(lateGot) + ', folder left: ' + lateLeft + ', exit listener left: ' + lateListener + ')');
+
+  // A killed usage job keeps the rows it finished, and is not started again.
+  var killedFile = '/nonexistent/killed.js', harvestH2 = index.harvest_;
+  index.waitJob_ = function(job) { job.killed = true; var r = {}; r[killedFile] = { mtimeMs: 1, size: 1, value: {} }; return r; };
+  index.harvest_ = { mode: 'usage' };
+  try {
+    index.waitHarvest_();
+    var killedDisk = index.diskCache_('usage-names', 'usageCacheKey_');
+    var killedKept = !! killedDisk && !! killedDisk.files[killedFile];
+    var killedFailed = index.harvestFailed_ === true;
+  } finally {
+    delete index.waitJob_;
+    index.harvest_ = harvestH2;
+    index.harvestFailed_ = false;
+    if ( killedDisk ) delete killedDisk.files[killedFile];
+  }
+  test(killedKept && killedFailed, 'a killed usage job keeps its rows and is not started again (kept: ' + killedKept + ', failed: ' + killedFailed + ')');
 
   // A cleanup that fails is logged, and leaves the exit listener to drop the folder later.
   var cleanDir = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-clean-'));
