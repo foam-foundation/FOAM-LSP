@@ -562,6 +562,15 @@ foam.CLASS({
     'journalValues: short names inside a nested object read as full names and merge');
   test(byId(wN, 'w').value === 1 && byId(wN, 'w').source === 'SET',
     'journalValues: a Reference to a class not loaded does not stop the answer');
+  // A class of its own: FOAM stops calling a factory that threw more than ten times.
+  foam.CLASS({ package: 'foam.parse.lsp.test', name: 'JvRefOnly', properties: [ { class: 'Reference', of: 'zz.AlsoNotLoaded', name: 'ref' }, { class: 'Int', name: 'n' } ] });
+  var logErr = require('../src/logError'), logged = 0, realLog = logErr.logLspError;
+  logErr.logLspError = function(ctx) { if ( /javaInfoType/.test(ctx) ) logged++; };
+  try {
+    fsMod.writeFileSync(jvDir + '/deployment/a/wrap50.jrl', new Array(51).join('p({"class":"foam.parse.lsp.test.JvRefOnly","ref":"r","n":1})\n'));
+    jvHandler.values({ path: 'deployment/a/wrap50.jrl', property: 'n' });
+  } finally { logErr.logLspError = realLog; }
+  test(logged === 1, 'journalValues: a property whose javaInfoType throws logs once per call, not once per row (got ' + logged + ')');
 }
 
 module.exports = { done: lintSyncDone };

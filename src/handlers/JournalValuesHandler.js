@@ -193,10 +193,14 @@ foam.CLASS({
     function isNested_(prop) {
       /** Whether the server merges this property's object (mergeProperty's AbstractFObjectPropertyInfo). */
       if ( ! prop ) return false;
+      var memo = this.nestedMemo_;
+      if ( memo && memo.has(prop) ) return memo.get(prop);
       var info = null;
       // A Reference to a class this process has not loaded throws from its javaInfoType factory.
-      try { info = prop.javaInfoType; } catch (e) { require('../logError').logLspError('journalValues: javaInfoType of ' + prop.name, e); }
-      return info === 'foam.lang.AbstractFObjectPropertyInfo' || foam.lang.FObjectProperty.isInstance(prop);
+      try { info = prop.javaInfoType; } catch (e) { require('../logError').logLspError('journalValues: javaInfoType of ' + prop, e); }
+      var nested = info === 'foam.lang.AbstractFObjectPropertyInfo' || foam.lang.FObjectProperty.isInstance(prop);
+      if ( memo ) memo.set(prop, nested);
+      return nested;
     },
 
     function ofClass_(prop) {
@@ -285,6 +289,8 @@ foam.CLASS({
       if ( ! params.path ) throw new Error('provide "path": a .jrl file or glob relative to the workspace root');
       var files  = this.journalFiles_(params.path);
       var loader = this.JrlLoader.create();
+      // One answer per property per call, so a throwing property logs once.
+      this.nestedMemo_ = new WeakMap();
       var want   = params.class ? String(params.class) : null;
       var rows   = [], unreadable = [], byName = Object.create(null);
       for ( var f = 0 ; f < files.length ; f++ ) {
