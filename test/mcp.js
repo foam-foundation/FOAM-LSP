@@ -537,6 +537,31 @@ foam.CLASS({
   test(jvHandler.isNested_(foam.lang.Proxy.create({ name: 'x' })) && jvHandler.isNested_(foam.lang.Promised.create({ name: 'x' })) &&
        jvHandler.isNested_(foam.lang.FObjectProperty.create({ name: 'x' })) && ! jvHandler.isNested_(foam.lang.FObjectArray.create({ name: 'x' })),
     'journalValues: Proxy and Promised objects merge like FObjectProperty, as mergeProperty does; arrays are replaced');
+
+  foam.CLASS({
+    package: 'foam.parse.lsp.test', name: 'JvWrap',
+    properties: [
+      'id',
+      { class: 'Proxy', of: 'foam.parse.lsp.test.JvInner', name: 'px' },
+      { class: 'FObjectProperty', of: 'foam.parse.lsp.test.JvShort', name: 'sh' },
+      { class: 'Reference', of: 'zz.NotLoaded', name: 'ref' },
+      { class: 'Int', name: 'n' }
+    ]
+  });
+  var WR = '"class":"foam.parse.lsp.test.JvWrap"';
+  fsMod.writeFileSync(jvDir + '/deployment/a/wrap.jrl',
+    'p({' + WR + ',"id":"w","px":{' + I + ',"a":1},"sh":{"l":"fr","t":"x"},"ref":"r1","n":1})\n' +
+    'p({' + WR + ',"id":"w","px":{' + I + ',"b":2},"sh":{"s":"k"},"ref":"r2"})\n');
+  var wA = jvHandler.values({ path: 'deployment/a/wrap.jrl', property: 'px.a' });
+  var wB = jvHandler.values({ path: 'deployment/a/wrap.jrl', property: 'px.b' });
+  var wT = jvHandler.values({ path: 'deployment/a/wrap.jrl', property: 'sh.target' });
+  var wN = jvHandler.values({ path: 'deployment/a/wrap.jrl', property: 'n' });
+  test(byId(wA, 'w').value === 1 && byId(wA, 'w').line === 1 && byId(wB, 'w').value === 2 && byId(wB, 'w').line === 2,
+    'journalValues: two rows of one id merge a Proxy property\'s object');
+  test(byId(wT, 'w').value === 'x' && byId(wT, 'w').source === 'SET' && byId(wT, 'w').line === 1,
+    'journalValues: short names inside a nested object read as full names and merge');
+  test(byId(wN, 'w').value === 1 && byId(wN, 'w').source === 'SET',
+    'journalValues: a Reference to a class not loaded does not stop the answer');
 }
 
 module.exports = { done: lintSyncDone };

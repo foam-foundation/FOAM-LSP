@@ -192,7 +192,11 @@ foam.CLASS({
 
     function isNested_(prop) {
       /** Whether the server merges this property's object (mergeProperty's AbstractFObjectPropertyInfo). */
-      return !! prop && ( prop.javaInfoType === 'foam.lang.AbstractFObjectPropertyInfo' || foam.lang.FObjectProperty.isInstance(prop) );
+      if ( ! prop ) return false;
+      var info = null;
+      // A Reference to a class this process has not loaded throws from its javaInfoType factory.
+      try { info = prop.javaInfoType; } catch (e) { require('../logError').logLspError('journalValues: javaInfoType of ' + prop.name, e); }
+      return info === 'foam.lang.AbstractFObjectPropertyInfo' || foam.lang.FObjectProperty.isInstance(prop);
     },
 
     function ofClass_(prop) {
