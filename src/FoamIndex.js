@@ -1164,6 +1164,8 @@ foam.CLASS({
        *   'foam.u2.Element':     { path: '/.../Element2.js', flags: ['web'] }
        * }
        */
+      // The disk caches' source hash, taken at boot (sourceKey_).
+      this.sourceKey_();
       this.fileIndex_ = {};
       this.libIndex_ = {};
       this.refinementIndex_ = {};
@@ -1381,13 +1383,12 @@ foam.CLASS({
       /**
        * An on-disk cache of one result per file, so a restart redoes only the
        * files that changed: <name>-<project hash>.json under FOAM_LSP_CACHE_DIR
-       * (default ~/.cache/foam-lsp). Wholly invalid when the LSP sources (src/ and
-       * the harvest worker, which writes rows too), or the strings the
-       * opt_keyMethod method returns, change. get(file, st) answers the value put
-       * for the file while its mtime and size match st; missing(files) lists the
-       * files get misses; merge(rows) adds rows a harvest worker wrote;
-       * saveDiskCaches_ writes the changed ones. Null when FOAM_LSP_NO_CACHE is
-       * set or the cache can't be set up.
+       * (default ~/.cache/foam-lsp). Wholly invalid when the sources hashed at boot
+       * (sourceKey_), or the strings the opt_keyMethod method returns, change.
+       * get(file, st) answers the value put for the file while its mtime and
+       * size match st; missing(files) lists the files get misses; merge(rows)
+       * adds rows a harvest worker wrote; saveDiskCaches_ writes the changed
+       * ones. Null when FOAM_LSP_NO_CACHE is set or the cache can't be set up.
        */
       var caches = this.diskCaches_ || ( this.diskCaches_ = {} );
       if ( caches[name] !== undefined ) return caches[name];
@@ -1395,13 +1396,10 @@ foam.CLASS({
       if ( process.env.FOAM_LSP_NO_CACHE ) return null;
       try {
         var fs_ = require('fs'), crypto = require('crypto'), os = require('os'), path_ = require('path');
+        var source = this.sourceKey_();
+        if ( ! source ) return null;
         var h = crypto.createHash('sha1');
-        fs_.readdirSync(__dirname).filter(function(f) { return /\.js$/.test(f); }).sort().forEach(function(f) {
-          h.update(f); h.update(fs_.readFileSync(path_.join(__dirname, f)));
-        });
-        [ 'bin/harvest.js', 'HarvestMaker.js' ].forEach(function(f) {
-          h.update(f); h.update(fs_.readFileSync(path_.join(__dirname, '..', f)));
-        });
+        h.update(source);
         ( opt_keyMethod ? this[opt_keyMethod]() : [] ).forEach(function(s) { h.update(s); });
         var key   = h.digest('hex');
         var roots = globalThis.__foamLSPRoots__ || {};
@@ -1876,6 +1874,26 @@ foam.CLASS({
         this.getAllClassIds().slice().sort().join('\n'),
         this.getClassTypedPropertyNames().slice().sort().join('\n')
       ];
+    },
+
+    function sourceKey_() {
+      /**
+       * The source part of the disk cache key (src/sourceHash.js), taken once
+       * by buildFileIndex at boot. Null, with a log line, when it differs from
+       * the hash LSPMaker.init took before pmake loaded the sources: a file
+       * changed during boot, so the loaded code may not match it, and the
+       * cache stays off for the session.
+       */
+      if ( this.sourceKey__ !== undefined ) return this.sourceKey__;
+      this.sourceKey__ = null;
+      try {
+        var key = require('./sourceHash')(globalThis.__foamLSPRoots__.foam3);
+        if ( key !== globalThis.__foamLSPInitSourceHash__ ) throw new Error('LSP or foam3 parse sources changed while the LSP started');
+        this.sourceKey__ = key;
+      } catch ( e ) {
+        require('./logError').logLspError('cache source key', e);
+      }
+      return this.sourceKey__;
     },
 
     function getSymbolPosition(classId, memberName, kind) {
