@@ -1058,7 +1058,8 @@ function main() {
             'grep instead for: property-usage sweeps, refined property types. ' +
             'Hand-written .java files: foam_references lists only the ones that extend or ' +
             'implement X, foam_type_hierarchy and foam_implementation list none; grep *.java for other uses. ' +
-            'Test-flagged files and journals over 2 MB are not indexed; grep those too. ' +
+            'Test-flagged classes are not loaded: no tool resolves them and foam_references ' +
+            'does not search their code. foam_references also skips journals over 2 MB. Grep those. ' +
             'Name-addressable: symbol: "DetailView", a class id, or ' +
             '"Class.member". First call boots the LSP (~10-15s). Index reflects the ' +
             'checkout, not uncommitted edits — read changed files directly.'
