@@ -931,6 +931,26 @@ try {
   test(sample.every(function(f) {
     return models[f] && JSON.stringify(models[f].value) === JSON.stringify(index.fileModelSummary_(f, fsH));
   }), 'workers return a model row for every sample file, equal to the in-process row');
+  var stale = runHarvestFull('models', sample, { sourceKey: 'not-this-checkout' });
+  test(Object.keys(stale.results).length === 0 && /sources changed/.test(stale.failed.join()),
+    'a job whose sources differ from the LSP boot key parses nothing: ' + JSON.stringify(stale.failed));
+
+  // The cache key moves when either harvest worker file changes: their rows are cached too.
+  var keyRoot = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-key-'));
+  fsH.cpSync(pathH.join(__dirname, '..', 'src'), pathH.join(keyRoot, 'src'), { recursive: true });
+  fsH.mkdirSync(pathH.join(keyRoot, 'bin'));
+  fsH.copyFileSync(pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(keyRoot, 'bin', 'harvest.js'));
+  fsH.copyFileSync(pathH.join(__dirname, '..', 'HarvestMaker.js'), pathH.join(keyRoot, 'HarvestMaker.js'));
+  var keyOf = function() { return require('../src/sourceHash')(globalThis.__foamLSPRoots__.foam3, keyRoot); };
+  var key0 = keyOf();
+  fsH.appendFileSync(pathH.join(keyRoot, 'bin', 'harvest.js'), '\n');
+  var key1 = keyOf();
+  fsH.appendFileSync(pathH.join(keyRoot, 'HarvestMaker.js'), '\n');
+  var key2 = keyOf();
+  fsH.rmSync(keyRoot, { recursive: true, force: true });
+  test(key0 === require('../src/sourceHash')(globalThis.__foamLSPRoots__.foam3) && key1 !== key0 && key2 !== key1,
+    'the source key covers bin/harvest.js and HarvestMaker.js');
+
   var grid = index.getFilePath('foam.demos.grid.Controller');
   if ( grid ) test(! ( grid in runHarvest('models', [ grid ], {}) ),
     'a file whose eval needs classes the worker lacks is left for the LSP (Grid.js)');
@@ -982,6 +1002,36 @@ try {
   var goneKept = fsH.existsSync(goneDir);
   if ( goneLeft ) require('child_process').spawnSync('pkill', [ '-9', '-f', goneDir ]);
   fsH.rmSync(goneDir, { recursive: true, force: true });
+  // A job past its time is killed and writes its result as it goes: waitJob_ still cleans up and answers null.
+  var lateDir = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-late-'));
+  var lateStall = pathH.join(lateDir, 'Stall.js'), lateFiles = [];
+  fsH.writeFileSync(lateStall, "foam.CLASS({ package: 'test.stall', name: 'Stall' });\nwhile ( true ) {}\n");
+  for ( var lf = 0 ; lf < 200 ; lf++ ) lateFiles.push(lateStall);
+  var noWorkersL = process.env.FOAM_LSP_NO_WORKERS, errLate = console.error;
+  delete process.env.FOAM_LSP_NO_WORKERS;
+  index.jobEnded_ = function(job) { return Date.now() - job.startedAt >= 800; };
+  console.error = function() {};
+  try {
+    var lateJob = index.startJob_('models', lateFiles, { workers: 1 });
+    var lateGot = lateJob ? index.waitJob_(lateJob) : 'no job';
+  } catch ( e ) {
+    var lateThrew = e.message;
+  } finally {
+    delete index.jobEnded_;
+    console.error = errLate;
+    if ( noWorkersL !== undefined ) process.env.FOAM_LSP_NO_WORKERS = noWorkersL;
+  }
+  var lateLeft     = !! lateJob && fsH.existsSync(lateJob.dir);
+  var lateListener = !! lateJob && process.listeners('exit').indexOf(lateJob.drop) !== -1;
+  if ( lateJob ) {
+    require('child_process').spawnSync('pkill', [ '-9', '-f', lateJob.dir ]);
+    fsH.rmSync(lateJob.dir, { recursive: true, force: true });
+    process.removeListener('exit', lateJob.drop);
+  }
+  fsH.rmSync(lateDir, { recursive: true, force: true });
+  test(! lateThrew && lateGot === null && ! lateLeft && ! lateListener,
+    'a killed late job is answered null and cleaned up (threw: ' + lateThrew + ', got: ' + JSON.stringify(lateGot) + ', folder left: ' + lateLeft + ', exit listener left: ' + lateListener + ')');
+
   test(goneLeft === '' && ! goneKept, 'a job whose LSP exited stops its workers and removes its folder (left: ' + goneLeft + ', folder kept: ' + goneKept + ')');
 
   // startJob_ is what opens that channel, and drops the job folder if the LSP exits before reading it.
@@ -998,6 +1048,8 @@ try {
     };
     var ipcJob = index.startJob_('usage', fakeFiles, {});
     var dropOnExit = !! ipcJob && process.listeners('exit').indexOf(ipcJob.drop) !== -1;
+    if ( ipcJob ) ipcJob.drop();
+    var dropRemoved = !! ipcJob && ! fsH.existsSync(ipcJob.dir);
     console.error = function() {};
     if ( ipcJob ) index.waitJob_(ipcJob);
     var dropAfterWait = !! ipcJob && process.listeners('exit').indexOf(ipcJob.drop) !== -1;
@@ -1015,7 +1067,7 @@ try {
   }
   test(ipcJob && spawnOpts && spawnOpts.stdio[3] === 'ipc',
     'startJob_ gives the job an ipc channel (stdio: ' + JSON.stringify(spawnOpts && spawnOpts.stdio) + ')');
-  test(dropOnExit && ! dropAfterWait, 'a job folder is dropped on LSP exit until waitJob_ has read it (on exit: ' + dropOnExit + ', after the wait: ' + dropAfterWait + ')');
+  test(dropOnExit && dropRemoved && ! dropAfterWait, 'a job folder is dropped on LSP exit until waitJob_ has read it (on exit: ' + dropOnExit + ', drop removes it: ' + dropRemoved + ', after the wait: ' + dropAfterWait + ')');
   test(! failedThrew && failedJob === null && failEvents.indexOf('error') !== -1 && !! madeDir && ! fsH.existsSync(madeDir),
     'a spawn with no pid is listened to, cleaned up and answered null (threw: ' + failedThrew + ', events: ' + failEvents + ', folder: ' + madeDir + ')');
 

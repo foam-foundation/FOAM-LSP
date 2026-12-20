@@ -1812,14 +1812,14 @@ foam.CLASS({
         var out    = path_.join(dir, 'out.json');
         fs_.writeFileSync(params, JSON.stringify(Object.assign({
           mode: mode, roots: globalThis.__foamLSPRoots__, files: files, out: out,
-          workers: Math.min(8, Math.max(2, os.cpus().length - 2))
+          workers: Math.min(8, Math.max(2, os.cpus().length - 2)), sourceKey: this.sourceKey_()
         }, extra)));
         var child = require('child_process').spawn(process.execPath,
           [ path_.join(__dirname, '..', 'bin', 'harvest.js'), params ], { stdio: [ 'ignore', 'ignore', 'ignore', 'ipc' ] });
         child.on('error', function(e) { require('./logError').logLspError('harvest ' + mode, e); });
         // A failed spawn has no pid (and no channel); its 'error' event comes too late for a caller that waits at once.
         if ( ! child.pid ) throw new Error('could not start ' + process.execPath);
-        // The ipc channel closing tells a running job that the LSP exited; a job that already wrote its result is gone, so the LSP drops the folder.
+        // The ipc channel closing tells a running job that the LSP exited; a job that already wrote its result is gone, so process.exit drops the folder.
         var drop = function() { fs_.rmSync(dir, { recursive: true, force: true }); };
         process.once('exit', drop);
         return { mode: mode, dir: dir, out: out, child: child, startedAt: Date.now(), drop: drop };
@@ -1844,6 +1844,9 @@ foam.CLASS({
         while ( ! fs_.existsSync(job.out) && ! this.jobEnded_(job) ) Atomics.wait(nap, 0, 0, 50);
         if ( ! fs_.existsSync(job.out) ) {
           job.child.kill();
+          // The job writes its result on SIGTERM; removing the folder meanwhile would fail.
+          var killedAt = Date.now();
+          while ( ! fs_.existsSync(job.out) && Date.now() - killedAt < 1000 ) Atomics.wait(nap, 0, 0, 20);
           logLspError('harvest ' + job.mode, 'no result after ' + ( Date.now() - job.startedAt ) + ' ms; the LSP parses every file itself');
           return null;
         }
@@ -1859,8 +1862,12 @@ foam.CLASS({
         logLspError('harvest read', e);
         return null;
       } finally {
-        fs_.rmSync(job.dir, { recursive: true, force: true });
-        if ( job.drop ) process.removeListener('exit', job.drop);
+        try {
+          fs_.rmSync(job.dir, { recursive: true, force: true });
+          if ( job.drop ) process.removeListener('exit', job.drop);
+        } catch ( e ) {
+          logLspError('harvest cleanup', e);
+        }
       }
     },
 

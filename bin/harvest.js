@@ -12,7 +12,8 @@
 //
 // params.json: { mode: 'usage' | 'models', roots, files, out, workers } plus,
 // for 'usage', { classIds, propTypes, slotNames, kinds }, and optionally
-// deadlineMs (default DEADLINE_MS).
+// deadlineMs (default DEADLINE_MS) and sourceKey (src/sourceHash.js at the
+// LSP's boot: when this checkout no longer matches it, nothing is parsed).
 // This process only coordinates: it forks `workers` copies of itself, each
 // boots foam3's core plus the LSP classes (~1-3 s, no project models), and hands
 // them batches of files. It writes { results: { file: <the mode's row> },
@@ -78,6 +79,12 @@ function coordinator(paramsFile) {
     clearTimeout(c.timer);
     c.timer = setTimeout(function() { c.stalled = true; c.kill('SIGKILL'); }, deadline);
   };
+
+  // Rows made by other code than the LSP booted on would be saved under its cache key.
+  if ( params.sourceKey && require('../src/sourceHash')(params.roots.foam3) !== params.sourceKey ) {
+    failed.push('the LSP or foam3 parse sources changed since the LSP started');
+    finish();
+  }
 
   for ( var i = 0 ; i < params.workers ; i++ ) {
     var child = require('child_process').fork(__filename, [ '--worker', paramsFile ], { silent: true });
