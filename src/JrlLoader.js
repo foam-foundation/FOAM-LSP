@@ -81,37 +81,21 @@ foam.CLASS({
       var ordered = [];
       var nextId = 0;
 
-      var curLine = 0;
-
-      function put(obj) {
-        if ( ! obj || typeof obj !== 'object' ) return;
-        var key = (obj['class'] || '') + ':' + (obj.id != null ? obj.id : '__auto_' + (nextId++));
+      var calls = this.readEntries(content).calls;
+      for ( var i = 0 ; i < calls.length ; i++ ) {
+        var obj = calls[i].obj, key;
+        if ( calls[i].op === 'r' ) {
+          key = (obj['class'] || '') + ':' + (obj.id != null ? obj.id : '');
+          if ( objects[key] ) {
+            delete objects[key];
+            var idx = ordered.indexOf(key);
+            if ( idx !== -1 ) ordered.splice(idx, 1);
+          }
+          continue;
+        }
+        key = (obj['class'] || '') + ':' + (obj.id != null ? obj.id : '__auto_' + (nextId++));
         if ( ! objects[key] ) ordered.push(key);
-        objects[key] = { obj: obj, line: curLine };
-      }
-
-      function remove(obj) {
-        if ( ! obj || typeof obj !== 'object' ) return;
-        var key = (obj['class'] || '') + ':' + (obj.id != null ? obj.id : '');
-        if ( objects[key] ) {
-          delete objects[key];
-          var idx = ordered.indexOf(key);
-          if ( idx !== -1 ) ordered.splice(idx, 1);
-        }
-      }
-
-      // One entry at a time. Evaluating the whole journal as one function
-      // body means one unparseable entry — or one triple-quoted string,
-      // which is every real services.jrl — returns nothing at all.
-      var slices = this.sliceEntries(content);
-      for ( var i = 0 ; i < slices.length ; i++ ) {
-        curLine = slices[i].line;
-        try {
-          var fn = new Function('p', 'c', 'r', slices[i].text);
-          fn(put, put, remove);
-        } catch ( e ) {
-          // Malformed entry — it drops, the rest of the journal does not
-        }
+        objects[key] = { obj: obj, line: calls[i].line };
       }
 
       var result = [];
@@ -121,7 +105,36 @@ foam.CLASS({
       return result;
     },
 
-    function sliceEntries(content) {
+    function readEntries(content, opts) {
+      /**
+       * Every p/c/r call in the journal, in document order and unmerged:
+       * { calls: [ { op: 'p'|'c'|'r', obj, line } ], failed: [ line ] },
+       * lines 0-based. `failed` holds the entries that did not evaluate.
+       * opts.keepTriples keeps each """...""" value's text instead of "".
+       */
+      var calls = [], failed = [];
+      function recorder(op, line) {
+        return function(obj) {
+          if ( obj && typeof obj === 'object' ) calls.push({ op: op, obj: obj, line: line });
+        };
+      }
+      // One entry at a time. Evaluating the whole journal as one function
+      // body means one unparseable entry — or one triple-quoted string,
+      // which is every real services.jrl — returns nothing at all.
+      var slices = this.sliceEntries(content, opts);
+      for ( var i = 0 ; i < slices.length ; i++ ) {
+        var line = slices[i].line;
+        try {
+          var fn = new Function('p', 'c', 'r', slices[i].text);
+          fn(recorder('p', line), recorder('c', line), recorder('r', line));
+        } catch ( e ) {
+          failed.push(line);
+        }
+      }
+      return { calls: calls, failed: failed };
+    },
+
+    function sliceEntries(content, opts) {
       /**
        * Cut journal text into one evaluable slice per entry:
        * [ { text, line, startPos } ], in document order.
@@ -130,7 +143,8 @@ foam.CLASS({
        * this is position surgery, not pattern matching — a `"""` written
        * inside an ordinary string cannot be mistaken for a real one. Each
        * slice has its triple-quoted spans replaced by an empty string,
-       * which is what makes it valid JavaScript.
+       * which is what makes it valid JavaScript. opts.keepTriples puts the
+       * span's text there instead, as FOAM reads it.
        *
        * A journal the grammar cannot read at all yields one slice holding
        * the whole text, so a caller still gets the old behaviour rather
@@ -159,7 +173,7 @@ foam.CLASS({
         }
 
         out.push({
-          text:     this.spliceTriples_(content.substring(start, end), spans),
+          text:     this.spliceTriples_(content.substring(start, end), spans, opts && opts.keepTriples),
           line:     pos.entries[i].line,
           startPos: start
         });
@@ -167,20 +181,41 @@ foam.CLASS({
       return out;
     },
 
-    function spliceTriples_(content, tripleSpans) {
+    function spliceTriples_(content, tripleSpans, keep) {
       /**
-       * Replace """...""" spans (positions relative to `content`) with an
-       * empty JS string so the content becomes evaluable.
+       * Replace """...""" spans (positions relative to `content`) with a
+       * JS string so the content becomes evaluable: empty, or with `keep`
+       * the span's text.
        */
       var out = '';
       var last = 0;
       for ( var i = 0 ; i < tripleSpans.length ; i++ ) {
         var s = tripleSpans[i];
         if ( s.startPos < last ) continue;
-        out += content.substring(last, s.startPos) + '""';
+        out += content.substring(last, s.startPos) +
+          ( keep ? JSON.stringify(this.unescapeTriple_(content.substring(s.startPos + 3, s.endPos - 3))) : '""' );
         last = s.endPos;
       }
       return out + content.substring(last);
+    },
+
+    function unescapeTriple_(body) {
+      /**
+       * A """ body as foam.lib.json.StringParser reads it: a backslash takes
+       * the next char, \n \t \r \f \b and \uXXXX as escapes, any other as itself.
+       */
+      var HEX = '0123456789abcdefABCDEF', ESC = { n: '\n', t: '\t', r: '\r', f: '\f', b: '\b' };
+      var out = '';
+      for ( var i = 0 ; i < body.length ; i++ ) {
+        var c = body[i];
+        if ( c !== '\\' || i + 1 === body.length ) { out += c; continue; }
+        var n = body[++i], hex = body.substring(i + 1, i + 5);
+        var isHex = hex.length === 4;
+        for ( var h = 0 ; isHex && h < 4 ; h++ ) isHex = HEX.indexOf(hex[h]) !== -1;
+        if ( n === 'u' && isHex ) { out += String.fromCharCode(parseInt(hex, 16)); i += 4; }
+        else out += ESC.hasOwnProperty(n) ? ESC[n] : n;
+      }
+      return out;
     },
 
     function filterByClass(objects, className) {

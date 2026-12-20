@@ -373,4 +373,151 @@ foam.CLASS({ package: 'foam.parse.lsp.test', name: 'JvSubRule', extends: 'foam.p
     .then(function(t) { test(t.indexOf('csv  foam.parse.lsp.test.JvRule  =  SKIP (ordinal 1)  SET') !== -1, 'foam_journal_values: callTool returns the shaped text'); }) ]);
 }
 
+// Rows read as the server replays them: one id's rows merge, ids come from
+// the class, triple-quoted text is kept, and what cannot be read is counted.
+section('JournalValuesHandler — replay semantics');
+foam.CLASS({
+  package: 'foam.parse.lsp.test', name: 'JvSpec', ids: [ 'name' ],
+  properties: [ 'name', { class: 'Int', name: 'priority' }, { class: 'String', name: 'script' } ]
+});
+{
+  fsMod.mkdirSync(jvDir + '/deployment/b', { recursive: true });
+  var R = '"class":"foam.parse.lsp.test.JvRule"', A = '"class":"foam.parse.lsp.test.JvAction"', S = '"class":"foam.parse.lsp.test.JvSpec"';
+  fsMod.writeFileSync(jvDir + '/deployment/a/more.jrl',
+    'p({' + R + ',"id":"m1","priority":3,"action":{' + A + ',"debug":true}})\n' +
+    'p({' + S + ',"name":"tq","script":"""a\\tb "c"\nline2 \\u0041"""})\n' +
+    'p({"id":"nc","priority":1})\n' +
+    'p({' + R + ',"id":"bad", oops})\n' +
+    'p({' + R + ',"id":"m1","action":{' + A + ',"strictMode":1}})\n' +
+    'p({' + S + ',"name":"svc","priority":2})\n' +
+    'p({' + S + ',"id":"alias","priority":4})\n' +
+    'p({' + R + ',"id":"gone"})\n' +
+    'r({' + R + ',"id":"gone"})\n');
+  fsMod.writeFileSync(jvDir + '/deployment/b/more.jrl', 'p({' + R + ',"id":"m1","priority":5})\n');
+
+  var mDebug = jvHandler.values({ path: 'deployment/a/more.jrl', property: 'action.debug' });
+  test(byId(mDebug, 'm1').value === true && byId(mDebug, 'm1').source === 'SET' && byId(mDebug, 'm1').line === 1 &&
+       String(byId(mDebug, 'm1').alsoAt) === '6',
+    'journalValues: a later row of the same id merges into the nested object; the earlier value stays SET at its line');
+  var mStrict = jvHandler.values({ path: 'deployment/a/more.jrl', property: 'action.strictMode' });
+  test(byId(mStrict, 'm1').value === 'SKIP' && byId(mStrict, 'm1').line === 6 && String(byId(mStrict, 'm1').alsoAt) === '1' &&
+       mStrict.rows.filter(function(x) { return x.id === 'm1'; }).length === 1,
+    'journalValues: one row per id, pointing at the row that set the value');
+  test(! byId(mStrict, 'gone'), 'journalValues: r() removes the id');
+  test(String(( mStrict.unreadable || [] ).map(function(u) { return u.file + ':' + u.line; })) === 'deployment/a/more.jrl:5',
+    'journalValues: an entry that does not evaluate is reported with its line');
+
+  var mScript = jvHandler.values({ path: 'deployment/a/more.jrl', property: 'script', class: 'JvSpec' });
+  test(( byId(mScript, 'tq') || {} ).value === 'a\tb "c"\nline2 A' && ( byId(mScript, 'tq') || {} ).source === 'SET',
+    'journalValues: a triple-quoted value keeps its text, escapes read as FOAM reads them');
+  test(byId(mScript, 'svc') && byId(mScript, 'svc').class === 'foam.parse.lsp.test.JvSpec' && byId(mScript, 'alias'),
+    'journalValues: the id comes from the class ids (name), or from "id" written through the alias');
+  test(/no class in the row/.test(( byId(mScript, 'nc') || {} ).skipped || ''),
+    'journalValues: a row with no class is listed as skipped even under a class filter');
+
+  var mPrio = jvHandler.values({ path: 'deployment/*/more.jrl', property: 'priority', class: 'JvRule' });
+  var m1a = mPrio.rows.filter(function(x) { return x.id === 'm1' && x.file === 'deployment/a/more.jrl'; })[0];
+  test(m1a && m1a.value === 3 && String(m1a.alsoIn) === 'deployment/b/more.jrl:1',
+    'journalValues: the same id in another journal of that name is noted, not merged');
+
+  var mShaped = mcp.shapeJournalValues(mStrict) + '\n' + mcp.shapeJournalValues(mScript) + '\n' + mcp.shapeJournalValues(mPrio);
+  test(mShaped.indexOf('(also at line 1)') !== -1 && mShaped.indexOf('1 unreadable entry: deployment/a/more.jrl:5') !== -1 &&
+       mShaped.indexOf('(no class)  no class in the row') !== -1 && /tq  foam\.parse\.lsp\.test\.JvSpec  =  "a\\tb \\"c\\"\\nline2 A"  SET/.test(mShaped) &&
+       mShaped.indexOf('(also in deployment/b/more.jrl:1)') !== -1,
+    'shapeJournalValues: merged lines, unreadable entries, rows with no class and a multi-line value on one line');
+
+  foam.CLASS({ package: 'foam.parse.lsp.test', name: 'JvMulti', ids: [ 'x', 'y' ], properties: [ 'x', 'y', { class: 'Int', name: 'n' } ] });
+  foam.CLASS({ package: 'foam.parse.lsp.test', name: 'JvInner', properties: [ { class: 'Int', name: 'a' }, { class: 'Int', name: 'b' } ] });
+  foam.CLASS({ package: 'foam.parse.lsp.test', name: 'JvMid', properties: [ { class: 'FObjectProperty', of: 'foam.parse.lsp.test.JvInner', name: 'inner' } ] });
+  foam.CLASS({ package: 'foam.parse.lsp.test', name: 'JvDeep', properties: [ 'id', { class: 'FObjectProperty', of: 'foam.parse.lsp.test.JvMid', name: 'mid' } ] });
+  var M = '"class":"foam.parse.lsp.test.JvMulti"', D = '"class":"foam.parse.lsp.test.JvDeep"', I = '"class":"foam.parse.lsp.test.JvInner"';
+  var LONG = new Array(101).join('x');
+  fsMod.writeFileSync(jvDir + '/deployment/a/edge.jrl',
+    'p({' + R + ',"id":"constructor","priority":1})\n' +
+    'p({' + R + ',"id":"__proto__","priority":2})\n' +
+    'p({' + R + ',"id":"__proto__","priority":4})\n' +
+    'p({' + R + ',"id":"z","priority":7})\n' +
+    'r({' + R + ',"id":"valueOf"})\n');
+  fsMod.writeFileSync(jvDir + '/deployment/a/multi.jrl',
+    'p({' + M + ',"x":"a-b","y":"c","n":1})\n' +
+    'p({' + M + ',"x":"a","y":"b-c","n":2})\n' +
+    'p({' + M + ',"x":"k","n":3})\n' +
+    'p({' + M + ',"x":"k","n":4})\n' +
+    'p({"x":"a","y":"b-c","n":9})\n');
+  fsMod.writeFileSync(jvDir + '/deployment/a/spec.jrl',
+    'p({' + S + ',"name":"x","priority":1})\n' +
+    'p({"name":"x","priority":5})\n' +
+    'p({' + S + ',"id":"y"})\n' +
+    'p({' + S + ',"name":"l1","script":"' + LONG + '"})\n' +
+    'p({' + S + ',"name":"l2","script":"' + LONG + '"})\n');
+  fsMod.writeFileSync(jvDir + '/deployment/a/deep.jrl',
+    'p({' + D + ',"id":"d","mid":{"inner":{' + I + ',"a":1}}})\n' +
+    'p({' + D + ',"id":"d","mid":{"inner":{' + I + ',"b":2}}})\n');
+
+  var eTwice = jvHandler.values({ path: 'deployment/a/edge.jrl', property: 'priority' });
+  eTwice = jvHandler.values({ path: 'deployment/a/edge.jrl', property: 'priority' });
+  test(( byId(eTwice, 'constructor') || {} ).value === 1 && ( byId(eTwice, '__proto__') || {} ).value === 4 &&
+       String(( byId(eTwice, '__proto__') || {} ).alsoAt) === '2' && ( byId(eTwice, 'z') || {} ).value === 7 && eTwice.rows.length === 3,
+    'journalValues: ids named like Object.prototype keys merge and remove like any other, run after run');
+
+  var mMulti = jvHandler.values({ path: 'deployment/a/multi.jrl', property: 'n' });
+  var atLine = function(r, l) { return r.rows.filter(function(x) { return x.line === l; })[0] || {}; };
+  test(mMulti.rows.length === 3 && atLine(mMulti, 1).value === 1 && atLine(mMulti, 5).value === 9 &&
+       String(atLine(mMulti, 5).alsoAt) === '2' && atLine(mMulti, 4).value === 4 && atLine(mMulti, 4).id === 'k-',
+    'journalValues: a multi-part id keys on its parts (a-b|c is not a|b-c), an unset part reads its default, and a classless row keys through the file\'s class');
+
+  var mSpec = jvHandler.values({ path: 'deployment/a/spec.jrl', property: 'priority' });
+  test(byId(mSpec, 'x').value === 5 && byId(mSpec, 'x').line === 2 && ! mSpec.rows.some(function(x) { return x.skipped; }),
+    'journalValues: a row with no class that writes the aliased key (name) merges into its id');
+  var mName = jvHandler.values({ path: 'deployment/a/spec.jrl', property: 'name' });
+  var mIdOf = jvHandler.values({ path: 'deployment/a/spec.jrl', property: 'id' });
+  test(byId(mName, 'y').value === 'y' && byId(mName, 'y').source === 'SET' && byId(mIdOf, 'x').value === 'x' && byId(mIdOf, 'x').source === 'SET',
+    'journalValues: "id" and the property it aliases read as one field, both ways');
+
+  var mDeepA = jvHandler.values({ path: 'deployment/a/deep.jrl', property: 'mid.inner.a' });
+  var mDeepB = jvHandler.values({ path: 'deployment/a/deep.jrl', property: 'mid.inner.b' });
+  test(byId(mDeepA, 'd').value === 1 && byId(mDeepA, 'd').line === 1 && byId(mDeepB, 'd').value === 2 && byId(mDeepB, 'd').line === 2,
+    'journalValues: a nested object with no class takes its class from the property and merges two levels down');
+
+  var mShow = mcp.shapeJournalValues(jvHandler.values({ path: 'deployment/a/deep.jrl', property: 'mid' })) + '\n' +
+              mcp.shapeJournalValues(jvHandler.values({ path: 'deployment/a/spec.jrl', property: 'script' }));
+  test(mShow.indexOf('"a":1,"b":2}}  SET') !== -1 && /SET "x{50}\.\.\." \(100 chars, #[0-9a-f]{8}\) x2/.test(mShow),
+    'shapeJournalValues: an object value prints whole; a long string shows its start, size and hash, and equal ones count together');
+
+  foam.CLASS({ package: 'foam.parse.lsp.test', name: 'JvLong', properties: [ { class: 'Long', name: 'id' }, { class: 'Int', name: 'n' }, { class: 'Boolean', name: 'flag' } ] });
+  fsMod.writeFileSync(jvDir + '/deployment/b/multi.jrl', 'p({' + M + ',"x":"a","y":"b-c","n":3})\n');
+  fsMod.writeFileSync(jvDir + '/deployment/a/first.jrl',
+    'p({"name":"x","priority":5})\n' +
+    'p({' + S + ',"name":"x","script":"s"})\n' +
+    'p({' + S + ',"name":"b","id":"a"})\n');
+  fsMod.writeFileSync(jvDir + '/deployment/a/nope.jrl',
+    'p({' + M + ',"x":"m","y":"n","n":1})\n' + 'p({"class":"zz.Nope","id":"u1"})\n' + 'p({"class":"zz.Nope","id":"u2"})\n');
+  fsMod.writeFileSync(jvDir + '/deployment/a/count.jrl',
+    'p({' + R + ',"id":"c1","priority":1})\n' + 'p({' + R + ',"id":"c2","priority":"1"})\n');
+  fsMod.writeFileSync(jvDir + '/deployment/a/long.jrl',
+    'p({"class":"foam.parse.lsp.test.JvLong","n":1})\n' + 'p({"class":"foam.parse.lsp.test.JvLong","flag":true})\n');
+
+  var mMulti2 = jvHandler.values({ path: 'deployment/*/multi.jrl', property: 'n' });
+  var inA = function(l) { return mMulti2.rows.filter(function(x) { return x.file === 'deployment/a/multi.jrl' && x.line === l; })[0] || {}; };
+  test(inA(1).alsoIn === undefined && String(inA(5).alsoIn) === 'deployment/b/multi.jrl:1',
+    'journalValues: the cross-file note keys on the id itself, so a-b|c and a|b-c are not "also in" each other');
+
+  var mFirst = jvHandler.values({ path: 'deployment/a/first.jrl', property: 'priority' });
+  test(byId(mFirst, 'x') && byId(mFirst, 'x').value === 5 && byId(mFirst, 'x').line === 1 && byId(mFirst, 'x').class === 'foam.parse.lsp.test.JvSpec',
+    'journalValues: a classless row before the first classed row still keys with the file\'s class and merges');
+  var mNope = jvHandler.values({ path: 'deployment/a/nope.jrl', property: 'n' });
+  test(byId(mNope, 'u1') && byId(mNope, 'u2') && ! byId(mNope, 'u1').alsoAt,
+    'journalValues: a row naming an unknown class keeps its own id, not the file class\'s');
+  var mBoth = jvHandler.values({ path: 'deployment/a/first.jrl', property: 'name' });
+  test(byId(mBoth, 'a') && byId(mBoth, 'a').value === 'a' && ! byId(mBoth, 'b'),
+    'journalValues: a row writing both name and id takes the later key, as the parser does');
+
+  test(/SET 1 x2/.test(mcp.shapeJournalValues(jvHandler.values({ path: 'deployment/a/count.jrl', property: 'priority' }))),
+    'shapeJournalValues: values that print alike count together');
+
+  var mLong = jvHandler.values({ path: 'deployment/a/long.jrl', property: 'n' });
+  test(mLong.rows.length === 2 && mLong.rows[0].id === null && mLong.rows[0].value === 1 && ! mLong.rows[0].alsoAt,
+    'journalValues: rows with no id stay apart (an id factory gives each its own id on the server)');
+}
+
 module.exports = { done: lintSyncDone };

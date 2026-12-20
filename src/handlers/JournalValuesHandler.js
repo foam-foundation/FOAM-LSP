@@ -19,7 +19,15 @@ foam.CLASS({
     A dotted path ("action.strictMode") walks into a nested object the row
     holds; the next class is the nested object's own "class", else the
     property's "of". A row whose class has no such property is listed as
-    skipped, not as an error.`,
+    skipped, not as an error.
+
+    Rows are read as the server replays them: the rows of one id in a file
+    merge in order (AbstractF3FileJournal.mergeFObject), r() removes, and a
+    triple-quoted value keeps its text. The same id in another journal of
+    the same name is noted, not merged, since the load order is not known
+    here. A row with no "class" (its DAO supplies one) merges into a classed
+    row of its id, else it is listed as skipped under any class filter; an
+    entry that does not evaluate is reported by line.`,
 
   requires: [
     'foam.parse.lsp.FoamIndex',
@@ -119,13 +127,14 @@ foam.CLASS({
           out.skipped = 'no property ' + segs.slice(0, i + 1).join('.') + ' on ' + cls.id;
           return out;
         }
-        var isSet = cur && Object.prototype.hasOwnProperty.call(cur, seg);
+        var own   = this.own_(cls, cur, seg);
+        var isSet = own.set;
         if ( i < segs.length - 1 ) {
-          if ( ! isSet || ! cur[seg] || typeof cur[seg] !== 'object' ) {
+          if ( ! isSet || ! own.value || typeof own.value !== 'object' ) {
             out.skipped = segs.slice(0, i + 1).join('.') + ' is not set in the row (its default object is not read)';
             return out;
           }
-          cur = cur[seg];
+          cur = own.value;
           var next = this.resolveClass_(cur['class']) ||
                      this.resolveClass_(typeof prop.of === 'string' ? prop.of : prop.of && prop.of.id);
           if ( ! next ) { out.skipped = 'class of ' + segs.slice(0, i + 1).join('.') + ' not registered'; return out; }
@@ -133,7 +142,7 @@ foam.CLASS({
           continue;
         }
         var raw, d = null;
-        if ( isSet ) raw = cur[seg];
+        if ( isSet ) raw = own.value;
         else { d = this.defaultOf_(cls, prop); raw = d.raw; }
         var en = d && d.unknown ? null : this.enumName_(prop, raw);
         out.source  = isSet ? 'SET' : 'DEFAULT';
@@ -145,10 +154,99 @@ foam.CLASS({
       return out;
     },
 
+    function own_(cls, obj, name) {
+      /** { set, value } for `name` in this one row. "id" and the property
+          it aliases (IDAlias, e.g. CSpec's name) are one field. */
+      var has = function(k) { return !! obj && typeof obj === 'object' && Object.prototype.hasOwnProperty.call(obj, k); };
+      var ax    = cls && cls.getAxiomByName && cls.getAxiomByName('id');
+      var alias = ax && ax.propName;
+      var other = alias && name === alias ? 'id' : alias && name === 'id' ? alias : null;
+      // The parser sets keys in text order, so of "id" and its alias the later one wins.
+      if ( other && has(other) && ( ! has(name) || Object.keys(obj).indexOf(other) > Object.keys(obj).indexOf(name) ) ) {
+        return { set: true, value: obj[other] };
+      }
+      return has(name) ? { set: true, value: obj[name] } : { set: false };
+    },
+
+    function idOf_(obj, fileCls) {
+      /** { key, label } for the row's id as its class declares it (`ids`),
+          or null when the row has none. A row with no class is read with
+          `fileCls`, the class of the file's first classed row, as its DAO
+          would. A row with no id stays on its own: an id factory (a UUID)
+          gives each such row its own id on the server. */
+      var cls = obj['class'] ? this.resolveClass_(obj['class']) : fileCls;
+      var ax  = cls && cls.getAxiomByName && cls.getAxiomByName('id');
+      if ( ax && ax.propNames ) {
+        var parts = ax.propNames.map(function(n) {
+          if ( obj[n] != null ) return obj[n];
+          var p = cls.getAxiomByName(n);
+          return p && p.value != null ? p.value : '';
+        });
+        return { key: JSON.stringify(parts), label: parts.join('-') };
+      }
+      var own = this.own_(cls, obj, ax && ax.propName ? ax.propName : 'id');
+      if ( ! own.set || own.value == null ) return null;
+      var v = own.value;
+      return { key: JSON.stringify([ v ]), label: typeof v === 'object' ? JSON.stringify(v) : String(v) };
+    },
+
+    function merge_(old, diff, cls) {
+      /** mergeFObject on plain rows: each key the later row sets replaces
+          the earlier value, and an FObjectProperty both rows set merges the
+          same way, at any depth. `cls` is the class when the row names none. */
+      var out = Object.assign({}, old);
+      cls = this.resolveClass_(diff['class'] || old['class']) || cls;
+      for ( var k in diff ) {
+        if ( ! Object.prototype.hasOwnProperty.call(diff, k) ) continue;
+        var prop = cls && cls.getAxiomByName && cls.getAxiomByName(k);
+        var a = out[k], b = diff[k];
+        out[k] = prop && foam.lang.FObjectProperty.isInstance(prop) &&
+                 a && typeof a === 'object' && b && typeof b === 'object' ?
+          this.merge_(a, b, this.resolveClass_(typeof prop.of === 'string' ? prop.of : prop.of && prop.of.id)) : b;
+      }
+      return out;
+    },
+
+    function mergeCalls_(calls) {
+      /** One record per surviving id, in first-seen order:
+          { obj (merged), id (label), key, parts: [ { obj, line } ] }. */
+      var byId = Object.create(null), order = [], anon = 0, fileCls = null;
+      for ( var j = 0 ; j < calls.length && ! fileCls ; j++ ) fileCls = this.resolveClass_(calls[j].obj['class']);
+      for ( var i = 0 ; i < calls.length ; i++ ) {
+        var c  = calls[i];
+        var id = this.idOf_(c.obj, fileCls);
+        if ( c.op === 'r' ) {
+          if ( id && byId[id.key] ) { delete byId[id.key]; order.splice(order.indexOf(id.key), 1); }
+          continue;
+        }
+        if ( id && byId[id.key] ) {
+          var rec = byId[id.key];
+          rec.obj = this.merge_(rec.obj, c.obj, this.resolveClass_(rec.obj['class']) || fileCls);
+          rec.parts.push(c);
+          continue;
+        }
+        var key = id ? id.key : '\u0000' + ( anon++ );
+        byId[key] = { obj: c.obj, id: id ? id.label : null, key: id ? id.key : null, parts: [ c ] };
+        order.push(key);
+      }
+      return order.map(function(k) { return byId[k]; });
+    },
+
+    function setsPath_(obj, segs) {
+      /** Whether this one row writes the dotted path itself. */
+      for ( var i = 0 ; i < segs.length ; i++ ) {
+        var own = this.own_(i === 0 ? this.resolveClass_(obj && obj['class']) : null, obj, segs[i]);
+        if ( ! own.set ) return false;
+        obj = own.value;
+      }
+      return true;
+    },
+
     function values(params) {
       /** params: { path (file or glob, workspace-relative), property (dotted), class? }.
-          Returns { rows: [...], files: n } with each row
-          { file, line (1-based), id, class, source, value, ordinal?, note?, skipped? }. */
+          Returns { rows: [...], files: n, unreadable: [ { file, line } ] } with each row
+          { file, line (1-based), id, class, source, value, ordinal?, note?, skipped?,
+            alsoAt? (other lines of the id in the file), alsoIn? (['file:line'] elsewhere) }. */
       var path_  = require('path');
       var fs_    = require('fs');
       var segs   = String(params.property || '').split('.').filter(Boolean);
@@ -157,20 +255,45 @@ foam.CLASS({
       var files  = this.journalFiles_(params.path);
       var loader = this.JrlLoader.create();
       var want   = params.class ? String(params.class) : null;
-      var rows   = [];
+      var rows   = [], unreadable = [], byName = Object.create(null);
       for ( var f = 0 ; f < files.length ; f++ ) {
-        var entries = loader.loadStringWithLines(fs_.readFileSync(files[f], 'utf8'));
-        for ( var i = 0 ; i < entries.length ; i++ ) {
-          var obj = entries[i].obj;
-          if ( want && ! this.classMatches_(obj['class'], want) ) continue;
-          var row = this.rowValue_(obj, segs);
-          row.file = path_.relative(this.root, files[f]);
-          row.line = entries[i].line + 1;
-          row.id   = obj.id != null ? String(obj.id) : null;
+        var rel  = path_.relative(this.root, files[f]);
+        var read = loader.readEntries(fs_.readFileSync(files[f], 'utf8'), { keepTriples: true });
+        read.failed.forEach(function(l) { unreadable.push({ file: rel, line: l + 1 }); });
+        var recs = this.mergeCalls_(read.calls);
+        for ( var i = 0 ; i < recs.length ; i++ ) {
+          var rec = recs[i], obj = rec.obj, row;
+          if ( ! obj['class'] ) row = { class: null, skipped: 'no class in the row (its DAO supplies one)' };
+          else if ( want && ! this.classMatches_(obj['class'], want) ) continue;
+          else row = this.rowValue_(obj, segs);
+          // A SET value points at the row that wrote it last; otherwise the id's first row.
+          var at = rec.parts[0];
+          if ( row.source === 'SET' ) {
+            for ( var p = rec.parts.length - 1 ; p >= 0 ; p-- ) {
+              if ( this.setsPath_(rec.parts[p].obj, segs) ) { at = rec.parts[p]; break; }
+            }
+          }
+          row.file = rel;
+          row.line = at.line + 1;
+          row.id   = rec.id;
+          if ( rec.parts.length > 1 ) {
+            row.alsoAt = rec.parts.filter(function(x) { return x !== at; }).map(function(x) { return x.line + 1; });
+          }
+          if ( rec.key != null ) {
+            var key = path_.basename(files[f]) + '\u0000' + rec.key;
+            ( byName[key] = byName[key] || [] ).push(row);
+          }
           rows.push(row);
         }
       }
-      return { rows: rows, files: files.length };
+      for ( var k in byName ) {
+        var same = byName[k];
+        if ( same.length < 2 ) continue;
+        same.forEach(function(r) {
+          r.alsoIn = same.filter(function(o) { return o !== r; }).map(function(o) { return o.file + ':' + o.line; });
+        });
+      }
+      return { rows: rows, files: files.length, unreadable: unreadable };
     },
 
     function classMatches_(rowClass, want) {

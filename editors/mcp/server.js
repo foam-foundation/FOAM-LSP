@@ -304,7 +304,7 @@ function toolSchemas() {
     },
     {
       name:        'foam_journal_values',
-      description: 'Which journal rows have property X = value Y, counting the rows that leave X unset? Use instead of grep for "which rows have strictMode / enabled / lifecycleState ...": a .jrl row stores only what it sets, every other property takes the model default, and an Enum is stored as its ordinal, so grep misses the defaulted rows and shows numbers for the rest. Returns one line per row: row id (or line), class, the value (enum NAME, plus ordinal when stored as a number) and SET (in the journal) or DEFAULT (from the model). A dotted property reads a nested object ("action.strictMode"). A row whose class lacks the property is listed as skipped.',
+      description: 'Which journal rows have property X = value Y, counting the rows that leave X unset? Use instead of grep for "which rows have strictMode / enabled / lifecycleState ...": a .jrl row stores only what it sets, every other property takes the model default, and an Enum is stored as its ordinal, so grep misses the defaulted rows and shows numbers for the rest. Returns one line per row: row id (or line), class, the value (enum NAME, plus ordinal when stored as a number) and SET (in the journal) or DEFAULT (from the model). A dotted property reads a nested object ("action.strictMode"). Rows of one id in a file are merged as the server replays them; the same id in another journal of that name is noted. Rows whose class lacks the property, or that carry no class (the DAO supplies it), are listed as skipped, and entries that do not evaluate are counted with their lines.',
       inputSchema: {
         type: 'object', required: ['path', 'property'],
         properties: {
@@ -823,29 +823,47 @@ function lintSyncUris(projectRoot, args) {
 }
 
 // foam/journalValues → one line per row, then a count line. Rows whose class
-// lacks the property are listed after, so a typo in the property name shows.
+// lacks the property are listed after, so a typo in the property name shows,
+// and entries that did not evaluate last, so a partial answer says so.
 function shapeJournalValues(r) {
-  if ( ! r || ! r.rows || ! r.rows.length ) return 'No rows' + ( r && r.files === 0 ? ' (no journal matched the path).' : '.' );
+  const unreadable = ( r && r.unreadable ) || [];
+  const tail = unreadable.length ? '\n' + unreadable.length + ' unreadable entr' + ( unreadable.length > 1 ? 'ies' : 'y' ) + ': ' +
+    unreadable.map(function(u) { return u.file + ':' + u.line; }).join(', ') : '';
+  if ( ! r || ! r.rows || ! r.rows.length ) return 'No rows' + ( r && r.files === 0 ? ' (no journal matched the path).' : '.' ) + tail;
   const fmt = function(row) {
-    return row.file + ':' + row.line + '  ' + ( row.id || '(no id)' ) + '  ' + row.class;
+    return row.file + ':' + row.line + '  ' + ( row.id || '(no id)' ) + '  ' + ( row.class || '(no class)' );
+  };
+  const where = function(row) {
+    return ( row.alsoAt ? '  (also at line ' + row.alsoAt.join(', ') + ')' : '' ) +
+           ( row.alsoIn ? '  (also in ' + row.alsoIn.join(', ') + ')' : '' );
+  };
+  // A triple-quoted script is many lines: one line per row shows its start,
+  // its size and a hash, so rows holding the same text still read as equal.
+  const show = function(v) {
+    if ( typeof v === 'object' && v !== null ) return JSON.stringify(v);
+    if ( typeof v !== 'string' ) return String(v);
+    if ( v.length <= 80 ) return v.indexOf('\n') === -1 ? v : JSON.stringify(v);
+    const hash = require('crypto').createHash('sha1').update(v).digest('hex').slice(0, 8);
+    return JSON.stringify(v.slice(0, 50)).slice(0, -1) + '..." (' + v.length + ' chars, #' + hash + ')';
   };
   const shown   = r.rows.filter(function(x) { return ! x.skipped; });
   const skipped = r.rows.filter(function(x) { return x.skipped; });
   const lines = shown.map(function(x) {
-    let v = typeof x.value === 'object' && x.value !== null ? JSON.stringify(x.value) : String(x.value);
+    let v = show(x.value);
     if ( x.ordinal !== undefined && x.ordinal !== null ) v += ' (ordinal ' + x.ordinal + ')';
-    return fmt(x) + '  =  ' + v + '  ' + x.source + ( x.note ? ' (' + x.note + ')' : '' );
+    return fmt(x) + '  =  ' + v + '  ' + x.source + ( x.note ? ' (' + x.note + ')' : '' ) + where(x);
   });
+  // Counted by the printed value: a cut long string carries its hash, so equal labels mean equal values.
   const counts = {};
-  shown.forEach(function(x) { const k = x.source + ' ' + x.value; counts[k] = ( counts[k] || 0 ) + 1; });
+  shown.forEach(function(x) { const k = x.source + ' ' + show(x.value); counts[k] = ( counts[k] || 0 ) + 1; });
   lines.push('');
   lines.push(shown.length + ' rows in ' + r.files + ' journal(s): ' +
     Object.keys(counts).sort().map(function(k) { return k + ' x' + counts[k]; }).join(', '));
   if ( skipped.length ) {
     lines.push(skipped.length + ' skipped:');
-    skipped.forEach(function(x) { lines.push('  ' + fmt(x) + '  ' + x.skipped); });
+    skipped.forEach(function(x) { lines.push('  ' + fmt(x) + '  ' + x.skipped + where(x)); });
   }
-  return lines.join('\n');
+  return lines.join('\n') + tail;
 }
 
 // --- Tool dispatch --------------------------------------------------------
