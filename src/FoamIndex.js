@@ -1200,7 +1200,10 @@ foam.CLASS({
         this.collectedFiles_ = null;
         var job = this.startJob_('models', disk.missing(listed), {});
         var got = job && this.waitJob_(job);
-        if ( got ) disk.merge(got);
+        if ( got ) {
+          disk.merge(got);
+          this.fileModelEvals_ = ( this.fileModelEvals_ || 0 ) + Object.keys(got).length;
+        }
         this.fileIndex_ = {}; this.libIndex_ = {}; this.refinementIndex_ = {};
         this.refinedBy_ = {}; this.pomProjectFlags_ = {}; this.pathIndex_ = {};
       }
@@ -1358,6 +1361,7 @@ foam.CLASS({
       var st   = fs_.statSync(filePath);
       var hit  = disk && disk.get(filePath, st);
       if ( hit ) return hit;
+      this.fileModelEvals_ = ( this.fileModelEvals_ || 0 ) + 1;
       var rows = this.modelRows_(fs_.readFileSync(filePath, 'utf8'));
       if ( disk ) disk.put(filePath, st, rows);
       return rows;
@@ -1762,7 +1766,7 @@ foam.CLASS({
        * Returns true when a harvest is running. Nothing starts when the cache is
        * warm or off, FOAM_LSP_NO_WORKERS is set, or an earlier harvest returned
        * nothing or was killed at its deadline (its wait would block the LSP a
-       * second time).
+       * second time). In a daemon that holds for every later session too.
        */
       if ( this.harvest_ ) return true;
       if ( this.harvestFailed_ ) return false;
@@ -1794,6 +1798,7 @@ foam.CLASS({
       var got = this.waitJob_(job);
       // A job that was killed or came back empty is not started again: its wait would block the LSP once more.
       if ( job.killed || ! got || ! Object.keys(got).length ) this.harvestFailed_ = true;
+      else this.diskCache_('usage-names', 'usageCacheKey_').loaded = true;
       if ( got ) this.diskCache_('usage-names', 'usageCacheKey_').merge(got);
     },
 
@@ -2621,11 +2626,14 @@ foam.CLASS({
       /**
        * Why the registry can no longer follow the files on disk by registering changed
        * files again, or null when it can: a pom changed (its file list was read at boot),
-       * an indexed file is gone, or a changed file no longer defines a class it did (the
-       * old class would stay registered). Call after buildFileIndex.
+       * an indexed file is gone, a changed file no longer defines a class it did (the
+       * old class would stay registered), or the parse sources the disk caches are keyed
+       * on changed. Call after buildFileIndex.
        */
       var fs_ = require('fs'), snap = this.registeredStats_;
       if ( ! snap ) return null;
+      var sources = this.sourceKey_() && this.sourceChanged_();
+      if ( sources ) return sources;
       var stamp = function(p) {
         try { var st = fs_.statSync(p); return st.mtimeMs + ':' + st.size; } catch ( e ) { return null; }
       };

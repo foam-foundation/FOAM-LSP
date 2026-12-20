@@ -1239,6 +1239,17 @@ try {
   index.diskCaches_ = {};
   index.prewarmUsageIndexes();
   test(scheduled === 1 && harvests === 2, 'a warm cache schedules the prewarm and no harvest (scheduled: ' + scheduled + ', harvests: ' + harvests + ')');
+
+  // A daemon booted on a cold cache: the harvest fills it, and a later client's prewarm builds.
+  process.env.FOAM_LSP_CACHE_DIR = fsP.mkdtempSync(pathP.join(osP.tmpdir(), 'foam-lsp-cache-'));
+  index.diskCaches_ = {};
+  index.harvest_  = { killed: false };
+  index.waitJob_  = function() { return { '/harvested.js': { mtimeMs: 1, size: 1, value: {} } }; };
+  index.waitHarvest_();
+  delete index.waitJob_;
+  index.prewarmUsageIndexes();
+  test(scheduled === 2 && harvests === 2, 'a cache the harvest filled schedules the next prewarm, with no second harvest (scheduled: ' + scheduled + ', harvests: ' + harvests + ')');
+  fsP.rmSync(process.env.FOAM_LSP_CACHE_DIR, { recursive: true, force: true });
   global.setImmediate = origImmediate;
   delete index.startHarvest_;
   index.diskCaches_ = {};

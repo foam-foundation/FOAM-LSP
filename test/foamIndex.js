@@ -776,9 +776,20 @@ section('FoamIndex — registryStaleReason and refreshJournals');
     test(index.getJrlUsages('lsp.gone.A').length === 1, 'after the journal edit: the row naming lsp.gone.A is found');
     test(index.refreshJournals() === 0, 'refreshJournals: a second call finds nothing new');
 
+    var evals = index.fileModelEvals_ || 0;
     fs.writeFileSync(aPath, "foam.CLASS({ package: 'lsp.gone', name: 'A', properties: [ 'x' ] });\n");
     index.buildFileIndex();
     test(index.registryStaleReason() === null, 'an edit in place: the registry can follow');
+    test(( index.fileModelEvals_ || 0 ) > evals, 'an edit in place is evaled again, so a daemon connect drops the derived indexes');
+
+    index.sourceKey_     = function() { return 'boot-key'; };
+    index.sourceChanged_ = function() { return 'the LSP or foam3 parse sources changed since the LSP started'; };
+    why = index.registryStaleReason();
+    test(/parse sources changed/.test(why || ''), 'changed parse sources are stale (got ' + why + ')');
+    index.sourceKey_ = function() { return null; };
+    test(index.registryStaleReason() === null, 'with the disk caches off (no source key) changed parse sources are not stale');
+    delete index.sourceKey_;
+    delete index.sourceChanged_;
 
     fs.writeFileSync(aPath, "foam.CLASS({ package: 'lsp.gone', name: 'Renamed' });\n");
     index.buildFileIndex();
