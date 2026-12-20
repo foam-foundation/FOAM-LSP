@@ -816,6 +816,8 @@ section('FoamIndex — registryStaleReason and refreshJournals');
   } finally {
     foam.poms.splice(foam.poms.indexOf(pom), 1);
     index.findWorkspaceJrlFiles_ = realJrl;
+    delete index.sourceKey_;
+    delete index.sourceChanged_;
     index.invalidateJrlUsageIndex();
     fs.rmSync(tmpDir, { recursive: true, force: true });
     index.buildFileIndex();

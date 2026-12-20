@@ -1257,5 +1257,9 @@ try {
 } catch (err) {
   global.setImmediate = origImmediate;
   delete index.startHarvest_;
+  delete index.waitJob_;
+  index.harvest_ = null;
+  index.diskCaches_ = {};
+  delete process.env.FOAM_LSP_CACHE_DIR;
   test(false, 'prewarm section threw: ' + err.message);
 }

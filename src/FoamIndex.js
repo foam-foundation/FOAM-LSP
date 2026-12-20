@@ -2849,7 +2849,8 @@ foam.CLASS({
       /**
        * Builds the four usage indexes one after another in the idle time after
        * a client connects (server.js, on 'initialized', which lint-cli never
-       * sends), so the first references query finds them built. Each step yields
+       * sends) and after a resident daemon boots (LSPMaker.end, before any client),
+       * so the first references query finds them built. Each step yields
        * to the event loop first, so a request that arrives mid-warm-up waits for
        * one build, not all four. A warm on-disk cache makes every build about a
        * second. A cold one starts the parallel harvest (startHarvest_) in the
