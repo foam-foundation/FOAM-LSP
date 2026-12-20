@@ -269,12 +269,12 @@ function toolSchemas() {
     },
     {
       name:        'foam_references',
-      description: 'Who uses class X? Use instead of grep for "who extends X", "who implements X", "what uses / references X", "where is X required or imported": returns every subclass, interface implementor, and JS, Java, string and .jrl journal usage in one call, with path:line:character. Address by symbol name ("foam.core.ruler.RuleAction") or cursor position.',
+      description: 'Who uses class X? Use instead of grep for "who extends X", "who implements X", "what uses / references X", "where is X required or imported": returns the direct subclasses and implementors (not their subclasses) and every JS, Java, string and .jrl journal usage in one call, with path:line:character. Address by symbol name ("foam.core.ruler.RuleAction") or cursor position.',
       inputSchema: { type: 'object', properties: target }
     },
     {
       name:        'foam_implementation',
-      description: 'Who implements interface X / who extends class X directly? Use instead of grep for "implementors of X", "classes that extend X", "which RuleAction / DAO / Validator classes exist": returns the concrete classes with path:line, including those that extend through a different file. Address by symbol name or cursor position.',
+      description: 'Who implements interface X / who extends class X directly? Use instead of grep for "implementors of X", "classes that extend X", "which RuleAction / DAO / Validator classes exist": returns the classes that name X in implements: (or extend class X directly) with path:line, including those defined in a different file; their own subclasses are not listed. Address by symbol name or cursor position.',
       inputSchema: { type: 'object', properties: target }
     },
     {
@@ -284,7 +284,7 @@ function toolSchemas() {
     },
     {
       name:        'foam_type_hierarchy',
-      description: 'What does class X extend, and what extends it, all the way down? Use instead of repeated grep for "extends chain of X", "all subclasses of X (direct and indirect)", "is A a kind of B": one call walks the whole inheritance tree. Address by symbol name or cursor position.',
+      description: 'What does class X extend, and what extends it? Use instead of grep for "extends chain of X", "subclasses of X", "is A a kind of B": supertypes is the whole extends chain up to FObject (implemented interfaces are not in it); subtypes are the direct subclasses only (for an interface, also the classes that implement it), so call again on a subtype to go deeper. Address by symbol name or cursor position.',
       inputSchema: {
         type: 'object',
         properties: Object.assign({}, target, {
@@ -1056,6 +1056,8 @@ function main() {
             'class name), substring symbol search, hover docs/types, javaCode usages, ' +
             'member call-site lines, journal (.jrl) class references. Blind spots — ' +
             'grep instead for: property-usage sweeps, refined property types. ' +
+            'foam_type_hierarchy and foam_implementation omit hand-written .java classes ' +
+            'that have no FOAM model; use foam_references for those. ' +
             'Name-addressable: symbol: "DetailView", a class id, or ' +
             '"Class.member". First call boots the LSP (~10-15s). Index reflects the ' +
             'checkout, not uncommitted edits — read changed files directly.'
