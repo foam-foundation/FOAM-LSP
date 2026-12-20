@@ -24,8 +24,9 @@ foam.CLASS({
     Rows are read as the server replays them: the rows of one id in a file
     merge in order (AbstractF3FileJournal.mergeFObject), r() removes, and a
     triple-quoted value keeps its text. The same id in another journal of
-    the same name is noted, not merged, since the load order is not known
-    here. A row with no "class" (its DAO supplies one) merges into a classed
+    the same name, among the journals the path matches, is noted, not
+    merged, since the load order is not known here. Short property names
+    read as their full names. A row with no "class" (its DAO supplies one) merges into a classed
     row of its id, else it is listed as skipped under any class filter; an
     entry that does not evaluate is reported by line.`,
 
@@ -135,8 +136,7 @@ foam.CLASS({
             return out;
           }
           cur = own.value;
-          var next = this.resolveClass_(cur['class']) ||
-                     this.resolveClass_(typeof prop.of === 'string' ? prop.of : prop.of && prop.of.id);
+          var next = this.resolveClass_(cur['class']) || this.ofClass_(prop);
           if ( ! next ) { out.skipped = 'class of ' + segs.slice(0, i + 1).join('.') + ' not registered'; return out; }
           cls = next;
           continue;
@@ -190,6 +190,34 @@ foam.CLASS({
       return { key: JSON.stringify([ v ]), label: typeof v === 'object' ? JSON.stringify(v) : String(v) };
     },
 
+    function isNested_(prop) {
+      /** Whether the server merges this property's object (mergeProperty's AbstractFObjectPropertyInfo). */
+      return !! prop && ( prop.javaInfoType === 'foam.lang.AbstractFObjectPropertyInfo' || foam.lang.FObjectProperty.isInstance(prop) );
+    },
+
+    function ofClass_(prop) {
+      return prop && this.resolveClass_(typeof prop.of === 'string' ? prop.of : prop.of && prop.of.id);
+    },
+
+    function fullNames_(obj, cls) {
+      /** The row with each short property name written as the full name, as
+          FOAM's JSON parsers read it ({ l, s, t } for a Locale), nested
+          objects included. `cls` is the class when the row names none. */
+      if ( ! obj || typeof obj !== 'object' || Array.isArray(obj) ) return obj;
+      cls = this.resolveClass_(obj['class']) || cls;
+      if ( ! cls || ! cls.getAxiomsByClass ) return obj;
+      var byShort = Object.create(null);
+      cls.getAxiomsByClass(foam.lang.Property).forEach(function(p) { if ( p.shortName ) byShort[p.shortName] = p; });
+      var out = {};
+      for ( var k in obj ) {
+        if ( ! Object.prototype.hasOwnProperty.call(obj, k) ) continue;
+        var prop = byShort[k] || ( cls.getAxiomByName && cls.getAxiomByName(k) );
+        var v    = obj[k];
+        out[byShort[k] ? byShort[k].name : k] = this.isNested_(prop) ? this.fullNames_(v, this.ofClass_(prop)) : v;
+      }
+      return out;
+    },
+
     function merge_(old, diff, cls) {
       /** mergeFObject on plain rows: each key the later row sets replaces
           the earlier value, and an FObjectProperty both rows set merges the
@@ -200,9 +228,8 @@ foam.CLASS({
         if ( ! Object.prototype.hasOwnProperty.call(diff, k) ) continue;
         var prop = cls && cls.getAxiomByName && cls.getAxiomByName(k);
         var a = out[k], b = diff[k];
-        out[k] = prop && foam.lang.FObjectProperty.isInstance(prop) &&
-                 a && typeof a === 'object' && b && typeof b === 'object' ?
-          this.merge_(a, b, this.resolveClass_(typeof prop.of === 'string' ? prop.of : prop.of && prop.of.id)) : b;
+        out[k] = this.isNested_(prop) && a && typeof a === 'object' && b && typeof b === 'object' ?
+          this.merge_(a, b, this.ofClass_(prop)) : b;
       }
       return out;
     },
@@ -213,7 +240,7 @@ foam.CLASS({
       var byId = Object.create(null), order = [], anon = 0, fileCls = null;
       for ( var j = 0 ; j < calls.length && ! fileCls ; j++ ) fileCls = this.resolveClass_(calls[j].obj['class']);
       for ( var i = 0 ; i < calls.length ; i++ ) {
-        var c  = calls[i];
+        var c  = { op: calls[i].op, obj: this.fullNames_(calls[i].obj, fileCls), line: calls[i].line };
         var id = this.idOf_(c.obj, fileCls);
         if ( c.op === 'r' ) {
           if ( id && byId[id.key] ) { delete byId[id.key]; order.splice(order.indexOf(id.key), 1); }

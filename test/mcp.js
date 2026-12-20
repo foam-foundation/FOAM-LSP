@@ -518,6 +518,25 @@ foam.CLASS({
   var mLong = jvHandler.values({ path: 'deployment/a/long.jrl', property: 'n' });
   test(mLong.rows.length === 2 && mLong.rows[0].id === null && mLong.rows[0].value === 1 && ! mLong.rows[0].alsoAt,
     'journalValues: rows with no id stay apart (an id factory gives each its own id on the server)');
+
+  foam.CLASS({
+    package: 'foam.parse.lsp.test', name: 'JvShort', ids: [ 'locale', 'source' ],
+    properties: [ { name: 'locale', shortName: 'l' }, { name: 'source', shortName: 's' }, { name: 'target', shortName: 't' } ]
+  });
+  var SH = '"class":"foam.parse.lsp.test.JvShort"';
+  fsMod.writeFileSync(jvDir + '/deployment/a/short.jrl',
+    'p({' + SH + ',"l":"fr","s":"k1","t":"one"})\n' +
+    'p({' + SH + ',"l":"fr","s":"k2","t":"two"})\n' +
+    'p({' + SH + ',"locale":"fr","source":"k1","target":"uno"})\n' +
+    'p({"l":"fr","s":"k3","t":"three"})\n');
+  var mShort = jvHandler.values({ path: 'deployment/a/short.jrl', property: 'target' });
+  test(mShort.rows.length === 3 && byId(mShort, 'fr-k1').value === 'uno' && byId(mShort, 'fr-k1').line === 3 &&
+       String(byId(mShort, 'fr-k1').alsoAt) === '1' && byId(mShort, 'fr-k2').value === 'two' && byId(mShort, 'fr-k2').source === 'SET' &&
+       /no class/.test(( byId(mShort, 'fr-k3') || {} ).skipped || ''),
+    'journalValues: short property names read as full names, so distinct ids stay apart and a full-name row merges');
+  test(jvHandler.isNested_(foam.lang.Proxy.create({ name: 'x' })) && jvHandler.isNested_(foam.lang.Promised.create({ name: 'x' })) &&
+       jvHandler.isNested_(foam.lang.FObjectProperty.create({ name: 'x' })) && ! jvHandler.isNested_(foam.lang.FObjectArray.create({ name: 'x' })),
+    'journalValues: Proxy and Promised objects merge like FObjectProperty, as mergeProperty does; arrays are replaced');
 }
 
 module.exports = { done: lintSyncDone };
