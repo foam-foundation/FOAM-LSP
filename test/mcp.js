@@ -334,8 +334,15 @@ var stopDone = daemonDone.then(async function() {
   var os = require('os'), path = require('path');
   var PassThrough = require('stream').PassThrough;
   var ws = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lsp-daemon-stop-')));
-  var watchers = function() { return process.getActiveResourcesInfo().filter(function(r) { return r === 'FSEventWrap'; }).length; };
+  // Other categories' watchers run in this process at the same time: count only those on ws.
+  var realWatch = fs.watch, wsWatchers = new Set();
+  var watchers = function() { return wsWatchers.size; };
   var settle = function() { return new Promise(function(r) { setTimeout(r, 100); }); };
+  fs.watch = function(p) {
+    var w = realWatch.apply(fs, arguments);
+    if ( String(p).indexOf(ws) === 0 ) { wsWatchers.add(w); w.on('close', function() { wsWatchers.delete(w); }); }
+    return w;
+  };
   try {
     fs.mkdirSync(path.join(ws, 'src'));
     fs.writeFileSync(path.join(ws, 'foam-check.config.json'), JSON.stringify({ app: '.', 'package': 'lsp.stop', sources: [ 'src' ] }));
@@ -359,6 +366,7 @@ var stopDone = daemonDone.then(async function() {
   } catch ( e ) {
     test(false, 'stop threw: ' + ( e && e.stack || e ));
   } finally {
+    fs.watch = realWatch;
     fs.rmSync(ws, { recursive: true, force: true });
   }
 });
