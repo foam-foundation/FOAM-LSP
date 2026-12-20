@@ -704,6 +704,7 @@ try {
   var jrefs = index.getJavaOnlySupertypeRefs('foam.lang.ContextAware');
   foam.poms.pop();
   index.javaOnlyRefIndex_ = null;
+  require('fs').rmSync(tmp, { recursive: true, force: true });
   var mine = jrefs.filter(function(r) { return r.sourceClassId === 'foam.lang.ServerFoo'; });
   test(mine.length === 1 && mine[0].line === 1 && mine[0].character === 34,
     'a javaFiles class implementing a same-package interface is found (got ' + JSON.stringify(mine) + ')');
@@ -771,5 +772,6 @@ section('javaOnly implementors: per-file cache');
     var at = foam.poms.indexOf(pom);
     if ( at !== -1 ) foam.poms.splice(at, 1);
     index.javaOnlyRefIndex_ = null;
+    fs_.rmSync(tmp, { recursive: true, force: true });
   }
 })();
