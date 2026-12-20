@@ -334,13 +334,14 @@ var stopDone = daemonDone.then(async function() {
   var os = require('os'), path = require('path');
   var PassThrough = require('stream').PassThrough;
   var ws = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lsp-daemon-stop-')));
-  // Other categories' watchers run in this process at the same time: count only those on ws.
+  // Count only the recursive watches on ws: other categories watch in this process too, and
+  // on Linux Node implements a recursive watch with one plain fs.watch per folder.
   var realWatch = fs.watch, wsWatchers = new Set();
   var watchers = function() { return wsWatchers.size; };
   var settle = function() { return new Promise(function(r) { setTimeout(r, 100); }); };
-  fs.watch = function(p) {
+  fs.watch = function(p, opts) {
     var w = realWatch.apply(fs, arguments);
-    if ( String(p).indexOf(ws) === 0 ) { wsWatchers.add(w); w.on('close', function() { wsWatchers.delete(w); }); }
+    if ( opts && opts.recursive && String(p).indexOf(ws) === 0 ) { wsWatchers.add(w); w.on('close', function() { wsWatchers.delete(w); }); }
     return w;
   };
   try {
