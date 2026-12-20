@@ -1821,9 +1821,10 @@ foam.CLASS({
         child.on('error', function(e) { require('./logError').logLspError('harvest ' + mode, e); });
         // A failed spawn has no pid (and no channel); its 'error' event comes too late for a caller that waits at once.
         if ( ! child.pid ) throw new Error('could not start ' + process.execPath);
-        // The channel closes when this process exits, which tells the job to stop; it must not keep the LSP alive.
-        child.channel.unref();
-        return { mode: mode, dir: dir, out: out, child: child, startedAt: Date.now() };
+        // The ipc channel closing tells a running job that the LSP exited; a job that already wrote its result is gone, so the LSP drops the folder.
+        var drop = function() { fs_.rmSync(dir, { recursive: true, force: true }); };
+        process.once('exit', drop);
+        return { mode: mode, dir: dir, out: out, child: child, startedAt: Date.now(), drop: drop };
       } catch ( e ) {
         fs_.rmSync(dir, { recursive: true, force: true });
         require('./logError').logLspError('harvest start', e);
@@ -1861,6 +1862,7 @@ foam.CLASS({
         return null;
       } finally {
         fs_.rmSync(job.dir, { recursive: true, force: true });
+        if ( job.drop ) process.removeListener('exit', job.drop);
       }
     },
 

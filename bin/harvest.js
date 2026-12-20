@@ -18,6 +18,8 @@
 // them batches of files. It writes { results: { file: <the mode's row> },
 // skipped, failed } to `out`: `skipped` counts files a worker threw on, `failed`
 // says why each worker that did not finish cleanly stopped.
+// `out` must sit in a folder of its own: when the parent that started this
+// process over an ipc channel exits, that whole folder is removed.
 'use strict';
 
 var fs    = require('fs');

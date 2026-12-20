@@ -896,37 +896,40 @@ try {
   fsH.rmSync(goneDir, { recursive: true, force: true });
   test(goneLeft === '' && ! goneKept, 'a job whose LSP exited stops its workers and removes its folder (left: ' + goneLeft + ', folder kept: ' + goneKept + ')');
 
-  // startJob_ is what opens that channel, and must not let it hold the LSP open.
+  // startJob_ is what opens that channel, and drops the job folder if the LSP exits before reading it.
   // A spawn that fails (EMFILE) has no pid and no channel: startJob_ must still listen for its error and return null.
-  var cpH = require('child_process'), spawnH = cpH.spawn, spawnOpts = null, unrefd = false, failEvents = [];
-  var noWorkersH = process.env.FOAM_LSP_NO_WORKERS, errL = console.error;
+  var cpH = require('child_process'), spawnH = cpH.spawn, spawnOpts = null, failEvents = [];
+  var noWorkersH = process.env.FOAM_LSP_NO_WORKERS, errL = console.error, mkdtempH = fsH.mkdtempSync, madeDir = null;
   delete process.env.FOAM_LSP_NO_WORKERS;
-  var harvestDirs = function() { return fsH.readdirSync(osH.tmpdir()).filter(function(d) { return /^foam-lsp-harvest-/.test(d); }).length; };
   try {
     var fakeFiles = [];
     for ( var ff = 0 ; ff < 200 ; ff++ ) fakeFiles.push('/nonexistent/f' + ff + '.js');
     cpH.spawn = function(cmd, args, opts) {
       spawnOpts = opts;
-      return { pid: 1, on: function() {}, channel: { unref: function() { unrefd = true; } } };
+      return { pid: 1, exitCode: 0, signalCode: null, on: function() {}, kill: function() {} };
     };
     var ipcJob = index.startJob_('usage', fakeFiles, {});
-    cpH.spawn = function() { return { pid: undefined, channel: undefined, on: function(ev) { failEvents.push(ev); } }; };
+    var dropOnExit = !! ipcJob && process.listeners('exit').indexOf(ipcJob.drop) !== -1;
     console.error = function() {};
-    var dirsBefore = harvestDirs();
-    var failedJob  = index.startJob_('usage', fakeFiles, {});
-    var dirsAfter  = harvestDirs();
+    if ( ipcJob ) index.waitJob_(ipcJob);
+    var dropAfterWait = !! ipcJob && process.listeners('exit').indexOf(ipcJob.drop) !== -1;
+    cpH.spawn = function() { return { pid: undefined, channel: undefined, on: function(ev) { failEvents.push(ev); } }; };
+    fsH.mkdtempSync = function(p) { return madeDir = mkdtempH.apply(fsH, arguments); };
+    var failedJob = index.startJob_('usage', fakeFiles, {});
   } catch ( e ) {
     var failedThrew = e.message;
   } finally {
     cpH.spawn = spawnH;
+    fsH.mkdtempSync = mkdtempH;
     console.error = errL;
     if ( noWorkersH !== undefined ) process.env.FOAM_LSP_NO_WORKERS = noWorkersH;
-    if ( ipcJob ) fsH.rmSync(ipcJob.dir, { recursive: true, force: true });
+    if ( ipcJob ) { fsH.rmSync(ipcJob.dir, { recursive: true, force: true }); process.removeListener('exit', ipcJob.drop); }
   }
-  test(ipcJob && spawnOpts && spawnOpts.stdio[3] === 'ipc' && unrefd,
-    'startJob_ gives the job an ipc channel and unrefs it (stdio: ' + JSON.stringify(spawnOpts && spawnOpts.stdio) + ', unref: ' + unrefd + ')');
-  test(! failedThrew && failedJob === null && failEvents.indexOf('error') !== -1 && dirsAfter === dirsBefore,
-    'a spawn with no pid is listened to, cleaned up and answered null (threw: ' + failedThrew + ', events: ' + failEvents + ', folders: ' + dirsBefore + ' -> ' + dirsAfter + ')');
+  test(ipcJob && spawnOpts && spawnOpts.stdio[3] === 'ipc',
+    'startJob_ gives the job an ipc channel (stdio: ' + JSON.stringify(spawnOpts && spawnOpts.stdio) + ')');
+  test(dropOnExit && ! dropAfterWait, 'a job folder is dropped on LSP exit until waitJob_ has read it (on exit: ' + dropOnExit + ', after the wait: ' + dropAfterWait + ')');
+  test(! failedThrew && failedJob === null && failEvents.indexOf('error') !== -1 && !! madeDir && ! fsH.existsSync(madeDir),
+    'a spawn with no pid is listened to, cleaned up and answered null (threw: ' + failedThrew + ', events: ' + failEvents + ', folder: ' + madeDir + ')');
 
   // waitJob_ leaves a trace whenever a harvest fell short.
   var jobDir  = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-job-'));
