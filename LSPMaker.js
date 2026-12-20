@@ -21,6 +21,13 @@ exports.init = function() {
   // the LSP can't see Java content on model objects. We're not generating
   // .java files here — just loading the refinements.
   flags.genjava   = true;
+
+  // Before pmake loads the sources; FoamIndex.sourceKey_ hashes them again.
+  try {
+    globalThis.__foamLSPInitSourceHash__ = require('./src/sourceHash')(globalThis.__foamLSPRoots__.foam3);
+  } catch ( e ) {
+    require('./src/logError').logLspError('cache source hash at init', e);
+  }
 };
 
 exports.end = function() {
@@ -50,7 +57,6 @@ exports.end = function() {
   console.error('[LSP] ' + Object.keys(foam.USED).length + ' models loaded. Starting server...');
   if ( process.env.FOAM_LSP_DAEMON ) require('./src/daemon').listen(process.env.FOAM_LSP_DAEMON);
   else require('./src/server').start();
-  index.prewarmUsageIndexes();
 };
 
 // FOAM_LSP_TIMING=1: log how long each lazy index build takes (bench/cold-start.js reads these).

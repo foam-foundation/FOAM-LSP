@@ -1164,6 +1164,8 @@ foam.CLASS({
        *   'foam.u2.Element':     { path: '/.../Element2.js', flags: ['web'] }
        * }
        */
+      // The disk caches' source hash, taken at boot (sourceKey_).
+      this.sourceKey_();
       this.fileIndex_ = {};
       this.libIndex_ = {};
       this.refinementIndex_ = {};
@@ -1190,25 +1192,20 @@ foam.CLASS({
 
       // A cold file-model cache means evaling ~4000 files one by one. A first
       // walk that only lists the files lets workers eval them in parallel.
-      var disk = this.diskFileModelCache_();
+      var disk = this.diskCache_('file-models');
       if ( disk && disk.dirty && ! process.env.FOAM_LSP_NO_WORKERS ) {
         this.collectedFiles_ = [];
         walk();
         var listed = this.collectedFiles_;
         this.collectedFiles_ = null;
-        var job = this.startJob_('models', listed.filter(function(f) {
-          try {
-            var hit = disk.files[f], st = fs_.statSync(f);
-            return ! ( hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size );
-          } catch ( e ) { return false; }
-        }), {});
+        var job = this.startJob_('models', disk.missing(listed), {});
         var got = job && this.waitJob_(job);
-        if ( got ) { for ( var f in got ) disk.files[f] = got[f]; disk.dirty = true; }
+        if ( got ) disk.merge(got);
         this.fileIndex_ = {}; this.libIndex_ = {}; this.refinementIndex_ = {};
         this.refinedBy_ = {}; this.pomProjectFlags_ = {}; this.pathIndex_ = {};
       }
       walk();
-      this.saveDiskFileModelCache_();
+      this.saveDiskCaches_();
     },
 
     function indexPomFiles_(pom, path_, fs_) {
@@ -1357,13 +1354,12 @@ foam.CLASS({
        * else from an eval of the file (FileModelCache.parseFileModels), which then
        * refreshes the cache.
        */
-      var disk = this.diskFileModelCache_();
+      var disk = this.diskCache_('file-models');
       var st   = fs_.statSync(filePath);
-      var hit  = disk && disk.files[filePath];
-      if ( hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size ) return hit.models;
-      this.fileModelEvals_ = ( this.fileModelEvals_ || 0 ) + 1;
+      var hit  = disk && disk.get(filePath, st);
+      if ( hit ) return hit;
       var rows = this.modelRows_(fs_.readFileSync(filePath, 'utf8'));
-      if ( disk ) { disk.files[filePath] = { mtimeMs: st.mtimeMs, size: st.size, models: rows }; disk.dirty = true; }
+      if ( disk ) disk.put(filePath, st, rows);
       return rows;
     },
 
@@ -1383,48 +1379,81 @@ foam.CLASS({
       return rows;
     },
 
-    function diskFileModelCache_() {
+    function diskCache_(name, opt_keyMethod) {
       /**
-       * The on-disk cache of fileModelSummary_, so a restart evals only the files that
-       * changed. Wholly invalid when the LSP sources change (they decide what an eval
-       * captures). FOAM_LSP_NO_CACHE turns it off; FOAM_LSP_CACHE_DIR moves the file.
+       * An on-disk cache of one result per file, so a restart redoes only the
+       * files that changed: <name>-<project hash>.json under FOAM_LSP_CACHE_DIR
+       * (default ~/.cache/foam-lsp). Wholly invalid when the sources hashed at boot
+       * (sourceKey_), or the strings the opt_keyMethod method returns, change.
+       * get(file, st) answers the value put for the file while its mtime and
+       * size match st; missing(files) lists the files get misses; merge(rows)
+       * adds rows a harvest worker wrote; saveDiskCaches_ writes the changed
+       * ones. Null when FOAM_LSP_NO_CACHE is set or the cache can't be set up.
        */
-      if ( this.diskFileModelCache__ !== undefined ) return this.diskFileModelCache__;
-      this.diskFileModelCache__ = null;
+      var caches = this.diskCaches_ || ( this.diskCaches_ = {} );
+      if ( caches[name] !== undefined ) return caches[name];
+      caches[name] = null;
       if ( process.env.FOAM_LSP_NO_CACHE ) return null;
       try {
         var fs_ = require('fs'), crypto = require('crypto'), os = require('os'), path_ = require('path');
-        var h = crypto.createHash('sha1').update(require('../lib/lspVersion')());
+        var source = this.sourceKey_();
+        if ( ! source ) return null;
+        var h = crypto.createHash('sha1');
+        h.update(source);
+        ( opt_keyMethod ? this[opt_keyMethod]() : [] ).forEach(function(s) { h.update(s); });
+        var key   = h.digest('hex');
         var roots = globalThis.__foamLSPRoots__ || {};
         var dir   = process.env.FOAM_LSP_CACHE_DIR || path_.join(os.homedir(), '.cache', 'foam-lsp');
-        var file  = path_.join(dir, 'file-models-' + crypto.createHash('sha1').update(String(roots.project)).digest('hex').slice(0, 12) + '.json');
-        var cache = { key: h.digest('hex'), file: file, dir: dir, files: {}, dirty: true };
+        var file  = path_.join(dir, name + '-' + crypto.createHash('sha1').update(String(roots.project)).digest('hex').slice(0, 12) + '.json');
+        var cache = {
+          files: {}, dirty: true, loaded: false,
+          get: function(f, st) {
+            var hit = this.files[f];
+            return hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size ? hit.value : undefined;
+          },
+          put: function(f, st, value) {
+            this.files[f] = { mtimeMs: st.mtimeMs, size: st.size, value: value };
+            this.dirty = true;
+          },
+          missing: function(files) {
+            var self = this;
+            return files.filter(function(f) {
+              try { return self.get(f, fs_.statSync(f)) === undefined; } catch ( e ) { return false; }
+            });
+          },
+          merge: function(rows) {
+            for ( var f in rows ) { this.files[f] = rows[f]; this.dirty = true; }
+          },
+          save: function() {
+            if ( ! this.dirty ) return;
+            try {
+              fs_.mkdirSync(dir, { recursive: true });
+              var tmp = file + '.' + process.pid + '.tmp';
+              fs_.writeFileSync(tmp, JSON.stringify({ key: key, files: this.files }));
+              fs_.renameSync(tmp, file);
+              this.dirty = false;
+            } catch ( e ) {
+              require('./logError').logLspError(name + ' cache write', e);
+            }
+          }
+        };
         try {
           var saved = JSON.parse(fs_.readFileSync(file, 'utf8'));
-          if ( saved.key === cache.key ) { cache.files = saved.files; cache.dirty = false; }
+          if ( saved.key === key ) { cache.files = saved.files; cache.dirty = false; cache.loaded = true; }
         } catch ( e ) {
-          if ( e.code !== 'ENOENT' ) require('./logError').logLspError('file-model cache read', e);
+          if ( e.code !== 'ENOENT' ) require('./logError').logLspError(name + ' cache read', e);
         }
-        this.diskFileModelCache__ = cache;
+        caches[name] = cache;
       } catch ( e ) {
-        require('./logError').logLspError('file-model cache setup', e);
+        require('./logError').logLspError(name + ' cache setup', e);
       }
-      return this.diskFileModelCache__;
+      return caches[name];
     },
 
-    function saveDiskFileModelCache_() {
-      /** Write the on-disk file-model cache if an eval added to it. */
-      var c = this.diskFileModelCache__;
-      if ( ! c || ! c.dirty ) return;
-      try {
-        var fs_ = require('fs');
-        fs_.mkdirSync(c.dir, { recursive: true });
-        var tmp = c.file + '.' + process.pid + '.tmp';
-        fs_.writeFileSync(tmp, JSON.stringify({ key: c.key, files: c.files }));
-        fs_.renameSync(tmp, c.file);
-        c.dirty = false;
-      } catch ( e ) {
-        require('./logError').logLspError('file-model cache write', e);
+    function saveDiskCaches_() {
+      /** Write every on-disk cache a put changed. */
+      for ( var name in this.diskCaches_ ) {
+        if ( this.diskCaches_[name] ) this.diskCaches_[name].save();
       }
     },
 
@@ -1695,20 +1724,20 @@ foam.CLASS({
     function usageNames_(filePath, kinds) {
       /**
        * { kind: [names] } for the usage-index kinds of one file: from the
-       * on-disk cache when the file's mtime matches, else from a grammar parse
+       * on-disk cache when the file is unchanged, else from a grammar parse
        * (getFilePosMap_), which then refreshes the cache. Null when the file
        * can't be read or parsed.
        */
-      var disk = this.diskUsageCache_();
-      var mtime;
-      try { mtime = require('fs').statSync(filePath).mtimeMs; } catch ( e ) { return null; }
-      var hit = disk && disk.files[filePath];
-      if ( hit && hit.mtimeMs === mtime ) return hit.names;
+      var disk = this.diskCache_('usage-names', 'usageCacheKey_');
+      var st;
+      try { st = require('fs').statSync(filePath); } catch ( e ) { return null; }
+      var hit = disk && disk.get(filePath, st);
+      if ( hit ) return hit;
       var posMap = this.getFilePosMap_(filePath);
       if ( ! posMap ) return null;
       var names = {};
       for ( var k = 0 ; k < kinds.length ; k++ ) names[kinds[k]] = Object.keys(posMap[kinds[k]] || {});
-      if ( disk ) { disk.files[filePath] = { mtimeMs: mtime, names: names }; disk.dirty = true; }
+      if ( disk ) disk.put(filePath, st, names);
       return names;
     },
 
@@ -1731,18 +1760,15 @@ foam.CLASS({
        * cache lacks, when enough are missing to be worth it (a cold start: ~3000
        * files, ~20 s parsed one by one). waitHarvest_ merges the result.
        * Returns true when a harvest is running. Nothing starts when the cache is
-       * warm or off, or FOAM_LSP_NO_WORKERS is set.
+       * warm or off, FOAM_LSP_NO_WORKERS is set, or an earlier harvest returned
+       * nothing or was killed at its deadline (its wait would block the LSP a
+       * second time).
        */
       if ( this.harvest_ ) return true;
-      var disk = this.diskUsageCache_();
+      if ( this.harvestFailed_ ) return false;
+      var disk = this.diskCache_('usage-names', 'usageCacheKey_');
       if ( ! disk ) return false;
-      var fs_ = require('fs');
-      var missing = Object.keys(this.usageFileClasses_().fileToClasses).filter(function(f) {
-        try {
-          var hit = disk.files[f];
-          return ! ( hit && hit.mtimeMs === fs_.statSync(f).mtimeMs );
-        } catch ( e ) { return false; }
-      });
+      var missing = disk.missing(Object.keys(this.usageFileClasses_().fileToClasses));
       this.harvest_ = this.startJob_('usage', missing, {
         kinds: this.USAGE_GRAMMAR_KINDS, classIds: this.getAllClassIds(),
         propTypes: this.getPropertyTypes(), slotNames: this.getClassTypedPropertyNames()
@@ -1766,22 +1792,38 @@ foam.CLASS({
       if ( ! job ) return;
       this.harvest_ = null;
       var got = this.waitJob_(job);
-      if ( ! got ) return;
-      var disk = this.diskUsageCache_();
-      for ( var f in got ) disk.files[f] = got[f];
-      disk.dirty = true;
+      // A job that was killed or came back empty is not started again: its wait would block the LSP once more.
+      if ( job.killed || ! got || ! Object.keys(got).length ) this.harvestFailed_ = true;
+      if ( got ) this.diskCache_('usage-names', 'usageCacheKey_').merge(got);
+    },
+
+    function sourceChanged_() {
+      /** Why this checkout no longer matches the code the LSP booted on (a branch switch), or null when it does. */
+      try {
+        return require('./sourceHash')(globalThis.__foamLSPRoots__.foam3) === this.sourceKey_() ? null :
+          'the LSP or foam3 parse sources changed since the LSP started';
+      } catch ( e ) {
+        return e.message;
+      }
     },
 
     function startJob_(mode, files, extra) {
       /**
        * Starts bin/harvest.js on `files` and returns { dir, out, child, startedAt },
        * or null when there are too few files to be worth it (under 200), workers are
-       * off (FOAM_LSP_NO_WORKERS) or the start fails. The script forks workers that
+       * off (FOAM_LSP_NO_WORKERS), the checkout changed since the LSP booted
+       * (sourceChanged_) or the start fails. The script forks workers that
        * each boot foam3's core and the LSP grammar (no project models), and parse
        * their share in the manner `mode` names: 'usage' (the usage index's name
        * lists) or 'models' (fileModelSummary_ rows).
        */
       if ( process.env.FOAM_LSP_NO_WORKERS || files.length < 200 ) return null;
+      // After a branch switch the worker would load other code than this LSP runs, and its rows would be cached under this LSP's key.
+      var changed = this.sourceChanged_();
+      if ( changed ) {
+        require('./logError').logLspError('harvest ' + mode, changed + '; the LSP parses the files itself');
+        return null;
+      }
       var fs_ = require('fs'), os = require('os'), path_ = require('path');
       var dir = fs_.mkdtempSync(path_.join(os.tmpdir(), 'foam-lsp-harvest-'));
       try {
@@ -1792,11 +1834,14 @@ foam.CLASS({
           workers: Math.min(8, Math.max(2, os.cpus().length - 2))
         }, extra)));
         var child = require('child_process').spawn(process.execPath,
-          [ path_.join(__dirname, '..', 'bin', 'harvest.js'), params ], { stdio: 'ignore' });
+          [ path_.join(__dirname, '..', 'bin', 'harvest.js'), params ], { stdio: [ 'ignore', 'ignore', 'ignore', 'ipc' ] });
         child.on('error', function(e) { require('./logError').logLspError('harvest ' + mode, e); });
-        // A failed spawn has no pid; its 'error' event comes too late for a caller that waits at once.
+        // A failed spawn has no pid (and no channel); its 'error' event comes too late for a caller that waits at once.
         if ( ! child.pid ) throw new Error('could not start ' + process.execPath);
-        return { mode: mode, dir: dir, out: out, child: child, startedAt: Date.now() };
+        // The ipc channel closing tells a running job that the LSP exited; a job that already wrote its result is gone, so process.exit drops the folder.
+        var drop = function() { fs_.rmSync(dir, { recursive: true, force: true }); };
+        process.once('exit', drop);
+        return { mode: mode, dir: dir, out: out, child: child, startedAt: Date.now(), drop: drop };
       } catch ( e ) {
         fs_.rmSync(dir, { recursive: true, force: true });
         require('./logError').logLspError('harvest start', e);
@@ -1808,16 +1853,24 @@ foam.CLASS({
       /**
        * The result object of a startJob_ job, or null. Waits for the result file
        * with the event loop blocked, as the sequential parse it replaces would
-       * have blocked it. Past two minutes the job is dropped and the caller parses
-       * what is left itself.
+       * have blocked it. Past two minutes the job is killed (job.killed) and
+       * answers the rows it finished; the caller parses what is left itself.
+       * Null when there is no result, or when the checkout changed since the LSP
+       * booted (sourceChanged_), whose rows would come from other code.
        */
       var fs_ = require('fs');
       var logLspError = require('./logError').logLspError;
       var nap = new Int32Array(new SharedArrayBuffer(4));
       try {
         while ( ! fs_.existsSync(job.out) && ! this.jobEnded_(job) ) Atomics.wait(nap, 0, 0, 50);
-        if ( ! fs_.existsSync(job.out) ) {
+        if ( ! fs_.existsSync(job.out) && job.child.exitCode === null && job.child.signalCode === null ) {
           job.child.kill();
+          job.killed = true;
+          // The job writes its result on SIGTERM (the rows done so far); removing the folder meanwhile would fail.
+          var killedAt = Date.now();
+          while ( ! fs_.existsSync(job.out) && Date.now() - killedAt < 1000 ) Atomics.wait(nap, 0, 0, 20);
+        }
+        if ( ! fs_.existsSync(job.out) ) {
           logLspError('harvest ' + job.mode, 'no result after ' + ( Date.now() - job.startedAt ) + ' ms; the LSP parses every file itself');
           return null;
         }
@@ -1828,69 +1881,56 @@ foam.CLASS({
         if ( got.skipped || got.failed.length ) {
           logLspError('harvest ' + job.mode, got.skipped + ' files skipped; ' + ( got.failed.join('; ') || 'no worker failed' ) + '; the LSP parses those files itself');
         }
+        // The sources can change while the workers boot, after startJob_ checked them.
+        var changed = this.sourceChanged_();
+        if ( changed ) {
+          logLspError('harvest ' + job.mode, changed + '; its rows are dropped and the LSP parses the files itself');
+          return null;
+        }
         return got.results;
       } catch ( e ) {
         logLspError('harvest read', e);
         return null;
       } finally {
-        fs_.rmSync(job.dir, { recursive: true, force: true });
-      }
-    },
-
-    function diskUsageCache_() {
-      /**
-       * The on-disk cache of what the usage index harvests per file, so a
-       * restart reparses only the files that changed. Keyed by file mtime like filePosCache_,
-       * and wholly invalid when the grammar source or the registry's class ids
-       * change: the grammar matches class references against that id list, so a
-       * new class can change what an UNCHANGED file harvests. Returns null when
-       * FOAM_LSP_NO_CACHE is set or the key can't be built;
-       * FOAM_LSP_CACHE_DIR moves the file (default ~/.cache/foam-lsp).
-       */
-      if ( this.diskUsageCache__ !== undefined ) return this.diskUsageCache__;
-      this.diskUsageCache__ = null;
-      if ( process.env.FOAM_LSP_NO_CACHE ) return null;
-      try {
-        var fs_ = require('fs'), crypto = require('crypto'), os = require('os'), path_ = require('path');
-        var h = crypto.createHash('sha1').update(require('../lib/lspVersion')());
-        h.update(this.getAllClassIds().slice().sort().join('\n'));
-        h.update(this.getClassTypedPropertyNames().slice().sort().join('\n'));
-        var roots = globalThis.__foamLSPRoots__ || {};
-        var dir   = process.env.FOAM_LSP_CACHE_DIR || path_.join(os.homedir(), '.cache', 'foam-lsp');
-        var file  = path_.join(dir, 'usage-names-' + crypto.createHash('sha1').update(String(roots.project)).digest('hex').slice(0, 12) + '.json');
-        var cache = { key: h.digest('hex'), file: file, dir: dir, files: {}, jrl: {}, svc: {}, dirty: true };
         try {
-          var saved = JSON.parse(fs_.readFileSync(file, 'utf8'));
-          if ( saved.key === cache.key ) {
-            cache.files = saved.files;
-            cache.jrl = saved.jrl || {};
-            cache.svc = saved.svc || {};
-            cache.dirty = false;
-          }
+          fs_.rmSync(job.dir, { recursive: true, force: true });
+          if ( job.drop ) process.removeListener('exit', job.drop);
         } catch ( e ) {
-          if ( e.code !== 'ENOENT' ) require('./logError').logLspError('usage cache read', e);
+          logLspError('harvest cleanup', e);
         }
-        this.diskUsageCache__ = cache;
-      } catch ( e ) {
-        require('./logError').logLspError('usage cache setup', e);
       }
-      return this.diskUsageCache__;
     },
 
-    function saveDiskUsageCache_() {
-      /** Write the on-disk usage cache if a parse added to it. */
-      var c = this.diskUsageCache__;
-      if ( ! c || ! c.dirty ) return;
+    function usageCacheKey_() {
+      /**
+       * The extra key of the usage caches: what a file harvests can depend on
+       * the registry's class ids (scanJrlClassRefs keeps only registered ones),
+       * so a new class can change the harvest of an UNCHANGED file.
+       */
+      return [
+        this.getAllClassIds().slice().sort().join('\n'),
+        this.getClassTypedPropertyNames().slice().sort().join('\n')
+      ];
+    },
+
+    function sourceKey_() {
+      /**
+       * The source part of the disk cache key (src/sourceHash.js), taken once
+       * by buildFileIndex at boot. Null, with a log line, when it differs from
+       * the hash LSPMaker.init took before pmake loaded the sources: a file
+       * changed during boot, so the loaded code may not match it, and the
+       * cache stays off for the session.
+       */
+      if ( this.sourceKey__ !== undefined ) return this.sourceKey__;
+      this.sourceKey__ = null;
       try {
-        var fs_ = require('fs');
-        fs_.mkdirSync(c.dir, { recursive: true });
-        var tmp = c.file + '.' + process.pid + '.tmp';
-        fs_.writeFileSync(tmp, JSON.stringify({ key: c.key, files: c.files, jrl: c.jrl, svc: c.svc }));
-        fs_.renameSync(tmp, c.file);
-        c.dirty = false;
+        var key = require('./sourceHash')(globalThis.__foamLSPRoots__.foam3);
+        if ( key !== globalThis.__foamLSPInitSourceHash__ ) throw new Error('LSP or foam3 parse sources changed while the LSP started');
+        this.sourceKey__ = key;
       } catch ( e ) {
-        require('./logError').logLspError('usage cache write', e);
+        require('./logError').logLspError('cache source key', e);
       }
+      return this.sourceKey__;
     },
 
     function getSymbolPosition(classId, memberName, kind) {
@@ -2800,7 +2840,8 @@ foam.CLASS({
     function prewarmUsageIndexes() {
       /**
        * Builds the four usage indexes one after another in the idle time after
-       * boot, so the first references query finds them built. Each step yields
+       * a client connects (server.js, on 'initialized', which lint-cli never
+       * sends), so the first references query finds them built. Each step yields
        * to the event loop first, so a request that arrives mid-warm-up waits for
        * one build, not all four. A warm on-disk cache makes every build about a
        * second. A cold one starts the parallel harvest (startHarvest_) in the
@@ -2808,19 +2849,19 @@ foam.CLASS({
        * FOAM_LSP_NO_PREWARM turns it off.
        */
       if ( process.env.FOAM_LSP_NO_PREWARM ) return;
-      var disk = this.diskUsageCache_();
+      var disk = this.diskCache_('usage-names', 'usageCacheKey_');
       if ( ! disk ) return;
       var self = this;
-      if ( disk.dirty && this.startHarvest_() ) {
+      if ( ! disk.loaded && this.startHarvest_() ) {
         var poll = function() {
           if ( ! self.harvest_ ) return;
-          if ( self.harvestDone_() ) { self.waitHarvest_(); self.saveDiskUsageCache_(); self.buildUsageIndexesInIdle_(); }
+          if ( self.harvestDone_() ) { self.waitHarvest_(); self.saveDiskCaches_(); self.buildUsageIndexesInIdle_(); }
           else setTimeout(poll, 200);
         };
         setTimeout(poll, 200);
         return;
       }
-      if ( disk.dirty || ! Object.keys(disk.files).length ) return;
+      if ( ! disk.loaded || ! Object.keys(disk.files).length ) return;
       this.buildUsageIndexesInIdle_();
     },
 
@@ -2953,7 +2994,7 @@ foam.CLASS({
       }
 
       this.usageIndex_ = { byTarget: byTarget };
-      this.saveDiskUsageCache_();
+      this.saveDiskCaches_();
     },
 
     // ----- View-spec usage index --------------------------------------------
@@ -3274,7 +3315,13 @@ foam.CLASS({
       var byTarget = {};
       var files    = opt_files || this.findWorkspaceJrlFiles_();
 
-      var disk = this.diskUsageCache_();
+      var disk = this.diskCache_('jrl-refs', 'usageCacheKey_');
+      // scanJrlClassRefs keeps only registered ids, so the cached refs miss a
+      // class registered since the last build. FOAM never unregisters a class,
+      // so a changed count means a new one.
+      var idCount = this.getAllClassIds().length;
+      if ( disk && this.jrlIdCount_ !== undefined && this.jrlIdCount_ !== idCount ) disk.files = {};
+      this.jrlIdCount_ = idCount;
       for ( var f = 0 ; f < files.length ; f++ ) {
         var st, refs;
         try { st = fs_.statSync(files[f]); } catch (e) { continue; }
@@ -3282,13 +3329,11 @@ foam.CLASS({
           console.error('[foam-lsp] jrl usage index: skipping >2MB journal ' + files[f]);
           continue;
         }
-        var hit = disk && disk.jrl[files[f]];
-        if ( hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size ) {
-          refs = hit.refs;
-        } else {
+        refs = disk && disk.get(files[f], st);
+        if ( ! refs ) {
           refs = this.jrlFileUsages_(files[f]);
           if ( ! refs ) continue;
-          if ( disk ) { disk.jrl[files[f]] = { mtimeMs: st.mtimeMs, size: st.size, refs: refs }; disk.dirty = true; }
+          if ( disk ) disk.put(files[f], st, refs);
         }
         for ( var r = 0 ; r < refs.length ; r++ ) {
           var ref = refs[r];
@@ -3301,7 +3346,7 @@ foam.CLASS({
           });
         }
       }
-      this.saveDiskUsageCache_();
+      this.saveDiskCaches_();
       this.jrlUsageIndex_ = { byTarget: byTarget };
     },
 
@@ -3493,7 +3538,7 @@ foam.CLASS({
       }
 
       this.stringUsageIndex_ = { byName: byName };
-      this.saveDiskUsageCache_();
+      this.saveDiskCaches_();
     },
 
     function cspecRows_(jrlLoader, file) {
@@ -3502,10 +3547,10 @@ foam.CLASS({
           With lines, because a CSpec row is worth pointing AT: it is the one
           place the service is registered. */
       var fs_  = require('fs');
-      var disk = this.diskUsageCache_();
+      var disk = this.diskCache_('cspec-rows');
       var st   = fs_.statSync(file);
-      var hit  = disk && disk.svc[file];
-      if ( hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size ) return hit.rows;
+      var hit  = disk && disk.get(file, st);
+      if ( hit ) return hit;
       var entries = jrlLoader.loadStringWithLines(fs_.readFileSync(file, 'utf8'));
       var rows = [];
       for ( var e = 0 ; e < entries.length ; e++ ) {
@@ -3518,7 +3563,7 @@ foam.CLASS({
                   : ( typeof ent.name === 'string' ? ent.name : null );
         if ( entId ) rows.push({ id: entId, line: entries[e].line });
       }
-      if ( disk ) { disk.svc[file] = { mtimeMs: st.mtimeMs, size: st.size, rows: rows }; disk.dirty = true; }
+      if ( disk ) disk.put(file, st, rows);
       return rows;
     },
 

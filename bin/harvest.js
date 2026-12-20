@@ -18,6 +18,8 @@
 // them batches of files. It writes { results: { file: <the mode's row> },
 // skipped, failed } to `out`: `skipped` counts files a worker threw on, `failed`
 // says why each worker that did not finish cleanly stopped.
+// `out` must sit in a folder of its own: when the parent that started this
+// process over an ipc channel exits, that whole folder is removed.
 'use strict';
 
 var fs    = require('fs');
@@ -54,7 +56,7 @@ function coordinator(paramsFile) {
 
   // However this process ends, no worker outlives it, and the result is written:
   // the LSP's blocking wait cannot see this process exit, only the file.
-  // The folder is gone only when the LSP already gave up and removed it.
+  // The folder is gone only when the LSP gave up and removed it, or exited.
   process.on('exit', function() {
     children.forEach(function(c) { c.kill('SIGKILL'); });
     if ( ! written && fs.existsSync(path_.dirname(params.out)) ) {
@@ -63,6 +65,11 @@ function coordinator(paramsFile) {
     }
   });
   process.on('SIGTERM', function() { process.exit(1); });
+  // The LSP that started this job exited: nobody will read the result, so drop the folder too.
+  process.on('disconnect', function() {
+    fs.rmSync(path_.dirname(params.out), { recursive: true, force: true });
+    process.exit(1);
+  });
   process.on('uncaughtException', function(e) { failed.push('coordinator: ' + e.message); process.exit(1); });
 
   // A worker that stops answering (a file whose eval never returns) is killed,
@@ -143,7 +150,7 @@ function worker(paramsFile) {
         var map   = grammar.collectAxiomPositions(text);
         var names = {};
         params.kinds.forEach(function(k) { names[k] = Object.keys(map[k] || {}); });
-        return { names: names };
+        return names;
       },
       // FoamIndex.fileModelSummary_'s rows.
       // The eval needs the classes a file builds on, which a worker does not
@@ -156,7 +163,7 @@ function worker(paramsFile) {
         });
         var rows = index.modelRows_(text);
         if ( rows.length !== calls.length ) return null;
-        return { size: fs.statSync(file).size, models: rows };
+        return rows;
       }
     };
     var handle = handlers[params.mode];
@@ -166,11 +173,12 @@ function worker(paramsFile) {
       var results = {}, skipped = 0;
       msg.files.forEach(function(file) {
         try {
-          var mtimeMs = fs.statSync(file).mtimeMs;
-          var text    = fs.readFileSync(file, 'utf8');
+          var st   = fs.statSync(file);
+          var text = fs.readFileSync(file, 'utf8');
           if ( params.mode === 'usage' && text.length > 2 * 1024 * 1024 ) return;
-          var row = handle(file, text);
-          if ( row ) results[file] = Object.assign({ mtimeMs: mtimeMs }, row);
+          var value = handle(file, text);
+          // The row FoamIndex.diskCache_ stores for a file.
+          if ( value ) results[file] = { mtimeMs: st.mtimeMs, size: st.size, value: value };
         } catch (e) { skipped++; /* left out: the caller parses it itself */ }
       });
       process.send({ results: results, skipped: skipped });
