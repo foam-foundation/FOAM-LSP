@@ -569,8 +569,9 @@ foam.CLASS({
   try {
     fsMod.writeFileSync(jvDir + '/deployment/a/wrap50.jrl', new Array(51).join('p({"class":"foam.parse.lsp.test.JvRefOnly","ref":"r","n":1})\n'));
     jvHandler.values({ path: 'deployment/a/wrap50.jrl', property: 'n' });
+    jvHandler.values({ path: 'deployment/a/wrap50.jrl', property: 'n' });
   } finally { logErr.logLspError = realLog; }
-  test(logged === 1, 'journalValues: a property whose javaInfoType throws logs once per call, not once per row (got ' + logged + ')');
+  test(logged === 1, 'journalValues: a property whose javaInfoType throws logs once, not once per row or per call (got ' + logged + ')');
 }
 
 module.exports = { done: lintSyncDone };
