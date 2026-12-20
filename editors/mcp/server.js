@@ -269,12 +269,12 @@ function toolSchemas() {
     },
     {
       name:        'foam_references',
-      description: 'Who uses class X? Use instead of grep for "who extends X", "who implements X", "what uses / references X", "where is X required or imported": returns the direct subclasses and implementors (not their subclasses) and every JS, Java, string and .jrl journal usage in one call, with path:line:character. Address by symbol name ("foam.core.ruler.RuleAction") or cursor position.',
+      description: 'Who uses class X? Use instead of grep for "who extends X", "who implements X", "what uses / references X", "where is X required or imported": returns the direct subclasses and implementors (not their subclasses) and every JS usage, javaCode block, context-key string and .jrl journal row that names X, in one call, with path:line:character. Address by symbol name ("foam.core.ruler.RuleAction") or cursor position.',
       inputSchema: { type: 'object', properties: target }
     },
     {
       name:        'foam_implementation',
-      description: 'Who implements interface X / who extends class X directly? Use instead of grep for "implementors of X", "classes that extend X", "which RuleAction / DAO / Validator classes exist": returns the classes that name X in implements: (or extend class X directly) with path:line, including those defined in a different file; their own subclasses are not listed. Address by symbol name or cursor position.',
+      description: 'Who implements interface X / who extends class X directly? Use instead of grep for "implementors of X", "classes that extend X directly": returns the classes that name X in implements: (or extend class X directly) with path:line, including those defined in a different file; their own subclasses are not listed (call foam_type_hierarchy on each to go deeper). Address by symbol name or cursor position.',
       inputSchema: { type: 'object', properties: target }
     },
     {
@@ -1049,15 +1049,15 @@ function main() {
             'Prefer foam_* over grep/find for FOAM structure questions: who extends or ' +
             'implements X (foam_type_hierarchy, foam_implementation), where is X defined ' +
             '(foam_definition, foam_workspace_symbols), who calls Class.method ' +
-            '(foam_call_hierarchy), who uses X across JS, Java and .jrl (foam_references). ' +
+            '(foam_call_hierarchy), who uses X across JS, javaCode and .jrl (foam_references). ' +
             'One call replaces a grep sweep and does not miss classes whose file name differs from the class. ' +
             'Use grep and Read afterwards for behaviour. They answer from the live registry: ' +
             'hierarchy (subclasses/implementors), definitions (even when filename != ' +
             'class name), substring symbol search, hover docs/types, javaCode usages, ' +
             'member call-site lines, journal (.jrl) class references. Blind spots — ' +
             'grep instead for: property-usage sweeps, refined property types. ' +
-            'foam_type_hierarchy and foam_implementation omit hand-written .java classes ' +
-            'that have no FOAM model; use foam_references for those. ' +
+            'Hand-written .java files: foam_references lists only the ones that extend or ' +
+            'implement X, foam_type_hierarchy and foam_implementation list none; grep *.java for other uses. ' +
             'Name-addressable: symbol: "DetailView", a class id, or ' +
             '"Class.member". First call boots the LSP (~10-15s). Index reflects the ' +
             'checkout, not uncommitted edits — read changed files directly.'
