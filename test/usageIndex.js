@@ -935,6 +935,25 @@ try {
   test(Object.keys(stale.results).length === 0 && /sources changed/.test(stale.failed.join()),
     'a job whose sources differ from the LSP boot key parses nothing: ' + JSON.stringify(stale.failed));
 
+  // The LSP itself refuses to start a job once its checkout differs from what it booted on.
+  var cpS = require('child_process'), spawnS = cpS.spawn, spawnsS = 0, noWorkersS = process.env.FOAM_LSP_NO_WORKERS, errS = console.error;
+  var staleFiles = [];
+  for ( var sf = 0 ; sf < 200 ; sf++ ) staleFiles.push('/nonexistent/s' + sf + '.js');
+  delete process.env.FOAM_LSP_NO_WORKERS;
+  cpS.spawn = function() { spawnsS++; return spawnS.apply(this, arguments); };
+  index.sourceKey_ = function() { return 'not-this-checkout'; };
+  console.error = function() {};
+  try {
+    var staleJob = index.startJob_('usage', staleFiles, {});
+  } finally {
+    cpS.spawn = spawnS;
+    delete index.sourceKey_;
+    console.error = errS;
+    if ( noWorkersS !== undefined ) process.env.FOAM_LSP_NO_WORKERS = noWorkersS;
+    if ( staleJob ) fsH.rmSync(staleJob.dir, { recursive: true, force: true });
+  }
+  test(staleJob === null && spawnsS === 0, 'startJob_ spawns nothing once the checkout differs from the boot key (spawns: ' + spawnsS + ')');
+
   // The cache key moves when either harvest worker file changes: their rows are cached too.
   var keyRoot = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-key-'));
   fsH.cpSync(pathH.join(__dirname, '..', 'src'), pathH.join(keyRoot, 'src'), { recursive: true });
@@ -1029,8 +1048,33 @@ try {
     process.removeListener('exit', lateJob.drop);
   }
   fsH.rmSync(lateDir, { recursive: true, force: true });
-  test(! lateThrew && lateGot === null && ! lateLeft && ! lateListener,
-    'a killed late job is answered null and cleaned up (threw: ' + lateThrew + ', got: ' + JSON.stringify(lateGot) + ', folder left: ' + lateLeft + ', exit listener left: ' + lateListener + ')');
+  test(! lateThrew && ( lateGot === null || ( lateGot && Object.keys(lateGot).length === 0 ) ) && ! lateLeft && ! lateListener,
+    'a killed late job answers no rows and is cleaned up (threw: ' + lateThrew + ', got: ' + JSON.stringify(lateGot) + ', folder left: ' + lateLeft + ', exit listener left: ' + lateListener + ')');
+
+  // A cleanup that fails is logged, and leaves the exit listener to drop the folder later.
+  var cleanDir = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-clean-'));
+  var cleanJob = { mode: 'models', dir: cleanDir, out: pathH.join(cleanDir, 'out.json'), startedAt: Date.now(),
+    drop: function() {}, child: { exitCode: 1, signalCode: null, kill: function() {} } };
+  process.once('exit', cleanJob.drop);
+  var rmH = fsH.rmSync, cleanTraces = [], errC = console.error, cleanThrew = null;
+  fsH.rmSync = function() { fsH.rmSync = rmH; throw new Error('ENOTEMPTY: directory not empty'); };
+  console.error = function(m) { cleanTraces.push(String(m)); };
+  try {
+    var t2H = Date.now();
+    var cleanGot = index.waitJob_(cleanJob);
+    var cleanMs  = Date.now() - t2H;
+  } catch ( e ) {
+    cleanThrew = e.message;
+  } finally {
+    fsH.rmSync = rmH;
+    console.error = errC;
+  }
+  var cleanKept = process.listeners('exit').indexOf(cleanJob.drop) !== -1;
+  process.removeListener('exit', cleanJob.drop);
+  fsH.rmSync(cleanDir, { recursive: true, force: true });
+  test(! cleanThrew && cleanGot === null && cleanKept && cleanTraces.some(function(t) { return /harvest cleanup/.test(t); }),
+    'a failed cleanup is logged and keeps the exit listener (threw: ' + cleanThrew + ', kept: ' + cleanKept + ')');
+  test(cleanMs < 500, 'a job that already exited is not waited for after the deadline (' + cleanMs + ' ms)');
 
   test(goneLeft === '' && ! goneKept, 'a job whose LSP exited stops its workers and removes its folder (left: ' + goneLeft + ', folder kept: ' + goneKept + ')');
 

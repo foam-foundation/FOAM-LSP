@@ -1805,6 +1805,13 @@ foam.CLASS({
        * lists) or 'models' (fileModelSummary_ rows).
        */
       if ( process.env.FOAM_LSP_NO_WORKERS || files.length < 200 ) return null;
+      // After a branch switch the worker would load other code than this LSP runs, and its rows would be cached under this LSP's key.
+      try {
+        if ( require('./sourceHash')(globalThis.__foamLSPRoots__.foam3) !== this.sourceKey_() ) throw new Error('the LSP or foam3 parse sources changed since the LSP started');
+      } catch ( e ) {
+        require('./logError').logLspError('harvest ' + mode, e.message + '; the LSP parses the files itself');
+        return null;
+      }
       var fs_ = require('fs'), os = require('os'), path_ = require('path');
       var dir = fs_.mkdtempSync(path_.join(os.tmpdir(), 'foam-lsp-harvest-'));
       try {
@@ -1842,11 +1849,13 @@ foam.CLASS({
       var nap = new Int32Array(new SharedArrayBuffer(4));
       try {
         while ( ! fs_.existsSync(job.out) && ! this.jobEnded_(job) ) Atomics.wait(nap, 0, 0, 50);
-        if ( ! fs_.existsSync(job.out) ) {
+        if ( ! fs_.existsSync(job.out) && job.child.exitCode === null && job.child.signalCode === null ) {
           job.child.kill();
           // The job writes its result on SIGTERM; removing the folder meanwhile would fail.
           var killedAt = Date.now();
           while ( ! fs_.existsSync(job.out) && Date.now() - killedAt < 1000 ) Atomics.wait(nap, 0, 0, 20);
+        }
+        if ( ! fs_.existsSync(job.out) ) {
           logLspError('harvest ' + job.mode, 'no result after ' + ( Date.now() - job.startedAt ) + ' ms; the LSP parses every file itself');
           return null;
         }
