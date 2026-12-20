@@ -1761,7 +1761,8 @@ foam.CLASS({
        * files, ~20 s parsed one by one). waitHarvest_ merges the result.
        * Returns true when a harvest is running. Nothing starts when the cache is
        * warm or off, FOAM_LSP_NO_WORKERS is set, or an earlier harvest returned
-       * nothing (its wait would block the LSP a second time).
+       * nothing or was killed at its deadline (its wait would block the LSP a
+       * second time).
        */
       if ( this.harvest_ ) return true;
       if ( this.harvestFailed_ ) return false;
@@ -1852,8 +1853,10 @@ foam.CLASS({
       /**
        * The result object of a startJob_ job, or null. Waits for the result file
        * with the event loop blocked, as the sequential parse it replaces would
-       * have blocked it. Past two minutes the job is dropped and the caller parses
-       * what is left itself.
+       * have blocked it. Past two minutes the job is killed (job.killed) and
+       * answers the rows it finished; the caller parses what is left itself.
+       * Null when there is no result, or when the checkout changed since the LSP
+       * booted (sourceChanged_), whose rows would come from other code.
        */
       var fs_ = require('fs');
       var logLspError = require('./logError').logLspError;

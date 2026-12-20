@@ -954,7 +954,7 @@ try {
     if ( noWorkersS !== undefined ) process.env.FOAM_LSP_NO_WORKERS = noWorkersS;
     if ( staleJob ) fsH.rmSync(staleJob.dir, { recursive: true, force: true });
   }
-  test(staleJob === null && spawnsS === 0 && staleTraces.some(function(t) { return /harvest usage: the LSP or foam3 parse sources changed.*parses the files itself/.test(t); }),
+  test(staleJob === null && spawnsS === 0 && staleTraces.some(function(t) { return /harvest usage: the LSP or foam3 parse sources changed since the LSP started; the LSP parses the files itself$/.test(t); }),
     'startJob_ spawns nothing once the checkout differs from the boot key, and says so (spawns: ' + spawnsS + ')');
   test(staleGot === null && ! fsH.existsSync(staleDir) && staleTraces.some(function(t) { return /its rows are dropped/.test(t); }),
     'rows that come back after the checkout changed are dropped, and the drop is logged');
@@ -1053,7 +1053,7 @@ try {
     process.removeListener('exit', lateJob.drop);
   }
   fsH.rmSync(lateDir, { recursive: true, force: true });
-  test(! lateThrew && ( lateGot === null || ( lateGot && Object.keys(lateGot).length === 0 ) ) && ! lateLeft && ! lateListener,
+  test(! lateThrew && ( lateGot === null || ( lateGot && Object.keys(lateGot).length === 0 ) ) && ! lateLeft && ! lateListener && !! lateJob && lateJob.killed === true,
     'a killed late job answers no rows and is cleaned up (threw: ' + lateThrew + ', got: ' + JSON.stringify(lateGot) + ', folder left: ' + lateLeft + ', exit listener left: ' + lateListener + ')');
 
   // A killed usage job keeps the rows it finished, and is not started again.
