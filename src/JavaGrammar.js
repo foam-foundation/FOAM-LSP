@@ -103,6 +103,8 @@ foam.CLASS({
         // The supertypes a declaration names, one tagged span per type. They
         // sit at the tail of classDecl, which cannot fail after them, so the
         // tags are never emitted for an attempt that is then abandoned.
+        // Missed, and absent from foam3: a comment inside the clause, and a
+        // type after one with two nested generics (`Cmp<Map<A,B>,List<C>>, D`).
         extendsList: seq(
           sym('extendsRef'),
           repeat(seq(sym('ws'), ',', sym('ws'), sym('extendsRef')))

@@ -74,6 +74,7 @@ The LSP boots the FOAM runtime via `pmake` (same as `build.sh`), loading all mod
 | `getJavaUsages(classId)` | classes whose javaCode / javaPostSet / etc. reference the type | Same axiom walk, `javaImports` resolves short→full |
 | `getStringUsages(name)` | classes importing the name + Producer classes exporting it + services.jrl CSpec entries | `cls.getOwnAxiomsByClass(foam.lang.Import/Export)` + `loadStringWithLines()` over `getServiceJournalFiles()` — the same list the service lookup resolves against |
 | `getJrlUsages(classId)` | journal rows referencing the class: `"class"` / `"of"` values, and dotted ids inside embedded blocks (`serviceScript`, `javaCode`, client JSON) | `scanJrlClassRefs` over every `*.jrl` under the workspace root, registry-filtered so an unregistered dotted word is not a reference; embedded text is scanned, never evaluated |
+| `getJavaOnlySupertypeRefs(classId)` | `extends` / `implements` spans naming the class in hand-written `.java` files (a pom's `javaFiles:`), member classes included | `JavaParser` per file, kept in `javaOnlyFileCache_` by mtime and size and checked on every call, so a `.java` edit shows without a reindex; a class save reruns only the name resolution |
 | `getMemberUsages(classId, memberName)` | per-class `this.X` usages of an own / inherited property or method | Reuses `scanFunctions_` axiom walk |
 
 The class-keyed indexes share one invalidation hook (`invalidateSymbolIndex_`)
