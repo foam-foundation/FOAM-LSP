@@ -1263,3 +1263,106 @@ try {
   delete process.env.FOAM_LSP_CACHE_DIR;
   test(false, 'prewarm section threw: ' + err.message);
 }
+
+// A hand-written .java class has no FOAM model, so the registry never lists
+// it as an implementor; find-references must still reach its `implements`.
+section('JavaParser supertypes + javaOnly implementors');
+
+try {
+  var jp = foam.parse.lsp.JavaParser.create();
+  var parsedJ = jp.parseFile([
+    'package a.b;',
+    'public class Impl<T> extends Base<T> implements Svc, foam.lang.ContextAware {',
+    '  public void run() { /* implements Nope */ }',
+    '}'
+  ].join('\n'));
+  var jc = parsedJ.classes[0];
+  test(jc && jc.name === 'Impl', 'class name still parsed with generics and clauses');
+  test(jc && jc['extends'].map(function(t) { return t.name; }).join() === 'Base', 'extends names the base without its generics');
+  test(jc && jc['implements'].map(function(t) { return t.name; }).join() === 'Svc,foam.lang.ContextAware',
+    'implements lists every interface, qualified or not');
+  test(jc && jc['implements'][0].line === 1 && jc['implements'][0].col === 48, 'implements position is the name\'s own (got ' + (jc && jc['implements'][0].col) + ')');
+
+  var tmp = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'foam-lsp-java-'));
+  require('fs').writeFileSync(require('path').join(tmp, 'ServerFoo.java'), [
+    'package foam.lang;',
+    'public class ServerFoo implements ContextAware {',
+    '}'
+  ].join('\n'));
+  var fakePom = { location: tmp, javaFiles: [ { name: 'ServerFoo' } ] };
+  foam.poms.push(fakePom);
+  index.javaOnlyRefIndex_ = null;
+  var jrefs = index.getJavaOnlySupertypeRefs('foam.lang.ContextAware');
+  foam.poms.pop();
+  index.javaOnlyRefIndex_ = null;
+  require('fs').rmSync(tmp, { recursive: true, force: true });
+  var mine = jrefs.filter(function(r) { return r.sourceClassId === 'foam.lang.ServerFoo'; });
+  test(mine.length === 1 && mine[0].line === 1 && mine[0].character === 34,
+    'a javaFiles class implementing a same-package interface is found (got ' + JSON.stringify(mine) + ')');
+} catch (err) {
+  test(false, 'javaOnly implementors section threw: ' + err.message);
+}
+
+// The parsed clauses are kept per file by mtime and size: an edit shows with
+// no reindex, and a class save (invalidateSymbolIndex_) reparses nothing.
+section('javaOnly implementors: per-file cache');
+
+(function() {
+  var fs_ = require('fs'), path_ = require('path');
+  var tmp  = fs_.mkdtempSync(path_.join(require('os').tmpdir(), 'foam-lsp-java-'));
+  var pom  = { location: tmp, javaFiles: [ { name: 'ServerBar' }, { name: 'Outer' }, { name: 'Gone' } ] };
+  var bar  = path_.join(tmp, 'ServerBar.java');
+  var CA   = 'foam.lang.ContextAware';
+  var JP   = foam.parse.lsp.JavaParser.prototype;
+  var parseFile = JP.parseFile, consoleError = console.error;
+  function mineOf(src) {
+    return index.getJavaOnlySupertypeRefs(CA).filter(function(r) { return r.sourceClassId === src; });
+  }
+  try {
+    fs_.writeFileSync(bar, 'package foam.lang;\npublic class ServerBar implements ContextAware {\n}\n');
+    fs_.writeFileSync(path_.join(tmp, 'Outer.java'), [
+      'package foam.lang;',
+      'public class Outer {',
+      '  public static class Inner implements ContextAware {',
+      '  }',
+      '}'
+    ].join('\n'));
+    foam.poms.push(pom);
+
+    var logged = [];
+    console.error = function(m) { logged.push(String(m)); };
+    var first = mineOf('foam.lang.ServerBar');
+    index.getJavaOnlySupertypeRefs(CA);
+    console.error = consoleError;
+    test(first.length === 1 && first[0].line === 1, 'the class is found before the edit (got ' + JSON.stringify(first) + ')');
+    var gone = logged.filter(function(m) { return m.indexOf('Gone.java') !== -1; });
+    test(gone.length === 1 && gone[0].indexOf('javaFiles entry') !== -1,
+      'an unreadable javaFiles entry is logged once over two calls (got ' + JSON.stringify(gone) + ')');
+
+    var inner = mineOf('foam.lang.Outer.Inner');
+    test(inner.length === 1 && inner[0].line === 2, 'a member class is listed under Outer.Inner (got ' + JSON.stringify(inner) + ')');
+
+    fs_.writeFileSync(bar, 'package foam.lang;\n\n\n\npublic class ServerBar implements ContextAware {\n}\n');
+    var moved = mineOf('foam.lang.ServerBar');
+    test(moved.length === 1 && moved[0].line === 4, 'a moved clause shows its new line with no reindex (got ' + JSON.stringify(moved) + ')');
+
+    fs_.writeFileSync(bar, 'package foam.lang;\npublic class ServerBar {\n}\n');
+    test(mineOf('foam.lang.ServerBar').length === 0, 'a removed implements drops the reference with no reindex');
+
+    var parses = 0;
+    JP.parseFile = function() { parses++; return parseFile.apply(this, arguments); };
+    index.invalidateSymbolIndex_();
+    var afterSave = mineOf('foam.lang.Outer.Inner');
+    test(parses === 0 && afterSave.length === 1,
+      'a class save reruns name resolution only: ' + parses + ' files reparsed, ' + afterSave.length + ' ref kept');
+  } catch (err) {
+    test(false, 'javaOnly per-file cache section threw: ' + err.message);
+  } finally {
+    JP.parseFile = parseFile;
+    console.error = consoleError;
+    var at = foam.poms.indexOf(pom);
+    if ( at !== -1 ) foam.poms.splice(at, 1);
+    index.javaOnlyRefIndex_ = null;
+    fs_.rmSync(tmp, { recursive: true, force: true });
+  }
+})();

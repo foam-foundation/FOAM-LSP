@@ -94,9 +94,27 @@ foam.CLASS({
           repeat(seq(sym('modifier'), sym('ws1'))),
           alt(literal('class'), literal('interface'), literal('enum')),
           sym('ws1'),
-          sym('identifier')
-          // Skip rest of declaration — we just want the name
+          sym('identifier'),
+          optional(seq(sym('ws'), sym('generics'))),
+          optional(seq(sym('ws'), literal('extends'), sym('ws1'), sym('extendsList'))),
+          optional(seq(sym('ws'), literal('implements'), sym('ws1'), sym('implementsList')))
         ),
+
+        // The supertypes a declaration names, one tagged span per type. They
+        // sit at the tail of classDecl, which cannot fail after them, so the
+        // tags are never emitted for an attempt that is then abandoned.
+        // Missed, and absent from foam3: a comment inside the clause, and a
+        // type after one with two nested generics (`Cmp<Map<A,B>,List<C>>, D`).
+        extendsList: seq(
+          sym('extendsRef'),
+          repeat(seq(sym('ws'), ',', sym('ws'), sym('extendsRef')))
+        ),
+        implementsList: seq(
+          sym('implementsRef'),
+          repeat(seq(sym('ws'), ',', sym('ws'), sym('implementsRef')))
+        ),
+        extendsRef:    seq(msg(sym('qualifiedName'), { kind: 'javaExtends' }),    optional(seq(sym('ws'), sym('generics')))),
+        implementsRef: seq(msg(sym('qualifiedName'), { kind: 'javaImplements' }), optional(seq(sym('ws'), sym('generics')))),
 
         // ===== Method signature =====
         // Pattern: [modifiers] returnType methodName(params) [throws X, Y]

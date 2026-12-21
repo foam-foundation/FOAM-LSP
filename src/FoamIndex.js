@@ -53,6 +53,10 @@ foam.CLASS({
       documentation: 'filePath → grammar.collectAxiomPositions(content) map. Lazy, per-file; lets getSymbolPosition resolve a member line with one parse per file. Dropped on reindex via invalidateSymbolIndex_.'
     },
     {
+      name: 'javaOnlyFileCache_',
+      documentation: 'Hand-written .java path → { mtimeMs, size, parsed }: the JavaParser output behind getJavaOnlySupertypeRefs. Kept across invalidateSymbolIndex_; a file is reparsed only when its mtime or size changes.'
+    },
+    {
       name: 'refinementIndex_',
       documentation: 'Refined class ID → array of { path, line, endLine } — every file that refines that class, with the refining model\'s own line range. Built alongside fileIndex_. A refined class keeps its own file as its definition site, so without this a member DECLARED in a refinement resolves back to the refined class\'s declaration line instead of to the line that declares it.'
     },
@@ -2738,6 +2742,7 @@ foam.CLASS({
       this.memberUsageIndex_   = null;
       this.viewSpecUsageIndex_ = null;
       this.jrlUsageIndex_      = null;
+      this.javaOnlyRefIndex_   = null;
       // filePosCache_ is deliberately NOT dropped here: collectAxiomPositions
       // output is a pure function of file text, and each entry carries the
       // file's mtime, so the guard in getFilePosMap_ re-parses only files that
@@ -3713,6 +3718,101 @@ foam.CLASS({
         else if ( e && typeof e.import === 'string' ) out.push(e.import);
       }
       return out;
+    },
+
+    function getJavaOnlySupertypeRefs(classId) {
+      /**
+       * `extends` / `implements` clauses naming classId in hand-written .java
+       * files (a pom's `javaFiles:`, no .js sibling). Those classes are not in
+       * the registry, so getSubclasses / getImplementors never list them.
+       * Returns [{ file, line, character, length, sourceClassId, kind }].
+       */
+      this.refreshJavaOnlyRefIndex_();
+      return this.javaOnlyRefIndex_[classId] || [];
+    },
+
+    function refreshJavaOnlyRefIndex_() {
+      // Each call stats every javaFiles entry (about 2 ms for foam3's 412)
+      // and reparses only those whose mtime or size changed, so a .java edit
+      // shows on the next call. A class save drops javaOnlyRefIndex_, since
+      // resolve() reads the registry, but keeps the parsed clauses.
+      var fs_   = require('fs'), path_ = require('path');
+      var cache = this.javaOnlyFileCache_ || ( this.javaOnlyFileCache_ = {} );
+      var dirty = ! this.javaOnlyRefIndex_;
+      var live  = {};
+      var poms  = foam.poms || [];
+      var parser;
+
+      for ( var p = 0 ; p < poms.length ; p++ ) {
+        var location = poms[p].location || '';
+        var entries  = poms[p].javaFiles || [];
+        for ( var e = 0 ; e < entries.length ; e++ ) {
+          if ( ! entries[e] || ! entries[e].name ) continue;
+          var file = path_.resolve(location, entries[e].name + '.java');
+          if ( live[file] ) continue;
+          live[file] = true;
+          var old = cache[file], st = null, parsed = null;
+          try {
+            st = fs_.statSync(file);
+            if ( old && old.mtimeMs === st.mtimeMs && old.size === st.size ) continue;
+            if ( ! parser ) parser = foam.parse.lsp.JavaParser.create();
+            parsed = parser.parseFile(fs_.readFileSync(file, 'utf8'));
+          } catch ( err ) {
+            // Logged once, then again only after the file changes.
+            if ( ! st && old && old.mtimeMs === -1 ) continue;
+            require('./logError').logLspError('javaFiles entry ' + file, err);
+          }
+          cache[file] = { mtimeMs: st ? st.mtimeMs : -1, size: st ? st.size : -1, parsed: parsed };
+          dirty = true;
+        }
+      }
+      for ( var f in cache ) {
+        if ( ! live[f] ) { delete cache[f]; dirty = true; }
+      }
+      if ( dirty ) this.javaOnlyRefIndex_ = this.resolveJavaOnlyRefs_(cache);
+    },
+
+    function resolveJavaOnlyRefs_(cache) {
+      var path_    = require('path');
+      var byTarget = {};
+      var self     = this;
+
+      function resolve(name, pkg, imports) {
+        if ( name.indexOf('.') !== -1 ) return name;
+        for ( var i = 0 ; i < imports.length ; i++ ) {
+          var imp = imports[i].name;
+          if ( imp.slice(-name.length - 1) === '.' + name ) return imp;
+        }
+        if ( pkg && self.classDeclared(pkg + '.' + name) ) return pkg + '.' + name;
+        for ( var i = 0 ; i < imports.length ; i++ ) {
+          var imp = imports[i].name;
+          if ( imp.slice(-2) === '.*' && self.classDeclared(imp.slice(0, -1) + name) ) return imp.slice(0, -1) + name;
+        }
+        return null;
+      }
+
+      for ( var file in cache ) {
+        var parsed = cache[file].parsed;
+        if ( ! parsed ) continue;
+        var base = path_.basename(file, '.java');
+        var pkg  = parsed['package'] ? parsed['package'] + '.' : '';
+        for ( var c = 0 ; c < parsed.classes.length ; c++ ) {
+          var cls = parsed.classes[c];
+          // The scan is flat, so a class not named after the file is taken
+          // as a member class of the file's own: EmptyX.XI implements XFactory.
+          var sourceId = pkg + ( cls.name === base ? base : base + '.' + cls.name );
+          var supers = cls['extends'].concat(cls['implements']);
+          for ( var s = 0 ; s < supers.length ; s++ ) {
+            var target = resolve(supers[s].name, parsed['package'], parsed.imports);
+            if ( ! target ) continue;
+            ( byTarget[target] || ( byTarget[target] = [] ) ).push({
+              file: file, line: supers[s].line, character: supers[s].col,
+              length: supers[s].name.length, sourceClassId: sourceId, kind: supers[s].kind
+            });
+          }
+        }
+      }
+      return byTarget;
     },
 
     function getJavaUsages(classId) {
