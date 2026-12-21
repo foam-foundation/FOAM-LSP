@@ -44,10 +44,10 @@ positions 0-based) rather than raw LSP JSON.
 |---|---|---|
 | `foam_hover` | `symbol` \| `uri`+`line`+`character` | Class docs, property types, method signatures, short-name resolution |
 | `foam_definition` | `symbol` \| `uri`+`line`+`character` | Source location for classes in `extends:`, `requires:`, `of:`, property types |
-| `foam_references` | `symbol` \| `uri`+`line`+`character` | Subclasses, interface implementors, and JS/Java/string/journal (.jrl) usages |
-| `foam_implementation` | `symbol` \| `uri`+`line`+`character` | Concrete implementors of an interface (or direct subclasses) |
+| `foam_references` | `symbol` \| `uri`+`line`+`character` | Direct subclasses and implementors, and JS/javaCode/string/journal (.jrl) usages; no hand-written `.java` callers, test-flagged classes or journals over 2 MB |
+| `foam_implementation` | `symbol` \| `uri`+`line`+`character` | Classes that name the interface in `implements:` (or direct subclasses); not their subclasses |
 | `foam_type_definition` | `symbol` \| `uri`+`line`+`character` | For a property usage, the property's type class |
-| `foam_type_hierarchy` | `symbol` \| position, `direction` (`subtypes`/`supertypes`/`both`) | Supertypes (extends chain) and/or subtypes (subclasses + implementors) |
+| `foam_type_hierarchy` | `symbol` \| position, `direction` (`subtypes`/`supertypes`/`both`) | Supertypes (extends chain, no interfaces) and/or direct subtypes (subclasses + implementors) |
 | `foam_call_hierarchy` | `symbol` \| position, `direction` (`incoming`/`outgoing`/`both`) | Method callers and/or callees |
 | `foam_document_symbols` | `uri` | Outline of a file (classes, properties, methods, actions) with lines |
 | `foam_workspace_symbols` | `query` | Ranked class/property/method matches (capped at 60; narrow to see more) |
