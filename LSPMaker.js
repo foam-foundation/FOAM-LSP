@@ -21,6 +21,13 @@ exports.init = function() {
   // the LSP can't see Java content on model objects. We're not generating
   // .java files here — just loading the refinements.
   flags.genjava   = true;
+
+  // Before pmake loads the sources; FoamIndex.sourceKey_ hashes them again.
+  try {
+    globalThis.__foamLSPInitSourceHash__ = require('./src/sourceHash')(globalThis.__foamLSPRoots__.foam3);
+  } catch ( e ) {
+    require('./src/logError').logLspError('cache source hash at init', e);
+  }
 };
 
 exports.end = function() {
@@ -39,9 +46,34 @@ exports.end = function() {
 
   // Build file index for go-to-definition
   var index = foam.parse.lsp.FoamIndex.create();
+  var tf = Date.now();
   index.buildFileIndex();
   globalThis.__foamLSPIndex__ = index;
+  if ( process.env.FOAM_LSP_TIMING ) {
+    console.error('[LSP] [timing] buildFileIndex ' + (Date.now() - tf) + ' ms');
+    timeIndexBuilds(index);
+  }
 
   console.error('[LSP] ' + Object.keys(foam.USED).length + ' models loaded. Starting server...');
-  require('./src/server').start();
+  if ( process.env.FOAM_LSP_DAEMON ) {
+    require('./src/daemon').listen(process.env.FOAM_LSP_DAEMON);
+    // The MCP server starts the daemon ahead of its first client, which sends 'initialized' only at connect.
+    index.prewarmUsageIndexes();
+  } else {
+    require('./src/server').start();
+  }
 };
+
+// FOAM_LSP_TIMING=1: log how long each lazy index build takes (bench/cold-start.js reads these).
+function timeIndexBuilds(index) {
+  [ 'buildSymbolIndex_', 'buildUsageIndex_', 'buildJavaUsageIndex_', 'buildStringUsageIndex_',
+    'buildJrlUsageIndex_', 'buildViewSpecUsageIndex_', 'buildMemberUsageIndex_'
+  ].forEach(function(name) {
+    var orig = index[name];
+    index[name] = function() {
+      var t = Date.now();
+      try { return orig.apply(this, arguments); }
+      finally { console.error('[LSP] [timing] ' + name + ' ' + (Date.now() - t) + ' ms'); }
+    };
+  });
+}

@@ -11,6 +11,8 @@ foam.CLASS({
   documentation: 'Query layer over the FOAM runtime class registry for LSP handlers.',
 
   constants: {
+    // What the usage index harvests from each file's grammar parse.
+    USAGE_GRAMMAR_KINDS: ['memberRef', 'instCreateReceiver', 'instTagClass', 'instClassRef'],
     JAVA_EMBED_KEYS_: {
       javaCode: true, javaFactory: true, javaGetter: true, javaSetter: true,
       javaPreSet: true, javaPostSet: true, javaAdapt: true, javaCompare: true,
@@ -1162,6 +1164,8 @@ foam.CLASS({
        *   'foam.u2.Element':     { path: '/.../Element2.js', flags: ['web'] }
        * }
        */
+      // The disk caches' source hash, taken at boot (sourceKey_).
+      this.sourceKey_();
       this.fileIndex_ = {};
       this.libIndex_ = {};
       this.refinementIndex_ = {};
@@ -1171,18 +1175,40 @@ foam.CLASS({
       var path_ = require('path');
       var fs_ = require('fs');
 
-      // Walk loaded POMs first (these are already in foam.poms)
       var poms = foam.poms || [];
-      for ( var p = 0 ; p < poms.length ; p++ ) {
-        this.indexPomFiles_(poms[p], path_, fs_);
-      }
+      var walk = function() {
+        // Walk loaded POMs first (these are already in foam.poms)
+        for ( var p = 0 ; p < poms.length ; p++ ) {
+          this.indexPomFiles_(poms[p], path_, fs_);
+        }
 
-      // Now walk flag-filtered sub-projects that were skipped during boot.
-      // Re-read each POM's projects array and follow test/node/swift POMs.
-      var visited = {};
-      for ( var p = 0 ; p < poms.length ; p++ ) {
-        this.walkSkippedProjects_(poms[p], path_, fs_, visited);
+        // Now walk flag-filtered sub-projects that were skipped during boot.
+        // Re-read each POM's projects array and follow test/node/swift POMs.
+        var visited = {};
+        for ( var p = 0 ; p < poms.length ; p++ ) {
+          this.walkSkippedProjects_(poms[p], path_, fs_, visited);
+        }
+      }.bind(this);
+
+      // A cold file-model cache means evaling ~4000 files one by one. A first
+      // walk that only lists the files lets workers eval them in parallel.
+      var disk = this.diskCache_('file-models');
+      if ( disk && disk.dirty && ! process.env.FOAM_LSP_NO_WORKERS ) {
+        this.collectedFiles_ = [];
+        walk();
+        var listed = this.collectedFiles_;
+        this.collectedFiles_ = null;
+        var job = this.startJob_('models', disk.missing(listed), {});
+        var got = job && this.waitJob_(job);
+        if ( got ) {
+          disk.merge(got);
+          this.fileModelEvals_ = ( this.fileModelEvals_ || 0 ) + Object.keys(got).length;
+        }
+        this.fileIndex_ = {}; this.libIndex_ = {}; this.refinementIndex_ = {};
+        this.refinedBy_ = {}; this.pomProjectFlags_ = {}; this.pathIndex_ = {};
       }
+      walk();
+      this.saveDiskCaches_();
     },
 
     function indexPomFiles_(pom, path_, fs_) {
@@ -1258,9 +1284,9 @@ foam.CLASS({
        */
       try {
         if ( ! fs_.existsSync(filePath) ) return;
-        var content = fs_.readFileSync(filePath, 'utf8');
+        if ( this.collectedFiles_ ) { this.collectedFiles_.push(filePath); return; }
         if ( ! this.libIndex_ ) this.libIndex_ = {};
-        var models = foam.parse.lsp.FileModelCache.create().parseFileModels(content);
+        var models = this.fileModelSummary_(filePath, fs_);
         if ( ! this.refinementIndex_ ) this.refinementIndex_ = {};
         // The first row THIS pass writes owns the path. Without the drop the
         // boot row answers findOwnerEntry_ forever, so a pom save that
@@ -1282,8 +1308,8 @@ foam.CLASS({
             this.libIndex_[m.name] = {
               path:      filePath,
               line:      m.sourceLine_ || 0,
-              methods:   this.extractLIBMethodNames_(m.methods),
-              constants: this.extractLIBConstantNames_(m.constants)
+              methods:   m.methods,
+              constants: m.constants
             };
             continue;
           }
@@ -1320,6 +1346,118 @@ foam.CLASS({
         }
       } catch ( e ) {
         require('./logError').logLspError('indexFileClasses ' + filePath, e);
+      }
+    },
+
+    function fileModelSummary_(filePath, fs_) {
+      /**
+       * The fields buildFileIndex reads from a file's models, one row per model:
+       * { type_, name, package, refines, sourceLine_, methods, constants } (the last two
+       * for a LIB). Taken from the on-disk cache when the file's mtime and size match,
+       * else from an eval of the file (FileModelCache.parseFileModels), which then
+       * refreshes the cache.
+       */
+      var disk = this.diskCache_('file-models');
+      var st   = fs_.statSync(filePath);
+      var hit  = disk && disk.get(filePath, st);
+      if ( hit ) return hit;
+      this.fileModelEvals_ = ( this.fileModelEvals_ || 0 ) + 1;
+      var rows = this.modelRows_(fs_.readFileSync(filePath, 'utf8'));
+      if ( disk ) disk.put(filePath, st, rows);
+      return rows;
+    },
+
+    function modelRows_(text) {
+      /** The fileModelSummary_ rows for a file's text: an eval of it, one row per model. */
+      var models = foam.parse.lsp.FileModelCache.create().parseFileModels(text);
+      var rows = [];
+      for ( var i = 0 ; i < models.length ; i++ ) {
+        var m = models[i];
+        var row = { type_: m.type_, name: m.name, package: m.package, refines: m.refines, sourceLine_: m.sourceLine_ };
+        if ( m.type_ === 'LIB' ) {
+          row.methods   = this.extractLIBMethodNames_(m.methods);
+          row.constants = this.extractLIBConstantNames_(m.constants);
+        }
+        rows.push(row);
+      }
+      return rows;
+    },
+
+    function diskCache_(name, opt_keyMethod) {
+      /**
+       * An on-disk cache of one result per file, so a restart redoes only the
+       * files that changed: <name>-<project hash>.json under FOAM_LSP_CACHE_DIR
+       * (default ~/.cache/foam-lsp). Wholly invalid when the sources hashed at boot
+       * (sourceKey_), or the strings the opt_keyMethod method returns, change.
+       * get(file, st) answers the value put for the file while its mtime and
+       * size match st; missing(files) lists the files get misses; merge(rows)
+       * adds rows a harvest worker wrote; saveDiskCaches_ writes the changed
+       * ones. Null when FOAM_LSP_NO_CACHE is set or the cache can't be set up.
+       */
+      var caches = this.diskCaches_ || ( this.diskCaches_ = {} );
+      if ( caches[name] !== undefined ) return caches[name];
+      caches[name] = null;
+      if ( process.env.FOAM_LSP_NO_CACHE ) return null;
+      try {
+        var fs_ = require('fs'), crypto = require('crypto'), os = require('os'), path_ = require('path');
+        var source = this.sourceKey_();
+        if ( ! source ) return null;
+        var h = crypto.createHash('sha1');
+        h.update(source);
+        ( opt_keyMethod ? this[opt_keyMethod]() : [] ).forEach(function(s) { h.update(s); });
+        var key   = h.digest('hex');
+        var roots = globalThis.__foamLSPRoots__ || {};
+        var dir   = process.env.FOAM_LSP_CACHE_DIR || path_.join(os.homedir(), '.cache', 'foam-lsp');
+        var file  = path_.join(dir, name + '-' + crypto.createHash('sha1').update(String(roots.project)).digest('hex').slice(0, 12) + '.json');
+        var cache = {
+          files: {}, dirty: true, loaded: false,
+          get: function(f, st) {
+            var hit = this.files[f];
+            return hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size ? hit.value : undefined;
+          },
+          put: function(f, st, value) {
+            this.files[f] = { mtimeMs: st.mtimeMs, size: st.size, value: value };
+            this.dirty = true;
+          },
+          missing: function(files) {
+            var self = this;
+            return files.filter(function(f) {
+              try { return self.get(f, fs_.statSync(f)) === undefined; } catch ( e ) { return false; }
+            });
+          },
+          merge: function(rows) {
+            for ( var f in rows ) { this.files[f] = rows[f]; this.dirty = true; }
+          },
+          save: function() {
+            if ( ! this.dirty ) return;
+            try {
+              fs_.mkdirSync(dir, { recursive: true });
+              var tmp = file + '.' + process.pid + '.tmp';
+              fs_.writeFileSync(tmp, JSON.stringify({ key: key, files: this.files }));
+              fs_.renameSync(tmp, file);
+              this.dirty = false;
+            } catch ( e ) {
+              require('./logError').logLspError(name + ' cache write', e);
+            }
+          }
+        };
+        try {
+          var saved = JSON.parse(fs_.readFileSync(file, 'utf8'));
+          if ( saved.key === key ) { cache.files = saved.files; cache.dirty = false; cache.loaded = true; }
+        } catch ( e ) {
+          if ( e.code !== 'ENOENT' ) require('./logError').logLspError(name + ' cache read', e);
+        }
+        caches[name] = cache;
+      } catch ( e ) {
+        require('./logError').logLspError(name + ' cache setup', e);
+      }
+      return caches[name];
+    },
+
+    function saveDiskCaches_() {
+      /** Write every on-disk cache a put changed. */
+      for ( var name in this.diskCaches_ ) {
+        if ( this.diskCaches_[name] ) this.diskCaches_[name].save();
       }
     },
 
@@ -1585,6 +1723,219 @@ foam.CLASS({
       // deliberate and permanent for the mtime.
       if ( ! failed ) this.filePosCache_[filePath] = { mtimeMs: mtime, posMap: map };
       return map;
+    },
+
+    function usageNames_(filePath, kinds) {
+      /**
+       * { kind: [names] } for the usage-index kinds of one file: from the
+       * on-disk cache when the file is unchanged, else from a grammar parse
+       * (getFilePosMap_), which then refreshes the cache. Null when the file
+       * can't be read or parsed.
+       */
+      var disk = this.diskCache_('usage-names', 'usageCacheKey_');
+      var st;
+      try { st = require('fs').statSync(filePath); } catch ( e ) { return null; }
+      var hit = disk && disk.get(filePath, st);
+      if ( hit ) return hit;
+      var posMap = this.getFilePosMap_(filePath);
+      if ( ! posMap ) return null;
+      var names = {};
+      for ( var k = 0 ; k < kinds.length ; k++ ) names[kinds[k]] = Object.keys(posMap[kinds[k]] || {});
+      if ( disk ) disk.put(filePath, st, names);
+      return names;
+    },
+
+    function usageFileClasses_() {
+      /** { fileToClasses: { path: [classId] }, fileless: [classId] } over every registered class. */
+      var fileToClasses = {};
+      var fileless      = [];
+      var ids           = this.getAllClassIds();
+      for ( var i = 0 ; i < ids.length ; i++ ) {
+        var p = this.getFilePath(ids[i]);
+        if ( p ) ( fileToClasses[p] || (fileToClasses[p] = []) ).push(ids[i]);
+        else fileless.push(ids[i]);
+      }
+      return { fileToClasses: fileToClasses, fileless: fileless };
+    },
+
+    function startHarvest_() {
+      /**
+       * Starts, without waiting, a parallel parse of the files the on-disk usage
+       * cache lacks, when enough are missing to be worth it (a cold start: ~3000
+       * files, ~20 s parsed one by one). waitHarvest_ merges the result.
+       * Returns true when a harvest is running. Nothing starts when the cache is
+       * warm or off, FOAM_LSP_NO_WORKERS is set, or an earlier harvest returned
+       * nothing or was killed at its deadline (its wait would block the LSP a
+       * second time). In a daemon that holds for every later session too.
+       */
+      if ( this.harvest_ ) return true;
+      if ( this.harvestFailed_ ) return false;
+      var disk = this.diskCache_('usage-names', 'usageCacheKey_');
+      if ( ! disk ) return false;
+      var missing = disk.missing(Object.keys(this.usageFileClasses_().fileToClasses));
+      this.harvest_ = this.startJob_('usage', missing, {
+        kinds: this.USAGE_GRAMMAR_KINDS, classIds: this.getAllClassIds(),
+        propTypes: this.getPropertyTypes(), slotNames: this.getClassTypedPropertyNames()
+      });
+      return !! this.harvest_;
+    },
+
+    function harvestDone_() {
+      /** Whether the running harvest has written its result file, or stopped without one. */
+      return !! this.harvest_ && ( require('fs').existsSync(this.harvest_.out) || this.jobEnded_(this.harvest_) );
+    },
+
+    function jobEnded_(job) {
+      /** Whether a startJob_ job's process has exited or run past two minutes. */
+      return job.child.exitCode !== null || job.child.signalCode !== null || Date.now() - job.startedAt >= 120000;
+    },
+
+    function waitHarvest_() {
+      /** Merges a running harvest's result into the on-disk usage cache, waiting for it. */
+      var job = this.harvest_;
+      if ( ! job ) return;
+      this.harvest_ = null;
+      var got = this.waitJob_(job);
+      // A job that was killed or came back empty is not started again: its wait would block the LSP once more.
+      if ( job.killed || ! got || ! Object.keys(got).length ) this.harvestFailed_ = true;
+      else this.diskCache_('usage-names', 'usageCacheKey_').loaded = true;
+      if ( got ) this.diskCache_('usage-names', 'usageCacheKey_').merge(got);
+    },
+
+    function sourceChanged_() {
+      /** Why this checkout no longer matches the code the LSP booted on (a branch switch), or null when it does. */
+      try {
+        return require('./sourceHash')(globalThis.__foamLSPRoots__.foam3) === this.sourceKey_() ? null :
+          'the LSP or foam3 parse sources changed since the LSP started';
+      } catch ( e ) {
+        return e.message;
+      }
+    },
+
+    function startJob_(mode, files, extra) {
+      /**
+       * Starts bin/harvest.js on `files` and returns { dir, out, child, startedAt },
+       * or null when there are too few files to be worth it (under 200), workers are
+       * off (FOAM_LSP_NO_WORKERS), the checkout changed since the LSP booted
+       * (sourceChanged_) or the start fails. The script forks workers that
+       * each boot foam3's core and the LSP grammar (no project models), and parse
+       * their share in the manner `mode` names: 'usage' (the usage index's name
+       * lists) or 'models' (fileModelSummary_ rows).
+       */
+      if ( process.env.FOAM_LSP_NO_WORKERS || files.length < 200 ) return null;
+      // After a branch switch the worker would load other code than this LSP runs, and its rows would be cached under this LSP's key.
+      var changed = this.sourceChanged_();
+      if ( changed ) {
+        require('./logError').logLspError('harvest ' + mode, changed + '; the LSP parses the files itself');
+        return null;
+      }
+      var fs_ = require('fs'), os = require('os'), path_ = require('path');
+      var dir = fs_.mkdtempSync(path_.join(os.tmpdir(), 'foam-lsp-harvest-'));
+      try {
+        var params = path_.join(dir, 'params.json');
+        var out    = path_.join(dir, 'out.json');
+        fs_.writeFileSync(params, JSON.stringify(Object.assign({
+          mode: mode, roots: globalThis.__foamLSPRoots__, files: files, out: out,
+          workers: Math.min(8, Math.max(2, os.cpus().length - 2))
+        }, extra)));
+        var child = require('child_process').spawn(process.execPath,
+          [ path_.join(__dirname, '..', 'bin', 'harvest.js'), params ], { stdio: [ 'ignore', 'ignore', 'ignore', 'ipc' ] });
+        child.on('error', function(e) { require('./logError').logLspError('harvest ' + mode, e); });
+        // A failed spawn has no pid (and no channel); its 'error' event comes too late for a caller that waits at once.
+        if ( ! child.pid ) throw new Error('could not start ' + process.execPath);
+        // The ipc channel closing tells a running job that the LSP exited; a job that already wrote its result is gone, so process.exit drops the folder.
+        var drop = function() { fs_.rmSync(dir, { recursive: true, force: true }); };
+        process.once('exit', drop);
+        return { mode: mode, dir: dir, out: out, child: child, startedAt: Date.now(), drop: drop };
+      } catch ( e ) {
+        fs_.rmSync(dir, { recursive: true, force: true });
+        require('./logError').logLspError('harvest start', e);
+        return null;
+      }
+    },
+
+    function waitJob_(job) {
+      /**
+       * The result object of a startJob_ job, or null. Waits for the result file
+       * with the event loop blocked, as the sequential parse it replaces would
+       * have blocked it. Past two minutes the job is killed (job.killed) and
+       * answers the rows it finished; the caller parses what is left itself.
+       * Null when there is no result, or when the checkout changed since the LSP
+       * booted (sourceChanged_), whose rows would come from other code.
+       */
+      var fs_ = require('fs');
+      var logLspError = require('./logError').logLspError;
+      var nap = new Int32Array(new SharedArrayBuffer(4));
+      try {
+        while ( ! fs_.existsSync(job.out) && ! this.jobEnded_(job) ) Atomics.wait(nap, 0, 0, 50);
+        if ( ! fs_.existsSync(job.out) && job.child.exitCode === null && job.child.signalCode === null ) {
+          job.child.kill();
+          job.killed = true;
+          // The job writes its result on SIGTERM (the rows done so far); removing the folder meanwhile would fail.
+          var killedAt = Date.now();
+          while ( ! fs_.existsSync(job.out) && Date.now() - killedAt < 1000 ) Atomics.wait(nap, 0, 0, 20);
+        }
+        if ( ! fs_.existsSync(job.out) ) {
+          logLspError('harvest ' + job.mode, 'no result after ' + ( Date.now() - job.startedAt ) + ' ms; the LSP parses every file itself');
+          return null;
+        }
+        if ( process.env.FOAM_LSP_TIMING ) {
+          if ( fs_.existsSync(job.out + '.log' ) ) console.error('[LSP] [timing] harvest ' + fs_.readFileSync(job.out + '.log', 'utf8').replace(/\n/g, ' ; '));
+        }
+        var got = JSON.parse(fs_.readFileSync(job.out, 'utf8'));
+        if ( got.skipped || got.failed.length ) {
+          logLspError('harvest ' + job.mode, got.skipped + ' files skipped; ' + ( got.failed.join('; ') || 'no worker failed' ) + '; the LSP parses those files itself');
+        }
+        // The sources can change while the workers boot, after startJob_ checked them.
+        var changed = this.sourceChanged_();
+        if ( changed ) {
+          logLspError('harvest ' + job.mode, changed + '; its rows are dropped and the LSP parses the files itself');
+          return null;
+        }
+        return got.results;
+      } catch ( e ) {
+        logLspError('harvest read', e);
+        return null;
+      } finally {
+        try {
+          fs_.rmSync(job.dir, { recursive: true, force: true });
+          if ( job.drop ) process.removeListener('exit', job.drop);
+        } catch ( e ) {
+          logLspError('harvest cleanup', e);
+        }
+      }
+    },
+
+    function usageCacheKey_() {
+      /**
+       * The extra key of the usage caches: what a file harvests can depend on
+       * the registry's class ids (scanJrlClassRefs keeps only registered ones),
+       * so a new class can change the harvest of an UNCHANGED file.
+       */
+      return [
+        this.getAllClassIds().slice().sort().join('\n'),
+        this.getClassTypedPropertyNames().slice().sort().join('\n')
+      ];
+    },
+
+    function sourceKey_() {
+      /**
+       * The source part of the disk cache key (src/sourceHash.js), taken once
+       * by buildFileIndex at boot. Null, with a log line, when it differs from
+       * the hash LSPMaker.init took before pmake loaded the sources: a file
+       * changed during boot, so the loaded code may not match it, and the
+       * cache stays off for the session.
+       */
+      if ( this.sourceKey__ !== undefined ) return this.sourceKey__;
+      this.sourceKey__ = null;
+      try {
+        var key = require('./sourceHash')(globalThis.__foamLSPRoots__.foam3);
+        if ( key !== globalThis.__foamLSPInitSourceHash__ ) throw new Error('LSP or foam3 parse sources changed while the LSP started');
+        this.sourceKey__ = key;
+      } catch ( e ) {
+        require('./logError').logLspError('cache source key', e);
+      }
+      return this.sourceKey__;
     },
 
     function getSymbolPosition(classId, memberName, kind) {
@@ -2200,6 +2551,181 @@ foam.CLASS({
       return j === Q.length;
     },
 
+    function reregisterModels(models, filePath) {
+      /**
+       * Register a file's models again through the real foam.CLASS / ENUM /
+       * INTERFACE, so the registry answers for the file's current text, and
+       * drop the caches keyed on them. Each model is tried alone, so one bad
+       * block does not skip the rest. Returns the class ids it registered.
+       */
+      var prev = foam.sourceFile, ids = [];
+      foam.sourceFile = filePath;
+      try {
+        for ( var i = 0 ; i < models.length ; i++ ) {
+          var m = models[i];
+          if ( m.type_ === 'LIB' ) continue;
+          try {
+            ( m.type_ === 'ENUM' ? foam.ENUM : m.type_ === 'INTERFACE' ? foam.INTERFACE : foam.CLASS )(m);
+          } catch ( e ) {
+            console.error('[LSP] re-register failed for ' + ( m.package ? m.package + '.' : '' ) + m.name + ': ' + e.message);
+          }
+        }
+      } finally {
+        foam.sourceFile = prev;
+      }
+      for ( var i = 0 ; i < models.length ; i++ ) {
+        var id = models[i].name && ( models[i].package ? models[i].package + '.' : '' ) + models[i].name;
+        if ( ! id ) continue;
+        ids.push(id);
+        this.invalidate(id);
+      }
+      return ids;
+    },
+
+    function snapshotRegistered(bootStartMs) {
+      /**
+       * Remember what the registry was built from: each indexed file's mtime, size and
+       * class ids, each pom's mtime and size, and each journal's. The LSP's own files are
+       * left out: its classes are the running code, and an update to them reaches a new
+       * daemon (lib/lspVersion.js). A file written since bootStartMs may have changed after
+       * the boot read it, so it is stamped 'boot', which no file on disk matches.
+       */
+      var fs_ = require('fs'), path_ = require('path');
+      var own = path_.dirname(__dirname) + path_.sep;
+      var bootSecond = Math.floor(bootStartMs / 1000) * 1000;
+      var stamp = function(p) {
+        try {
+          var st = fs_.statSync(p), m = st.mtimeMs;
+          // A whole-second mtime may come from a file system that drops the fraction.
+          var since = m % 1000 === 0 ? bootSecond : bootStartMs;
+          // A file dated in the future (clock skew) would end every daemon at its first connect;
+          // the 1 ms is the fraction an APFS mtime keeps and Date.now() drops.
+          if ( m >= since && m <= Date.now() + 1 ) return 'boot';
+          return st.mtimeMs + ':' + st.size;
+        }
+        catch ( e ) { if ( e.code !== 'ENOENT' ) require('./logError').logLspError('snapshot ' + p, e); return null; }
+      };
+      var snap = this.registeredStats_ = {}, ids = this.registeredIds_ = {};
+      for ( var p in this.pathIndex_ || {} ) {
+        if ( p.indexOf(own) === 0 ) continue;
+        var s = stamp(p);
+        if ( s ) { snap[p] = s; ids[p] = []; }
+      }
+      for ( var id in this.fileIndex_ || {} ) {
+        if ( ids[this.fileIndex_[id].path] ) ids[this.fileIndex_[id].path].push(id);
+      }
+      var poms = this.registeredPoms_ = {};
+      ( foam.poms || [] ).map(function(pom) { return pom.path; }).
+        concat(Object.keys(this.pomProjectFlags_ || {})).
+        forEach(function(p) { if ( p && p.indexOf(own) !== 0 ) poms[p] = stamp(p); });
+      var jrl = this.registeredJournals_ = {};
+      this.findWorkspaceJrlFiles_().forEach(function(p) { jrl[p] = stamp(p); });
+    },
+
+    function registryStaleReason() {
+      /**
+       * Why the registry can no longer follow the files on disk by registering changed
+       * files again, or null when it can: a pom changed (its file list was read at boot),
+       * an indexed file is gone, a changed file no longer defines a class it did (the
+       * old class would stay registered), or the parse sources the disk caches are keyed
+       * on changed. Call after buildFileIndex.
+       */
+      var fs_ = require('fs'), snap = this.registeredStats_;
+      if ( ! snap ) return null;
+      var sources = this.sourceKey_() && this.sourceChanged_();
+      if ( sources ) return sources;
+      var stamp = function(p) {
+        try { var st = fs_.statSync(p); return st.mtimeMs + ':' + st.size; } catch ( e ) { return null; }
+      };
+      for ( var pom in this.registeredPoms_ ) {
+        if ( stamp(pom) !== this.registeredPoms_[pom] ) return 'pom changed: ' + pom;
+      }
+      // A class this boot flagged out (a test, swift or node file) is not registered.
+      var registered = function(id) { return foam.USED[id] || foam.UNUSED[id]; };
+      for ( var p in snap ) {
+        var s = stamp(p);
+        if ( s === snap[p] ) continue;
+        // Its class ids came from the index, which may have read the file after the registry did.
+        if ( snap[p] === 'boot' ) return 'written while the registry booted: ' + p;
+        var ids = this.registeredIds_[p].filter(registered);
+        if ( ! s ) { if ( ids.length ) return 'file gone: ' + p; continue; }
+        for ( var i = 0 ; i < ids.length ; i++ ) {
+          var e = this.fileIndex_[ids[i]];
+          if ( ! e || e.path !== p ) return ids[i] + ' no longer defined in ' + p;
+        }
+      }
+      return null;
+    },
+
+    function refreshJournals() {
+      /**
+       * Drop the journal indexes when a journal changed, appeared or went away since
+       * snapshotRegistered or the last call. Returns how many changed.
+       */
+      var fs_ = require('fs'), was = this.registeredJournals_;
+      if ( ! was ) return 0;
+      var now = {}, n = 0;
+      this.findWorkspaceJrlFiles_().forEach(function(p) {
+        try { var st = fs_.statSync(p); now[p] = st.mtimeMs + ':' + st.size; } catch ( e ) { now[p] = null; }
+      });
+      for ( var p in now ) if ( now[p] !== was[p] ) { this.invalidateJrlUsageIndex(p); n++; }
+      for ( var q in was ) if ( ! ( q in now ) ) { this.invalidateJrlUsageIndex(q); n++; }
+      this.registeredJournals_ = now;
+      return n;
+    },
+
+    function reregisterChanged() {
+      /**
+       * Bring the registry up to the files on disk since snapshotRegistered or the last
+       * call: a file whose mtime or size changed and whose classes are registered gets
+       * registered again, so a long-lived process answers as a fresh one would after an
+       * edit. A file that no class of is registered (flagged out of this boot) stays out,
+       * as it would in a fresh process. Returns how many files it registered.
+       */
+      var fs_ = require('fs'), snap = this.registeredStats_;
+      if ( ! snap ) return 0;
+      var n = 0, changed = {}, self = this;
+      for ( var p in snap ) {
+        var st;
+        try { st = fs_.statSync(p); } catch ( e ) { continue; }
+        var stamp = st.mtimeMs + ':' + st.size;
+        if ( snap[p] === stamp ) continue;
+        snap[p] = stamp;
+        this.registeredIds_[p] = Object.keys(this.fileIndex_).filter(function(id) { return self.fileIndex_[id].path === p; });
+        try {
+          var models = foam.parse.lsp.FileModelCache.create().parseFileModels(fs_.readFileSync(p, 'utf8'));
+          var loaded = models.some(function(m) {
+            var id = m.name && ( m.package ? m.package + '.' : '' ) + m.name;
+            return id && ( foam.USED[id] || foam.UNUSED[id] );
+          });
+          if ( ! loaded ) continue;
+          this.reregisterModels(models, p).forEach(function(id) { changed[id] = true; });
+          n++;
+        } catch ( e ) { require('./logError').logLspError('re-register ' + p, e); }
+      }
+      this.reapplyRefinements_(changed);
+      return n;
+    },
+
+    function reapplyRefinements_(classIds) {
+      /**
+       * Registering a class again drops what other files' `refines` blocks added to
+       * it, so those blocks run again, only for the classes just registered.
+       */
+      var fs_ = require('fs'), byFile = {};
+      for ( var id in classIds ) {
+        ( this.refinementIndex_[id] || [] ).forEach(function(r) {
+          ( byFile[r.path] || ( byFile[r.path] = {} ) )[id] = true;
+        });
+      }
+      for ( var p in byFile ) {
+        try {
+          var models = foam.parse.lsp.FileModelCache.create().parseFileModels(fs_.readFileSync(p, 'utf8'));
+          this.reregisterModels(models.filter(function(m) { return m.refines && byFile[p][m.refines]; }), p);
+        } catch ( e ) { require('./logError').logLspError('re-apply refinements from ' + p, e); }
+      }
+    },
+
     function invalidateSymbolIndex_() {
       // Called by reindexFile when a class is re-registered. Lazy-rebuild on
       // next searchSymbols call. Cheap to drop, expensive to incrementally
@@ -2319,6 +2845,47 @@ foam.CLASS({
     // call-hierarchy handler refines to per-method offsets where it needs
     // them.
 
+    function prewarmUsageIndexes() {
+      /**
+       * Builds the four usage indexes one after another in the idle time after
+       * a client connects (server.js, on 'initialized', which lint-cli never
+       * sends) and after a resident daemon boots (LSPMaker.end, before any client),
+       * so the first references query finds them built. Each step yields
+       * to the event loop first, so a request that arrives mid-warm-up waits for
+       * one build, not all four. A warm on-disk cache makes every build about a
+       * second. A cold one starts the parallel harvest (startHarvest_) in the
+       * background and begins the builds once it has written its result.
+       * FOAM_LSP_NO_PREWARM turns it off.
+       */
+      if ( process.env.FOAM_LSP_NO_PREWARM ) return;
+      var disk = this.diskCache_('usage-names', 'usageCacheKey_');
+      if ( ! disk ) return;
+      var self = this;
+      if ( ! disk.loaded && this.startHarvest_() ) {
+        var poll = function() {
+          if ( ! self.harvest_ ) return;
+          if ( self.harvestDone_() ) { self.waitHarvest_(); self.saveDiskCaches_(); self.buildUsageIndexesInIdle_(); }
+          else setTimeout(poll, 200);
+        };
+        setTimeout(poll, 200);
+        return;
+      }
+      if ( ! disk.loaded || ! Object.keys(disk.files).length ) return;
+      this.buildUsageIndexesInIdle_();
+    },
+
+    function buildUsageIndexesInIdle_() {
+      var self  = this;
+      var steps = [ 'getJsUsages', 'getJavaUsages', 'getStringUsages', 'getJrlUsages' ];
+      var next  = function() {
+        var step = steps.shift();
+        if ( ! step ) return;
+        try { self[step]('foam.dao.DAO'); } catch (e) { require('./logError').logLspError('prewarm ' + step, e); }
+        setImmediate(next);
+      };
+      setImmediate(next);
+    },
+
     function getJsUsages(classId) {
       /** Return [{ sourceClassId, axiomName, kind }] referencing classId in JS. */
       if ( ! this.usageIndex_ ) this.buildUsageIndex_();
@@ -2385,14 +2952,14 @@ foam.CLASS({
       // (instClassRef). The last one is invisible to any registry scan:
       // classes that only reference a view via a string spec declare no
       // requires for it.
-      var GRAMMAR_KINDS = ['memberRef', 'instCreateReceiver', 'instTagClass', 'instClassRef'];
-      var fileToClasses = {};
-      var fileless      = [];
-      for ( var i = 0 ; i < ids.length ; i++ ) {
-        var p = this.getFilePath(ids[i]);
-        if ( p ) ( fileToClasses[p] || (fileToClasses[p] = []) ).push(ids[i]);
-        else fileless.push(ids[i]);
-      }
+      var GRAMMAR_KINDS = this.USAGE_GRAMMAR_KINDS;
+      var split         = this.usageFileClasses_();
+      var fileToClasses = split.fileToClasses;
+      var fileless      = split.fileless;
+
+      this.waitHarvest_();
+      this.startHarvest_();
+      this.waitHarvest_();
 
       for ( var filePath in fileToClasses ) {
         var classIds = fileToClasses[filePath];
@@ -2401,13 +2968,13 @@ foam.CLASS({
         // harvested kinds match broadly and are narrowed later by resolution),
         // so the cache survives invalidateSymbolIndex_ — without it, the first
         // usage query after any save reparses the whole workspace (~3000 files).
-        var posMap = this.getFilePosMap_(filePath);
-        if ( ! posMap ) continue;
+        var names = this.usageNames_(filePath, GRAMMAR_KINDS);
+        if ( ! names ) continue;
         var shortMap = requiresShortMap(classIds);
         var sourceId = classIds[0];
         for ( var k = 0 ; k < GRAMMAR_KINDS.length ; k++ ) {
-          var bucket = posMap[GRAMMAR_KINDS[k]] || {};
-          for ( var nm in bucket ) resolveAndRecord(nm, shortMap, sourceId);
+          var list = names[GRAMMAR_KINDS[k]];
+          for ( var n = 0 ; n < list.length ; n++ ) resolveAndRecord(list[n], shortMap, sourceId);
         }
       }
 
@@ -2436,6 +3003,7 @@ foam.CLASS({
       }
 
       this.usageIndex_ = { byTarget: byTarget };
+      this.saveDiskCaches_();
     },
 
     // ----- View-spec usage index --------------------------------------------
@@ -2756,41 +3324,63 @@ foam.CLASS({
       var byTarget = {};
       var files    = opt_files || this.findWorkspaceJrlFiles_();
 
+      var disk = this.diskCache_('jrl-refs', 'usageCacheKey_');
+      // scanJrlClassRefs keeps only registered ids, so the cached refs miss a
+      // class registered since the last build. FOAM never unregisters a class,
+      // so a changed count means a new one.
+      var idCount = this.getAllClassIds().length;
+      if ( disk && this.jrlIdCount_ !== undefined && this.jrlIdCount_ !== idCount ) disk.files = {};
+      this.jrlIdCount_ = idCount;
       for ( var f = 0 ; f < files.length ; f++ ) {
-        var text;
-        try {
-          if ( fs_.statSync(files[f]).size > 2 * 1024 * 1024 ) {
-            console.error('[foam-lsp] jrl usage index: skipping >2MB journal ' + files[f]);
-            continue;
-          }
-          text = fs_.readFileSync(files[f], 'utf8');
-        } catch (e) { continue; }
-
-        var refs = this.scanJrlClassRefs(text);
-        if ( ! refs.length ) continue;
-
-        var lineOffs = [ 0 ];
-        for ( var c = 0 ; c < text.length ; c++ ) {
-          if ( text.charCodeAt(c) === 10 ) lineOffs.push(c + 1);
+        var st, refs;
+        try { st = fs_.statSync(files[f]); } catch (e) { continue; }
+        if ( st.size > 2 * 1024 * 1024 ) {
+          console.error('[foam-lsp] jrl usage index: skipping >2MB journal ' + files[f]);
+          continue;
+        }
+        refs = disk && disk.get(files[f], st);
+        if ( ! refs ) {
+          refs = this.jrlFileUsages_(files[f]);
+          if ( ! refs ) continue;
+          if ( disk ) disk.put(files[f], st, refs);
         }
         for ( var r = 0 ; r < refs.length ; r++ ) {
           var ref = refs[r];
-          var lo = 0, hi = lineOffs.length - 1;
-          while ( lo < hi ) {
-            var mid = (lo + hi + 1) >> 1;
-            if ( lineOffs[mid] <= ref.offset ) lo = mid; else hi = mid - 1;
-          }
-          var arr = byTarget[ref.classId] || (byTarget[ref.classId] = []);
-          arr.push({
+          ( byTarget[ref.classId] || (byTarget[ref.classId] = []) ).push({
             file:      files[f],
-            line:      lo,
-            character: ref.offset - lineOffs[lo],
+            line:      ref.line,
+            character: ref.character,
             length:    ref.length,
             kind:      'usage-jrl'
           });
         }
       }
+      this.saveDiskCaches_();
       this.jrlUsageIndex_ = { byTarget: byTarget };
+    },
+
+    function jrlFileUsages_(file) {
+      /** [{ classId, line, character, length }] for the class references in one
+          journal, or null when it can't be read. */
+      var text;
+      try { text = require('fs').readFileSync(file, 'utf8'); } catch (e) { return null; }
+      var refs = this.scanJrlClassRefs(text);
+      var out  = [];
+      if ( ! refs.length ) return out;
+      var lineOffs = [ 0 ];
+      for ( var c = 0 ; c < text.length ; c++ ) {
+        if ( text.charCodeAt(c) === 10 ) lineOffs.push(c + 1);
+      }
+      for ( var r = 0 ; r < refs.length ; r++ ) {
+        var ref = refs[r];
+        var lo = 0, hi = lineOffs.length - 1;
+        while ( lo < hi ) {
+          var mid = (lo + hi + 1) >> 1;
+          if ( lineOffs[mid] <= ref.offset ) lo = mid; else hi = mid - 1;
+        }
+        out.push({ classId: ref.classId, line: lo, character: ref.offset - lineOffs[lo], length: ref.length });
+      }
+      return out;
     },
 
     function findWorkspaceJrlFiles_(opt_root) {
@@ -2938,25 +3528,14 @@ foam.CLASS({
         var services = this.getServiceJournalFiles();
         for ( var s = 0 ; s < services.length ; s++ ) {
           try {
-            // With lines, because a CSpec row is worth pointing AT: it is the
-            // one place the service is registered.
-            var entries = jrlLoader.loadStringWithLines(
-              fs_.readFileSync(services[s], 'utf8'));
-            for ( var e = 0 ; e < entries.length ; e++ ) {
-              var ent = entries[e].obj;
-              if ( ! ent ) continue;
-              // A CSpec's identity is its `name`, not `id` — that is what an
-              // import key is matched against. Requiring `id` skipped every
-              // row in every services.jrl in the repo.
-              var entId = typeof ent.id === 'string' ? ent.id
-                        : ( typeof ent.name === 'string' ? ent.name : null );
-              if ( ! entId ) continue;
-              record(entId, {
+            var rows = this.cspecRows_(jrlLoader, services[s]);
+            for ( var e = 0 ; e < rows.length ; e++ ) {
+              record(rows[e].id, {
                 sourceClassId: null,
                 axiomName:     'services.jrl',
                 kind:          'cspec',
                 file:          services[s],
-                line:          entries[e].line
+                line:          rows[e].line
               });
             }
           } catch (e) {
@@ -2968,6 +3547,33 @@ foam.CLASS({
       }
 
       this.stringUsageIndex_ = { byName: byName };
+      this.saveDiskCaches_();
+    },
+
+    function cspecRows_(jrlLoader, file) {
+      /** [{ id, line }] for the CSpec rows of one services.jrl, from the on-disk
+          cache when the file's mtime and size match, else from a JrlLoader read.
+          With lines, because a CSpec row is worth pointing AT: it is the one
+          place the service is registered. */
+      var fs_  = require('fs');
+      var disk = this.diskCache_('cspec-rows');
+      var st   = fs_.statSync(file);
+      var hit  = disk && disk.get(file, st);
+      if ( hit ) return hit;
+      var entries = jrlLoader.loadStringWithLines(fs_.readFileSync(file, 'utf8'));
+      var rows = [];
+      for ( var e = 0 ; e < entries.length ; e++ ) {
+        var ent = entries[e].obj;
+        if ( ! ent ) continue;
+        // A CSpec's identity is its `name`, not `id` — that is what an
+        // import key is matched against. Requiring `id` skipped every
+        // row in every services.jrl in the repo.
+        var entId = typeof ent.id === 'string' ? ent.id
+                  : ( typeof ent.name === 'string' ? ent.name : null );
+        if ( entId ) rows.push({ id: entId, line: entries[e].line });
+      }
+      if ( disk ) disk.put(file, st, rows);
+      return rows;
     },
 
     function getServiceJournalFiles() {
