@@ -139,6 +139,10 @@ var watchDone = new Promise(function(resolve) {
 var laneDone = h.withServerLane(async function() {
   var origWrite = process.stdout.write;
   var ws = null;
+  // On a cold cache the prewarm on 'initialized' starts a worker harvest and index builds, which would
+  // run beside the watch test above, whose batching check counts event-loop turns.
+  var noPrewarm = process.env.FOAM_LSP_NO_PREWARM;
+  process.env.FOAM_LSP_NO_PREWARM = '1';
   try {
     var frames = [], inBuf = Buffer.alloc(0);
     process.stdout.write = function(chunk) {
@@ -216,6 +220,7 @@ var laneDone = h.withServerLane(async function() {
   } catch (e) {
     test(false, 'ftypechecks lane threw: ' + ( e && e.stack ? e.stack : e ));
   } finally {
+    if ( noPrewarm === undefined ) delete process.env.FOAM_LSP_NO_PREWARM; else process.env.FOAM_LSP_NO_PREWARM = noPrewarm;
     process.stdout.write = origWrite;
     process.stdin.removeAllListeners('data');
     process.stdin.removeAllListeners('end');
