@@ -1162,6 +1162,8 @@ foam.CLASS({
        *   'foam.u2.Element':     { path: '/.../Element2.js', flags: ['web'] }
        * }
        */
+      // The disk caches' source hash, taken at boot (sourceKey_).
+      this.sourceKey_();
       this.fileIndex_ = {};
       this.libIndex_ = {};
       this.refinementIndex_ = {};
@@ -1585,6 +1587,103 @@ foam.CLASS({
       // deliberate and permanent for the mtime.
       if ( ! failed ) this.filePosCache_[filePath] = { mtimeMs: mtime, posMap: map };
       return map;
+    },
+
+    function usageNames_(filePath, kinds) {
+      /**
+       * { kind: [names] } for the usage-index kinds of one file: from the
+       * on-disk cache when the file's mtime matches, else from a grammar parse
+       * (getFilePosMap_), which then refreshes the cache. Null when the file
+       * can't be read or parsed.
+       */
+      var disk = this.diskUsageCache_();
+      var mtime;
+      try { mtime = require('fs').statSync(filePath).mtimeMs; } catch ( e ) { return null; }
+      var hit = disk && disk.files[filePath];
+      if ( hit && hit.mtimeMs === mtime ) return hit.names;
+      var posMap = this.getFilePosMap_(filePath);
+      if ( ! posMap ) return null;
+      var names = {};
+      for ( var k = 0 ; k < kinds.length ; k++ ) names[kinds[k]] = Object.keys(posMap[kinds[k]] || {});
+      if ( disk ) { disk.files[filePath] = { mtimeMs: mtime, names: names }; disk.dirty = true; }
+      return names;
+    },
+
+    function diskUsageCache_() {
+      /**
+       * The on-disk cache of what the usage index harvests per file, so a
+       * restart reparses only the files that changed. Keyed by file mtime like filePosCache_,
+       * and wholly invalid when the grammar source or the registry's class ids
+       * change: the grammar matches class references against that id list, so a
+       * new class can change what an UNCHANGED file harvests. The source part
+       * is sourceKey_. Returns null when FOAM_LSP_NO_CACHE is set or the key
+       * can't be built; FOAM_LSP_CACHE_DIR moves the file (default ~/.cache/foam-lsp).
+       */
+      if ( this.diskUsageCache__ !== undefined ) return this.diskUsageCache__;
+      this.diskUsageCache__ = null;
+      if ( process.env.FOAM_LSP_NO_CACHE ) return null;
+      try {
+        var fs_ = require('fs'), crypto = require('crypto'), os = require('os'), path_ = require('path');
+        var source = this.sourceKey_();
+        if ( ! source ) return null;
+        var h = crypto.createHash('sha1');
+        h.update(source);
+        h.update(this.getAllClassIds().slice().sort().join('\n'));
+        h.update(this.getClassTypedPropertyNames().slice().sort().join('\n'));
+        var roots = globalThis.__foamLSPRoots__ || {};
+        var dir   = process.env.FOAM_LSP_CACHE_DIR || path_.join(os.homedir(), '.cache', 'foam-lsp');
+        var file  = path_.join(dir, 'usage-names-' + crypto.createHash('sha1').update(String(roots.project)).digest('hex').slice(0, 12) + '.json');
+        var cache = { key: h.digest('hex'), file: file, dir: dir, files: {}, dirty: true };
+        try {
+          var saved = JSON.parse(fs_.readFileSync(file, 'utf8'));
+          if ( saved.key === cache.key ) {
+            cache.files = saved.files;
+            cache.dirty = false;
+          }
+        } catch ( e ) {
+          if ( e.code !== 'ENOENT' ) require('./logError').logLspError('usage cache read', e);
+        }
+        this.diskUsageCache__ = cache;
+      } catch ( e ) {
+        require('./logError').logLspError('usage cache setup', e);
+      }
+      return this.diskUsageCache__;
+    },
+
+    function sourceKey_() {
+      /**
+       * The source part of the disk cache key (src/sourceHash.js), taken once
+       * by buildFileIndex at boot. Null, with a log line, when it differs from
+       * the hash LSPMaker.init took before pmake loaded the sources: a file
+       * changed during boot, so the loaded code may not match it, and the
+       * cache stays off for the session.
+       */
+      if ( this.sourceKey__ !== undefined ) return this.sourceKey__;
+      this.sourceKey__ = null;
+      try {
+        var key = require('./sourceHash')(globalThis.__foamLSPRoots__.foam3);
+        if ( key !== globalThis.__foamLSPInitSourceHash__ ) throw new Error('LSP or foam3 parse sources changed while the LSP started');
+        this.sourceKey__ = key;
+      } catch ( e ) {
+        require('./logError').logLspError('cache source key', e);
+      }
+      return this.sourceKey__;
+    },
+
+    function saveDiskUsageCache_() {
+      /** Write the on-disk usage cache if a parse added to it. */
+      var c = this.diskUsageCache__;
+      if ( ! c || ! c.dirty ) return;
+      try {
+        var fs_ = require('fs');
+        fs_.mkdirSync(c.dir, { recursive: true });
+        var tmp = c.file + '.' + process.pid + '.tmp';
+        fs_.writeFileSync(tmp, JSON.stringify({ key: c.key, files: c.files }));
+        fs_.renameSync(tmp, c.file);
+        c.dirty = false;
+      } catch ( e ) {
+        require('./logError').logLspError('usage cache write', e);
+      }
     },
 
     function getSymbolPosition(classId, memberName, kind) {
@@ -2401,13 +2500,13 @@ foam.CLASS({
         // harvested kinds match broadly and are narrowed later by resolution),
         // so the cache survives invalidateSymbolIndex_ — without it, the first
         // usage query after any save reparses the whole workspace (~3000 files).
-        var posMap = this.getFilePosMap_(filePath);
-        if ( ! posMap ) continue;
+        var names = this.usageNames_(filePath, GRAMMAR_KINDS);
+        if ( ! names ) continue;
         var shortMap = requiresShortMap(classIds);
         var sourceId = classIds[0];
         for ( var k = 0 ; k < GRAMMAR_KINDS.length ; k++ ) {
-          var bucket = posMap[GRAMMAR_KINDS[k]] || {};
-          for ( var nm in bucket ) resolveAndRecord(nm, shortMap, sourceId);
+          var list = names[GRAMMAR_KINDS[k]];
+          for ( var n = 0 ; n < list.length ; n++ ) resolveAndRecord(list[n], shortMap, sourceId);
         }
       }
 
@@ -2436,6 +2535,7 @@ foam.CLASS({
       }
 
       this.usageIndex_ = { byTarget: byTarget };
+      this.saveDiskUsageCache_();
     },
 
     // ----- View-spec usage index --------------------------------------------
