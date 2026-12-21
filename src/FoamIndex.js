@@ -2583,6 +2583,8 @@ foam.CLASS({
         ids.push(id);
         this.invalidate(id);
       }
+      // For a reader that keeps what it derived from the live classes (FTypechecks).
+      this.registryLog_ = ( this.registryLog_ || [] ).concat(ids);
       return ids;
     },
 

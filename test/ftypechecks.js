@@ -96,6 +96,57 @@ test(jr('text after the row').length === 1, 'ftypechecks: the journal\'s other f
 redefine(model);
 test(jr('unknown key').length === 1, 'ftypechecks: a property the class lost is an unknown key again (got ' + jr('unknown key').length + ')');
 
+// A daemon starts one server per client. The next one to own the watcher asks for
+// a full write: it reuses what this process knows, and skips a write that would
+// say what the files on disk already say.
+(function() {
+  var thing = path.join(src, 'Thing.js'), child = path.join(src, 'More.js'), jrlFile = path.join(dir, 'things.jrl');
+  var stub = {
+    registryLog_: [], registeredStats_: {}, refinementIndex_: { 'ftc.test.Thing': [ { path: child } ] },
+    getIndexedClassIds: function() { return [ 'ftc.test.Thing' ]; },
+    getFilePath: function() { return thing; }
+  };
+  var checked = [];
+  var checker = { check: function(m, text) { checked.push(m.refines ? 'More' : m.name); return diag.typingChecker.check(m, text); } };
+  var client = function() {
+    checked = []; logs = [];
+    return FTypechecks.create({ root: dir, log: function(m) { logs.push(m); }, cache: h.cache, typingChecker: checker, jrlHandler: jrl, index: stub });
+  };
+  var full = function() { var c = client(), ok = c.write(null); return ok && logs.some(function(m) { return /types are current/.test(m); }) ? 'skipped' : ok && logs.some(function(m) { return /wrote types/.test(m); }) ? 'wrote' : 'failed: ' + logs.join(' | '); };
+  var later = function(f) { var t = new Date(Date.now() + 5000 + Math.floor(Math.random() * 1000)); fs.utimesSync(f, t, t); };
+  fs.writeFileSync(child, "foam.CLASS({ package: 'ftc.test', name: 'More', refines: 'ftc.test.Thing', properties: [ { name: 'count' } ] });");
+
+  var old = path.join(src, 'Old.js');
+  fs.writeFileSync(old, '// old\n');
+  fs.utimesSync(old, 1e9, 1e9);
+  test(client().isCurrent(thing), 'ftypechecks: a new client knows the files the last one answered for');
+  test(full() === 'wrote' && checked.join() === 'More', 'ftypechecks: the first full write after an edit checks only the files no client checked (got ' + checked.join() + ')');
+  test(read('lsp.json').seen[old] === fs.statSync(old).mtimeMs, 'ftypechecks: a file older than this process is answered for after the first full write, also when an edit was written before it');
+  test(full() === 'skipped' && ! checked.length, 'ftypechecks: the next full write is skipped when nothing changed (' + logs.join(' | ') + ')');
+
+  fs.writeFileSync(path.join(work, 'report.json'), '{}');
+  test(full() === 'wrote' && ( read('report.json') || {} ).shapes, 'ftypechecks: a report the plugin wrote over is written again');
+  test(full() === 'skipped', 'ftypechecks: and then skipped again');
+  fs.appendFileSync(jrlFile, 'p({"class":"ftc.test.Thing","nope2":1})\n');
+  test(full() === 'wrote' && /nope2/.test(JSON.stringify(read('report.json').journal)), 'ftypechecks: a changed journal is written');
+
+  later(thing);
+  test(full() === 'wrote' && ! client().isCurrent(thing), 'ftypechecks: a changed file FOAM did not take again is not answered for');
+  var st = fs.statSync(thing);
+  stub.registeredStats_[thing] = st.mtimeMs + ':' + st.size;
+  stub.registryLog_ = [ 'ftc.test.Thing' ];
+  test(full() === 'wrote' && client().isCurrent(thing), 'ftypechecks: once the index registered it again, it is');
+  stub.registryLog_ = stub.registryLog_.concat('ftc.test.Thing');
+  test(full() === 'wrote' && checked.sort().join() === 'More,Thing', 'ftypechecks: a class registered again is checked again, with its refinements (got ' + checked.join() + ')');
+  var req = path.join(work, 'generator.json'), was = fs.readFileSync(req, 'utf8');
+  fs.writeFileSync(req, was.replace('strict', 'foam'));
+  test(full() === 'wrote' && read('lsp.json').level === 'foam', 'ftypechecks: another request is written');
+  fs.writeFileSync(req, was);
+  fs.rmSync(child);
+  fs.rmSync(old);
+  logs = [];
+})();
+
 // PR #38 review: many files changed at once (a branch switch) get one write.
 var wrote = function() { return logs.filter(function(m) { return /wrote types/.test(m); }); };
 var watchDone = new Promise(function(resolve) {

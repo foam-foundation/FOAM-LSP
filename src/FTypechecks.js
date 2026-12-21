@@ -46,6 +46,21 @@ var RULE = {
   'jrl-unknown-key':          'unknown key'
 };
 
+// What this process knows about each config's files, shared by every server in it.
+// A daemon starts one server per client: kept per server, the first write of each
+// new client checked every source file again (11 s of a 12 s write on a big app).
+//   seen      file -> mtimeMs the last types file included
+//   memo      findings per file, see perFile
+//   styleAt, journalAt   how much of the index's registryLog_ the memo reflects
+//   seeded    a full write was done: seen holds the files loaded at boot
+//   full      what the last write was made from and what it left on disk, when it
+//             was a full one; null after any other write
+var states = {};
+function stateOf(cfgFile, cfgText) {
+  var k = cfgFile + '\n' + cfgText;
+  return states[k] || ( states[k] = { seen: {}, memo: {}, request: null, styleAt: 0, journalAt: 0, seeded: false, full: null } );
+}
+
 function create(opts) {
   var root = opts.root;
   var log  = opts.log || function() {};
@@ -53,8 +68,8 @@ function create(opts) {
     ( root && path.join(root, CONFIG) );
   if ( ! cfgFile || ! fs.existsSync(cfgFile) ) return null;
 
-  var cfg;
-  try { cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8')); }
+  var cfg, cfgText;
+  try { cfgText = fs.readFileSync(cfgFile, 'utf8'); cfg = JSON.parse(cfgText); }
   catch ( e ) { log('[FTypechecks] ' + cfgFile + ': ' + e.message); return null; }
 
   var base = path.dirname(cfgFile);
@@ -70,7 +85,8 @@ function create(opts) {
     return dirs.some(function(d) { return f.indexOf(d + path.sep) === 0; });
   };
 
-  var seen = {};          // file -> mtimeMs the last types file included
+  var state = stateOf(cfgFile, cfgText), seen = state.seen;
+  var registryLog = function() { return ( opts.index && opts.index.registryLog_ ) || []; };
   // FOAM loaded every source file at boot, so a file unchanged since this process
   // started is already in the first types file. (One changed after the start may
   // have been loaded before or after the change: left out, the watcher sends it.)
@@ -89,11 +105,47 @@ function create(opts) {
   var sourceFiles = function() {
     return dirs.filter(fs.existsSync).reduce(function(all, d) { return walk(d, '.js', all); }, []);
   };
-  function seedSeen() {
+  // The source files whose current version FOAM holds: at the first full write the
+  // ones older than this process, and always the ones the index registered as they are.
+  function loadedNow() {
+    var first = ! state.seeded, stats = ( opts.index && opts.index.registeredStats_ ) || {}, out = {};
     sourceFiles().forEach(function(f) {
-      try { var m = fs.statSync(f).mtimeMs; if ( m < bootTime ) seen[f] = m; }
-      catch ( e ) { log('[FTypechecks] cannot read ' + f + ': ' + e.message); }
+      try {
+        var st = fs.statSync(f), m = st.mtimeMs;
+        if ( ( first && m < bootTime ) || stats[f] === m + ':' + st.size ) out[f] = m;
+      } catch ( e ) { log('[FTypechecks] cannot read ' + f + ': ' + e.message); }
     });
+    return out;
+  }
+
+  function stamps(files) {
+    return files.map(function(f) {
+      try { var st = fs.statSync(f); return f + ' ' + st.mtimeMs + ' ' + st.size; } catch ( e ) { return f + ' none'; }
+    }).join('\n');
+  }
+  // Everything a full write is made from.
+  function inputs(g) {
+    return [ JSON.stringify(g), registryLog().length, declared().join(), stamps(sourceFiles().concat(g.journals || [], readList(g.journals))) ].join('\n');
+  }
+  // check.js writes the first two itself when it falls back to its own FOAM load.
+  function outputs() {
+    return stamps([ 'app.d.ts', 'report.json', 'lsp.json' ].map(function(f) { return path.join(work, f); }));
+  }
+  function declared() { return opts.index ? opts.index.getIndexedClassIds() : []; }
+
+  // The files whose style findings read these classes' axioms: their own and their
+  // refinements'. A subclass already loaded keeps the parent it was built from.
+  function readersOf(ids) {
+    var index = opts.index, files = [];
+    ids.forEach(function(id) {
+      files.push(index.getFilePath(id));
+      ( ( index.refinementIndex_ || {} )[id] || [] ).forEach(function(r) { files.push(r.path); });
+    });
+    return files;
+  }
+
+  function dropMemo(kind) {
+    Object.keys(state.memo).forEach(function(k) { if ( k.indexOf(kind + ' ') === 0 ) delete state.memo[k]; });
   }
 
   function request() {
@@ -108,9 +160,10 @@ function create(opts) {
   }
 
   // Findings per file, kept while the file's mtime is unchanged: a write
-  // re-checks only the files that changed. A journal's findings are also read
-  // from the live classes, so write() drops them when a class changed.
-  var memo = {};
+  // re-checks only the files that changed. The findings are also read from the
+  // live classes, so write() drops a journal's when a class changed, and a full
+  // write drops the style findings that read a class registered again.
+  var memo = state.memo;
   function perFile(kind, f, find) {
     var m; try { m = fs.statSync(f).mtimeMs; } catch ( e ) { return []; }
     var k = kind + ' ' + f;
@@ -169,21 +222,33 @@ function create(opts) {
   // write, and the batch gets one.
   var held = null;
 
+  // changed: the files to answer for, or null for a full write (a server took the
+  // watcher over), which is skipped when the files on disk already say it.
   function write(changed) {
     if ( held && changed ) { held.push.apply(held, changed); return true; }
     var g = request();
     if ( ! g ) return false;
-    var t0 = Date.now();
+    var t0 = Date.now(), madeFrom = changed ? null : inputs(g);
+    if ( madeFrom && state.full && state.full.inputs === madeFrom && state.full.outputs === outputs() ) {
+      log('[FTypechecks] types are current');
+      return true;
+    }
+    state.full = null;
+    var at = registryLog().length, req = JSON.stringify(g);
+    if ( state.request !== req ) { dropMemo('style'); dropMemo('journal'); state.request = req; }
     // A changed class can add or remove a key a journal row sets.
-    if ( changed ) Object.keys(memo).forEach(function(k) {
-      if ( k.indexOf('journal ') === 0 ) delete memo[k];
-    });
-    if ( ! changed && ! Object.keys(seen).length ) seedSeen();     // the first types file
+    if ( changed || state.journalAt !== at ) dropMemo('journal');
+    state.journalAt = at;
+    if ( ! changed ) {
+      readersOf(registryLog().slice(state.styleAt)).forEach(function(f) { delete memo['style ' + f]; });
+      state.styleAt = at;
+    }
+    var loaded = changed ? {} : loadedNow();
     var out = path.join(work, 'app.d.ts.' + process.pid + '.tmp');
     var r;
     try {
       r = TypesFile.generate({ out: out, level: g.level, 'package': g.style, log: log,
-        declared: opts.index ? opts.index.getIndexedClassIds() : [] });
+        declared: declared() });
       fs.renameSync(out, path.join(work, 'app.d.ts'));
       put(path.join(work, 'report.json'), JSON.stringify({
         'package': g.style,
@@ -196,6 +261,8 @@ function create(opts) {
       log('[FTypechecks] write failed: ' + ( e.stack || e.message ));
       return false;
     }
+    Object.assign(seen, loaded);
+    if ( ! changed ) state.seeded = true;
     ( changed || [] ).forEach(function(f) {
       try { seen[f] = fs.statSync(f).mtimeMs; }
       catch ( e ) { log('[FTypechecks] cannot read ' + f + ': ' + e.message); }
@@ -205,6 +272,7 @@ function create(opts) {
       pid: process.pid, generator: g.generator, level: g.level,
       written: Date.now(), ms: Date.now() - t0, seen: seen
     }, null, 1));
+    if ( madeFrom ) state.full = { inputs: madeFrom, outputs: outputs() };
     log('[FTypechecks] wrote types in ' + ( Date.now() - t0 ) + ' ms (' +
       r.classes + ' classes)' + ( changed ? ' after ' + changed.join(', ') : '' ));
     return true;
