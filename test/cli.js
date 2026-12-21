@@ -186,6 +186,24 @@ var done = manifestLib.manifest(roots).then(function(files) {
     });
   });
 }).then(function() {
+  section('CLI - two worktrees, one store');
+  process.env.FOAM_LSP_CACHE_DIR = tmp();
+  var main = makeRepo();
+  var wt   = path.join(tmp(), 'wt');
+  git(main, [ 'worktree', 'add', '-q', '-b', 'other', wt ]);
+  write(wt, 'src/a/Base.js', "foam.CLASS({\n  package: 'z',\n  name: 'Base',\n  methods: [\n    function stop() {}\n  ]\n});\n");
+  return WorktreeIndex.open(main).then(function(a) {
+    return WorktreeIndex.open(wt).then(function(b) {
+      test(b.misses === 1 && b.hits === b.files.length - 1, 'the second worktree parses only the file that differs and reads the rest from the store');
+      var da = a.definition('Base')[0], db = b.definition('Base')[0];
+      test(da.symbol === 'a.Base' && db.symbol === 'z.Base' && da.path === db.path && b.definition('z.Base.stop')[0].line === 5,
+        'the same path holding another class answers from each tree\'s own bytes');
+      test(a.absOf.get(da.path).indexOf(main) === 0 && b.absOf.get(db.path).indexOf(wt) === 0, '... and points into that tree');
+      test(a.hierarchy('a.Sibling').supertypes.join() === 'a.Base' && b.hierarchy('a.Sibling').supertypes.length === 0,
+        "Child.js is the same bytes in both trees: its short-name extends: 'Base' resolves against each tree's own classes");
+    });
+  });
+}).then(function() {
   section('CLI - command line');
   var r = makeRepo();
   var run = function(args) { return cp.spawnSync('node', [ CLI, '--root', r ].concat(args), { env: Object.assign({}, process.env, { FOAM_LSP_CACHE_DIR: tmp() }) }); };
