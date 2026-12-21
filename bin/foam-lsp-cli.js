@@ -14,22 +14,36 @@
 //   def <Class | Class.member>     where it is declared
 //   refs <Class>                   every place its id is written, outside comments;
 //                                  --subtypes adds the files that mention a subtype
+//   refs <Class.member>            by name, no types, in the files of the class, its subtypes
+//                                  and the files that name one of them. references: sure
+//                                  hits, this.m / self.m / this.M inside those classes' models
+//                                  (not inner classes or strings), Class.M constants.
+//                                  candidates: name matches that may be another class's member,
+//                                  .m on any receiver, java getM()/setM()/isM(), m$:, a journal
+//                                  key m: outside a string value, and this.m elsewhere. Each
+//                                  entry says `how`. Java inside a journal string (a
+//                                  serviceScript) is not searched; a CLASS constants: entry
+//                                  is not indexed (exit 3)
 //   symbols <query>                classes and members whose name contains the query
 //   hierarchy <Class>              supertypes, implemented interfaces, direct subtypes
 //   changes [path...]              per file: the classes and members it defines and
 //                                  which other files mention each class (default:
 //                                  the files that differ from HEAD: staged, unstaged,
 //                                  untracked, and deleted, described from HEAD)
-//   status                         files, cache hits, timings
+//   status [--prune]               files, cache hits, timings; --prune drops the cached facts
+//                                  that no live worktree of the project holds any more, and any
+//                                  other store (project, repository or version) unused for 7 days
 //
-// Hover, a property's usages and diagnostics need the registry: use the foam-lsp
-// MCP tools (the resident per-worktree daemon). Exit 0 answered, 1 nothing found,
-// 2 usage or a short name several classes share (refs and hierarchy print the
-// candidates, as def does), 3 not answerable here.
+// Hover, diagnostics and a member's usages through a receiver whose type only the
+// registry knows need the foam-lsp MCP tools (the resident per-worktree daemon). Exit 0
+// answered, 1 nothing found, 2 usage or a short name several classes share (refs and
+// hierarchy print the candidates, as def does), 3 not answerable here.
 
+var fs   = require('fs');
 var path = require('path');
 
 var WorktreeIndex = require('../lib/WorktreeIndex');
+var factStore     = require('../lib/factStore');
 
 var argv = process.argv.slice(2);
 function flag(name, hasValue) {
@@ -42,6 +56,7 @@ function flag(name, hasValue) {
 var root  = path.resolve(flag('--root', true) || process.cwd());
 var text  = flag('--text');
 var subtypes = flag('--subtypes');
+var prune = flag('--prune');
 var limit = Number(flag('--limit', true)) || 20;
 var cmd   = argv.shift();
 var arg   = argv[0];
@@ -70,16 +85,22 @@ function render(result) {
 
   var idx = await WorktreeIndex.open(root);
   var out;
-  if ( ( cmd === 'refs' || cmd === 'hierarchy' ) && idx.find(arg).length > 1 ) {
-    console.log(render(idx.definition(arg)));
-    console.error(arg + ' names ' + idx.find(arg).length + ' classes: ask again with one of the ids above.');
+  var classes = cmd === 'refs' || cmd === 'hierarchy' ? idx.find(arg) : [];
+  // An inherited member resolves to the same declaration from each class of that name.
+  var defs = cmd === 'refs' && ! classes.length ? Array.from(new Map(idx.definition(arg).map(function(d) { return [ d.symbol, d ]; })).values()) : [];
+  // A short name several classes share, for a class or for a member (Short.member).
+  if ( classes.length > 1 || defs.length > 1 ) {
+    console.log(render(classes.length ? idx.definition(arg) : defs));
+    console.error(arg + ' names ' + Math.max(classes.length, defs.length) + ' ' + ( classes.length ? 'classes' : 'members' ) + ': ask again with one of the ids above.');
     process.exit(2);
   }
   if ( cmd === 'def' ) out = idx.definition(arg);
   else if ( cmd === 'refs' ) {
-    out = idx.references(arg, { subtypes: subtypes });
-    if ( /\.[a-z]\w*$/.test(arg) && ! idx.defs.has(arg) && ! out.references.length ) {
-      console.error(arg + ' looks like a member: usages of a member need the registry (foam_references).');
+    out = defs.length ? idx.memberReferences(arg) : idx.references(arg, { subtypes: subtypes });
+    // Nothing found for a member of a known class this index does not record, or a lowercase name nothing declares.
+    var dot = arg.lastIndexOf('.'), owner = dot > 0 ? arg.slice(0, dot) : '';
+    if ( ! defs.length && ! classes.length && ! out.references.length && ( ( owner && idx.find(owner).length ) || /\.[a-z]\w*$/.test(arg) ) ) {
+      console.error(arg + ' names no member this index records (a constant or message, an inner class, a member a refinement or mixin adds, or a misspelling; for a property\'s constant ask for the property): try foam_references.');
       process.exit(3);
     }
   }
@@ -89,10 +110,11 @@ function render(result) {
     var paths = argv.length ? argv.map(function(p) { return path.isAbsolute(p) ? path.relative(idx.roots.project, p) : p; }) : idx.dirty;
     out = paths.map(function(p) { return idx.describe(p, limit) || { path: p, deleted: idx.gone.has(p), models: [] }; });
   }
+  else if ( prune ) out = factStore.prune(idx.store, await WorktreeIndex.liveKeys(idx.owner));
   else out = {
     project: idx.roots.project, files: idx.files.length - idx.gone.size, classes: idx.defs.size,
     uncommitted: idx.dirty.length, unparsed: idx.broken,
-    cacheHits: idx.hits, parsed: idx.misses, timing: idx.timing
+    cacheHits: idx.hits, parsed: idx.misses, workers: idx.workers, store: idx.store, storeBytes: fs.existsSync(idx.store) ? fs.statSync(idx.store).size : 0, timing: idx.timing
   };
   console.log(render(out));
   var none = out == null || ( Array.isArray(out) && ! out.length ) || ( cmd === 'refs' && ! out.declared && ! out.references.length );
