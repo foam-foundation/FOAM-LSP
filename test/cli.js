@@ -191,16 +191,17 @@ var done = manifestLib.manifest(roots).then(function(files) {
   var main = makeRepo();
   var wt   = path.join(tmp(), 'wt');
   git(main, [ 'worktree', 'add', '-q', '-b', 'other', wt ]);
-  write(wt, 'src/a/Base.js', "foam.CLASS({\n  package: 'z',\n  name: 'Base',\n  methods: [\n    function stop() {}\n  ]\n});\n");
+  write(wt, 'src/a/Base.js', "foam.CLASS({\n  package: 'z',\n  name: 'Base',\n  implements: [ 'a.Iface' ],\n  methods: [\n    function stop() {}\n  ]\n});\n");
   return WorktreeIndex.open(main).then(function(a) {
     return WorktreeIndex.open(wt).then(function(b) {
       test(b.misses === 1 && b.hits === b.files.length - 1, 'the second worktree parses only the file that differs and reads the rest from the store');
       var da = a.definition('Base')[0], db = b.definition('Base')[0];
-      test(da.symbol === 'a.Base' && db.symbol === 'z.Base' && da.path === db.path && b.definition('z.Base.stop')[0].line === 5,
+      test(da.symbol === 'a.Base' && db.symbol === 'z.Base' && da.path === db.path && b.definition('z.Base.stop')[0].line === 6,
         'the same path holding another class answers from each tree\'s own bytes');
-      test(a.absOf.get(da.path).indexOf(main) === 0 && b.absOf.get(db.path).indexOf(wt) === 0, '... and points into that tree');
+      var at = function(idx) { return idx.references('a.Iface').references.map(function(x) { return x.path + ':' + x.line; }); };
+      test(at(b).indexOf('src/a/Base.js:4') !== -1 && at(a).indexOf('src/a/Base.js:4') === -1, 'references read the asking tree\'s own text at that path');
       test(a.hierarchy('a.Sibling').supertypes.join() === 'a.Base' && b.hierarchy('a.Sibling').supertypes.length === 0,
-        "Child.js is the same bytes in both trees: its short-name extends: 'Base' resolves against each tree's own classes");
+        "Child.js is the same bytes in both trees: its short-name extends: 'Base' resolves in package a of each tree, so a tree with no a.Base gives a.Sibling no supertype");
     });
   });
 }).then(function() {
