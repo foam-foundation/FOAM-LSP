@@ -984,6 +984,7 @@ function start() {
           notify('window/showMessage', { type: 2 /* Warning */,
             message: 'FOAM LSP config: ' + featureConfig.warnings.join('; ') });
         }
+        index.prewarmUsageIndexes();
         break;
 
       case 'shutdown':
