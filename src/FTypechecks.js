@@ -213,9 +213,9 @@ function create(opts) {
   // Watch the checked folders: an edit made outside the editor (Claude Code's
   // Edit tool) reaches the server no other way. onChange re-registers the file.
   // One timer for all of them: a branch switch changes many files, and they
-  // get one write, not one each.
+  // get one write, not one each. Returns a function that stops the watching.
   function watch(onChange) {
-    var pending = {}, timer = null;
+    var pending = {}, timer = null, watchers = [];
     function flush() {
       var files = Object.keys(pending).filter(function(f) { return fs.existsSync(f); });
       pending = {}; timer = null;
@@ -230,16 +230,20 @@ function create(opts) {
     dirs.forEach(function(d) {
       if ( ! fs.existsSync(d) ) return;
       try {
-        fs.watch(d, { recursive: true }, function(ev, name) {
+        watchers.push(fs.watch(d, { recursive: true }, function(ev, name) {
           if ( ! name || ! /\.js$/.test(name) ) return;
           pending[path.join(d, name)] = true;
           clearTimeout(timer);
           timer = setTimeout(flush, 30);
-        });
+        }));
       } catch ( e ) {
         log('[FTypechecks] cannot watch ' + d + ': ' + e.message);
       }
     });
+    return function() {
+      watchers.forEach(function(w) { w.close(); });
+      clearTimeout(timer);
+    };
   }
 
   return {

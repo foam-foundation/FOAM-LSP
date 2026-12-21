@@ -591,14 +591,12 @@ foam.CLASS({
 
       // === A. Grammar-emitted classRef positions ===
       try {
-        var grammar = typeof this.index.getGrammar === 'function' ?
-          this.index.getGrammar() : null;
-        if ( grammar ) {
-          var posMap = grammar.collectAxiomPositions(content);
-          var hits   = ( posMap && posMap.classRef && posMap.classRef[targetClassId] ) || [];
-          for ( var i = 0 ; i < hits.length && out.length < 200 ; i++ ) {
-            push(hits[i].startPos, targetClassId.length);
-          }
+        // The index's mtime-cached parse: the same file is asked again by every
+        // later references call and by getSymbolPosition.
+        var posMap = this.index.getFilePosMap_(filePath);
+        var hits   = ( posMap && posMap.classRef && posMap.classRef[targetClassId] ) || [];
+        for ( var i = 0 ; i < hits.length && out.length < 200 ; i++ ) {
+          push(hits[i].startPos, targetClassId.length);
         }
       } catch (e) {
         require('../logError').logLspError('grammar classRef scan for ' + targetClassId, e);
@@ -635,11 +633,10 @@ foam.CLASS({
       // is mapped to the target through this class's requires short names or a
       // full-id match. The bare scan in C can't see `.`-preceded usages.
       try {
-        var g2 = typeof this.index.getGrammar === 'function' ? this.index.getGrammar() : null;
-        if ( g2 ) {
+        if ( this.index.getGrammar() ) {
           var shortSet = {};
           for ( var s2 = 0 ; s2 < shortNames.length ; s2++ ) shortSet[shortNames[s2]] = true;
-          var pm = g2.collectAxiomPositions(content);
+          var pm = this.index.getFilePosMap_(filePath);
           var self2 = this;
           ['memberRef', 'instCreateReceiver', 'instTagClass', 'instClassRef'].forEach(function(kind) {
             var bucket = ( pm && pm[kind] ) || {};

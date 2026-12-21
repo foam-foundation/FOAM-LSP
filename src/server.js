@@ -7,7 +7,23 @@
 // FOAM LSP Server — JSON-RPC over stdio.
 // Started by LSPMaker.end() after all FOAM models are loaded.
 
-function start() {
+// Per process, not per server: a daemon starts one server per client.
+var headWatched = false;
+
+// One FTypechecks watcher per process: the first server that wants one owns it,
+// and when that server stops the next one in line takes it over.
+var ftcLine = [];
+function ftcNextTurn_() {
+  if ( ftcLine.length && ! ftcLine[0].unwatch ) ftcLine[0].unwatch = ftcLine[0].watch();
+}
+
+function start(opts) {
+  // One server per connection: stdio by default, or any stream pair (src/daemon.js
+  // serves each socket client this way, sharing the booted index).
+  opts = opts || {};
+  var input  = opts.input  || process.stdin;
+  var output = opts.output || process.stdout;
+  var quit   = opts.quit   || function() { process.exit(0); };
   // Redirect console.log to stderr — stdout is JSON-RPC channel
   var origLog = console.log;
   console.log = function() { console.error.apply(console, arguments); };
@@ -22,12 +38,12 @@ function start() {
   var FeatureConfig = require('./FeatureConfig');
   // EXPERIMENT: FTypechecks types file, written from this server's live FOAM.
   var FTypechecks = require('./FTypechecks');
-  var ftc = null;
+  var ftc = null, ftcTurn = null;
   var featureConfig = FeatureConfig.load({});
 
   var index = globalThis.__foamLSPIndex__ || foam.parse.lsp.FoamIndex.create();
   if ( ! globalThis.__foamLSPIndex__ ) index.buildFileIndex();
-  var grammar = foam.parse.lsp.FoamClassGrammar.create({ index: index });
+  var grammar = index.getGrammar();
   var fileModelCache = foam.parse.lsp.FileModelCache.create();
   var typeTracker = foam.parse.lsp.TypeTracker.create({ cache: fileModelCache });
 
@@ -99,15 +115,15 @@ function start() {
   // Use raw Buffer (not string) because Content-Length is in bytes,
   // and multi-byte UTF-8 characters cause string.length !== byte length.
 
-  process.stdin.on('data', function(chunk) {
+  input.on('data', function(chunk) {
     rawBuffer = Buffer.concat([rawBuffer, chunk]);
     processBuffer();
   });
 
   // Exit when the client closes our stdin — otherwise a dead parent leaves
   // this process orphaned forever (and writes to its closed pipes EPIPE).
-  process.stdin.on('end', function() {
-    process.exit(0);
+  input.on('end', function() {
+    quit();
   });
 
   // --- git HEAD watch (opt-in) ---------------------------------------------
@@ -143,7 +159,8 @@ function start() {
     try { return fs_.readFileSync(p, 'utf8'); } catch (e) { return ''; }
   }
 
-  if ( process.env.FOAM_LSP_EXIT_ON_HEAD_CHANGE ) {
+  if ( process.env.FOAM_LSP_EXIT_ON_HEAD_CHANGE && ! headWatched ) {
+    headWatched = true;
     // Watch the project repo and its foam3; they are one directory when the
     // project is foam3 itself.
     var roots = globalThis.__foamLSPRoots__;
@@ -164,15 +181,18 @@ function start() {
   // LSP spec: initialize.processId is the client's pid; the server should
   // exit when that process dies. Covers parents killed with SIGKILL, where
   // stdin 'end' may never be observed before the next write EPIPEs.
+  var clientWatchTimer = null;
   function watchClientProcess(pid) {
     if ( typeof pid !== 'number' ) return;
-    setInterval(function() {
+    clientWatchTimer = setInterval(function() {
       try {
         process.kill(pid, 0);
       } catch (e) {
-        process.exit(0);
+        clearInterval(clientWatchTimer);
+        quit();
       }
-    }, 30000).unref();
+    }, 30000);
+    clientWatchTimer.unref();
   }
 
   function processBuffer() {
@@ -203,7 +223,7 @@ function start() {
   function send(msg) {
     var json = JSON.stringify(msg);
     var out = 'Content-Length: ' + Buffer.byteLength(json) + '\r\n\r\n' + json;
-    process.stdout.write(out);
+    if ( ! output.destroyed ) output.write(out);
   }
 
   function respond(id, result) {
@@ -454,36 +474,17 @@ function start() {
     if ( savedKind === 'class' ) {
       var models = fileModelCache.getModels(uri, doc.text);
 
-      // Re-register the classes via real foam.CLASS. Wrap each model block
-      // in a try/catch so one bad block doesn't skip the rest.
-      // foam.CLASS records foam.sourceFile as the class's source file.
-      var prevSourceFile = foam.sourceFile;
-      try { foam.sourceFile = uriToPath_(uri); }
+      // Re-register the classes via real foam.CLASS; foam.CLASS records
+      // foam.sourceFile as the class's source file.
+      var sourcePath;
+      try { sourcePath = uriToPath_(uri); }
       catch ( e ) { require('./logError').logLspError('reindex: source path of ' + uri, e); }
-      try {
-      for ( var i = 0 ; i < models.length ; i++ ) {
-        var m = models[i];
-        try {
-          var typeFn = ( m.type_ === 'ENUM'      ? foam.ENUM :
-                         m.type_ === 'INTERFACE' ? foam.INTERFACE :
-                                                   foam.CLASS );
-          typeFn(m);
-        } catch ( e ) {
-          console.error('[LSP] reindex re-register failed for ' +
-            (m.package ? m.package + '.' : '') + m.name + ': ' + e.message);
-        }
-      }
-      } finally {
-        foam.sourceFile = prevSourceFile;
-      }
+      index.reregisterModels(models, sourcePath);
 
-      // Clear FoamIndex caches for each class defined in this file and
-      // collect them for the targeted re-analyze pass below.
+      // The classes defined in this file feed the targeted re-analyze pass below.
       for ( var i = 0 ; i < models.length ; i++ ) {
         var classId = fileModelCache.getClassId(models[i]);
-        if ( ! classId ) continue;
-        changedClassIds.push(classId);
-        if ( typeof index.invalidate === 'function' ) index.invalidate(classId);
+        if ( classId ) changedClassIds.push(classId);
       }
     }
 
@@ -752,8 +753,12 @@ function start() {
         });
         featureConfig.warnings.forEach(function(w) { console.error('[LSP] config: ' + w); });
         if ( ftc ) {
-          ftc.watch(reindexFromDisk_);
-          setTimeout(function() { ftc.write(null); }, 0);   // after initialize is answered
+          ftcTurn = { watch: function() {
+            setTimeout(function() { ftc.write(null); }, 0);   // after initialize is answered
+            return ftc.watch(reindexFromDisk_);
+          } };
+          ftcLine.push(ftcTurn);
+          ftcNextTurn_();
         }
         diagnosticsHandler.featureConfig = featureConfig;
         // Diagnostic tags (faded unused code, struck-through deprecated
@@ -984,6 +989,7 @@ function start() {
           notify('window/showMessage', { type: 2 /* Warning */,
             message: 'FOAM LSP config: ' + featureConfig.warnings.join('; ') });
         }
+        index.prewarmUsageIndexes();
         break;
 
       case 'shutdown':
@@ -991,7 +997,7 @@ function start() {
         break;
 
       case 'exit':
-        process.exit(0);
+        quit();
         break;
 
       case 'textDocument/didOpen':
@@ -1483,6 +1489,19 @@ function start() {
   }
 
   console.error('FOAM LSP server started. ' + index.getAllClassIds().length + ' classes indexed.');
+
+  // Stops what this server keeps running, so a client that left holds nothing.
+  function stop() {
+    clearInterval(clientWatchTimer);
+    clearTimeout(affectedReanalyzeTimer_);
+    var i = ftcLine.indexOf(ftcTurn);
+    if ( i === -1 ) return;
+    ftcLine.splice(i, 1);
+    if ( ftcTurn.unwatch ) ftcTurn.unwatch();
+    ftcNextTurn_();
+  }
+
+  return { stop: stop };
 }
 
 module.exports = { start: start };
