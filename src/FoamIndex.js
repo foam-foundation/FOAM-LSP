@@ -1200,7 +1200,10 @@ foam.CLASS({
         this.collectedFiles_ = null;
         var job = this.startJob_('models', disk.missing(listed), {});
         var got = job && this.waitJob_(job);
-        if ( got ) disk.merge(got);
+        if ( got ) {
+          disk.merge(got);
+          this.fileModelEvals_ = ( this.fileModelEvals_ || 0 ) + Object.keys(got).length;
+        }
         this.fileIndex_ = {}; this.libIndex_ = {}; this.refinementIndex_ = {};
         this.refinedBy_ = {}; this.pomProjectFlags_ = {}; this.pathIndex_ = {};
       }
@@ -1358,6 +1361,7 @@ foam.CLASS({
       var st   = fs_.statSync(filePath);
       var hit  = disk && disk.get(filePath, st);
       if ( hit ) return hit;
+      this.fileModelEvals_ = ( this.fileModelEvals_ || 0 ) + 1;
       var rows = this.modelRows_(fs_.readFileSync(filePath, 'utf8'));
       if ( disk ) disk.put(filePath, st, rows);
       return rows;
@@ -1762,7 +1766,7 @@ foam.CLASS({
        * Returns true when a harvest is running. Nothing starts when the cache is
        * warm or off, FOAM_LSP_NO_WORKERS is set, or an earlier harvest returned
        * nothing or was killed at its deadline (its wait would block the LSP a
-       * second time).
+       * second time). In a daemon that holds for every later session too.
        */
       if ( this.harvest_ ) return true;
       if ( this.harvestFailed_ ) return false;
@@ -1794,6 +1798,7 @@ foam.CLASS({
       var got = this.waitJob_(job);
       // A job that was killed or came back empty is not started again: its wait would block the LSP once more.
       if ( job.killed || ! got || ! Object.keys(got).length ) this.harvestFailed_ = true;
+      else this.diskCache_('usage-names', 'usageCacheKey_').loaded = true;
       if ( got ) this.diskCache_('usage-names', 'usageCacheKey_').merge(got);
     },
 
@@ -2546,6 +2551,181 @@ foam.CLASS({
       return j === Q.length;
     },
 
+    function reregisterModels(models, filePath) {
+      /**
+       * Register a file's models again through the real foam.CLASS / ENUM /
+       * INTERFACE, so the registry answers for the file's current text, and
+       * drop the caches keyed on them. Each model is tried alone, so one bad
+       * block does not skip the rest. Returns the class ids it registered.
+       */
+      var prev = foam.sourceFile, ids = [];
+      foam.sourceFile = filePath;
+      try {
+        for ( var i = 0 ; i < models.length ; i++ ) {
+          var m = models[i];
+          if ( m.type_ === 'LIB' ) continue;
+          try {
+            ( m.type_ === 'ENUM' ? foam.ENUM : m.type_ === 'INTERFACE' ? foam.INTERFACE : foam.CLASS )(m);
+          } catch ( e ) {
+            console.error('[LSP] re-register failed for ' + ( m.package ? m.package + '.' : '' ) + m.name + ': ' + e.message);
+          }
+        }
+      } finally {
+        foam.sourceFile = prev;
+      }
+      for ( var i = 0 ; i < models.length ; i++ ) {
+        var id = models[i].name && ( models[i].package ? models[i].package + '.' : '' ) + models[i].name;
+        if ( ! id ) continue;
+        ids.push(id);
+        this.invalidate(id);
+      }
+      return ids;
+    },
+
+    function snapshotRegistered(bootStartMs) {
+      /**
+       * Remember what the registry was built from: each indexed file's mtime, size and
+       * class ids, each pom's mtime and size, and each journal's. The LSP's own files are
+       * left out: its classes are the running code, and an update to them reaches a new
+       * daemon (lib/lspVersion.js). A file written since bootStartMs may have changed after
+       * the boot read it, so it is stamped 'boot', which no file on disk matches.
+       */
+      var fs_ = require('fs'), path_ = require('path');
+      var own = path_.dirname(__dirname) + path_.sep;
+      var bootSecond = Math.floor(bootStartMs / 1000) * 1000;
+      var stamp = function(p) {
+        try {
+          var st = fs_.statSync(p), m = st.mtimeMs;
+          // A whole-second mtime may come from a file system that drops the fraction.
+          var since = m % 1000 === 0 ? bootSecond : bootStartMs;
+          // A file dated in the future (clock skew) would end every daemon at its first connect;
+          // the 1 ms is the fraction an APFS mtime keeps and Date.now() drops.
+          if ( m >= since && m <= Date.now() + 1 ) return 'boot';
+          return st.mtimeMs + ':' + st.size;
+        }
+        catch ( e ) { if ( e.code !== 'ENOENT' ) require('./logError').logLspError('snapshot ' + p, e); return null; }
+      };
+      var snap = this.registeredStats_ = {}, ids = this.registeredIds_ = {};
+      for ( var p in this.pathIndex_ || {} ) {
+        if ( p.indexOf(own) === 0 ) continue;
+        var s = stamp(p);
+        if ( s ) { snap[p] = s; ids[p] = []; }
+      }
+      for ( var id in this.fileIndex_ || {} ) {
+        if ( ids[this.fileIndex_[id].path] ) ids[this.fileIndex_[id].path].push(id);
+      }
+      var poms = this.registeredPoms_ = {};
+      ( foam.poms || [] ).map(function(pom) { return pom.path; }).
+        concat(Object.keys(this.pomProjectFlags_ || {})).
+        forEach(function(p) { if ( p && p.indexOf(own) !== 0 ) poms[p] = stamp(p); });
+      var jrl = this.registeredJournals_ = {};
+      this.findWorkspaceJrlFiles_().forEach(function(p) { jrl[p] = stamp(p); });
+    },
+
+    function registryStaleReason() {
+      /**
+       * Why the registry can no longer follow the files on disk by registering changed
+       * files again, or null when it can: a pom changed (its file list was read at boot),
+       * an indexed file is gone, a changed file no longer defines a class it did (the
+       * old class would stay registered), or the parse sources the disk caches are keyed
+       * on changed. Call after buildFileIndex.
+       */
+      var fs_ = require('fs'), snap = this.registeredStats_;
+      if ( ! snap ) return null;
+      var sources = this.sourceKey_() && this.sourceChanged_();
+      if ( sources ) return sources;
+      var stamp = function(p) {
+        try { var st = fs_.statSync(p); return st.mtimeMs + ':' + st.size; } catch ( e ) { return null; }
+      };
+      for ( var pom in this.registeredPoms_ ) {
+        if ( stamp(pom) !== this.registeredPoms_[pom] ) return 'pom changed: ' + pom;
+      }
+      // A class this boot flagged out (a test, swift or node file) is not registered.
+      var registered = function(id) { return foam.USED[id] || foam.UNUSED[id]; };
+      for ( var p in snap ) {
+        var s = stamp(p);
+        if ( s === snap[p] ) continue;
+        // Its class ids came from the index, which may have read the file after the registry did.
+        if ( snap[p] === 'boot' ) return 'written while the registry booted: ' + p;
+        var ids = this.registeredIds_[p].filter(registered);
+        if ( ! s ) { if ( ids.length ) return 'file gone: ' + p; continue; }
+        for ( var i = 0 ; i < ids.length ; i++ ) {
+          var e = this.fileIndex_[ids[i]];
+          if ( ! e || e.path !== p ) return ids[i] + ' no longer defined in ' + p;
+        }
+      }
+      return null;
+    },
+
+    function refreshJournals() {
+      /**
+       * Drop the journal indexes when a journal changed, appeared or went away since
+       * snapshotRegistered or the last call. Returns how many changed.
+       */
+      var fs_ = require('fs'), was = this.registeredJournals_;
+      if ( ! was ) return 0;
+      var now = {}, n = 0;
+      this.findWorkspaceJrlFiles_().forEach(function(p) {
+        try { var st = fs_.statSync(p); now[p] = st.mtimeMs + ':' + st.size; } catch ( e ) { now[p] = null; }
+      });
+      for ( var p in now ) if ( now[p] !== was[p] ) { this.invalidateJrlUsageIndex(p); n++; }
+      for ( var q in was ) if ( ! ( q in now ) ) { this.invalidateJrlUsageIndex(q); n++; }
+      this.registeredJournals_ = now;
+      return n;
+    },
+
+    function reregisterChanged() {
+      /**
+       * Bring the registry up to the files on disk since snapshotRegistered or the last
+       * call: a file whose mtime or size changed and whose classes are registered gets
+       * registered again, so a long-lived process answers as a fresh one would after an
+       * edit. A file that no class of is registered (flagged out of this boot) stays out,
+       * as it would in a fresh process. Returns how many files it registered.
+       */
+      var fs_ = require('fs'), snap = this.registeredStats_;
+      if ( ! snap ) return 0;
+      var n = 0, changed = {}, self = this;
+      for ( var p in snap ) {
+        var st;
+        try { st = fs_.statSync(p); } catch ( e ) { continue; }
+        var stamp = st.mtimeMs + ':' + st.size;
+        if ( snap[p] === stamp ) continue;
+        snap[p] = stamp;
+        this.registeredIds_[p] = Object.keys(this.fileIndex_).filter(function(id) { return self.fileIndex_[id].path === p; });
+        try {
+          var models = foam.parse.lsp.FileModelCache.create().parseFileModels(fs_.readFileSync(p, 'utf8'));
+          var loaded = models.some(function(m) {
+            var id = m.name && ( m.package ? m.package + '.' : '' ) + m.name;
+            return id && ( foam.USED[id] || foam.UNUSED[id] );
+          });
+          if ( ! loaded ) continue;
+          this.reregisterModels(models, p).forEach(function(id) { changed[id] = true; });
+          n++;
+        } catch ( e ) { require('./logError').logLspError('re-register ' + p, e); }
+      }
+      this.reapplyRefinements_(changed);
+      return n;
+    },
+
+    function reapplyRefinements_(classIds) {
+      /**
+       * Registering a class again drops what other files' `refines` blocks added to
+       * it, so those blocks run again, only for the classes just registered.
+       */
+      var fs_ = require('fs'), byFile = {};
+      for ( var id in classIds ) {
+        ( this.refinementIndex_[id] || [] ).forEach(function(r) {
+          ( byFile[r.path] || ( byFile[r.path] = {} ) )[id] = true;
+        });
+      }
+      for ( var p in byFile ) {
+        try {
+          var models = foam.parse.lsp.FileModelCache.create().parseFileModels(fs_.readFileSync(p, 'utf8'));
+          this.reregisterModels(models.filter(function(m) { return m.refines && byFile[p][m.refines]; }), p);
+        } catch ( e ) { require('./logError').logLspError('re-apply refinements from ' + p, e); }
+      }
+    },
+
     function invalidateSymbolIndex_() {
       // Called by reindexFile when a class is re-registered. Lazy-rebuild on
       // next searchSymbols call. Cheap to drop, expensive to incrementally
@@ -2669,7 +2849,8 @@ foam.CLASS({
       /**
        * Builds the four usage indexes one after another in the idle time after
        * a client connects (server.js, on 'initialized', which lint-cli never
-       * sends), so the first references query finds them built. Each step yields
+       * sends) and after a resident daemon boots (LSPMaker.end, before any client),
+       * so the first references query finds them built. Each step yields
        * to the event loop first, so a request that arrives mid-warm-up waits for
        * one build, not all four. A warm on-disk cache makes every build about a
        * second. A cold one starts the parallel harvest (startHarvest_) in the

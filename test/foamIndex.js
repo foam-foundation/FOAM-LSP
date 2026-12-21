@@ -690,6 +690,195 @@ section('FoamIndex — reindexPath after a save');
   }
 })();
 
+// The resident daemon keeps its registry across clients. A file edited between
+// two clients must answer as a fresh process would: reregisterChanged takes the
+// changed file's classes into the registry again (it did not, so hover and
+// members on an edited model kept the old properties).
+section('FoamIndex — reregisterChanged: an edited model answers with its new property');
+(function() {
+  var os      = require('os');
+  var tmpDir  = fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-stale-'));
+  var fooPath = path.join(tmpDir, 'Foo.js');
+  var otherPath = path.join(tmpDir, 'Other.js');
+  var model = function(props) {
+    return "foam.CLASS({ package: 'lsp.stale', name: 'Foo', properties: [" + props.map(function(p) { return "'" + p + "'"; }).join(', ') + "] });\n";
+  };
+  try {
+    fs.writeFileSync(fooPath, model(['alpha']));
+    fs.writeFileSync(otherPath, "foam.CLASS({ package: 'lsp.stale', name: 'Other', properties: ['beta'] });\n");
+    // Loaded into the registry as a boot would have, then indexed.
+    foam.sourceFile = fooPath;
+    eval(fs.readFileSync(fooPath, 'utf8'));
+    foam.sourceFile = undefined;
+    var refPath = path.join(tmpDir, 'Ref.js');
+    fs.writeFileSync(refPath, "foam.CLASS({ package: 'lsp.stale', name: 'FooRef', refines: 'lsp.stale.Foo', properties: [ { name: 'refprop' } ] });\n");
+    eval(fs.readFileSync(refPath, 'utf8'));
+    var pomPath = path.join(tmpDir, 'pom.js');
+    fs.writeFileSync(pomPath, "foam.POM({ name: 'stale', files: [ { name: 'Foo' }, { name: 'Ref' }, { name: 'Other' } ] });\n");
+    index.reindexPath(pomPath, 'pom');
+    index.snapshotRegistered();
+    var names = function() { return index.getProperties('lsp.stale.Foo').map(function(p) { return p.name; }); };
+    test(names().indexOf('alpha') !== -1 && names().indexOf('gamma') === -1, 'before the edit: Foo has alpha, not gamma');
+    var hoverOf = function() {
+      var r = hoverHandler.handle("foam.CLASS({\n  requires: ['lsp.stale.Foo']\n})", { line: 1, character: 20 });
+      return r ? r.contents.value : '';
+    };
+    test(hoverOf().indexOf('alpha') !== -1 && hoverOf().indexOf('gamma') === -1, 'before the edit: hover on Foo lists alpha, not gamma');
+
+    test(index.reregisterChanged() === 0, 'reregisterChanged: nothing changed, nothing registered');
+
+    fs.writeFileSync(fooPath, model(['alpha', 'gamma']));
+    // A file whose classes were never loaded stays out, as in a fresh process.
+    fs.writeFileSync(otherPath, "foam.CLASS({ package: 'lsp.stale', name: 'Other', properties: ['beta', 'delta'] });\n");
+    test(index.reregisterChanged() === 1, 'reregisterChanged: the edited, loaded file is registered again');
+    test(names().indexOf('gamma') !== -1, 'after the edit: Foo has gamma');
+    test(hoverOf().indexOf('gamma') !== -1, 'after the edit: hover on Foo lists gamma');
+    test(names().indexOf('refprop') !== -1, 'after the edit: a property another file refines in is still there');
+    test(index.reregisterChanged() === 0, 'reregisterChanged: a second call finds nothing new');
+    test(foam.lookup('lsp.stale.Other', true) == null, 'a changed file whose classes were never loaded is not registered');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    index.buildFileIndex();
+  }
+})();
+
+// What registering changed files again cannot follow ends the daemon instead:
+// a renamed class would stay registered, a gone file's classes too, and a pom's
+// file list was read at boot. A journal edit only drops the journal indexes.
+section('FoamIndex — registryStaleReason and refreshJournals');
+(function() {
+  var os      = require('os');
+  var tmpDir  = fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-gone-'));
+  var aPath   = path.join(tmpDir, 'A.js'), bPath = path.join(tmpDir, 'B.js');
+  var pomPath = path.join(tmpDir, 'pom.js'), jrlPath = path.join(tmpDir, 'rows.jrl');
+  var aText   = "foam.CLASS({ package: 'lsp.gone', name: 'A' });\n";
+  var bText   = "foam.CLASS({ package: 'lsp.gone', name: 'B' });\n";
+  var cPath   = path.join(tmpDir, 'C.js'), cText = "foam.CLASS({ package: 'lsp.gone', name: 'NeverLoaded' });\n";
+  var pom     = { path: pomPath, location: tmpDir, files: [ { name: 'A' }, { name: 'B' }, { name: 'C' } ] };
+  var realJrl = index.findWorkspaceJrlFiles_;
+  try {
+    fs.writeFileSync(aPath, aText);
+    fs.writeFileSync(bPath, bText);
+    fs.writeFileSync(cPath, cText);
+    fs.writeFileSync(pomPath, "foam.POM({ name: 'gone', files: [ { name: 'A' }, { name: 'B' } ] });\n");
+    fs.writeFileSync(jrlPath, "p({ class: 'lsp.gone.Missing' })\n");
+    [ aPath, bPath ].forEach(function(p) { foam.sourceFile = p; eval(fs.readFileSync(p, 'utf8')); });
+    foam.sourceFile = undefined;
+    foam.poms.push(pom);
+    index.findWorkspaceJrlFiles_ = function() { return [ jrlPath ]; };
+    index.buildFileIndex();
+    index.snapshotRegistered();
+    test(index.registryStaleReason() === null, 'nothing changed: the registry can follow');
+
+    test(index.getJrlUsages('lsp.gone.A').length === 0, 'before the journal edit: no row names lsp.gone.A');
+    fs.writeFileSync(jrlPath, "p({ class: 'lsp.gone.A' })\n");
+    test(index.refreshJournals() === 1, 'refreshJournals: the edited journal is seen');
+    test(index.getJrlUsages('lsp.gone.A').length === 1, 'after the journal edit: the row naming lsp.gone.A is found');
+    test(index.refreshJournals() === 0, 'refreshJournals: a second call finds nothing new');
+
+    var evals = index.fileModelEvals_ || 0;
+    fs.writeFileSync(aPath, "foam.CLASS({ package: 'lsp.gone', name: 'A', properties: [ 'x' ] });\n");
+    index.buildFileIndex();
+    test(index.registryStaleReason() === null, 'an edit in place: the registry can follow');
+    test(( index.fileModelEvals_ || 0 ) > evals, 'an edit in place is evaled again, so a daemon connect drops the derived indexes');
+
+    index.sourceKey_     = function() { return 'boot-key'; };
+    index.sourceChanged_ = function() { return 'the LSP or foam3 parse sources changed since the LSP started'; };
+    why = index.registryStaleReason();
+    test(/parse sources changed/.test(why || ''), 'changed parse sources are stale (got ' + why + ')');
+    index.sourceKey_ = function() { return null; };
+    test(index.registryStaleReason() === null, 'with the disk caches off (no source key) changed parse sources are not stale');
+    delete index.sourceKey_;
+    delete index.sourceChanged_;
+
+    fs.writeFileSync(aPath, "foam.CLASS({ package: 'lsp.gone', name: 'Renamed' });\n");
+    index.buildFileIndex();
+    var why = index.registryStaleReason();
+    test(/lsp\.gone\.A no longer defined/.test(why || ''), 'a renamed class is stale (got ' + why + ')');
+    fs.writeFileSync(aPath, aText);
+
+    fs.unlinkSync(bPath);
+    index.buildFileIndex();
+    why = index.registryStaleReason();
+    test(/file gone: .*B\.js/.test(why || ''), 'a deleted file is stale (got ' + why + ')');
+    fs.writeFileSync(bPath, bText);
+
+    // C.js is in the pom but its class was never loaded, as a test file flagged out of a boot.
+    fs.unlinkSync(cPath);
+    index.buildFileIndex();
+    test(index.registryStaleReason() === null, 'a deleted file whose classes were never loaded is not stale');
+    fs.writeFileSync(cPath, cText);
+
+    fs.writeFileSync(pomPath, "foam.POM({ name: 'gone', files: [ { name: 'A' } ] });\n");
+    index.buildFileIndex();
+    why = index.registryStaleReason();
+    test(/pom changed/.test(why || ''), 'an edited pom is stale (got ' + why + ')');
+  } finally {
+    foam.poms.splice(foam.poms.indexOf(pom), 1);
+    index.findWorkspaceJrlFiles_ = realJrl;
+    delete index.sourceKey_;
+    delete index.sourceChanged_;
+    index.invalidateJrlUsageIndex();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    index.buildFileIndex();
+  }
+})();
+
+// An edit made while the daemon boots may land after the registry read the file
+// and before the snapshot: the snapshot would hold the new stamp over the old
+// classes, and the rename below would never be seen.
+section('FoamIndex — a file written while the registry booted');
+(function() {
+  var os      = require('os');
+  var tmpDir  = fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-boot-'));
+  var p_      = function(n) { return path.join(tmpDir, n + '.js'); };
+  var aPath   = p_('A'), bPath = p_('B'), cPath = p_('C'), dPath = p_('D'), ePath = p_('E');
+  var pomPath = path.join(tmpDir, 'pom.js');
+  var pom     = { path: pomPath, location: tmpDir, files: [ 'A', 'B', 'C', 'D', 'E' ].map(function(n) { return { name: n }; }) };
+  var realJrl = index.findWorkspaceJrlFiles_;
+  try {
+    [ 'A', 'B', 'C', 'D', 'E' ].forEach(function(n) {
+      var p = path.join(tmpDir, n + '.js');
+      fs.writeFileSync(p, "foam.CLASS({ package: 'lsp.booted', name: '" + n + "' });\n");
+      foam.sourceFile = p; eval(fs.readFileSync(p, 'utf8'));
+    });
+    foam.sourceFile = undefined;
+    fs.writeFileSync(pomPath, "foam.POM({ name: 'booted', files: [ 'A', 'B', 'C', 'D', 'E' ] });\n");
+    var past = new Date(Date.now() - 60000), future = new Date(Date.now() + 3600000);
+    [ bPath, dPath, ePath, pomPath ].forEach(function(p) { fs.utimesSync(p, past, past); });
+    fs.utimesSync(cPath, future, future);
+    // Half a second into a whole second, five seconds ago.
+    var bootStart = Math.floor(Date.now() / 1000) * 1000 - 4500;
+    // Renamed after the registry read it, before the snapshot.
+    fs.writeFileSync(aPath, "foam.CLASS({ package: 'lsp.booted', name: 'Renamed' });\n");
+    foam.poms.push(pom);
+    index.findWorkspaceJrlFiles_ = function() { return []; };
+    index.buildFileIndex();
+    index.snapshotRegistered(bootStart);
+    var why = index.registryStaleReason();
+    test(/written while the registry booted: .*A\.js/.test(why || ''), 'a file written since the boot started is stale (got ' + why + ')');
+
+    fs.utimesSync(aPath, past, past);
+    // Written 0.3 s before the boot started (a save, then a tool call that starts the daemon).
+    fs.utimesSync(dPath, ( bootStart - 300 ) / 1000, ( bootStart - 300 ) / 1000);
+    // A whole-second mtime in the boot's second, as a file system without fractions keeps it.
+    fs.utimesSync(ePath, ( bootStart - 500 ) / 1000, ( bootStart - 500 ) / 1000);
+    index.snapshotRegistered(bootStart);
+    test(index.registeredStats_[dPath] !== 'boot', 'a file written just before the boot started is not stamped boot (got ' + index.registeredStats_[dPath] + ')');
+    test(index.registeredStats_[ePath] === 'boot', 'a whole-second mtime in the second the boot started is stamped boot (got ' + index.registeredStats_[ePath] + ')');
+
+    fs.utimesSync(ePath, past, past);
+    index.snapshotRegistered(bootStart);
+    why = index.registryStaleReason();
+    test(why === null, 'files dated before the boot, or in the future, are followed as before (got ' + why + ')');
+  } finally {
+    foam.poms.splice(foam.poms.indexOf(pom), 1);
+    index.findWorkspaceJrlFiles_ = realJrl;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    index.buildFileIndex();
+  }
+})();
+
 // A sub-pom's own save must rebuild the flag set the boot walk gave it: the
 // project flags live on the PARENT's projects entry, which the saved file
 // does not carry.

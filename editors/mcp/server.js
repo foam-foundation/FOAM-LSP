@@ -452,14 +452,17 @@ class FoamLSPClient {
     // owns, not whatever is current at that point.
     const rejectBoot = this._rejectReady;
 
-    this.child = spawn('node', [entry], {
-      cwd:   this.projectRoot,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      // Stale-index guard: the LSP exits when git HEAD changes (branch
-      // switch); our exit handler resets state and the next tool call
-      // boots a fresh index. Safe for us — we have no restart UX cost.
-      env:   Object.assign({}, process.env, { FOAM_LSP_EXIT_ON_HEAD_CHANGE: '1' })
-    });
+    // Default: one resident LSP per project, shared by every session
+    // (src/daemon.js). FOAM_LSP_NO_DAEMON=1 spawns a private one as before.
+    // Stale-index guard: the LSP exits when git HEAD changes (branch switch);
+    // our exit handler resets state and the next tool call boots a fresh index.
+    this.child = process.env.FOAM_LSP_NO_DAEMON
+      ? spawn('node', [entry], {
+          cwd:   this.projectRoot,
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env:   Object.assign({}, process.env, { FOAM_LSP_EXIT_ON_HEAD_CHANGE: '1' })
+        })
+      : connectDaemon(this.projectRoot, entry);
 
     this.child.stdout.on('data', this._onStdout.bind(this));
     // A write can race the child's death (idle reap, crash): stdin then
@@ -476,7 +479,8 @@ class FoamLSPClient {
     this.child.on('exit', function(code, signal) {
       log('LSP exited code=' + code + ' signal=' + signal);
       if ( ! this.isReady ) {
-        this._rejectReady(new Error('LSP exited during init (code=' + code + ')'));
+        const why = this.child && this.child.exitReason;
+        this._rejectReady(new Error('LSP exited during init (code=' + code + ')' + ( why ? ': ' + why : '' )));
       }
       // Reset to the pre-boot state so the next tool call respawns a fresh
       // LSP (idle reap, crash, or kill — all recover the same way).
@@ -1021,6 +1025,12 @@ function main() {
     lsp.start();
   }
 
+  // The first foam tool call otherwise waits for the registry boot (~4 s warm, ~10 s
+  // cold); started here, the resident LSP is usually up by then.
+  if ( ! process.env.FOAM_LSP_NO_DAEMON && ! process.env.FOAM_LSP_NO_EARLY_START && fs.existsSync(path.join(projectRoot, 'pom.js')) ) {
+    ensureDaemon(projectRoot, LSP_ENTRY);
+  }
+
   const tools = toolSchemas();
 
   const rl = readline.createInterface({ input: process.stdin, terminal: false });
@@ -1099,6 +1109,153 @@ function main() {
   process.on('SIGHUP',  shutdown);
 }
 
+// --- resident daemon -----------------------------------------------------
+
+// A child-like object (stdin, stdout, stderr, kill, 'exit') over a socket to
+// the project's resident LSP, which is spawned detached when none listens.
+// What the client writes is kept until the daemon first answers: a daemon that
+// closes before then (it found the project changed under it) gets nothing lost,
+// the next one receives the same requests.
+function connectDaemon(projectRoot, entry) {
+  const net = require('net');
+  const { EventEmitter } = require('events');
+  const { PassThrough } = require('stream');
+  const daemon = require('../../src/daemon');
+  const sockPath = daemon.socketPath(projectRoot);
+  const child = new EventEmitter();
+  child.stdin = new PassThrough(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
+  child.killed = false;
+  let sock = null, exited = false, answered = false, sent = [], resends = 0;
+  const done = function(code, why) {
+    if ( exited ) return;
+    exited = true; child.killed = true;
+    if ( sock ) sock.destroy();
+    if ( why ) { child.exitReason = why; child.stderr.write(why + '\n'); }
+    // Next tick: the caller attaches its listeners after connectDaemon returns.
+    process.nextTick(function() { child.emit('exit', code, null); });
+  };
+  child.kill = function() { child.killed = true; if ( sock ) sock.destroy(); else done(null); };
+  child.stdin.on('data', function(c) { if ( ! answered ) sent.push(c); if ( sock ) sock.write(c); });
+  child.stdin.on('end', function() { if ( sock ) sock.end(); });
+
+  let spawned = null;
+  const startedAt = Date.now();
+  const retry = function() {
+    if ( Date.now() - startedAt > 180000 ) return done(1, 'no resident LSP answered on ' + sockPath + ' within 180 s');
+    setTimeout(attempt, 100);
+  };
+  const attempt = function() {
+    if ( child.killed ) return;
+    // Another user's socket at this path would be trusted with every request.
+    try { daemon.privateDir(sockPath); } catch ( e ) { return done(1, e.message); }
+    const s = net.connect(sockPath);
+    s.once('connect', function() {
+      if ( exited ) return s.destroy();   // the connect ended while this attempt was in flight
+      s.removeListener('error', onConnectError);
+      sock = s;
+      sent.forEach(function(c) { s.write(c); });
+      s.on('data', function(c) {
+        if ( ! answered ) { answered = true; sent = null; }
+        child.stdout.write(c);
+      });
+      s.on('error', function() { s.destroy(); });
+      s.on('close', function() {
+        sock = null;
+        if ( answered || child.killed ) return done(0);
+        // A daemon that exits when it finds the project changed is followed by a
+        // fresh one; after two such resends (a crash on initialize) this ends with its log.
+        if ( ++resends > 2 ) return done(1, 'the resident LSP closed ' + resends + ' times before answering:\n' + logTail(sockPath));
+        retry();
+      });
+    });
+    const onConnectError = function() {
+      if ( exited ) return;
+      if ( ! spawned ) {
+        try { spawned = spawnDaemon(projectRoot, entry, sockPath) || booting(earlyDaemon); }
+        catch ( e ) { return done(1, e.message); }
+        // A boot that fails ends this connect at once, with what the daemon logged.
+        const d = spawned;
+        if ( d ) d.on('close', function(code) {
+          spawned = null;
+          if ( d.spawnError && ! answered ) return done(1, 'the resident LSP could not start: ' + d.spawnError);
+          if ( d.diedInBoot && ! answered ) done(code || 1, 'the resident LSP exited during boot (code=' + code + '):\n' + logTail(sockPath));
+        });
+      }
+      retry();
+    };
+    s.once('error', onConnectError);
+  };
+  attempt();
+  return child;
+}
+
+// The daemon main() started early, while it may still be booting: its death fails
+// the first tool call at once too.
+let earlyDaemon = null;
+function booting(d) { return d && d.exitCode === null && d.signalCode === null ? d : null; }
+
+function logTail(sockPath) {
+  try {
+    const lines = fs.readFileSync(sockPath.replace(/\.sock$/, '.log'), 'utf8').trimEnd().split('\n');
+    return lines.slice(-15).join('\n');
+  } catch ( e ) { return '(no log: ' + e.message + ')'; }
+}
+
+// One session wins the lock and spawns the daemon; the others wait for the socket.
+// Returns the daemon's process, or null when another session holds the lock.
+function spawnDaemon(projectRoot, entry, sockPath) {
+  const lock = sockPath + '.lock';
+  require('../../src/daemon').privateDir(sockPath);
+  try {
+    if ( fs.existsSync(lock) && Date.now() - fs.statSync(lock).mtimeMs > 120000 ) fs.rmdirSync(lock);
+    fs.mkdirSync(lock);
+  } catch ( e ) { return null; }
+  const lockIno = fs.statSync(lock).ino;
+  log('starting the resident LSP: ' + sockPath);
+  const c = fs.constants;
+  let d, logFd = null;
+  try {
+    logFd = fs.openSync(sockPath.replace(/\.sock$/, '.log'), c.O_WRONLY | c.O_CREAT | c.O_APPEND | ( c.O_NOFOLLOW || 0 ), 0o600);
+    d = spawn('node', [entry], {
+      cwd: projectRoot, detached: true, stdio: ['ignore', 'ignore', logFd],
+      env: Object.assign({}, process.env, { FOAM_LSP_EXIT_ON_HEAD_CHANGE: '1', FOAM_LSP_DAEMON: sockPath })
+    });
+  } catch ( e ) {
+    fs.rmdirSync(lock);
+    throw e;
+  } finally {
+    if ( logFd !== null ) fs.closeSync(logFd);
+  }
+  // A spawn that fails (no node on PATH, a missing cwd) emits 'error' and 'close', not 'exit'.
+  d.on('error', function(e) { d.spawnError = e.message; log('resident LSP could not start: ' + e.message); });
+  // The daemon removes the lock when it listens, or when it finds another one
+  // listening. Still there at its exit (the same folder, not another session's),
+  // it died in boot, whatever its exit code: a boot with no pom.js exits 0.
+  d.on('close', function() {
+    try {
+      if ( fs.statSync(lock).ino !== lockIno ) return;
+      fs.rmdirSync(lock);
+      d.diedInBoot = true;
+    } catch ( e ) { if ( e.code !== 'ENOENT' ) log('lock removal: ' + e.message); }
+  });
+  d.unref();
+  return d;
+}
+
+// Starts the project's resident LSP if none listens, without connecting to it, so
+// its boot runs while the session starts instead of on the first foam tool call.
+function ensureDaemon(projectRoot, entry) {
+  const daemon = require('../../src/daemon');
+  const sockPath = daemon.socketPath(projectRoot);
+  try { daemon.privateDir(sockPath); } catch ( e ) { return log('resident LSP not started: ' + e.message); }
+  const s = require('net').connect(sockPath);
+  s.once('connect', function() { s.destroy(); });
+  s.once('error', function() {
+    try { earlyDaemon = spawnDaemon(projectRoot, entry, sockPath); }
+    catch ( e ) { log('resident LSP not started: ' + e.message); }
+  });
+}
+
 // --- exports (for tests) + entrypoint guard ------------------------------
 
 module.exports = {
@@ -1106,7 +1263,7 @@ module.exports = {
   shapeLocations, shapeHover, shapeDocumentSymbols, shapeWorkspaceSymbols,
   shapeDiagnostics, shapeItems, shapeCodeActions, shapeLintFindings, shapePermissions,
   toolSchemas, resolvePos, callTool, FoamLSPClient,
-  applyWorkspaceEdit, posToOffset, lintSyncUris, LSP_ENTRY
+  applyWorkspaceEdit, posToOffset, lintSyncUris, LSP_ENTRY, connectDaemon
 };
 
 if ( require.main === module ) main();
