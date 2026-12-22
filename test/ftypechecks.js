@@ -96,6 +96,150 @@ test(jr('text after the row').length === 1, 'ftypechecks: the journal\'s other f
 redefine(model);
 test(jr('unknown key').length === 1, 'ftypechecks: a property the class lost is an unknown key again (got ' + jr('unknown key').length + ')');
 
+// A daemon starts one server per client. The next one to own the watcher asks for
+// a full write: it reuses what this process knows, and skips a write that would
+// say what the files on disk already say.
+(function() {
+  var thing = path.join(src, 'Thing.js'), child = path.join(src, 'More.js'), jrlFile = path.join(dir, 'things.jrl');
+  var stub = {
+    registryLog_: [], registeredStats_: {}, refinementIndex_: { 'ftc.test.Thing': [ { path: child } ] },
+    getIndexedClassIds: function() { return [ 'ftc.test.Thing' ]; },
+    getFilePath: function() { return thing; },
+    holdsFile: function() { return true; }
+  };
+  var checked = [];
+  var checker = { check: function(m, text) { checked.push(m.refines ? 'More' : m.name); return diag.typingChecker.check(m, text); } };
+  var client = function() {
+    checked = []; logs = [];
+    return FTypechecks.create({ root: dir, log: function(m) { logs.push(m); }, cache: h.cache, typingChecker: checker, jrlHandler: jrl, index: stub });
+  };
+  var full = function() { var c = client(), ok = c.write(null); return ok && logs.some(function(m) { return /types are current/.test(m); }) ? 'skipped' : ok && logs.some(function(m) { return /wrote types/.test(m); }) ? 'wrote' : 'failed: ' + logs.join(' | '); };
+  var later = function(f) { var t = new Date(Date.now() + 5000 + Math.floor(Math.random() * 1000)); fs.utimesSync(f, t, t); };
+  fs.writeFileSync(child, "foam.CLASS({ package: 'ftc.test', name: 'More', refines: 'ftc.test.Thing', properties: [ { name: 'count' } ] });");
+
+  var old = path.join(src, 'Old.js');
+  fs.writeFileSync(old, '// old\n');
+  fs.utimesSync(old, 1e9, 1e9);
+  test(client().isCurrent(thing), 'ftypechecks: a new client knows the files the last one answered for');
+  test(full() === 'wrote' && checked.join() === 'More', 'ftypechecks: the first full write after an edit checks only the files no client checked (got ' + checked.join() + ')');
+  test(read('lsp.json').seen[old] === fs.statSync(old).mtimeMs, 'ftypechecks: a file older than this process is answered for after the first full write, also when an edit was written before it');
+  test(full() === 'skipped' && ! checked.length, 'ftypechecks: the next full write is skipped when nothing changed (' + logs.join(' | ') + ')');
+
+  fs.writeFileSync(path.join(work, 'report.json'), '{}');
+  test(full() === 'wrote' && ( read('report.json') || {} ).shapes, 'ftypechecks: a report the plugin wrote over is written again');
+  test(full() === 'skipped', 'ftypechecks: and then skipped again');
+  fs.appendFileSync(jrlFile, 'p({"class":"ftc.test.Thing","nope2":1})\n');
+  test(full() === 'wrote' && /nope2/.test(JSON.stringify(read('report.json').journal)), 'ftypechecks: a changed journal is written');
+
+  later(thing);
+  test(full() === 'wrote' && ! client().isCurrent(thing), 'ftypechecks: a changed file FOAM did not take again is not answered for');
+  var st = fs.statSync(thing);
+  stub.registeredStats_[thing] = st.mtimeMs + ':' + st.size;
+  stub.registryLog_ = [ 'ftc.test.Thing' ];
+  test(full() === 'wrote' && client().isCurrent(thing), 'ftypechecks: once the index registered it again, it is');
+  stub.registryLog_ = stub.registryLog_.concat('ftc.test.Thing');
+  test(full() === 'wrote' && checked.sort().join() === 'More,Thing', 'ftypechecks: a class registered again is checked again, with its refinements (got ' + checked.join() + ')');
+  var req = path.join(work, 'generator.json'), was = fs.readFileSync(req, 'utf8');
+  fs.writeFileSync(req, was.replace('strict', 'foam'));
+  test(full() === 'wrote' && read('lsp.json').level === 'foam', 'ftypechecks: another request is written');
+  fs.writeFileSync(req, was);
+  fs.rmSync(child);
+  fs.rmSync(old);
+  logs = [];
+})();
+
+// PR #53 review: what the next client's full write says after edits made with no
+// client connected. The daemon registers the changed files again at the connect,
+// so these go through the real index, not a stub.
+(function() {
+  var ws = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lsp-ftc-next-'))), index = h.index;
+  var p_ = function(n) { return path.join(ws, 'src', n + '.js'); };
+  var out = function(f) { return JSON.parse(fs.readFileSync(path.join(ws, '.foam-check', f), 'utf8')); };
+  var cls = function(name, prop, refines) {
+    return "foam.CLASS({ package: 'ftc.next', name: '" + name + "', " + ( refines ? "refines: 'ftc.next." + refines + "', " : '' ) + "properties: [ { " + prop + " } ] });\n";
+  };
+  var texts = {
+    Thing: cls('Thing', "name: 'count'"), ThingRefine: cls('ThingRefine', "class: 'String', name: 'extra'", 'Thing'),
+    Plain: cls('Plain', "class: 'String', name: 'a'")
+  };
+  var names = Object.keys(texts), realJrl = index.findWorkspaceJrlFiles_, realSource = foam.sourceFile;
+  var pom = { path: path.join(ws, 'pom.js'), location: ws, files: names.map(function(n) { return { name: 'src/' + n }; }) };
+  // The app's other classes are not what this asks about.
+  var view = Object.create(index);
+  view.getIndexedClassIds = function() { return names.map(function(n) { return 'ftc.next.' + n; }); };
+  var rowsOn = true, lines = [];
+  var full = function() {
+    lines = [];
+    var client = FTypechecks.create({
+      root: ws, log: function(m) { lines.push(m); }, cache: h.cache, typingChecker: diag.typingChecker, index: view,
+      jrlHandler: foam.parse.lsp.handlers.JrlHandler.create({ index: index, featureConfig: { enabled: function() { return rowsOn; } } })
+    });
+    client.write(null);
+  };
+  // An edit, then what the daemon does at the next connect, then that client's full write.
+  var edit = function(n, text) {
+    fs.writeFileSync(p_(n), text);
+    index.buildFileIndex();
+    index.reregisterChanged();
+    full();
+  };
+  var named    = function(n) { return out('lsp.json').seen[p_(n)] === fs.statSync(p_(n)).mtimeMs; };
+  var noClass  = function() { return out('report.json').style.filter(function(s) { return s.cls === 'ftc.next.Thing' && s.member === 'count' && s.rule === 'property has no class'; }).length; };
+  var trailing = function() { return out('report.json').journal.filter(function(j) { return j.rule === 'text after the row'; }).length; };
+  try {
+    fs.mkdirSync(path.join(ws, 'src'));
+    fs.mkdirSync(path.join(ws, '.foam-check'));
+    var past = new Date(Date.now() - 3600000);
+    names.forEach(function(n) {
+      fs.writeFileSync(p_(n), texts[n]);
+      fs.utimesSync(p_(n), past, past);
+      foam.sourceFile = p_(n); eval(texts[n]);
+    });
+    foam.sourceFile = realSource;
+    fs.writeFileSync(pom.path, '// read through foam.poms\n');
+    fs.writeFileSync(path.join(ws, 'rows.jrl'), 'p({"class":"ftc.next.Plain","a":"x"}, "a":2)\n');
+    fs.writeFileSync(path.join(ws, 'journals.json'), JSON.stringify([ path.join(ws, 'rows.jrl') ]));
+    fs.writeFileSync(path.join(ws, 'foam-check.config.json'), JSON.stringify({ app: '.', 'package': 'ftc.next', sources: [ 'src' ] }));
+    fs.writeFileSync(path.join(ws, '.foam-check', 'generator.json'), JSON.stringify({ generator: 'g', app: ws, style: 'ftc.next', level: 'strict', journals: path.join(ws, 'journals.json') }));
+    foam.poms.push(pom);
+    index.findWorkspaceJrlFiles_ = function() { return []; };
+    index.buildFileIndex();
+    index.snapshotRegistered(Date.now() - 60000);
+
+    rowsOn = false;
+    full();
+    test(noClass() === 1 && trailing() === 0, 'ftypechecks next client: the first write has the untyped property, and no row findings with diagnostics.journalRows off');
+    rowsOn = true;
+    full();
+    test(trailing() === 1, 'ftypechecks next client: turning diagnostics.journalRows on is written (' + lines.join(' | ') + ')');
+    full();
+    test(/types are current/.test(lines.join()), 'ftypechecks next client: the same flag again is skipped (' + lines.join(' | ') + ')');
+
+    edit('ThingRefine', cls('ThingRefine', "class: 'Int', name: 'count'", 'Thing'));
+    test(noClass() === 0, 'ftypechecks next client: a class given in a refinement clears the finding in the refined file');
+    test(named('ThingRefine'), 'ftypechecks next client: a refinement FOAM took is answered for (its own id never resolves)');
+    edit('ThingRefine', cls('ThingRefine', "class: 'Strng', name: 'count'", 'Thing'));
+    test(! named('ThingRefine'), 'ftypechecks next client: a refinement FOAM refused is not answered for');
+
+    edit('Plain', cls('Plain', "class: 'Strng', name: 'a'"));
+    test(! named('Plain'), 'ftypechecks next client: a class FOAM refused is not answered for');
+    full();
+    test(! named('Plain'), 'ftypechecks next client: nor by the client after that');
+    edit('Plain', cls('Plain', "class: 'Int', name: 'a'"));
+    test(named('Plain'), 'ftypechecks next client: once fixed, it is');
+  } catch ( e ) {
+    test(false, 'ftypechecks next client: ' + e.stack);
+  } finally {
+    foam.sourceFile = realSource;
+    if ( foam.poms.indexOf(pom) !== -1 ) foam.poms.splice(foam.poms.indexOf(pom), 1);
+    index.findWorkspaceJrlFiles_ = realJrl;
+    [ 'registeredStats_', 'registeredIds_', 'registeredModels_', 'registeredPoms_', 'registeredJournals_' ].forEach(function(k) { delete index[k]; });
+    index.buildFileIndex();
+    index.invalidateSymbolIndex_();
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+})();
+
 // PR #38 review: many files changed at once (a branch switch) get one write.
 var wrote = function() { return logs.filter(function(m) { return /wrote types/.test(m); }); };
 var watchDone = new Promise(function(resolve) {
