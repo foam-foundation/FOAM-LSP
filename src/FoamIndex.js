@@ -2562,7 +2562,8 @@ foam.CLASS({
        * drop the caches keyed on them. Each model is tried alone, so one bad
        * block does not skip the rest. Returns the class ids it registered.
        */
-      var prev = foam.sourceFile, ids = [];
+      var prev = foam.sourceFile, ids = [], refined = [];
+      var asked = this.registeredModels_ || ( this.registeredModels_ = {} );
       foam.sourceFile = filePath;
       try {
         for ( var i = 0 ; i < models.length ; i++ ) {
@@ -2578,14 +2579,35 @@ foam.CLASS({
         foam.sourceFile = prev;
       }
       for ( var i = 0 ; i < models.length ; i++ ) {
+        if ( models[i].refines ) refined.push(models[i].refines);
         var id = models[i].name && ( models[i].package ? models[i].package + '.' : '' ) + models[i].name;
         if ( ! id ) continue;
         ids.push(id);
+        asked[id] = models[i];
         this.invalidate(id);
       }
       // For a reader that keeps what it derived from the live classes (FTypechecks).
-      this.registryLog_ = ( this.registryLog_ || [] ).concat(ids);
+      // A refinement changes the class it refines, so that one is logged too.
+      this.registryLog_ = ( this.registryLog_ || [] ).concat(ids, refined);
       return ids;
+    },
+
+    function holdsFile(filePath) {
+      /**
+       * Whether FOAM built the classes of this file as they were last registered.
+       * registeredStats_ says only that registering was tried: FOAM can refuse a class
+       * (an unknown property class), and does so when the class is first looked up.
+       * foam.USED has the model of each class and refinement FOAM built. A lookup of its
+       * id cannot tell for a refinement: that never resolves, and a refused one leaves
+       * the class it refines in place.
+       */
+      var ids = ( this.registeredIds_ || {} )[filePath] || [], asked = this.registeredModels_ || {};
+      return ids.length > 0 && ids.every(function(id) {
+        var m = asked[id];
+        try { foam.maybeLookup(m && m.refines || id); }
+        catch ( e ) { return false; }   // FOAM logged why
+        return m ? foam.USED[id] === m : !! foam.USED[id];
+      });
     },
 
     function snapshotRegistered(bootStartMs) {

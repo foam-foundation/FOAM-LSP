@@ -106,13 +106,14 @@ function create(opts) {
     return dirs.filter(fs.existsSync).reduce(function(all, d) { return walk(d, '.js', all); }, []);
   };
   // The source files whose current version FOAM holds: at the first full write the
-  // ones older than this process, and always the ones the index registered as they are.
+  // ones older than this process, and always the ones the index registered as they are
+  // and FOAM did not refuse.
   function loadedNow() {
     var first = ! state.seeded, stats = ( opts.index && opts.index.registeredStats_ ) || {}, out = {};
     sourceFiles().forEach(function(f) {
       try {
         var st = fs.statSync(f), m = st.mtimeMs;
-        if ( ( first && m < bootTime ) || stats[f] === m + ':' + st.size ) out[f] = m;
+        if ( ( first && m < bootTime ) || ( stats[f] === m + ':' + st.size && opts.index.holdsFile(f) ) ) out[f] = m;
       } catch ( e ) { log('[FTypechecks] cannot read ' + f + ': ' + e.message); }
     });
     return out;
@@ -123,9 +124,14 @@ function create(opts) {
       try { var st = fs.statSync(f); return f + ' ' + st.mtimeMs + ' ' + st.size; } catch ( e ) { return f + ' none'; }
     }).join('\n');
   }
+  // The request, and the one client setting that changes what the report holds.
+  function requestKey(g) {
+    var c = opts.jrlHandler && opts.jrlHandler.featureConfig;
+    return JSON.stringify(g) + ( ! c || c.enabled('diagnostics.journalRows') ? ' rows' : '' );
+  }
   // Everything a full write is made from.
   function inputs(g) {
-    return [ JSON.stringify(g), registryLog().length, declared().join(), stamps(sourceFiles().concat(g.journals || [], readList(g.journals))) ].join('\n');
+    return [ requestKey(g), registryLog().length, declared().join(), stamps(sourceFiles().concat(g.journals || [], readList(g.journals))) ].join('\n');
   }
   // check.js writes the first two itself when it falls back to its own FOAM load.
   function outputs() {
@@ -234,7 +240,7 @@ function create(opts) {
       return true;
     }
     state.full = null;
-    var at = registryLog().length, req = JSON.stringify(g);
+    var at = registryLog().length, req = requestKey(g);
     if ( state.request !== req ) { dropMemo('style'); dropMemo('journal'); state.request = req; }
     // A changed class can add or remove a key a journal row sets.
     if ( changed || state.journalAt !== at ) dropMemo('journal');
