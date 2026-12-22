@@ -847,8 +847,8 @@ section('FoamIndex — a file written while the registry booted');
     var past = new Date(Date.now() - 60000), future = new Date(Date.now() + 3600000);
     [ bPath, dPath, ePath, pomPath ].forEach(function(p) { fs.utimesSync(p, past, past); });
     fs.utimesSync(cPath, future, future);
-    // Half a second into a whole second, five seconds ago.
-    var bootStart = Math.floor(Date.now() / 1000) * 1000 - 4500;
+    // Half a second into the whole second before this one: a fresh checkout is older than that.
+    var bootStart = Math.floor(Date.now() / 1000) * 1000 - 500;
     // Renamed after the registry read it, before the snapshot.
     fs.writeFileSync(aPath, "foam.CLASS({ package: 'lsp.booted', name: 'Renamed' });\n");
     foam.poms.push(pom);
