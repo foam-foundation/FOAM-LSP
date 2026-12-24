@@ -34,7 +34,7 @@ The LSP boots the FOAM runtime via `pmake` (same as `build.sh`), loading all mod
 | `LSPMaker.js` | Build Maker for pmake | Sets flags, builds file index, starts server |
 
 ### Worktree CLI (no registry)
-`bin/foam-lsp-cli.js` answers `def`, `refs`, `symbols`, `hierarchy`, `changes` and `status` for one worktree in 0.2-0.6 s, without booting FOAM. Hover, a member's usages through a typed receiver and diagnostics still need the LSP (exit 3 names the MCP tool). Lines and columns it prints are 1-based; the LSP's `path:line:col` output is 0-based.
+`bin/foam-lsp-cli.js` answers `def`, `refs`, `symbols`, `hierarchy`, `changes` and `status` for one worktree in 0.2-0.6 s, without booting FOAM. Hover, a member's usages through a typed receiver and diagnostics still need the LSP (exit 3 names the MCP tool). Lines and columns it prints are 1-based; the LSP's `path:line:col` output is 0-based. Its first line turns V8's baseline compiler (Sparkplug) off for the process and its workers: Node 24 before 24.22.0 can crash in a garbage collection inside that compiler's code (exit 139, no answer; nodejs/node#62393). `node bench/cold-calls.js <root> <checkout>...` repeats cold calls and prints crashes, answers and times.
 
 | File | Purpose |
 |---|---|

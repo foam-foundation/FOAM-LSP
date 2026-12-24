@@ -39,6 +39,13 @@
 // answered, 1 nothing found, 2 usage or a short name several classes share (refs and
 // hierarchy print the candidates, as def does), 3 not answerable here.
 
+// Node 24 before 24.22.0 has a V8 bug that ends the process in a garbage collection, with
+// exit code 139 and no answer: about 3 in 10 cold calls on a busy Mac. It is in code that
+// only V8's baseline compiler, Sparkplug, runs, so that compiler is off here, for this
+// thread and its workers. A call takes as long as before (bench/cold-calls.js). Remove
+// this when no one runs those versions: https://github.com/nodejs/node/issues/62393
+require('v8').setFlagsFromString('--no-sparkplug');
+
 var fs   = require('fs');
 var path = require('path');
 
