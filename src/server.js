@@ -274,6 +274,9 @@ function start(opts) {
     // character, kind }. Returns the same shapes the cursor-driven LSP methods
     // return, so the MCP reuses one set of shapers for both addressing modes.
     var classId = info.classId;
+    // The registry holds nothing about a class only a .java file declares. "No
+    // subtypes" would read as an answer, so the name stays unresolved for these.
+    if ( info.javaOnly && op !== 'definition' && op !== 'typeDefinition' ) return null;
     switch ( op ) {
       case 'definition':
         return [ {
