@@ -204,7 +204,7 @@ test(jr('unknown key').length === 1, 'ftypechecks: a property the class lost is 
     foam.poms.push(pom);
     index.findWorkspaceJrlFiles_ = function() { return []; };
     index.buildFileIndex();
-    index.snapshotRegistered(Date.now() - 60000);
+    index.snapshotRegistered(Date.now());
 
     rowsOn = false;
     full();
