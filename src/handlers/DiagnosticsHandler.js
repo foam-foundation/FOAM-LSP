@@ -56,11 +56,6 @@ foam.CLASS({
       factory: function() { return this.TypingChecker.create({ index: this.index, grammar: this.grammar }); }
     },
     {
-      name: 'prevResults_',
-      documentation: 'Cache of previous diagnostics per URI for incremental updates.',
-      factory: function() { return {}; }
-    },
-    {
       class: 'String',
       name: 'uri_',
       documentation: 'URI of the file currently being diagnosed; read by i18n validators for test/demo-file exemption.'
@@ -160,30 +155,14 @@ foam.CLASS({
 
       var uri = opt_uri || '';
       this.uri_ = uri;
+      // Nothing is kept from the last call: a finding depends on other files
+      // too, so the same text can answer differently.
+      this.clearProperty('validTypes_');
       var models = this.cache.getModels(uri, text);
       var diagnostics = [];
-      var prev = this.prevResults_[uri];
 
       for ( var i = 0 ; i < models.length ; i++ ) {
-        var m = models[i];
-        var modelKey = (this.cache.getClassId(m)) + '_' + (m.sourceLine_ || 0);
-
-        // Incremental: reuse previous diagnostics if model hasn't changed.
-        // The key is (model, text) only — NOT featureConfig. Safe today
-        // because the config is restart-scoped (loaded once at initialize and
-        // never mutated after); if a didChangeConfiguration reload is ever
-        // added, this cache must be cleared on it or a toggled-off check will
-        // keep reporting from cached results.
-        if ( prev && prev.modelKeys && prev.modelKeys[modelKey] && prev.text === text ) {
-          var cached = prev.modelKeys[modelKey];
-          for ( var j = 0 ; j < cached.length ; j++ ) diagnostics.push(cached[j]);
-        } else {
-          var modelDiags = [];
-          this.validateModel_(m, text, modelDiags);
-          for ( var j = 0 ; j < modelDiags.length ; j++ ) diagnostics.push(modelDiags[j]);
-          if ( ! prev ) prev = { text: text, modelKeys: {} };
-          prev.modelKeys[modelKey] = modelDiags;
-        }
+        this.validateModel_(models[i], text, diagnostics);
       }
 
       // Hardcoded display strings in .add() — scanned once over the whole file
@@ -220,8 +199,6 @@ foam.CLASS({
       // Enum / primitive literal values inside X.create({})/.tag(this.X,{}).
       // Whole-file scan (like validateAddStrings_); detection via the grammar.
       this.validateInstantiations_(text, diagnostics);
-
-      this.prevResults_[uri] = { text: text, modelKeys: prev ? prev.modelKeys : {} };
       return this.toLSPDiagnostics_(diagnostics, opt_caps || this.clientDiagnosticCaps);
     },
 

@@ -1490,6 +1490,14 @@ section('Diagnostics: no warning for what cannot be known');
       'a class no file declares is still unknown');
     test(! uses.some(function(m) { return /fromParent|FromParent/.test(m); }),
       'nothing is missing from a class whose parent is not loaded (got ' + uses.join(' / ') + ')');
+
+    // The same text answers differently once the class it names exists.
+    var later = "foam.CLASS({\n  package: 'test.later', name: 'User',\n  extends: 'test.later.Dep',\n" +
+      "  properties: [ { name: 'a', expression: function(dep) { return dep; } } ]\n});";
+    var before = messages(later);
+    foam.CLASS({ package: 'test.later', name: 'Dep', properties: [ 'dep' ] });
+    test(before.some(function(m) { return /does not exist/.test(m); }) && messages(later).length === 0,
+      'findings are not kept from the last call for the same text');
   } finally {
     roots.project = saved;
     delete index.cache_.unlisted;
