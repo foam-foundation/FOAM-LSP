@@ -13,7 +13,8 @@
 //
 //   def <Class | Class.member>     where it is declared. A top-level class of a hand-written
 //                                  .java file is found too (kind `java class`), not its members
-//   refs <Class>                   every place its id is written, outside comments;
+//   refs <Class>                   every place its id is written, outside comments, and its short
+//                                  name in .java files that import it or see its package;
 //                                  --subtypes adds the files that mention a subtype
 //   refs <Class.member>            by name, no types, in the files of the class, its subtypes
 //                                  and the files that name one of them. references: sure

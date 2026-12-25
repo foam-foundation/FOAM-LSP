@@ -109,6 +109,20 @@ test(types.map(function(r) { return r.k + ' ' + r.id + ':' + r.ln; }).join() ===
 test(types[0].ext === 'c.d.Base' && types[0].impl.join() === 'Local,e.f.Far', 'extends takes its import\'s package, a name with no import stays as written, generics are left out');
 test(types[1].ext === 'One' && types[1].impl.join() === 'c.d.Base', 'an interface that extends two');
 test(facts.extract('src/a/X.java', 'import foam.u2.DetailView;').m === undefined, 'a .java file that declares nothing has no rows');
+var named = facts.extract('src/a/N.java', [
+  'package a.b;',
+  'import c.d.*;',
+  'import static c.d.Util.*;',
+  'import e.f.Far;',
+  'class N extends Near {',
+  '  Far far; // Comment',
+  '  String s = "Quoted";',
+  '  static class Member {}',
+  '  Object o = new Member().go(Near.MAX, g.h.Full.x, Other::new);',
+  '}'
+].join('\n'));
+test(named.m[0].wild.join() === 'c.d', 'a row has the packages its file imports whole, not a static import: ' + JSON.stringify(named.m[0]));
+test(named.n.join() === 'Near,String,Object,Other', 'the names a .java file writes short, without the ones an import or the file itself explains: ' + named.n);
 
 section('CLI - manifest');
 var repo = makeRepo();
@@ -322,6 +336,33 @@ var done = manifestLib.manifest(roots).then(function(files) {
     test(idx.hierarchy('a.Base').subtypes.indexOf('a.Agent') !== -1 && idx.hierarchy('a.Iface').subtypes.indexOf('a.Agent') !== -1, '... and down from the model and the interface to java');
     test(idx.definition('a.Agent.run').length === 0, 'its methods are not indexed');
     test(idx.describe('src/a/Agent.java').models[0].kind === 'java class', 'changes describes a .java file by the class it declares');
+  });
+}).then(function() {
+  section('CLI - java that writes a class by its short name');
+  var r = makeRepo();
+  write(r, 'src/a/Agent.java', 'package a;\n\npublic class Agent extends Thread {\n  Agent() {}\n}\n');
+  write(r, 'src/a/Near.java', 'package a;\nclass Near\n  extends Agent { String s = "Agent failed"; }\n');
+  write(r, 'src/a/Base.java', 'package a;\npublic class Base extends Agent {}\n');
+  write(r, 'src/a/Says.java', 'package a;\nclass Says { String s = "Agent failed"; /* Agent */ }\n');
+  write(r, 'src/b/Whole.java', 'package b;\nimport a.*;\nclass Whole extends Agent {}\n');
+  write(r, 'src/b/Unrelated.java', 'package b;\nclass Unrelated { Agent g; }\n');
+  write(r, 'src/c/Agent.java', 'package c;\npublic class Agent {}\n');
+  write(r, 'src/c/Lone.java', 'package c;\npublic class Lone {}\n');
+  write(r, 'src/a/Clash.java', 'package a;\nimport c.Agent;\nclass Clash { Agent g; a.Agent full; }\n');
+  // js-only models that share a name with a JDK class, and with a class that has a .java file.
+  write(r, 'src/a/Js.js', "foam.CLASS({ package: 'a', name: 'String' });\nfoam.CLASS({ package: 'a', name: 'Lone' });\nfoam.CLASS({ package: 'a', name: 'Model' });\n");
+  write(r, 'src/a/Mixed.java', 'package a;\nimport c.*;\nclass Mixed { String s; Lone l; Model m; }\n');
+  return WorktreeIndex.open(r).then(function(idx) {
+    var at = function(id) { return idx.references(id).references.map(function(x) { return x.path.slice(4) + ':' + x.line + ':' + x.col; }).join(); };
+    test(at('a.Agent') === 'a/Base.java:2:27,a/Clash.java:3:24,a/Near.java:3:11,b/Whole.java:3:21',
+      'refs: java of its package or that imports it whole; not its own file, a string, a comment, another package, nor the short name where another Agent is imported: ' + at('a.Agent'));
+    test(at('c.Agent') === 'a/Clash.java:2:8,a/Clash.java:3:15', 'the class that is imported has the short name: ' + at('c.Agent'));
+    test(at('c.Lone') === 'a/Mixed.java:3:25' && at('a.Lone') === '', 'a js-only model does not take the name from a class that has a .java file: ' + at('c.Lone') + ' | ' + at('a.Lone'));
+    test(at('a.String') === '' && at('a.Model') === 'a/Mixed.java:3:33', 'nor from the JDK; any other model of the package counts: ' + at('a.String') + ' | ' + at('a.Model'));
+    test(idx.hierarchy('a.Agent').subtypes.join() === 'a.Base,a.Near,b.Whole', 'subtypes: the java of a class that has a model, java beside it, and java that imports the package whole: ' + idx.hierarchy('a.Agent').subtypes);
+    test(idx.hierarchy('b.Whole').supertypes.join() === 'a.Agent,Thread', 'supertypes end at a parent the index does not know, as written: ' + idx.hierarchy('b.Whole').supertypes);
+    test(idx.describe('src/a/Agent.java').models[0].referencedBy.slice().sort().join() === 'src/a/Base.java,src/a/Clash.java,src/a/Near.java,src/b/Whole.java',
+      'changes lists the same files: ' + idx.describe('src/a/Agent.java').models[0].referencedBy);
   });
 }).then(function() {
   section('CLI - two worktrees, one store');

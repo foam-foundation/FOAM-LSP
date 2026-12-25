@@ -2096,8 +2096,9 @@ foam.CLASS({
        *   - Class.member               ("DetailView.data", "DAO.find")
        *   - FullId.member              ("foam.u2.DetailView.data")
        *   - a class only a hand-written .java file declares, by id or short name
-       *     (not its members): the answer then has javaOnly: true, since the
-       *     registry can say nothing more about it
+       *     (not its members): the answer is the first such class, and its javaOnly
+       *     lists all of them, since two packages may each have one of that name.
+       *     The registry can say nothing more about it
        * Returns { classId, memberName?, uri, line, character, kind, javaOnly? } or null.
        */
       if ( ! name ) return null;
@@ -2123,8 +2124,10 @@ foam.CLASS({
         }
       }
       if ( ! classId ) {
-        var java = this.getJavaOnlyClasses().filter(function(c) { return c.id === name || c.name === name; })[0];
-        return java ? { classId: java.id, uri: 'file://' + java.file, line: java.line, character: 0, kind: java.kind, javaOnly: true } : null;
+        var java = this.getJavaOnlyClasses().filter(function(c) { return c.id === name || c.name === name; }).map(function(c) {
+          return { classId: c.id, uri: 'file://' + c.file, line: c.line, character: 0, kind: c.kind };
+        });
+        return java.length ? Object.assign({ javaOnly: java }, java[0]) : null;
       }
 
       var kind;
@@ -3832,7 +3835,7 @@ foam.CLASS({
       var out   = [];
       this.refreshJavaFiles_(cache, require('../lib/javaTypes'));
       for ( var file in cache ) {
-        var types = cache[file].parsed || [];
+        var types = cache[file].parsed ? cache[file].parsed.types : [];
         for ( var i = 0 ; i < types.length ; i++ ) {
           var id = types[i].id;
           if ( this.classExists(id) || this.getFilePath(id) ) continue;

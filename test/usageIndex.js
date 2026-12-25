@@ -1383,10 +1383,18 @@ section('java-only classes by name');
     foam.poms.push(pom);
 
     var byId = index.resolveSymbol('lsp.probe.OnlyJavaProbe');
-    test(byId && byId.uri === 'file://' + file && byId.line === 2 && byId.kind === 5 && byId.javaOnly === true, 'by id: its file and line (got ' + JSON.stringify(byId) + ')');
+    test(byId && byId.uri === 'file://' + file && byId.line === 2 && byId.kind === 5 && byId.javaOnly.length === 1, 'by id: its file and line (got ' + JSON.stringify(byId) + ')');
     test(JSON.stringify(index.resolveSymbol('OnlyJavaProbe')) === JSON.stringify(byId), 'by short name');
     test(( index.resolveSymbol('ProbeRow') || {} ).line === 5, 'a second type of the file, a record');
     test(index.resolveSymbol('OnlyJavaProbe.run') === null, 'its method does not resolve');
+
+    fs_.writeFileSync(path_.join(tmp, 'Twin.java'), 'package lsp.other;\nclass OnlyJavaProbe {}\n');
+    pom.javaFiles.push({ name: 'Twin' });
+    var both = index.resolveSymbol('OnlyJavaProbe');
+    test(both.classId === byId.classId && both.javaOnly.map(function(c) { return c.classId; }).join() === 'lsp.probe.OnlyJavaProbe,lsp.other.OnlyJavaProbe',
+      'a short name two java classes share: the first, and a list of both (got ' + JSON.stringify(both) + ')');
+    test(index.resolveSymbol('lsp.other.OnlyJavaProbe').javaOnly.length === 1, 'an id is one class');
+    pom.javaFiles.pop();
 
     var view = index.resolveSymbol('DetailView');
     test(view && view.uri.slice(-3) === '.js' && ! view.javaOnly, 'a class with a model keeps the model\'s file (got ' + JSON.stringify(view) + ')');

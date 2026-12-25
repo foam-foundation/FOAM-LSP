@@ -398,6 +398,9 @@ module.exports.done = (async function() {
   var javaLoc = javaDef.result && javaDef.result[0];
   test(!! javaLoc && /\/foam\/core\/ai\/mcp\/MCPWebAgent\.java$/.test(javaLoc.uri) && javaLoc.range.start.line > 0,
     'foam/byName definition finds a class only a .java file declares, got: ' + JSON.stringify(javaLoc));
+  var twins = await request('foam/byName', { name: 'StringParser', op: 'definition' });
+  test([ 'json', 'query' ].every(function(d) { return ( twins.result || [] ).some(function(l) { return l.uri.endsWith('/foam/lib/' + d + '/StringParser.java'); }); }),
+    'foam/byName definition lists each java class of a short name, got: ' + JSON.stringify(twins.result));
   var javaTypes = await request('foam/byName', { name: 'MCPWebAgent', op: 'typeHierarchy' });
   test(javaTypes.result === null, 'foam/byName typeHierarchy on it stays unresolved, got: ' + JSON.stringify(javaTypes.result));
 })().catch(function(e) {
