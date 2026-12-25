@@ -179,6 +179,16 @@ var done = manifestLib.manifest(roots).then(function(files) {
       test(idx.misses > 320 && idx.defs.has('b.M319') && idx.defs.get('b.M7').ln === 1, 'a cold cache of 320+ files is extracted, same facts');
       test(os.cpus().length < 2 || idx.workers >= 2, '... on worker threads (' + idx.workers + ')');
       if ( os.cpus().length < 2 ) return test(true, 'worker cases: skipped, one CPU runs no workers');
+      // V8's baseline compiler has a crash on Node 24 before 24.22.0, so the CLI turns it off, for its
+      // workers too. The trace flag prints each function that compiler queues: none of ours in a call
+      // of the CLI, and some when the same index is opened without the CLI's line (that call may crash).
+      var traced = function(args) {
+        var r = cp.spawnSync(process.execPath, [ '--trace-baseline-batch-compilation' ].concat(args), { env: Object.assign({}, process.env, { FOAM_LSP_CACHE_DIR: tmp() }), maxBuffer: 64 * 1024 * 1024 });
+        return { status: r.status, queued: ( r.stdout.toString().match(/Enqueued SFI (extractOne|tokens|row|lineOf) /g) || [] ).length };
+      };
+      var bare = traced([ '-e', 'require(' + JSON.stringify(path.join(__dirname, '..', 'lib', 'WorktreeIndex')) + ').open(' + JSON.stringify(big) + ')' ]);
+      var call = traced([ CLI, '--root', big, 'status' ]);
+      test(bare.queued > 0 && call.queued === 0 && call.status === 0, 'a cold call of the CLI runs with the baseline compiler off (functions queued: ' + call.queued + ', without the CLI\'s line: ' + bare.queued + ')');
       return manifestLib.manifest({ project: big, foam3: big });
     }).then(function(mb) {
       if ( ! mb ) return;
