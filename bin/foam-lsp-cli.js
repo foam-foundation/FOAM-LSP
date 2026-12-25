@@ -33,7 +33,8 @@
 //                                  serviceScript) is not searched; a CLASS constants: entry
 //                                  is not indexed (exit 3)
 //   symbols <query>                classes and members whose name contains the query
-//   hierarchy <Class>              supertypes, implemented interfaces, direct subtypes
+//   hierarchy <Class>              supertypes, implemented interfaces, direct subtypes, and
+//                                  mixins / mixedInto where there are any
 //   changes [path...]              per file: the classes and members it defines and
 //                                  which other files mention each class (default:
 //                                  the files that differ from HEAD: staged, unstaged,
@@ -118,7 +119,7 @@ function render(result) {
     // Nothing found for a member of a known class this index does not record, or a lowercase name nothing declares.
     var dot = arg.lastIndexOf('.'), owner = dot > 0 ? arg.slice(0, dot) : '';
     if ( ! defs.length && ! classes.length && ! out.references.length && ( ( owner && idx.find(owner).length ) || /\.[a-z]\w*$/.test(arg) ) ) {
-      console.error(arg + ' names no member this index records (an inner class, a member added by a mixin or by a refinement of a generated class, a member of a hand-written java class, a member code adds at run time, or a misspelling): try foam_references.');
+      console.error(arg + ' names no member this index records (an inner class, a member of a hand-written java class, a member code adds at run time, or a misspelling): try foam_references.');
       process.exit(3);
     }
   }

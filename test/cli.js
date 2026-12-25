@@ -176,6 +176,48 @@ var named = facts.extract('src/a/N.java', [
 test(named.m[0].wild.join() === 'c.d', 'a row has the packages its file imports whole, not a static import: ' + JSON.stringify(named.m[0]));
 test(named.n.join() === 'Near,String,Object,Other', 'the names a .java file writes short, without the ones an import or the file itself explains: ' + named.n);
 
+section('CLI - what a class takes from others');
+var taking = (function() {
+  var root = tmp();
+  git(root, [ 'init', '-q' ]);
+  write(root, 'src/foam.js', '');
+  write(root, 'src/foam/lang/Core.js', "foam.CLASS({ package: 'foam.lang', name: 'FObject', methods: [ function log() {}, function clone() {} ] });\nfoam.CLASS({ package: 'foam.lang', name: 'Long' });\nfoam.INTERFACE({ package: 'foam.lang', name: 'AbstractInterface' });\n");
+  write(root, 'src/a/All.js', [
+    "foam.INTERFACE({ package: 'a', name: 'I', methods: [ { name: 'run' }, { name: 'log' }, { name: 'only' } ], constants: { KIND: 1 } });",
+    "foam.CLASS({ package: 'a', name: 'Base', properties: [ 'userId' ], methods: [ function run() {} ], constants: { KIND: 0 } });",
+    "foam.CLASS({ package: 'a', name: 'Mix', methods: [ function mixed() {} ] });",
+    "foam.CLASS({ package: 'a', name: 'Long' });",
+    "foam.CLASS({ package: 'a', name: 'C', extends: 'a.Base', implements: [ 'a.I' ] });",
+    "foam.CLASS({ package: 'a', name: 'D', extends: 'Long' });",
+    "foam.CLASS({ package: 'a', name: 'R' });",
+    "foam.CLASS({ refines: 'a.R', implements: [ 'a.I' ], mixins: [ 'a.Mix' ] });",
+    "foam.CLASS({ refines: 'a.R', name: 'Claim' });",
+    "foam.INTERFACE({ package: 'a', name: 'Svc', proxy: true, methods: [ { name: 'go' } ] });",
+    "foam.CLASS({ package: 'a', name: 'Impl', extends: 'a.ProxySvc' });",
+    "foam.RELATIONSHIP({ sourceModel: 'a.Base', targetModel: 'a.C', forwardName: 'kids' });"
+  ].join('\n'));
+  git(root, [ 'add', '-A' ]);
+  return root;
+})();
+var took = WorktreeIndex.open(taking).then(function(idx) {
+  var at = function(s) { var d = idx.definition(s)[0]; return d ? d.symbol + ':' + d.line : 'none'; };
+  test(at('a.C.run') === 'a.Base.run:2', 'a superclass method stays over the interface\'s, which has no code: ' + at('a.C.run'));
+  test(at('a.C.only') === 'a.I.only:1' && at('a.C.log') === 'a.I.log:1', 'an interface method nothing else declares, FObject\'s aside: ' + at('a.C.log'));
+  test(at('a.C.KIND') === 'a.I.KIND:1', 'an interface constant is taken over the superclass\'s: ' + at('a.C.KIND'));
+  test(at('a.C.clone') === 'foam.lang.FObject.clone:1', 'a member of FObject resolves with no extends written: ' + at('a.C.clone'));
+  test(at('a.C.USER_ID') === 'a.Base.userId:2', 'a property\'s constant name finds the property: ' + at('a.C.USER_ID'));
+  test(at('a.R.mixed') === 'a.Mix.mixed:3' && at('a.R.only') === 'a.I.only:1', 'members of a mixin and of an interface a refinement adds: ' + at('a.R.mixed'));
+  var i = idx.hierarchy('a.I'), r = idx.hierarchy('a.R');
+  test(i.subtypes.join() === 'a.C,a.R' && r.implements.join() === 'a.I', 'what a refinement implements is a subtype link: ' + i.subtypes);
+  test(r.mixins.join() === 'a.Mix' && idx.hierarchy('a.Mix').mixedInto.join() === 'a.R' && ! idx.hierarchy('a.Mix').subtypes.length, 'mixins are links of their own, not subtypes');
+  test(idx.hierarchy('a.D').supertypes[0] === 'foam.lang.Long', 'a short foam.lang name is that class, before one of the same package: ' + idx.hierarchy('a.D').supertypes);
+  test(at('a.ProxySvc.go') === 'a.Svc.go:10' && at('a.ProxySvc') === 'a.ProxySvc:10', 'a proxy class is at its interface, with its methods');
+  test(idx.hierarchy('a.Impl').supertypes.join() === 'a.ProxySvc,foam.lang.FObject' && idx.hierarchy('a.Svc').subtypes.join() === 'a.ProxySvc' && idx.hierarchy('a.ProxySvc').subtypes.join() === 'a.Impl',
+    'the chain goes through a proxy class, and lists its subclasses');
+  test(idx.defs.has('a.BaseCKidsRelationship') && idx.hierarchy('a.R').supertypes.join() === 'foam.lang.FObject', 'a nameless relationship is no parent of its package\'s classes: ' + idx.hierarchy('a.R').supertypes);
+  test(at('a.R') === 'a.R:7', 'a refinement never claims the class: ' + at('a.R'));
+});
+
 section('CLI - manifest');
 var repo = makeRepo();
 var roots = { project: repo, foam3: repo };
@@ -654,4 +696,5 @@ var done = manifestLib.manifest(roots).then(function(files) {
   if ( cacheWas === undefined ) delete process.env.FOAM_LSP_CACHE_DIR; else process.env.FOAM_LSP_CACHE_DIR = cacheWas;
 });
 
-module.exports = { done: done };
+module.exports = { done: Promise.all([ done, took.catch(function(e) { test(false, 'cli tests threw - ' + ( e && e.stack ? e.stack : e )); }) ]) };
+
