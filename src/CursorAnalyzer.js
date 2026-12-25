@@ -247,7 +247,11 @@ foam.CLASS({
       var lines = text.split('\n');
       var cursorOffset = this.positionToOffset(text, { line: lineNum, character: (lines[lineNum] || '').length });
 
-      // Walk backward from cursor, tracking brace depth and skipping strings/comments.
+      // Strings are blanked from here on, comments included; `source` is as typed.
+      var source = text;
+      text = this.blankCode(text);
+
+      // Walk backward from cursor, tracking brace depth.
       var depth = 0;
       var i = cursorOffset - 1;
       while ( i >= 0 ) {
@@ -260,19 +264,6 @@ foam.CLASS({
             if ( text[i] === q && text[i - 1] !== '\\' ) { i--; break; }
           }
           continue;
-        }
-
-        // Skip block comments: */ ... /*
-        if ( ch === '/' && i > 0 && text[i - 1] === '*' ) {
-          i -= 2;
-          while ( i >= 1 && ! ( text[i - 1] === '/' && text[i] === '*' ) ) i--;
-          i -= 2;
-          continue;
-        }
-
-        // Skip line comments — find start-of-line, check for //
-        if ( ch === '\n' ) {
-          // could be end of a line comment; no-op, just fall through
         }
 
         if ( ch === '}' ) depth++;
@@ -296,7 +287,7 @@ foam.CLASS({
                   while ( nameStart > 0 && /[\w$]/.test(text[nameStart - 1]) ) nameStart--;
                   var shortName = text.substring(nameStart, nameEnd);
                   if ( shortName ) {
-                    var resolved = cache ? cache.resolveShortName(opt_uri, text, shortName, lineNum) : null;
+                    var resolved = cache ? cache.resolveShortName(opt_uri, source, shortName, lineNum) : null;
                     if ( resolved ) return resolved;
                     if ( index.classExists(shortName) ) return shortName;
                   }
@@ -443,6 +434,39 @@ foam.CLASS({
       var argType = this.resolveMethodParamType_(text, position, varName, model, index);
       if ( argType ) return argType;
       return null;
+    function blankCode(text) {
+      /** `text` with comments and the insides of strings and regex literals
+       *  as spaces, so a bracket or a dot in them is not read as code. */
+      if ( ! this.classifier_ ) this.classifier_ = foam.parse.lsp.FileClassifier.create();
+      var out = text.split('');
+      var blank = function(from, to) {
+        for ( var j = from ; j < to ; j++ ) if ( out[j] !== '\n' ) out[j] = ' ';
+      };
+      for ( var i = 0 ; i < text.length ; i++ ) {
+        var c = text[i], next = text[i + 1], end;
+        if ( c === '/' && next === '/' ) {
+          end = text.indexOf('\n', i);
+          blank(i, end = end === -1 ? text.length : end);
+        } else if ( c === '/' && next === '*' ) {
+          end = text.indexOf('*/', i + 2);
+          blank(i, end = end === -1 ? text.length : end + 2);
+        } else if ( c === '"' || c === "'" || c === '`' ) {
+          for ( end = i + 1 ; end < text.length && text[end] !== c && ( c === '`' || text[end] !== '\n' ) ; end++ ) {
+            if ( text[end] === '\\' ) end++;
+          }
+          blank(i + 1, Math.min(end, text.length));
+          end++;
+        } else if ( c === '/' && this.classifier_.regexCanStart_(text, i) &&
+            ( end = this.classifier_.regexEnd_(text, i) ) !== -1 ) {
+          blank(i + 1, end - 1);
+        } else {
+          continue;
+        }
+        i = end - 1;
+      }
+      return out.join('');
+    },
+
     },
 
     function resolveMethodParamType_(text, position, varName, model, index) {

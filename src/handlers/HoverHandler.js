@@ -320,7 +320,10 @@ foam.CLASS({
       var grammar = this.index.getGrammar && this.index.getGrammar();
       var rel = grammar && grammar.relationshipPropertyAt(text, offset);
 
-      // Walk back skipping strings/comments. Track [ and { depth
+      // A `//` comment with a quote or a bracket in it must not be read.
+      text = this.analyzer.blankCode(text);
+
+      // Walk back skipping strings. Track [ and { depth
       // separately so we can step out of the inner `{` and then look
       // for an enclosing `[`. The first unmatched `[` we cross is the
       // axiom-array opener; check the preceding key word.
@@ -334,13 +337,6 @@ foam.CLASS({
           for ( i-- ; i >= 0 ; i-- ) {
             if ( text[i] === q && text[i - 1] !== '\\' ) { i--; break; }
           }
-          continue;
-        }
-        // Skip block comments: */ ... /*
-        if ( ch === '/' && i > 0 && text[i - 1] === '*' ) {
-          i -= 2;
-          while ( i >= 1 && ! ( text[i - 1] === '/' && text[i] === '*' ) ) i--;
-          i -= 2;
           continue;
         }
         if ( ch === '}' ) braceDepth++;
