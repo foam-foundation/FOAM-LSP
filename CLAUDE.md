@@ -101,6 +101,13 @@ off journal text rather than the class registry, so it carries its own
 (`invalidateJrlUsageIndex`) — see the journal section below for the save path
 that drops all of them together.
 
+`getSubclasses`, `getImplementors`, `getRequirers` and `getOfUsers` read four
+reverse maps that `reverseMaps_` builds in one pass over the registry.
+`invalidate` and `invalidateAll` drop them, so code that calls `foam.CLASS`
+itself after they were built (a test) has to call `invalidate`.
+Hand-written `.java` methods (`getJavaMethods`) are kept per file in
+`javaMethodCache_` and parsed again when its mtime or size changes.
+
 ### VS Code Extension
 | File | Purpose |
 |---|---|
