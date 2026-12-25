@@ -1463,7 +1463,6 @@ module.exports.done = h.withServerLane(async function() {
   }
 });
 
-
 section('Diagnostics: no warning for what cannot be known');
 (function() {
   var os = require('os');
