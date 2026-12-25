@@ -16,7 +16,8 @@
 //                                  found by that name. A top-level class of a hand-written
 //                                  .java file is found too (kind `java class`), not its members.
 //                                  A function or constant of a foam.LIB is a member (kind
-//                                  `method`): one answer for each file that declares it
+//                                  `method`): one answer for each file that declares it. The
+//                                  other files with a foam.LIB of the name are in `alsoIn`
 //   refs <Class>                   every place its id is written, outside comments, and its short
 //                                  name in .java files that import it or see its package;
 //                                  --subtypes adds the files that mention a subtype
@@ -117,6 +118,10 @@ function render(result) {
     var dot = arg.lastIndexOf('.'), owner = dot > 0 ? arg.slice(0, dot) : '';
     if ( ! defs.length && ! classes.length && ! out.references.length && ( ( owner && idx.find(owner).length ) || /\.[a-z]\w*$/.test(arg) ) ) {
       console.error(arg + ' names no member this index records (a constant or message, an inner class, a member a refinement or mixin adds, a member of a hand-written java class, or a misspelling; for a property\'s constant ask for the property): try foam_references.');
+      process.exit(3);
+    }
+    if ( out.declared && ! out.references.length && out.symbol.indexOf('.') === -1 ) {
+      console.error(out.symbol + ' has no dot in its name, and this index records only names with a dot: ask for one of its members, or try foam_references.');
       process.exit(3);
     }
   }
