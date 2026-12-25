@@ -994,6 +994,12 @@ section('FoamIndex — reverse maps follow a re-registration');
   idx.reregisterModels([ user('B') ], file);
   test(found('A') === 'false,false,false,false' && found('B') === 'true,true,true,true',
     'the maps follow a changed extends, implements, requires and of, got ' + found('A') + ' / ' + found('B'));
+
+  var withInner = user('B');
+  withInner.classes = [ { name: 'Inner', implements: [ P + 'IfaceA' ] } ];
+  idx.reregisterModels([ withInner ], file);
+  test(idx.getImplementors(P + 'IfaceA').join() === P + 'User.Inner',
+    'an inner class added in a save is found, got ' + idx.getImplementors(P + 'IfaceA').join());
 })();
 
 // === a .java edit shows without a restart ===

@@ -318,6 +318,7 @@ foam.CLASS({
           return ! ( m.name === simpleName && m.returnType === simpleName );
         });
       } catch (e) {
+        require('./logError').logLspError('scanJavaFile_ ' + javaPath, e);
         return [];
       }
     },
@@ -381,11 +382,17 @@ foam.CLASS({
         });
       };
 
+      var lookup = function(id) {
+        // FOAM has printed why a class does not build.
+        try { return foam.maybeLookup(id); } catch (e) { return null; }
+      };
+      // Building a class registers its inner classes, so build them all before listing.
+      this.getAllClassIds().forEach(lookup);
+
       var ids = this.getAllClassIds();
       for ( var i = 0 ; i < ids.length ; i++ ) {
         var id = ids[i];
-        var cls = null;
-        try { cls = foam.maybeLookup(id); } catch (e) {}
+        var cls = lookup(id);
         // Read after the lookup: a re-registered class replaces its old model
         // in foam.USED only once it is built.
         var declared = foam.USED[id] || foam.UNUSED[id];
@@ -402,7 +409,9 @@ foam.CLASS({
             // whose id carries the dotted name.
             add(maps.of, typeof p.of === 'string' ? p.of : ( p.of && p.of.id ), id);
           });
-        } catch (e) {}
+        } catch (e) {
+          require('./logError').logLspError('reverseMaps_ ' + id, e);
+        }
       }
 
       // A `refines:` model never reaches `getAllClassIds` above: `foam.CLASS`
