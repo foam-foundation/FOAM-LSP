@@ -1959,7 +1959,8 @@ foam.CLASS({
       var character = 0;
 
       if ( memberName && filePath ) {
-        var rec = this.memberBucket_(this.getFilePosMap_(filePath), memberName, kind);
+        var rec = this.sightingFor_(
+          this.memberBucket_(this.getFilePosMap_(filePath), memberName, kind), filePath, classId);
         if ( rec ) {
           line = rec.line; character = rec.col || 0;
         } else {
@@ -1976,9 +1977,76 @@ foam.CLASS({
             var jp = this.getJavaMemberPosition_(classId, memberName);
             if ( jp ) return jp;
           }
+
+          var cls     = this.getClass(classId);
+          var definer = cls && ( kind === 6 || kind === 7 ) &&
+            this.findDefiner(cls, memberName, kind === 6 ? 'methods' : 'properties');
+          if ( definer && definer !== classId ) return this.getSymbolPosition(definer, memberName, kind);
         }
       }
       return { uri: uri, line: line, character: character };
+    },
+
+    function findDefiner(cls, name, list) {
+      /**
+       * Id of the class that declares `name` in its `list` ('methods' or
+       * 'properties'), or null. A member taken from a mixin or an interface is
+       * an own axiom of the class that takes it in, so `sourceCls_` and the own
+       * axioms name the wrong class: the models are asked first.
+       */
+      var self = this;
+      var type = list === 'methods' ? foam.lang.Method : foam.lang.Property;
+      var declares = function(c) {
+        return ( c.model_[list] || [] ).some(function(m) {
+          return ( typeof m === 'string' ? m : m.name ) === name;
+        });
+      };
+      var seen = {};
+      var fromTraits = function(c) {
+        var traits = [].concat(c.model_.mixins || [], c.model_.implements || []);
+        for ( var i = 0 ; i < traits.length ; i++ ) {
+          var t = self.getClass(traits[i].path || traits[i]);
+          if ( ! t || seen[t.id] ) continue;
+          seen[t.id] = true;
+          var id = declares(t) ? t.id : fromTraits(t);
+          if ( id ) return id;
+        }
+        return null;
+      };
+      var visited = {};
+      while ( cls && ! visited[cls.id] ) {
+        visited[cls.id] = true;
+        var own = cls.getOwnAxiomsByClass(type);
+        if ( own.some(function(a) { return a.name === name; }) ) {
+          return declares(cls) ? cls.id : ( fromTraits(cls) || cls.id );
+        }
+        cls = cls.model_.extends ? this.getClass(cls.model_.extends) : null;
+      }
+      return null;
+    },
+
+    function sightingFor_(rec, filePath, classId) {
+      /**
+       * A position record holds a file's first member of a name and `also` the
+       * later ones: the one inside `classId`'s own model, else the first.
+       */
+      if ( ! rec || ! rec.also ) return rec;
+      var models;
+      try {
+        models = this.fileModelSummary_(filePath, require('fs'));
+      } catch ( e ) {
+        require('./logError').logLspError('sightingFor_ ' + filePath, e);
+        return rec;
+      }
+      for ( var i = 0 ; i < models.length ; i++ ) {
+        var m = models[i];
+        if ( m.refines || ( m.package ? m.package + '.' : '' ) + m.name !== classId ) continue;
+        var end = i + 1 < models.length ? models[i + 1].sourceLine_ : Infinity;
+        return [ rec ].concat(rec.also).find(function(r) {
+          return r.line >= m.sourceLine_ && r.line < end;
+        }) || rec;
+      }
+      return rec;
     },
 
     function memberBucket_(posMap, memberName, kind) {

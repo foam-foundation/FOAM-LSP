@@ -924,6 +924,16 @@ section('DefinitionHandler — the right class for a name');
   test(index.getRefinements('foam.lang.FObject').some(function(r) { return /ReactiveDetailView/.test(r.path); }),
     "a `refines: 'FObject'` is filed under foam.lang.FObject");
 
+  var mixed = "foam.CLASS({\n  package: 'foam.core.auth.email', name: 'EmailVerificationCode',\n  methods: [ function f() { this.created; } ]\n});";
+  var got = go(mixed, 'this.created', 6);
+  test(got === 'foam/core/auth/CreatedAware.js', 'a member taken from a mixin or interface opens the class declaring it (got ' + got + ')');
+
+  var two = path.join(require('os').tmpdir(), 'lsp-two-classes-' + process.pid + '.js');
+  fs.writeFileSync(two, [ "foam.CLASS({", "  package: 'two', name: 'A',", "  methods: [", "    function go() {}", "  ]", "});",
+    "foam.CLASS({", "  package: 'two', name: 'B',", "  properties: [", "    'x'", "  ],", "  methods: [", "    function go() {}", "  ]", "});" ].join('\n'));
+  var line = defHandler.buildLocationAtMethod(two, 'two.B', 'go').range.start.line;
+  test(line === 12, 'a method two classes of a file declare opens the asked class\'s one (got line ' + line + ')');
+  fs.unlinkSync(two);
 })();
 
 section('RenameHandler — the class\'s own declaration');
