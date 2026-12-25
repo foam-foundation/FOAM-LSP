@@ -1325,19 +1325,22 @@ foam.CLASS({
           // member it declares. Rare (two files across foam3 and the app repo)
           // but the guard was in the wrong place, not doing a job.
           if ( m.refines ) {
+            // `refines: 'FObject'` must not file the short name as a class of its own.
+            var refined = foam.maybeLookup(m.refines);
+            var refines = refined ? refined.id : m.refines;
             var next    = models[i + 1];
             var endLine = next && typeof next.sourceLine_ === 'number'
               ? next.sourceLine_ : Infinity;
-            var refs = this.refinementIndex_[m.refines];
-            if ( ! refs ) refs = this.refinementIndex_[m.refines] = [];
+            var refs = this.refinementIndex_[refines];
+            if ( ! refs ) refs = this.refinementIndex_[refines] = [];
             if ( ! this.refinedBy_ ) this.refinedBy_ = {};
-            ( this.refinedBy_[filePath] || ( this.refinedBy_[filePath] = [] ) ).push(m.refines);
+            ( this.refinedBy_[filePath] || ( this.refinedBy_[filePath] = [] ) ).push(refines);
             refs.push({ path: filePath, line: m.sourceLine_ || 0, endLine: endLine });
 
             // The refined class keeps its own file as its definition site;
             // this only fills in when nothing else claims the id.
-            if ( ! this.fileIndex_[m.refines] ) {
-              this.fileIndex_[m.refines] = this.indexEntry_(
+            if ( ! this.fileIndex_[refines] ) {
+              this.fileIndex_[refines] = this.indexEntry_(
                 filePath, m.sourceLine_ || 0, fileFlags, pomFile, pomEntryName);
             }
           }

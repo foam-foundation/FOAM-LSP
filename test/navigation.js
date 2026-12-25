@@ -904,7 +904,28 @@ test(cursorAnalyzer.getEnclosingKey("  value: [ 'localUserDAO' ]", { line: 0, ch
   'getEnclosingKey: an array element has no key of its own');
 test(cursorAnalyzer.getEnclosingKey("  daoKey: 'localUserDAO'", { line: 0, character: 3 }) === null,
   'getEnclosingKey: the cursor on the key itself is not inside the value');
+
 // === Definition and rename point at the right thing ===
+section('DefinitionHandler — the right class for a name');
+(function() {
+  var at = function(src, needle, off) {
+    var p = src.slice(0, src.indexOf(needle) + ( off || 0 )).split('\n');
+    return { line: p.length - 1, character: p[p.length - 1].length };
+  };
+  var go = function(src, needle, off) {
+    var r = defHandler.handle(src, at(src, needle, off), 'file:///tmp/RightPlace.js');
+    return r ? [].concat(r)[0].uri.replace(/.*\/src\//, '') : null;
+  };
+  [ [ 'FObjectProperty', 'foam/lang/' ], [ 'FObjectArray', 'foam/lang/' ], [ 'FObject', 'foam/lang/FObject.js' ] ].forEach(function(c) {
+    var src = "foam.CLASS({\n  package: 'x', name: 'Y',\n  properties: [ { class: '" + c[0] + "', name: 'a' } ]\n});";
+    var got = go(src, "'" + c[0] + "'", 2);
+    test(got && got.indexOf(c[1]) === 0, "definition of class: '" + c[0] + "' opens " + c[1] + ' (got ' + got + ')');
+  });
+  test(index.getRefinements('foam.lang.FObject').some(function(r) { return /ReactiveDetailView/.test(r.path); }),
+    "a `refines: 'FObject'` is filed under foam.lang.FObject");
+
+})();
+
 section('RenameHandler — the class\'s own declaration');
 (function() {
   var h2 = foam.parse.lsp.handlers.RenameHandler.create({ index: index });
