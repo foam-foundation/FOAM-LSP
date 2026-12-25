@@ -880,9 +880,10 @@ foam.CLASS({
        * Flag ^classname rules in css: that no JS code applies via
        * this.myClass('name') / myClass("name") / myClass(`name`).
        *
-       * Suppressed entirely when any call site passes a non-literal
-       * argument to myClass(…) — too many false positives when class
-       * names are computed (e.g. myClass(state), myClass(this.tag)).
+       * Suppressed entirely when the class or a subclass builds a class name
+       * at run time (myClass(state), myClass('status-' + x),
+       * myClass() + '-' + x); per name when its code holds the name in a
+       * string.
        */
       if ( ! css ) return;
 
@@ -911,32 +912,25 @@ foam.CLASS({
       });
       if ( order.length === 0 ) return;
 
-      // Build haystack from methods/listeners/actions source.
-      var hay = '';
-      var collect = function(arr) {
-        if ( ! arr ) return;
-        for ( var i = 0 ; i < arr.length ; i++ ) {
-          var s = arr[i];
-          if ( ! s ) continue;
-          if ( typeof s === 'function' ) { hay += '\n' + s.toString(); continue; }
-          if ( typeof s.code === 'function' ) { hay += '\n' + s.code.toString(); continue; }
-          if ( typeof s.code === 'string' )   { hay += '\n' + s.code; continue; }
-          if ( typeof s.isAvailable === 'function' ) hay += '\n' + s.isAvailable.toString();
-        }
-      };
-      collect(model.methods);
-      collect(model.listeners);
-      collect(model.actions);
+      var hay = this.codeText_(model);
+      var unused = order.filter(function(name) { return ! this.namesCSSClass_(hay, name); }, this);
+      if ( unused.length === 0 ) return;
 
-      // If myClass(...) is ever called with something other than a quoted
-      // literal, we can't be sure — skip the whole diagnostic.
-      var dynamicCall = /myClass\s*\(\s*(?!['"`])/;
-      if ( dynamicCall.test(hay) ) return;
+      // A subclass inherits the css and may be the one that applies a class.
+      var ids = this.index.getSubclasses(this.cache.getClassId(model));
+      for ( var s = 0 ; s < ids.length ; s++ ) {
+        var sub = this.index.getClass(ids[s]);
+        if ( sub ) hay += this.codeText_(sub.model_);
+        ids.push.apply(ids, this.index.getSubclasses(ids[s]));
+      }
+
+      // myClass() takes no name or one whole literal; anything else is built.
+      if ( /myClass\s*\(\s*(?!\))(?!(['"`])(?:(?!\1)[^\\$\n])*\1\s*\))/.test(hay) ||
+           /myClass\s*\(\s*\)\s*\+/.test(hay) ) return;
 
       for ( var i = 0 ; i < order.length ; i++ ) {
         var name = order[i];
-        var re = new RegExp("myClass\\s*\\(\\s*['\"`]" + this.escapeRegex_(name) + "['\"`]\\s*\\)");
-        if ( re.test(hay) ) continue;
+        if ( unused.indexOf(name) === -1 || this.namesCSSClass_(hay, name) ) continue;
         for ( var j = 0 ; j < defs[name].length ; j++ ) {
           // UNNECESSARY: the rule is dead CSS, so the editor fades it out
           // on top of the warning squiggle.
@@ -945,6 +939,37 @@ foam.CLASS({
             undefined, { tags: [ this.Diagnostic.UNNECESSARY ] });
         }
       }
+    },
+
+    function codeText_(model) {
+      /** The source of every function in a model, a property's included, and
+       *  the strings it sets as values. */
+      var out  = '';
+      var seen = new Set();
+      var walk = function(v, depth) {
+        if ( typeof v === 'function' ) { out += '\n' + v.toString(); return; }
+        if ( ! v || typeof v !== 'object' || depth > 5 || seen.has(v) ) return;
+        seen.add(v);
+        var obj = v.instance_ || v;
+        for ( var key in obj ) {
+          var o = obj[key];
+          if ( typeof o !== 'string' ) walk(o, depth + 1);
+          else if ( key === 'code' ) out += '\n' + o;
+          else if ( key === 'value' ) out += "\n'" + o + "'";
+        }
+      };
+      [ 'properties', 'methods', 'listeners', 'actions', 'constants', 'values' ].forEach(function(k) {
+        walk(model[k], 0);
+      });
+      return out;
+    },
+
+    function namesCSSClass_(code, name) {
+      /** True when a string in the code holds the class name. A tag name or
+       *  a plain addClass('x') names no '<<x' class. */
+      code = code.replace(/\b(?:start|tag|E|on|addClass|enableClass)\s*\(\s*(['"`])[\w-]*\1/g, '');
+      return new RegExp("['\"`](?:[^'\"`\\n]*[\\s.\\-])?" + this.escapeRegex_(name) +
+        "(?:\\s[^'\"`\\n]*)?['\"`]").test(code);
     },
 
     function validateCSSSyntax_(text, css, diagnostics) {

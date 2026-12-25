@@ -1498,6 +1498,35 @@ section('Diagnostics: no warning for what cannot be known');
 })();
 
 (function() {
+  function unused(css, methods, extra) {
+    var text = "foam.CLASS({\n  package: 'test.css', name: 'V" + (++unused.n) + "',\n  css: `" + css +
+      "`,\n" + (extra || '') + "  methods: [ " + methods + " ]\n});";
+    return diagHandler.handle(text).filter(function(d) { return /Unused CSS class/.test(d.message); }).length;
+  }
+  unused.n = 0;
+  test(unused('<<status-done { }', "function render(x) { this.addClass(this.myClass('status-' + x)); }") === 0,
+    'CSS: a name built from a literal and a value hides the warning');
+  test(unused('<<status-done { }', "function render(x) { this.addClass(this.myClass(`status-${x}`)); }") === 0,
+    'CSS: a name built in a template hides the warning');
+  test(unused('<<status-done { }', "function render(x) { this.addClass(this.myClass() + '-' + x); }") === 0,
+    'CSS: a name built on myClass() hides the warning');
+  test(unused('<<done { }', "function render() { this.addClass(this.myClass() + ' done'); }") === 0,
+    'CSS: a name in a string is used');
+  test(unused('<<done { }', "function render() {}",
+    "  properties: [ { name: 'p', tableCellFormatter: function() { this.addClass(this.myClass('done')); } } ],\n") === 0,
+    'CSS: a property function uses a name');
+  test(unused('<<gone { }', "function render() { this.addClass(this.myClass('kept'), this.myClass()); }") === 1,
+    'CSS: a name no code holds is still unused');
+
+  foam.CLASS({ package: 'test.css', name: 'Base', css: '<<sub-only { }' });
+  foam.CLASS({ package: 'test.css', name: 'Sub', extends: 'test.css.Base',
+    methods: [ function render() { return this.myClass('sub-only'); } ] });
+  test(diagHandler.handle("foam.CLASS({\n  package: 'test.css', name: 'Base',\n  css: `<<sub-only { }`\n});")
+    .filter(function(d) { return /Unused CSS class/.test(d.message); }).length === 0,
+    'CSS: a subclass applies the name');
+})();
+
+(function() {
   foam.ENUM({ package: 'test.enums', name: 'Unit', values: [ { name: 'MINUTE', value: 'm' } ] });
   foam.CLASS({ package: 'test.enums', name: 'Holder',
     properties: [ { class: 'Enum', of: 'test.enums.Unit', name: 'unit' } ] });
@@ -1509,3 +1538,7 @@ section('Diagnostics: no warning for what cannot be known');
     'an enum value FOAM adapts is not reported, another is');
 })();
 
+test(diagHandler.handle("foam.CLASS({\n  package: 'test.css', name: 'Tags',\n  css: `<<tr { } <<label { }`,\n" +
+  "  methods: [ function render() { this.start('tr').addClass('label').end(); } ]\n});")
+  .filter(function(d) { return /Unused CSS class/.test(d.message); }).length === 2,
+  'CSS: a tag name or a plain addClass() is not a use');
