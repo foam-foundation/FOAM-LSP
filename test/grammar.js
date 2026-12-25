@@ -1078,3 +1078,40 @@ test(grammar.relationshipPropertyAt(relGrammarSrc, relGrammarSrc.indexOf('label'
 var relRefs = grammar.collectAxiomPositions(relGrammarSrc).classRef;
 test(!! relRefs['foam.core.auth.User'] && !! relRefs['foam.u2.view.ReferenceView'],
   'relationship entries after targetProperty parse, and its view class is a class reference');
+
+// An instantiation rule that stops inside an object has eaten its '{' and not
+// its '}', so the method closes the wrong level and the class is cut short.
+function classWith(body) {
+  return "foam.CLASS({\n  name: 'U',\n  methods: [\n    function a(d, x) {\n      " + body +
+    "\n    },\n    function after() {}\n  ]\n});";
+}
+[ 'this.X.create({ ...d });',
+  'this.X.create({ a: x ? 1 : 2 });',
+  'this.X.create([ { ...d } ]);',
+  'this.X.create(d, { ...x });',
+  'this.tag(this.X, { a: x || d, ...d });',
+  "this.add({ class: 'foam.u2.Element', ...d });",
+  "this.X.create({ a: d.replace(/[({]/g, '') });",
+  "var s = '\\\\';" ].forEach(function(body) {
+  var src = classWith(body);
+  test(grammar.collectModelExtents(src).every(function(e) { return e.closedByTokens; }) &&
+       !! grammar.collectAxiomPositions(src).method.after,
+    'the class is read whole around: ' + body);
+});
+
+function entriesOf(body) {
+  return grammar.collectInstantiations(classWith(body)).map(function(c) {
+    return c.classText + ' ' + c.entries.map(function(e) { return e.key + '=' + e.valueText; }).join(' ');
+  }).sort().reverse().join(' | ');
+}
+var mixed = entriesOf("this.X.create({ a: x ? 'p' : 'q', b: 'r' + x, c: this.Y.create({ e: 1 }), f: true });");
+test(mixed === 'Y e=1 | X a=null b=null c=this.Y.create({ e: 1 }) f=true',
+  'entries after an expression are read, and part of an expression is not a value (got ' + mixed + ')');
+var nested = entriesOf('this.X.create({ a: x ? this.Y.create({ e: 1 }) : null });');
+test(nested === 'Y e=1 | X a=null', 'a create inside an expression is read (got ' + nested + ')');
+
+// A quote inside a regex opens no string.
+[ "d.replace(/`/g, '\\\\`');", "var re = /\"/g;", "d.split(/'/);" ].forEach(function(body) {
+  test(grammar.collectModelExtents(classWith(body)).every(function(e) { return e.closedByTokens; }),
+    'a quote inside a regex: ' + body);
+});
