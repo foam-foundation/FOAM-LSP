@@ -1463,6 +1463,40 @@ module.exports.done = h.withServerLane(async function() {
   }
 });
 
+
+section('Diagnostics: no warning for what cannot be known');
+(function() {
+  var os = require('os');
+  var roots = globalThis.__foamLSPRoots__;
+  var saved = roots.project;
+  var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lsp-unlisted-'));
+  fs.mkdirSync(path.join(dir, 'src'));
+  fs.writeFileSync(path.join(dir, 'src', 'OtherName.js'),
+    "foam.CLASS({ package: 'test.unlisted', name: 'Elsewhere' });\n");
+  roots.project = dir;
+  delete index.cache_.unlisted;
+  function messages(text) {
+    return diagHandler.handle(text).map(function(d) { return d.message; });
+  }
+  try {
+    var uses = messages("foam.CLASS({\n  package: 'test.unlisted', name: 'User',\n" +
+      "  extends: 'test.unlisted.Elsewhere',\n  requires: [ 'test.unlisted.Nowhere' ],\n" +
+      "  tableColumns: [ 'fromParent' ],\n  properties: [\n" +
+      "    { name: 'a', expression: function(fromParent) { return fromParent; } }\n  ],\n" +
+      "  methods: [ { name: 'm', javaCode: 'getFromParent();' } ]\n});");
+    test(! uses.some(function(m) { return m.indexOf('test.unlisted.Elsewhere') !== -1 && /Unknown class/.test(m); }),
+      'a class declared by a file no POM lists is not unknown');
+    test(uses.some(function(m) { return m === "Unknown class: 'test.unlisted.Nowhere'"; }),
+      'a class no file declares is still unknown');
+    test(! uses.some(function(m) { return /fromParent|FromParent/.test(m); }),
+      'nothing is missing from a class whose parent is not loaded (got ' + uses.join(' / ') + ')');
+  } finally {
+    roots.project = saved;
+    delete index.cache_.unlisted;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+})();
+
 (function() {
   foam.ENUM({ package: 'test.enums', name: 'Unit', values: [ { name: 'MINUTE', value: 'm' } ] });
   foam.CLASS({ package: 'test.enums', name: 'Holder',

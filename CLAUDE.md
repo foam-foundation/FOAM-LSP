@@ -383,7 +383,7 @@ watchdog is 240s (up from a sync-only 80s baseline) to cover it
 ### Adding a new diagnostic check
 1. Add check in `DiagnosticsHandler.validateModel_()`
 2. Read model fields directly (e.g., `model.extends`, `model.properties`)
-3. Use `this.classKnown_(id)` to check class existence (respects flags)
+3. Use `this.classKnown_(id)` to check class existence: any declared class, loaded or not. Before reporting a member as missing, ask `index.membersUnknown(classId, model)`
 4. Use `this.findInText_()` + `this.addDiag_()` for position-aware diagnostics
 5. Add test case in tools test
 

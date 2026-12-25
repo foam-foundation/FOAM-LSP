@@ -119,12 +119,14 @@ foam.CLASS({
       /**
        * Whether the class exists anywhere the server can run it, loaded here
        * or not: registered, in the POM file index (test and other flagged
-       * classes), or a hand-written .java file under a src/ folder (a pom's
-       * javaFiles). A journal row may name any of these; the registry alone
+       * classes), declared by a .js file under a src/ folder that no walked
+       * POM lists (another deployment's), or a hand-written .java file under
+       * one (a pom's javaFiles). A journal row may name any of these; the registry alone
        * knows only what this process loaded, which called 219 of foam3's
        * journal classes unknown.
        */
       if ( this.classExists(id) || this.getFilePath(id) != null ) return true;
+      if ( this.unlistedClasses_()[id] ) return true;
       var memo = this.cache_.javaOnly || ( this.cache_.javaOnly = Object.create(null) );
       if ( ! ( id in memo ) ) {
         var roots = globalThis.__foamLSPRoots__ || {};
@@ -134,6 +136,60 @@ foam.CLASS({
         });
       }
       return memo[id];
+    },
+
+    function unlistedClasses_() {
+      /** Ids declared by the .js files under src/ that the file index did not
+       *  read. Built on the first id nothing else knows. */
+      if ( this.cache_.unlisted ) return this.cache_.unlisted;
+      var ids   = this.cache_.unlisted = Object.create(null);
+      var fs_   = require('fs');
+      var path_ = require('path');
+      var roots = globalThis.__foamLSPRoots__ || {};
+      var walk  = function(dir) {
+        var entries;
+        try { entries = fs_.readdirSync(dir, { withFileTypes: true }); } catch ( e ) { return; }
+        for ( var i = 0 ; i < entries.length ; i++ ) {
+          var e    = entries[i];
+          var file = path_.join(dir, e.name);
+          if ( e.isDirectory() ) {
+            if ( e.name !== 'node_modules' && e.name.charAt(0) !== '.' ) walk(file);
+            continue;
+          }
+          if ( ! e.name.endsWith('.js') || ( this.pathIndex_ && this.pathIndex_[file] ) ) continue;
+          try {
+            // Only a file that declares a class is worth evaluating.
+            if ( ! /foam\.(CLASS|ENUM|INTERFACE)\s*\(/.test(fs_.readFileSync(file, 'utf8')) ) continue;
+            var models = this.fileModelSummary_(file, fs_);
+            for ( var m = 0 ; m < models.length ; m++ ) {
+              var model = models[m];
+              if ( model.name ) ids[model.package ? model.package + '.' + model.name : model.name] = true;
+            }
+          } catch ( x ) {
+            require('./logError').logLspError('unlistedClasses ' + file, x);
+          }
+        }
+      }.bind(this);
+      [ roots.project, roots.foam3 ].filter(function(r, i, a) { return r && a.indexOf(r) === i; }).
+        forEach(function(r) { walk(path_.join(r, 'src')); });
+      this.saveDiskCaches_();
+      return ids;
+    },
+
+    function membersUnknown(classId, opt_model) {
+      /** True when the class, or one it takes members from, is declared in a
+       *  file but not loaded here: what it has cannot be known, so nothing is
+       *  reported missing from it. */
+      var self = this;
+      var ids  = [ classId ];
+      if ( opt_model ) {
+        ids = ids.concat(opt_model.extends || [], opt_model.refines || [],
+          opt_model.implements || [], opt_model.mixins || []);
+      }
+      return ids.some(function(id) {
+        id = typeof id === 'string' ? id : id && id.path;
+        return !! id && ! self.classExists(id) && self.classDeclared(id);
+      });
     },
 
     function getPropertyTypes() {

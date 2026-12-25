@@ -65,7 +65,7 @@ foam.CLASS({
 
     function validateGetters_(model, classId, diagnostics, fullText) {
       /** Check getter/setter calls in Java code blocks against known properties. */
-      if ( ! classId ) return;
+      if ( ! classId || this.index.membersUnknown(classId, model) ) return;
 
       // Build property set: own model properties + implements + refines
       var propNames = {};

@@ -291,7 +291,7 @@ foam.CLASS({
           // Column names can be dot paths ('owner.name') — check first segment
           var baseName = matched.split('.')[0];
           var isTable = r.msg.type === 'tableColumnName';
-          if ( ! propSet[baseName] &&
+          if ( ! propSet[baseName] && ! this.index.membersUnknown(this.cache.getClassId(model), model) &&
                ! ( isTable && this.collectActionNames_(model)[baseName] ) ) {
             var classId = this.cache.getClassId(model);
             this.addDiag_(diagnostics, text, r.startPos, matched.length, 2,
@@ -1112,6 +1112,7 @@ foam.CLASS({
         var exprPos = match.index;
         var scope = this.findEnclosingScope_(scopes, exprPos);
         if ( ! scope.propNames ) continue;
+        if ( this.index.membersUnknown(scope.classId, scope === scopes[0] ? m : null) ) continue;
 
         var params = paramsStr.split(/\s*,\s*/);
         var paramsOffset = modelOffset + match.index + match[0].indexOf(paramsStr);
@@ -1148,7 +1149,7 @@ foam.CLASS({
           if ( segments.length > 1 ) {
             var currentClassId = this.index.resolvePropertyTypeClassId(scope.classId, firstSegment);
             for ( var s = 1 ; s < segments.length ; s++ ) {
-              if ( ! currentClassId ) break;
+              if ( ! currentClassId || this.index.membersUnknown(currentClassId) ) break;
               var segment = segments[s];
               var segProps = this.index.getProperties(currentClassId);
               var segFound = false;
@@ -1293,7 +1294,7 @@ foam.CLASS({
        * with the current flags, so flag-filtered classes (test, swift, etc.)
        * are correctly excluded unless the user enables those flags.
        */
-      return this.index.classExists(classId) || this.index.getFilePath(classId) != null;
+      return this.index.classDeclared(classId);
     },
 
     function findInText_(text, key, value, opt_startOffset) {
