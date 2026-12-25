@@ -904,3 +904,22 @@ test(cursorAnalyzer.getEnclosingKey("  value: [ 'localUserDAO' ]", { line: 0, ch
   'getEnclosingKey: an array element has no key of its own');
 test(cursorAnalyzer.getEnclosingKey("  daoKey: 'localUserDAO'", { line: 0, character: 3 }) === null,
   'getEnclosingKey: the cursor on the key itself is not inside the value');
+// === Definition and rename point at the right thing ===
+section('RenameHandler — the class\'s own declaration');
+(function() {
+  var h2 = foam.parse.lsp.handlers.RenameHandler.create({ index: index });
+  var src = "foam.CLASS({\n  extends: 'foam.dao.ArraySink'\n});";
+  var file = 'file://' + index.getFilePath('foam.dao.ArraySink');
+  var texts = function(we) { return ( we && we.changes[file] || [] ).map(function(e) { return e.newText; }); };
+  var same = texts(h2.handle(src, { line: 1, character: 20 }, 'foam.dao.ListSink'));
+  test(same.indexOf('ListSink') !== -1, 'rename edits the class\'s own name: (got ' + JSON.stringify(same) + ')');
+  var moved = texts(h2.handle(src, { line: 1, character: 20 }, 'foam.dao.other.ListSink'));
+  test(moved.indexOf('ListSink') !== -1 && moved.indexOf('foam.dao.other') !== -1,
+    'rename to another package edits package: and name: (got ' + JSON.stringify(moved) + ')');
+  var bare = texts(h2.handle(src, { line: 1, character: 20 }, 'ListSink'));
+  test(bare.indexOf('ListSink') !== -1 && bare.indexOf('foam.dao.other') === -1, 'a new name with no dot keeps the package');
+  var all = h2.handle(src, { line: 1, character: 20 }, 'ListSink').changes;
+  test(Object.keys(all).some(function(u) {
+    return all[u].some(function(e) { return e.newText === 'ListSink' && e.range.end.character - e.range.start.character === 'ArraySink'.length; }) && u !== file;
+  }), 'rename edits this.ArraySink in a file that requires it');
+})();
