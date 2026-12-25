@@ -14,7 +14,9 @@
 //   def <Class | Class.member>     where it is declared, and for a class also where it is
 //                                  refined (`refinedIn`). A refinement with a name of its own is
 //                                  found by that name. A top-level class of a hand-written
-//                                  .java file is found too (kind `java class`), not its members
+//                                  .java file is found too (kind `java class`), not its members.
+//                                  A function or constant of a foam.LIB is a member (kind
+//                                  `method`): one answer for each file that declares it
 //   refs <Class>                   every place its id is written, outside comments, and its short
 //                                  name in .java files that import it or see its package;
 //                                  --subtypes adds the files that mention a subtype
