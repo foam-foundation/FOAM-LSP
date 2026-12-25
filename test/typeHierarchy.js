@@ -80,6 +80,49 @@ var noImpl = implHandler.handle('var x;', { line: 0, character: 5 }, '');
 test(noImpl.length === 0, 'implementation: empty when cursor not on a class');
 
 
+// A class only a hand-written .java file declares is no class of the registry, but it
+// extends and implements like one.
+section('Subtypes that only a .java file declares');
+
+(function() {
+  var fs_ = require('fs'), path_ = require('path');
+  var tmp = fs_.mkdtempSync(path_.join(require('os').tmpdir(), 'foam-lsp-java-'));
+  var pom = { location: tmp, javaFiles: [ { name: 'ProbeImpl' } ] };
+  var CA  = 'foam.lang.ContextAware', uri = 'file://' + path_.join(tmp, 'ProbeImpl.java');
+  fs_.writeFileSync(path_.join(tmp, 'ProbeImpl.java'), [
+    'package foam.lang;',
+    'public class ProbeImpl',
+    '  implements ContextAware {',
+    '  static class Inner extends ProbeImpl implements ContextAware {}',
+    '}',
+    'interface ProbeSvc extends ContextAware {}'
+  ].join('\n'));
+  foam.poms.push(pom);
+  try {
+    var models = index.getImplementors(CA).length;
+    var subs = tyHandler.subtypes(tyHandler.itemFor_(CA));
+    var mine = subs.filter(function(s) { return s.uri === uri; });
+    test(mine.map(function(s) { return s.detail + ':' + s.range.start.line + ':' + s.kind; }).join() ===
+      'foam.lang.ProbeImpl:1:5,foam.lang.ProbeImpl.Inner:3:5,foam.lang.ProbeSvc:5:11',
+      'subtypes has each java type at its own declaration, with its kind (got ' + JSON.stringify(mine) + ')');
+    test(models > 0 && subs.some(function(s) { return s.uri.slice(-3) === '.js'; }), 'and still the models');
+    var ids = subs.map(function(s) { return s.detail; });
+    test(new Set(ids).size === ids.length, 'no subtype is listed twice');
+    test(tyHandler.subtypes(mine[0]).map(function(s) { return s.detail; }).join() === 'foam.lang.ProbeImpl.Inner',
+      'a java class opens to its own subtypes');
+    var impls = implHandler.locationsForClassId(CA).filter(function(l) { return l.uri === uri; });
+    test(impls.map(function(l) { return l.range.start.line; }).join() === '1,3',
+      'implementation has the two that implement it, not the interface that extends it (got ' + JSON.stringify(impls) + ')');
+  } catch ( err ) {
+    test(false, 'java subtypes section threw: ' + err.stack);
+  } finally {
+    foam.poms.splice(foam.poms.indexOf(pom), 1);
+    index.javaOnlyRefIndex_ = null;
+    fs_.rmSync(tmp, { recursive: true, force: true });
+  }
+})();
+
+
 // === TypeDefinitionHandler ===
 
 section('TypeDefinitionHandler');

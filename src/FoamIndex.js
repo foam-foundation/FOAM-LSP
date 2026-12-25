@@ -11,6 +11,9 @@ foam.CLASS({
   documentation: 'Query layer over the FOAM runtime class registry for LSP handlers.',
 
   constants: {
+    // A java type's keyword -> its LSP SymbolKind; any other is a class (5).
+    JAVA_SYMBOL_KINDS: { 'interface': 11, 'enum': 10 },
+
     // What the usage index harvests from each file's grammar parse.
     USAGE_GRAMMAR_KINDS: ['memberRef', 'instCreateReceiver', 'instTagClass', 'instClassRef'],
     JAVA_EMBED_KEYS_: {
@@ -3762,7 +3765,8 @@ foam.CLASS({
        * `extends` / `implements` clauses naming classId in hand-written .java
        * files (a pom's `javaFiles:`, no .js sibling). Those classes are not in
        * the registry, so getSubclasses / getImplementors never list them.
-       * Returns [{ file, line, character, length, sourceClassId, kind }].
+       * Returns [{ file, line, character, length, sourceClassId, sourceLine,
+       * sourceKind (SymbolKind), kind }].
        */
       this.refreshJavaFiles_();
       if ( ! this.javaOnlyRefIndex_ ) this.javaOnlyRefIndex_ = this.resolveJavaOnlyRefs_();
@@ -3818,7 +3822,6 @@ foam.CLASS({
        * They are not in the registry, so a lookup by name asks here last.
        */
       var cache = this.javaTypesCache_;
-      var kinds = { 'interface': 11, 'enum': 10 };
       var out   = [];
       this.refreshJavaFiles_();
       for ( var file in cache ) {
@@ -3826,7 +3829,7 @@ foam.CLASS({
         for ( var i = 0 ; i < types.length ; i++ ) {
           var id = types[i].id;
           if ( this.classExists(id) || this.getFilePath(id) ) continue;
-          out.push({ id: id, name: id.split('.').pop(), file: file, line: types[i].line - 1, kind: kinds[types[i].kind] || 5 });
+          out.push({ id: id, name: id.split('.').pop(), file: file, line: types[i].line - 1, kind: this.JAVA_SYMBOL_KINDS[types[i].kind] || 5 });
         }
       }
       return out;
@@ -3840,14 +3843,18 @@ foam.CLASS({
        */
       var byTarget = {};
       var self     = this;
+      var scanned  = {};   // a file's second type has no file of its name for classDeclared to find
 
       function resolve(name, parsed) {
         if ( name.indexOf('.') !== -1 ) return name;
         return [ parsed.package ].concat(parsed.wild).filter(Boolean)
           .map(function(pkg) { return pkg + '.' + name; })
-          .find(function(id) { return self.classDeclared(id); });
+          .find(function(id) { return scanned[id] || self.classDeclared(id); });
       }
 
+      Object.values(this.javaTypesCache_).forEach(function(c) {
+        if ( c.parsed ) c.parsed.types.forEach(function(t) { scanned[t.id] = true; });
+      });
       Object.keys(this.javaTypesCache_).forEach(function(file) {
         var parsed = self.javaTypesCache_[file].parsed;
         ( parsed ? parsed.supers : [] ).forEach(function(s) {
@@ -3855,7 +3862,8 @@ foam.CLASS({
           if ( ! target ) return;
           ( byTarget[target] || ( byTarget[target] = [] ) ).push({
             file: file, line: s.line - 1, character: s.col - 1, length: s.written.length,
-            sourceClassId: s.of, kind: s.clause === 'extends' ? 'javaExtends' : 'javaImplements'
+            sourceClassId: s.of, sourceLine: s.ofLine - 1, sourceKind: self.JAVA_SYMBOL_KINDS[s.ofKind] || 5,
+            kind: s.clause === 'extends' ? 'javaExtends' : 'javaImplements'
           });
         });
       });

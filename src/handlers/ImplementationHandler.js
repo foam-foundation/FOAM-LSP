@@ -29,25 +29,36 @@ foam.CLASS({
       if ( ! word ) return [];
 
       var classId = this.resolveClassId_(text, position, word, opt_uri);
-      if ( ! classId ) return [];
+      return classId ? this.locationsForClassId(classId) : [];
+    },
 
-      var targets = [];
-      if ( this.index.isInterface(classId) ) {
-        targets = this.index.getImplementors(classId);
-      } else {
-        targets = this.index.getSubclasses(classId);
-      }
+    function locationsForClassId(classId) {
+      /**
+       * The implementors of an interface, or the direct subclasses of a class:
+       * models first, then the classes only a hand-written .java file declares.
+       */
+      var self        = this;
+      var isInterface = this.index.isInterface(classId);
+      var targets     = isInterface ? this.index.getImplementors(classId) : this.index.getSubclasses(classId);
+      var listed      = {};
+      var locations   = [];
 
-      var locations = [];
-      for ( var i = 0 ; i < targets.length ; i++ ) {
-        var filePath = this.index.getFilePath(targets[i]);
-        if ( ! filePath ) continue;
-        var line = this.index.getClassLine(targets[i]);
+      function add(id, file, line) {
+        if ( listed[id] || ! file ) return;
+        listed[id] = true;
         locations.push({
-          uri: 'file://' + filePath,
+          uri: 'file://' + file,
           range: { start: { line: line, character: 0 }, end: { line: line, character: 0 } }
         });
       }
+
+      targets.forEach(function(id) { add(id, self.index.getFilePath(id), self.index.getClassLine(id)); });
+      this.index.getJavaOnlySupertypeRefs(classId).forEach(function(r) {
+        // A java interface that extends this one is a subtype, not an implementor.
+        if ( isInterface && r.kind !== 'javaImplements' ) return;
+        var id = r.sourceClassId, model = self.index.getFilePath(id);
+        add(id, model || r.file, model ? self.index.getClassLine(id) : r.sourceLine);
+      });
       return locations;
     },
 

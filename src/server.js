@@ -356,19 +356,8 @@ function start(opts) {
         }
         return byNameResult(info, 'definition');
       }
-      case 'implementation': {
-        var targets = index.isInterface(classId) ?
-          index.getImplementors(classId) : index.getSubclasses(classId);
-        var locs = [];
-        for ( var i = 0 ; i < targets.length ; i++ ) {
-          var fp = index.getFilePath(targets[i]);
-          if ( ! fp ) continue;
-          var ln = index.getClassLine(targets[i]);
-          locs.push({ uri: 'file://' + fp,
-            range: { start: { line: ln, character: 0 }, end: { line: ln, character: 0 } } });
-        }
-        return locs;
-      }
+      case 'implementation':
+        return implementationHandler.locationsForClassId(classId);
       case 'typeHierarchy': {
         var item = typeHierarchyHandler.itemFor_(classId);
         return {

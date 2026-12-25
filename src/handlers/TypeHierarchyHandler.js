@@ -8,7 +8,7 @@ foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'TypeHierarchyHandler',
 
-  documentation: 'Type hierarchy for FOAM classes — handles textDocument/prepareTypeHierarchy + typeHierarchy/{supertypes,subtypes}. Maps directly to FoamIndex.getInheritanceChain / getSubclasses / getImplementors.',
+  documentation: 'Type hierarchy for FOAM classes — handles textDocument/prepareTypeHierarchy + typeHierarchy/{supertypes,subtypes}. Maps to FoamIndex.getInheritanceChain / getSubclasses / getImplementors, and getJavaOnlySupertypeRefs for the subtypes only a .java file declares.',
 
   requires: [
     'foam.parse.lsp.CursorAnalyzer'
@@ -70,18 +70,28 @@ foam.CLASS({
         var it = this.itemFor_(children[i]);
         if ( it ) out.push(it);
       }
+      var refs = this.index.getJavaOnlySupertypeRefs(item.data.classId);
+      for ( var i = 0 ; i < refs.length ; i++ ) {
+        var id = refs[i].sourceClassId;
+        if ( children.indexOf(id) !== -1 ) continue;
+        children.push(id);
+        out.push(this.itemFor_(id) || this.itemAt_(id, refs[i].file, refs[i].sourceLine, refs[i].sourceKind));
+      }
       return out;
     },
 
     function itemFor_(classId) {
       var filePath = this.index.getFilePath(classId);
       if ( ! filePath ) return null;
-      var isInterface = this.index.isInterface(classId);
-      var line = this.index.getClassLine(classId);
+      return this.itemAt_(classId, filePath, this.index.getClassLine(classId),
+        this.index.isInterface(classId) ? this.SYMBOL_KIND_INTERFACE : this.SYMBOL_KIND_CLASS);
+    },
+
+    function itemAt_(classId, filePath, line, kind) {
       var range = { start: { line: line, character: 0 }, end: { line: line, character: 0 } };
       return {
         name:           classId.split('.').pop(),
-        kind:           isInterface ? this.SYMBOL_KIND_INTERFACE : this.SYMBOL_KIND_CLASS,
+        kind:           kind,
         uri:            'file://' + filePath,
         range:          range,
         selectionRange: range,
