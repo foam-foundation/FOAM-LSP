@@ -67,6 +67,9 @@ test(facts.extract('src/a/pom.js', "foam.POM({ name: 'x' });").m === undefined, 
 test(facts.extract('src/a/X.java', 'import foam.u2.DetailView;').t.indexOf('foam.u2.DetailView') !== -1, 'a java file gives its class-id tokens');
 test(facts.extract('src/a/T.js', "foam.CLASS({ name: 'T', properties: [ { name: 'p', factory: function() { return foam.u2.Foo.create({ a: foam.__context__.x }); } } ] }); require('fs');").m.length === 1,
   'top-level code that reaches for foam, require or process does not stop the eval');
+var rooted = facts.extract('src/a/Root.js', "foam.CLASS({ package: 'com.acme.ui', name: 'R', css: com.acme.ui.Style.TEXT + `x`, properties: [ [ 'at', com.acme.Place.TOP ] ] });\ncom.acme.Tools.add('R');\nfoam.CLASS({ package: 'com.acme.ui', name: 'S' });");
+test(! rooted.x && rooted.m.map(function(r) { return r.id; }).join() === 'com.acme.ui.R,com.acme.ui.S', 'top-level code that reaches for a class of its own package root (com.acme.X) does not stop the eval: ' + rooted.x);
+test(facts.extract('src/a/Win.js', "foam.CLASS({ package: 'a', name: 'W' });\nwindow.x = 1;").x === 'threw: window is not defined', 'another global stays unknown, so a file that needs a browser is still flagged');
 var threw = facts.extract('src/a/Th.js', "foam.CLASS({ package: 'a', name: 'Before' });\nrequire('x');\nfoam.CLASS({ package: 'a', name: 'After' });\n");
 test(threw.m.length === 1 && /^threw: /.test(threw.x), 'a run-time throw keeps the models before it and flags the file: ' + threw.x);
 var leaked = function(t) { return facts.extract('src/a/Esc.js', 'if ( ' + t + ' ) foam.CLASS({ name: "Leaked" });').m.length; };
@@ -382,6 +385,25 @@ var done = manifestLib.manifest(roots).then(function(files) {
       test(a.hierarchy('a.Sibling').supertypes.join() === 'a.Base' && b.hierarchy('a.Sibling').supertypes.length === 0,
         "Child.js is the same bytes in both trees: its short-name extends: 'Base' resolves in package a of each tree, so a tree with no a.Base gives a.Sibling no supertype");
     });
+  });
+}).then(function() {
+  section('CLI - a class that several files declare or refine');
+  var r = makeRepo();
+  write(r, 'src/a/Add.js', "foam.LIB({\n  name: 'a.Base',\n  methods: [ function added() {} ]\n});\n");
+  write(r, 'src/b/Two.js', "foam.CLASS({ refines: 'a.Base' });\n\nfoam.CLASS({ package: 'b', name: 'BaseRefinement', refines: 'a.Base' });\n");
+  write(r, 'src/a/Near.js', "foam.CLASS({ package: 'a', name: 'NearRefinement', refines: 'Base' });\n");
+  write(r, 'src/b/Far.js', "foam.CLASS({ package: 'b', name: 'FarRefinement', refines: 'Base' });\n");
+  git(r, [ 'add', '-A' ]);   // tracked files are read in path order: Add.js before Base.js
+  return WorktreeIndex.open(r).then(function(idx) {
+    var base = idx.definition('a.Base')[0];
+    test(base.kind === 'class' && base.path === 'src/a/Base.js', 'a CLASS declares its name, not a LIB that adds to it: ' + JSON.stringify(base));
+    test(idx.definition('a.Base.go')[0].path === 'src/a/Base.js' && idx.hierarchy('a.Base').subtypes.length === 2, 'its members and subtypes are the CLASS\'s');
+    test(base.refinedIn.join() === 'src/a/Near.js:1,src/b/Two.js:1,src/b/Two.js:3', 'a class lists where it is refined, by a short name only from its own package: ' + base.refinedIn);
+    test(! ( 'refinedIn' in idx.definition('a.Child')[0] ), 'a class that nothing refines has no such list');
+    var env = { env: Object.assign({}, process.env, { FOAM_LSP_CACHE_DIR: tmp() }) };
+    var def = cp.spawnSync('node', [ CLI, '--root', r, 'def', 'BaseRefinement' ], env), got = JSON.parse(def.stdout || '[]');
+    test(def.status === 0 && got.length === 1 && got[0].symbol === 'b.BaseRefinement' && got[0].refines === 'a.Base' && got[0].line === 3, 'def finds a refinement by its own name');
+    test(JSON.parse(cp.spawnSync('node', [ CLI, '--root', r, 'refs', 'a.Base' ], env).stdout).declared.path === 'src/a/Base.js', 'refs names the same declaration');
   });
 }).then(function() {
   section('CLI - command line');
