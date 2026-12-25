@@ -434,6 +434,8 @@ foam.CLASS({
       var argType = this.resolveMethodParamType_(text, position, varName, model, index);
       if ( argType ) return argType;
       return null;
+    },
+
     function blankCode(text) {
       /** `text` with comments and the insides of strings and regex literals
        *  as spaces, so a bracket or a dot in them is not read as code. */
@@ -467,6 +469,100 @@ foam.CLASS({
       return out.join('');
     },
 
+    function receiverBefore(code, offset) {
+      /**
+       * The expression left of the `.` before the name starting at `offset` of
+       * blankCode() output: 'this', 'a.b', 'getX()', '((T) y)', 'new T()'.
+       * '' when no `.` is there.
+       */
+      var i = offset - 1;
+      var skipSpace = function() { while ( i >= 0 && /\s/.test(code[i]) ) i--; };
+      var skipName  = function() { while ( i >= 0 && /[\w$]/.test(code[i]) ) i--; };
+      skipSpace();
+      if ( code[i] !== '.' ) return '';
+      var end = i;
+      var start = i;
+      while ( code[i] === '.' ) {
+        i--;
+        skipSpace();
+        while ( code[i] === ')' || code[i] === ']' ) {
+          for ( var depth = 0 ; i >= 0 ; i-- ) {
+            if ( code[i] === ')' || code[i] === ']' ) depth++;
+            else if ( code[i] === '(' || code[i] === '[' ) depth--;
+            if ( depth === 0 ) break;
+          }
+          i--;
+          skipSpace();
+        }
+        skipName();
+        start = i + 1;
+        skipSpace();
+      }
+      if ( code.substring(i - 2, i + 1) === 'new' ) start = i - 2;
+      return code.substring(start, end).replace(/\s*\.\s*/g, '.').trim();
+    },
+
+    function javaReceiver(text, position, blockCtx) {
+      /** receiverBefore() for the name under the cursor, inside a Java block. */
+      var at = this.positionToOffset(text, position) - blockCtx.blockOffset;
+      while ( at > 0 && /[\w$]/.test(blockCtx.blockContent[at - 1]) ) at--;
+      return this.receiverBefore(this.blankCode(blockCtx.blockContent), at);
+    },
+
+    function resolveJavaExpressionType(text, position, expr, model, index) {
+      /** Class id of a Java receiver expression, or null. */
+      var self = this;
+      var typeOf = function(t) { return t && self.resolveJavaTypeName(t, model, index); };
+      expr = expr.trim();
+      if ( /(^|\.)this$/.test(expr) ) return this.classIdOf(model);
+      if ( index.classExists(expr) ) return expr;
+
+      // The last '.' outside brackets parts the base from the last step.
+      var dot = -1;
+      for ( var i = 0, depth = 0 ; i < expr.length ; i++ ) {
+        if ( expr[i] === '(' || expr[i] === '[' ) depth++;
+        else if ( expr[i] === ')' || expr[i] === ']' ) depth--;
+        else if ( expr[i] === '.' && depth === 0 ) dot = i;
+      }
+      var base = dot === -1 ? '' : expr.substring(0, dot);
+      var last = expr.substring(dot + 1).trim();
+
+      var made = expr.match(/^new\s+([\w.$]+)\s*(?:<[^()]*>)?\s*\(/);
+      if ( made && ( dot === -1 || base.indexOf('(') === -1 ) ) return typeOf(made[1]);
+
+      if ( last[0] === '(' ) {
+        var inner = last.substring(1, last.lastIndexOf(')'));
+        var cast = inner.match(/^\s*\(\s*([\w.$]+)\s*(?:<[^()]*>)?\s*\)/);
+        return cast ? typeOf(cast[1]) : this.resolveJavaExpressionType(text, position, inner, model, index);
+      }
+
+      var call = last.match(/^([\w$]+)\s*\(/);
+      if ( call ) {
+        var recv = base ? this.resolveJavaExpressionType(text, position, base, model, index) : this.classIdOf(model);
+        if ( ! recv ) return null;
+        // A getter returns its property's Java type: `getDelegate()` is a DAO.
+        var got  = call[1].match(/^get([A-Z])(\w*)$/);
+        var cls  = got && index.getClass(recv);
+        var prop = cls && cls.getAxiomByName(got[1].toLowerCase() + got[2]);
+        if ( prop && prop.javaType && index.classExists(prop.javaType) ) return prop.javaType;
+        var type = this.resolveMethodReturnType(recv, call[1], index);
+        return type ? ( index.classExists(type) ? type : typeOf(type) ) : null;
+      }
+
+      if ( ! /^[\w$]+$/.test(last) ) return null;
+      return this.resolveJavaVariableType(text, position, last, model, index) || typeOf(last);
+    },
+
+    function javaTypeAt(text, position, model, index) {
+      /** The class a type name under the cursor stands for: written in full
+       *  ('foam.dao.DAO') it is that class, else the short name is looked up. */
+      var line = text.split('\n')[position.line] || '';
+      var end = position.character;
+      while ( end < line.length && /[\w$]/.test(line[end]) ) end++;
+      var written = line.substring(0, end).match(/[\w$.]*$/)[0];
+      if ( written.indexOf('.') !== -1 && index.classExists(written) ) return written;
+      var segment = this.getSegmentAtPosition(text, position);
+      return segment ? this.resolveJavaTypeName(segment, model, index) : null;
     },
 
     function resolveMethodParamType_(text, position, varName, model, index) {

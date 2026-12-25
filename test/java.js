@@ -987,7 +987,40 @@ test(rcCommentTok >= 1,
   'comment inside a var-decl RHS emits a comment token');
 test(rcBadInComment === 0,
   'no code tokens (e.g. `while` keyword) inside a var-decl RHS comment');
+
 // === Java receivers, and which declaration types a JS variable ===
+section('Java block — the receiver decides');
+(function() {
+  var at = function(src, needle, off) {
+    var p = src.slice(0, src.indexOf(needle) + off).split('\n');
+    return { line: p.length - 1, character: p[p.length - 1].length };
+  };
+  var src = [ "foam.CLASS({", "  package: 'foam.core.logger', name: 'LogMessageDAO', extends: 'foam.dao.ProxyDAO',",
+    "  methods: [ { name: 'put_', javaCode: `", "    foam.dao.DAO d = null;", "    getDelegate().put_(x, obj);",
+    "    ((foam.dao.DAO) x.get(\"a\")).find_(x, 1);",
+    "    val = foam.util.SafetyUtil.compare(a, b); LogMessageDAO.this.put_(x, obj);", "    unknown().put_(x, obj);", "  ` } ]", "});" ].join('\n');
+  var uri = 'file:///tmp/JavaReceiver.js';
+  var go = function(needle, off) {
+    var r = defHandler.handle(src, at(src, needle, off), uri);
+    return r ? [].concat(r)[0].uri.replace(/.*\/src\//, '') : null;
+  };
+  var got = go('foam.dao.DAO d', 'foam.dao.'.length);
+  test(got === 'foam/dao/DAO.js', 'a class written in full opens that class (got ' + got + ')');
+  got = go('getDelegate().put_', 'getDelegate().'.length);
+  test(got === 'foam/dao/DAO.js', 'getDelegate().put_ opens the delegate\'s put_ (got ' + got + ')');
+  got = go('.find_', 1);
+  test(got === 'foam/dao/DAO.js', 'a cast receiver is followed (got ' + got + ')');
+  test(analyzer.resolveJavaExpressionType(src, { line: 4, character: 0 }, '((ArraySink) a).b) ((DAO) c',
+    { package: 'x', name: 'Y' }, index) === null, 'a receiver it cannot read answers null, not an error');
+  got = go('LogMessageDAO.this.put_', 'LogMessageDAO.this.'.length);
+  test(got && /LogMessageDAO/.test(got), 'Outer.this is the current class (got ' + got + ')');
+  got = go('unknown().put_', 'unknown().'.length);
+  test(got === null, 'an unknown receiver answers nothing, not the current class\'s member (got ' + got + ')');
+  var hover = hoverHandler.handle(src, at(src, 'getDelegate().put_', 'getDelegate().'.length), uri);
+  test(hover && /foam\.dao\.(Proxy)?DAO\b/.test(hover.contents.value) && ! /LogMessageDAO/.test(hover.contents.value),
+    'hover on it names the delegate\'s class too');
+})();
+
 section('TypeTracker — the declaration in scope');
 (function() {
   var tt = foam.parse.lsp.TypeTracker.create();

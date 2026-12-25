@@ -397,7 +397,9 @@ foam.CLASS({
       // Hover on getX/setX → show property type
       // Resolves from: (1) cast on same line, (2) current model's class
       var getSetMatch = segment.match(/^(get|set)([A-Z]\w*)$/);
-      if ( getSetMatch ) {
+      var receiver = this.analyzer.javaReceiver(text, position, blockCtx);
+      var other    = receiver && receiver !== 'this';
+      if ( getSetMatch && ! other ) {
         var propName = getSetMatch[2].charAt(0).toLowerCase() + getSetMatch[2].substring(1);
 
         // Try cast resolution first: ((TypeName) expr).getX()
@@ -443,15 +445,13 @@ foam.CLASS({
         }
       }
 
-      // Hover on variable.method() — resolve variable type, then find method
-      var word = this.analyzer.getDottedWordAtPosition(text, position);
-      if ( word && word.indexOf('.') !== -1 ) {
-        var parts = word.split('.');
-        var varName = parts[parts.length - 2];
-        var methodName = parts[parts.length - 1];
+      // Hover on variable.method() — resolve the receiver's type, then find method
+      if ( other ) {
+        var varName = receiver;
+        var methodName = segment;
 
-        // Skip this.method (handled by main hover) and ClassName.ENUM_VALUE (handled above)
-        if ( varName !== 'this' && ! /^[A-Z][A-Z0-9_]+$/.test(methodName) ) {
+        // Skip ClassName.ENUM_VALUE (handled above)
+        if ( ! /^[A-Z][A-Z0-9_]+$/.test(methodName) ) {
           // Special: x is always foam.lang.X (the FOAM context)
           if ( varName === 'x' ) {
             var xMethodDoc = this.JAVA_X_METHODS_[methodName];
@@ -460,12 +460,8 @@ foam.CLASS({
             }
           }
 
-          // Resolve the variable's type
-          var varClassId = this.analyzer.resolveJavaVariableType(text, position, varName, model, this.index);
-          if ( ! varClassId ) {
-            // Try as a type name (static call like Country.find())
-            varClassId = this.analyzer.resolveJavaTypeName(varName, model, this.index);
-          }
+          // Resolve the receiver's type
+          var varClassId = this.analyzer.resolveJavaExpressionType(text, position, receiver, model, this.index);
           if ( varClassId ) {
             // Check if it's a getter/setter
             var gsMatch = methodName.match(/^(get|set)([A-Z]\w*)$/);
@@ -514,7 +510,7 @@ foam.CLASS({
       }
 
       // Hover on a type name (e.g., FlowAccess, Subject) → resolve to FOAM class
-      var typeClassId = this.analyzer.resolveJavaTypeName(segment, model, this.index);
+      var typeClassId = this.analyzer.javaTypeAt(text, position, model, this.index);
       if ( typeClassId ) {
         return this.buildClassHover(typeClassId);
       }

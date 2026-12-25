@@ -77,6 +77,9 @@ foam.CLASS({
       if ( blockCtx && blockCtx.blockKey !== 'css' ) {
         var result = this.handleJavaDefinition_(text, position, word, uri);
         if ( result ) return result;
+        // Another object's member is never looked up on this class below.
+        var receiver = this.analyzer.javaReceiver(text, position, blockCtx);
+        if ( receiver && receiver !== 'this' ) return this.resolveLibReference_(text, position, word);
       }
 
       // Try as full class ID
@@ -550,61 +553,47 @@ foam.CLASS({
       if ( ! segment ) return null;
 
       // 1. Try as a Java type name → resolve via javaImports + registry
-      var typeClassId = this.analyzer.resolveJavaTypeName(segment, model, this.index);
+      var typeClassId = this.analyzer.javaTypeAt(text, position, model, this.index);
       if ( typeClassId ) {
         var filePath = this.index.getFilePath(typeClassId);
         if ( filePath ) return this.buildLocation(filePath, typeClassId);
       }
 
-      // 2. variable.method() — resolve variable type, then find method
-      //    definition. CRITICAL: when the click is a chained call
-      //    (`<recv>.<seg>` with a non-`this` receiver), this branch is
-      //    AUTHORITATIVE — we never fall through to step 3 because step 3
-      //    would search the *current* class (e.g., the enclosing FSM)
-      //    and silently land on the wrong file. Better to return null
-      //    (no navigation) than to navigate to an unrelated symbol.
-      if ( word && word.indexOf('.') !== -1 ) {
-        var parts = word.split('.');
-        var varName = parts[parts.length - 2];
-        var methodName = parts[parts.length - 1];
-
-        if ( varName !== 'this' ) {
-          var varClassId = this.analyzer.resolveJavaVariableType(text, position, varName, model, this.index);
-          if ( ! varClassId ) {
-            varClassId = this.analyzer.resolveJavaTypeName(varName, model, this.index);
-          }
-          if ( varClassId ) {
-            var gsMatch = methodName.match(/^(get|set)([A-Z]\w*)$/);
-            if ( gsMatch ) {
-              var propName = gsMatch[2].charAt(0).toLowerCase() + gsMatch[2].substring(1);
-              var cls = this.index.getClass(varClassId);
-              if ( cls ) {
-                var defClass = this.index.findDefiner(cls, propName, 'properties');
-                if ( defClass ) {
-                  var filePath = this.index.getFilePath(defClass);
-                  if ( filePath ) return this.buildLocationAtProperty(filePath, propName, defClass);
-                }
+      // 2. variable.method() — resolve the receiver's type, then find the
+      //    method. Any receiver but `this` settles it: searching the current
+      //    class instead would land on an unrelated symbol.
+      var blockCtx = this.analyzer.getBacktickBlockContext(text, position);
+      var receiver = blockCtx && this.analyzer.javaReceiver(text, position, blockCtx);
+      if ( receiver && receiver !== 'this' ) {
+        var methodName = segment;
+        var varClassId = this.analyzer.resolveJavaExpressionType(text, position, receiver, model, this.index);
+        if ( varClassId ) {
+          var gsMatch = methodName.match(/^(get|set)([A-Z]\w*)$/);
+          if ( gsMatch ) {
+            var propName = gsMatch[2].charAt(0).toLowerCase() + gsMatch[2].substring(1);
+            var cls = this.index.getClass(varClassId);
+            if ( cls ) {
+              var defClass = this.index.findDefiner(cls, propName, 'properties');
+              if ( defClass ) {
+                var filePath = this.index.getFilePath(defClass);
+                if ( filePath ) return this.buildLocationAtProperty(filePath, propName, defClass);
               }
             }
-
-            var cls2 = this.index.getClass(varClassId);
-            if ( cls2 ) {
-              var mDefClass = this.index.findDefiner(cls2, methodName, 'methods');
-              if ( mDefClass ) {
-                var mFilePath = this.index.getFilePath(mDefClass);
-                if ( mFilePath ) return this.buildLocationAtMethod(mFilePath, mDefClass, methodName);
-              }
-            }
-
-            var javaLoc = this.findJavaMethodLocation_(varClassId, methodName);
-            if ( javaLoc ) return javaLoc;
           }
-          // Authoritative: a chained-call click never falls through to
-          // step 3 (current-model search). The receiver is what
-          // determines the target — even if we can't resolve it, the
-          // current model is almost certainly NOT the answer.
-          return null;
+
+          var cls2 = this.index.getClass(varClassId);
+          if ( cls2 ) {
+            var mDefClass = this.index.findDefiner(cls2, methodName, 'methods');
+            if ( mDefClass ) {
+              var mFilePath = this.index.getFilePath(mDefClass);
+              if ( mFilePath ) return this.buildLocationAtMethod(mFilePath, mDefClass, methodName);
+            }
+          }
+
+          var javaLoc = this.findJavaMethodLocation_(varClassId, methodName);
+          if ( javaLoc ) return javaLoc;
         }
+        return null;
       }
 
       // 3. Standalone method name (e.g., getProperty on current model)
