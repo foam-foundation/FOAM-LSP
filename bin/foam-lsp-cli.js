@@ -118,7 +118,7 @@ function render(result) {
     // Nothing found for a member of a known class this index does not record, or a lowercase name nothing declares.
     var dot = arg.lastIndexOf('.'), owner = dot > 0 ? arg.slice(0, dot) : '';
     if ( ! defs.length && ! classes.length && ! out.references.length && ( ( owner && idx.find(owner).length ) || /\.[a-z]\w*$/.test(arg) ) ) {
-      console.error(arg + ' names no member this index records (a constant or message, an inner class, a member added by a mixin or by a refinement of a generated class, a member of a hand-written java class, or a misspelling; for a property\'s constant ask for the property): try foam_references.');
+      console.error(arg + ' names no member this index records (an inner class, a member added by a mixin or by a refinement of a generated class, a member of a hand-written java class, a member code adds at run time, or a misspelling): try foam_references.');
       process.exit(3);
     }
   }

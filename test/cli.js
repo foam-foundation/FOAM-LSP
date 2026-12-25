@@ -61,12 +61,48 @@ var fx = facts.extract('src/a/Child.js', BASE[1]);
 test(fx.m.length === 2 && fx.m[0].id === 'a.Child' && fx.m[0].ln === 2, 'a model in a file after a comment that names foam.CLASS: id and 1-based line');
 test(fx.m[0].ext === 'a.Base' && fx.m[0].impl[0] === 'a.Iface' && fx.m[0].req[0] === 'a.Base as B', 'extends, implements and requires (as written)');
 var bx = facts.extract('src/a/Base.js', BASE[0]).m[0];
-test(JSON.stringify(bx.p) === '[["x",0],["y",4]]' && JSON.stringify(bx.m) === '[["go",6]]', 'property and method lines come from the text');
+test(JSON.stringify(bx.p) === '[["x",4],["y",4]]' && JSON.stringify(bx.m) === '[["go",6]]', 'property and method lines come from the text');
 var libOf = function(body) { return JSON.stringify(facts.extract('src/a/lib.js', body.join('\n')).m[0].m); };
 var listed = libOf([ "foam.LIB({", "  name: 'a.Lib',", "  constants: [ { name: 'MAX', value: 1 } ],", "  methods: [", "    function one() {},", "    {", "      name: 'two',", "      code: function() { return 2; }",
   "    },", "    {", "      name: 'three',", "      code: foam.Function.memoize1(function() {})", "    },", "    function four() {}", "  ]", "});" ]);
 test(listed === '[["one",5],["two",8],["three",11],["four",14],["MAX",3]]',
   'a LIB that lists its functions and constants: their names, each at its source, or at its `name:` key when a call makes it: ' + listed);
+var mx = facts.extract('src/a/Members.js', [
+  "foam.CLASS({",
+  "  package: 'a',",
+  "  name: 'Members',",
+  "  constants: {",
+  "    maxSize: 3,",
+  "    SLASH: /[\\]}'\"]/",
+  "  },",
+  "  messages: [ { name: 'saveError', message: 'x' } ],",
+  "  properties: [",
+  "    [",
+  "      'priority', 200 ],",
+  "    {",
+  "      class: 'Int',",
+  "      name: 'gridGap',",
+  "      view: { name: 'priority' }",
+  "    },",
+  "    { \"name\": \"quoted\" },",
+  "    { name: 'Function', name: 'adapt' }",
+  "  ],",
+  "  actions: [",
+  "    {",
+  "      name: 'save'",
+  "    },",
+  "    function reset() {}",
+  "  ],",
+  "  listeners: [ { name: 'onSave', code: function() {} } ]",
+  "});",
+  "foam.ENUM({ package: 'a', name: 'Size', values: [",
+  "  'SMALL',",
+  "  { name: 'xlarge' } ] });"
+].join('\n')).m;
+test(JSON.stringify([ mx[0].p, mx[0].a, mx[0].l ]) === '[[["priority",11],["gridGap",14],["quoted",17],["adapt",18]],[["save",22],["reset",24]],[["onSave",26]]]',
+  'properties (a pair, an object after its class, a quoted key, a doubled name), actions and listeners have the line of their name: ' + JSON.stringify([ mx[0].p, mx[0].a, mx[0].l ]));
+test(JSON.stringify([ mx[0].c, mx[0].g, mx[1].v ]) === '[[["maxSize",5],["SLASH",6]],[["SAVE_ERROR",8]],[["SMALL",29],["xlarge",30]]]',
+  'constants, messages (by the name FOAM gives them) and enum values are members with a line: ' + JSON.stringify([ mx[0].c, mx[0].g, mx[1].v ]));
 var stubs = facts.extract('src/a/Stubs.js', [ "foam.CLASS({", "  package: 'a',", "  name: 'Stubs',", "  methods: [", "    { name: 'one', code: function() {} },",
   "    { name: 'two', code: function() {} },", "    { name: 'three', javaCode: 'return;' }", "  ]", "});" ].join('\n')).m[0];
 test(JSON.stringify(stubs.m) === '[["one",5],["two",6],["three",7]]', 'two methods with the same source have two lines, and one with only javaCode has its own: ' + JSON.stringify(stubs.m));
