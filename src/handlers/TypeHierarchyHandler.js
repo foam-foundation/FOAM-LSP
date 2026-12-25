@@ -8,7 +8,7 @@ foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'TypeHierarchyHandler',
 
-  documentation: 'Type hierarchy for FOAM classes — handles textDocument/prepareTypeHierarchy + typeHierarchy/{supertypes,subtypes}. Maps to FoamIndex.getInheritanceChain / getSubclasses / getImplementors, and getJavaOnlySupertypeRefs for the subtypes only a .java file declares.',
+  documentation: 'Type hierarchy for FOAM classes — handles textDocument/prepareTypeHierarchy + typeHierarchy/{supertypes,subtypes}. Maps to FoamIndex.getInheritanceChain and getDirectSubtypes.',
 
   requires: [
     'foam.parse.lsp.CursorAnalyzer'
@@ -45,8 +45,18 @@ foam.CLASS({
 
     function supertypes(item) {
       if ( ! item || ! item.data || ! item.data.classId ) return [];
-      var chain = this.index.getInheritanceChain(item.data.classId);
-      var out   = [];
+      var id    = item.data.classId;
+      var chain = this.index.getInheritanceChain(id);
+      var out   = [], seen = {};
+      // A class only a .java file declares: its java parents, until one is a model.
+      while ( ! chain.length && ! seen[id] ) {
+        seen[id] = true;
+        id = this.index.getJavaOnlySuperclass(id);
+        if ( ! id ) return out;
+        var parent = this.itemFor_(id);
+        if ( parent ) out.push(parent);
+        chain = this.index.getInheritanceChain(id);
+      }
       // First entry of getInheritanceChain is the class itself; skip it.
       for ( var i = 1 ; i < chain.length ; i++ ) {
         var it = this.itemFor_(chain[i]);
@@ -57,32 +67,19 @@ foam.CLASS({
 
     function subtypes(item) {
       if ( ! item || ! item.data || ! item.data.classId ) return [];
-      var children = this.index.getSubclasses(item.data.classId);
       // Interfaces also surface their implementors as "subtypes" for the UI tree.
-      if ( this.index.isInterface(item.data.classId) ) {
-        var implementors = this.index.getImplementors(item.data.classId);
-        for ( var i = 0 ; i < implementors.length ; i++ ) {
-          if ( children.indexOf(implementors[i]) === -1 ) children.push(implementors[i]);
-        }
-      }
-      var out = [];
-      for ( var i = 0 ; i < children.length ; i++ ) {
-        var it = this.itemFor_(children[i]);
-        if ( it ) out.push(it);
-      }
-      var refs = this.index.getJavaOnlySupertypeRefs(item.data.classId);
-      for ( var i = 0 ; i < refs.length ; i++ ) {
-        var id = refs[i].sourceClassId;
-        if ( children.indexOf(id) !== -1 ) continue;
-        children.push(id);
-        out.push(this.itemFor_(id) || this.itemAt_(id, refs[i].file, refs[i].sourceLine, refs[i].sourceKind));
-      }
-      return out;
+      var self = this;
+      return this.index.getDirectSubtypes(item.data.classId)
+        .filter(function(s) { return s.file; })
+        .map(function(s) { return self.itemAt_(s.id, s.file, s.line, s.kind); });
     },
 
     function itemFor_(classId) {
       var filePath = this.index.getFilePath(classId);
-      if ( ! filePath ) return null;
+      if ( ! filePath ) {
+        var java = this.index.getJavaOnlyClasses().find(function(c) { return c.id === classId; });
+        return java ? this.itemAt_(classId, java.file, java.line, java.kind) : null;
+      }
       return this.itemAt_(classId, filePath, this.index.getClassLine(classId),
         this.index.isInterface(classId) ? this.SYMBOL_KIND_INTERFACE : this.SYMBOL_KIND_CLASS);
     },

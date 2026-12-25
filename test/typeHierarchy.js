@@ -108,6 +108,14 @@ section('Subtypes that only a .java file declares');
     test(models > 0 && subs.some(function(s) { return s.uri.slice(-3) === '.js'; }), 'and still the models');
     var ids = subs.map(function(s) { return s.detail; });
     test(new Set(ids).size === ids.length, 'no subtype is listed twice');
+    // foam3's OrderedDAO has a model and a .java file that both name ProxyDAO.
+    var proxied = tyHandler.subtypes(tyHandler.itemFor_('foam.dao.ProxyDAO')).filter(function(s) { return s.detail === 'foam.dao.OrderedDAO'; });
+    var located = implHandler.locationsForClassId('foam.dao.ProxyDAO').filter(function(l) { return /\/OrderedDAO\.\w+$/.test(l.uri); });
+    test(index.getJavaOnlySupertypeRefs('foam.dao.ProxyDAO').some(function(r) { return r.sourceClassId === 'foam.dao.OrderedDAO'; }) &&
+      proxied.length === 1 && /\.js$/.test(proxied[0].uri) && located.length === 1 && /\.js$/.test(located[0].uri),
+      'a class with a model and a .java file is listed once, at its model (got ' + JSON.stringify([ proxied, located ]) + ')');
+    var supers = tyHandler.supertypes(mine[1]).map(function(s) { return s.detail; });
+    test(supers.join() === 'foam.lang.ProbeImpl', 'a java class has its java parent as supertype (got ' + supers + ')');
     test(tyHandler.subtypes(mine[0]).map(function(s) { return s.detail; }).join() === 'foam.lang.ProbeImpl.Inner',
       'a java class opens to its own subtypes');
     var impls = implHandler.locationsForClassId(CA).filter(function(l) { return l.uri === uri; });

@@ -3773,6 +3773,43 @@ foam.CLASS({
       return this.javaOnlyRefIndex_[classId] || [];
     },
 
+    function getDirectSubtypes(classId) {
+      /**
+       * The direct subclasses of a class, and the implementors of an interface:
+       * models first, then the classes only a hand-written .java file declares.
+       * Returns [{ id, file (null when not known), line, kind (SymbolKind),
+       * via: 'extends' | 'implements' }], each class once.
+       */
+      var self = this, out = [], listed = {};
+      var implementors = this.isInterface(classId) ? this.getImplementors(classId) : [];
+
+      function addModel(id, via) {
+        if ( listed[id] ) return;
+        listed[id] = true;
+        out.push({ id: id, file: self.getFilePath(id), line: self.getClassLine(id), kind: self.isInterface(id) ? 11 : 5, via: via });
+      }
+
+      this.getSubclasses(classId).forEach(function(id) { addModel(id, implementors.indexOf(id) === -1 ? 'extends' : 'implements'); });
+      implementors.forEach(function(id) { addModel(id, 'implements'); });
+      this.getJavaOnlySupertypeRefs(classId).forEach(function(r) {
+        var id = r.sourceClassId, via = r.kind === 'javaExtends' ? 'extends' : 'implements';
+        if ( self.getFilePath(id) ) { addModel(id, via); return; }
+        if ( listed[id] ) return;
+        listed[id] = true;
+        out.push({ id: id, file: r.file, line: r.sourceLine, kind: r.sourceKind, via: via });
+      });
+      return out;
+    },
+
+    function getJavaOnlySuperclass(classId) {
+      /** The class that a class only a .java file declares extends, or undefined. */
+      this.getJavaOnlySupertypeRefs(classId);   // brings javaOnlyRefIndex_ up to date
+      var refs = this.javaOnlyRefIndex_;
+      return Object.keys(refs).find(function(target) {
+        return refs[target].some(function(r) { return r.sourceClassId === classId && r.kind === 'javaExtends'; });
+      });
+    },
+
     function refreshJavaFiles_() {
       /**
        * Brings javaTypesCache_ up to date with the hand-written .java files of
