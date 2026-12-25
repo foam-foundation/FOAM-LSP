@@ -57,6 +57,10 @@ foam.CLASS({
       documentation: 'Hand-written .java path → { mtimeMs, size, parsed }: the JavaParser output behind getJavaOnlySupertypeRefs. Kept across invalidateSymbolIndex_; a file is reparsed only when its mtime or size changes.'
     },
     {
+      name: 'javaTypesCache_',
+      documentation: 'Hand-written .java path → { mtimeMs, size, parsed }: the top-level types lib/javaTypes.js reads from it, behind getJavaOnlyClasses. Kept and refreshed as javaOnlyFileCache_ is.'
+    },
+    {
       name: 'refinementIndex_',
       documentation: 'Refined class ID → array of { path, line, endLine } — every file that refines that class, with the refining model\'s own line range. Built alongside fileIndex_. A refined class keeps its own file as its definition site, so without this a member DECLARED in a refinement resolves back to the refined class\'s declaration line instead of to the line that declares it.'
     },
@@ -2091,7 +2095,11 @@ foam.CLASS({
        *   - a short class name         ("DetailView")
        *   - Class.member               ("DetailView.data", "DAO.find")
        *   - FullId.member              ("foam.u2.DetailView.data")
-       * Returns { classId, memberName?, uri, line, character, kind } or null.
+       *   - a class only a hand-written .java file declares, by id or short name
+       *     (not its members): the answer is the first such class, and its javaOnly
+       *     lists all of them, since two packages may each have one of that name.
+       *     The registry can say nothing more about it
+       * Returns { classId, memberName?, uri, line, character, kind, javaOnly? } or null.
        */
       if ( ! name ) return null;
 
@@ -2115,7 +2123,12 @@ foam.CLASS({
           classId = this.findClassByShortName_(name);
         }
       }
-      if ( ! classId ) return null;
+      if ( ! classId ) {
+        var java = this.getJavaOnlyClasses().filter(function(c) { return c.id === name || c.name === name; }).map(function(c) {
+          return { classId: c.id, uri: 'file://' + c.file, line: c.line, character: 0, kind: c.kind };
+        });
+        return java.length ? Object.assign({ javaOnly: java }, java[0]) : null;
+      }
 
       var kind;
       if ( memberName ) {
@@ -2144,7 +2157,7 @@ foam.CLASS({
       var hits = this.searchSymbols(shortName, { limit: 50 });
       for ( var i = 0 ; i < hits.length ; i++ ) {
         var h = hits[i];
-        if ( h.name === shortName && ( h.kind === 5 || h.kind === 11 || h.kind === 10 ) ) {
+        if ( h.name === shortName && ( h.kind === 5 || h.kind === 11 || h.kind === 10 ) && this.classExists(h.classId) ) {
           return h.classId;
         }
       }
@@ -2493,7 +2506,10 @@ foam.CLASS({
       var packagePrefix = opts.packagePrefix;
       var q             = (query || '').toLowerCase();
 
-      var symbols = this.buildSymbolIndex_();
+      // The java classes are asked for on each search, so an edit of a .java file shows with no reindex.
+      var symbols = this.buildSymbolIndex_().concat(this.getJavaOnlyClasses().map(function(c) {
+        return { name: c.name, kind: c.kind, classId: c.id, containerName: c.id, filePath: c.file, line: c.line };
+      }));
       var scored  = [];
 
       for ( var i = 0 ; i < symbols.length ; i++ ) {
@@ -3756,16 +3772,29 @@ foam.CLASS({
     },
 
     function refreshJavaOnlyRefIndex_() {
-      // Each call stats every javaFiles entry (about 2 ms for foam3's 412)
-      // and reparses only those whose mtime or size changed, so a .java edit
-      // shows on the next call. A class save drops javaOnlyRefIndex_, since
-      // resolve() reads the registry, but keeps the parsed clauses.
-      var fs_   = require('fs'), path_ = require('path');
+      // A class save drops javaOnlyRefIndex_, since resolve() reads the
+      // registry, but keeps the parsed clauses.
       var cache = this.javaOnlyFileCache_ || ( this.javaOnlyFileCache_ = {} );
-      var dirty = ! this.javaOnlyRefIndex_;
+      var parser;
+      var changed = this.refreshJavaFiles_(cache, function(text) {
+        if ( ! parser ) parser = foam.parse.lsp.JavaParser.create();
+        return parser.parseFile(text);
+      });
+      if ( changed || ! this.javaOnlyRefIndex_ ) this.javaOnlyRefIndex_ = this.resolveJavaOnlyRefs_(cache);
+    },
+
+    function refreshJavaFiles_(cache, parse) {
+      /**
+       * Brings `cache` (path → { mtimeMs, size, parsed }) up to date with the
+       * hand-written .java files of the poms and answers whether it changed.
+       * Each call stats every javaFiles entry (about 2 ms for foam3's 412) and
+       * reparses only those whose mtime or size changed, so a .java edit shows
+       * on the next call.
+       */
+      var fs_   = require('fs'), path_ = require('path');
+      var dirty = false;
       var live  = {};
       var poms  = foam.poms || [];
-      var parser;
 
       for ( var p = 0 ; p < poms.length ; p++ ) {
         var location = poms[p].location || '';
@@ -3779,8 +3808,7 @@ foam.CLASS({
           try {
             st = fs_.statSync(file);
             if ( old && old.mtimeMs === st.mtimeMs && old.size === st.size ) continue;
-            if ( ! parser ) parser = foam.parse.lsp.JavaParser.create();
-            parsed = parser.parseFile(fs_.readFileSync(file, 'utf8'));
+            parsed = parse(fs_.readFileSync(file, 'utf8'));
           } catch ( err ) {
             // Logged once, then again only after the file changes.
             if ( ! st && old && old.mtimeMs === -1 ) continue;
@@ -3793,7 +3821,28 @@ foam.CLASS({
       for ( var f in cache ) {
         if ( ! live[f] ) { delete cache[f]; dirty = true; }
       }
-      if ( dirty ) this.javaOnlyRefIndex_ = this.resolveJavaOnlyRefs_(cache);
+      return dirty;
+    },
+
+    function getJavaOnlyClasses() {
+      /**
+       * The top-level classes of the poms' hand-written .java files that no
+       * model declares: [{ id, name, file, line (0-based), kind (SymbolKind) }].
+       * They are not in the registry, so a lookup by name asks here last.
+       */
+      var cache = this.javaTypesCache_ || ( this.javaTypesCache_ = {} );
+      var kinds = { 'interface': 11, 'enum': 10 };
+      var out   = [];
+      this.refreshJavaFiles_(cache, require('../lib/javaTypes'));
+      for ( var file in cache ) {
+        var types = cache[file].parsed ? cache[file].parsed.types : [];
+        for ( var i = 0 ; i < types.length ; i++ ) {
+          var id = types[i].id;
+          if ( this.classExists(id) || this.getFilePath(id) ) continue;
+          out.push({ id: id, name: id.split('.').pop(), file: file, line: types[i].line - 1, kind: kinds[types[i].kind] || 5 });
+        }
+      }
+      return out;
     },
 
     function resolveJavaOnlyRefs_(cache) {

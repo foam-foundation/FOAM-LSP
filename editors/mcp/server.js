@@ -1131,7 +1131,8 @@ function main() {
             'class name), substring symbol search, hover docs/types, javaCode usages, ' +
             'member call-site lines, journal (.jrl) class references. Blind spots — ' +
             'grep instead for: property-usage sweeps, refined property types. ' +
-            'Hand-written .java files: foam_references lists only the ones that extend or ' +
+            'Hand-written .java files: foam_definition and foam_workspace_symbols find their top-level ' +
+            'classes (not their methods), foam_references lists only the ones that extend or ' +
             'implement X, foam_type_hierarchy and foam_implementation list none; grep *.java for other uses. ' +
             'Test-flagged classes are not loaded: lookups by name miss them (foam_definition at a ' +
             'cursor position still finds their file), and foam_references does not search their code. ' +

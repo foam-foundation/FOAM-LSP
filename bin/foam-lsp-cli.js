@@ -11,8 +11,10 @@
 //
 //   foam-lsp-cli.js [--root <dir>] [--text] [--limit N] [--subtypes] <command> [args]
 //
-//   def <Class | Class.member>     where it is declared
-//   refs <Class>                   every place its id is written, outside comments;
+//   def <Class | Class.member>     where it is declared. A top-level class of a hand-written
+//                                  .java file is found too (kind `java class`), not its members
+//   refs <Class>                   every place its id is written, outside comments, and its short
+//                                  name in .java files that import it or see its package;
 //                                  --subtypes adds the files that mention a subtype
 //   refs <Class.member>            by name, no types, in the files of the class, its subtypes
 //                                  and the files that name one of them. references: sure
@@ -107,7 +109,7 @@ function render(result) {
     // Nothing found for a member of a known class this index does not record, or a lowercase name nothing declares.
     var dot = arg.lastIndexOf('.'), owner = dot > 0 ? arg.slice(0, dot) : '';
     if ( ! defs.length && ! classes.length && ! out.references.length && ( ( owner && idx.find(owner).length ) || /\.[a-z]\w*$/.test(arg) ) ) {
-      console.error(arg + ' names no member this index records (a constant or message, an inner class, a member a refinement or mixin adds, or a misspelling; for a property\'s constant ask for the property): try foam_references.');
+      console.error(arg + ' names no member this index records (a constant or message, an inner class, a member a refinement or mixin adds, a member of a hand-written java class, or a misspelling; for a property\'s constant ask for the property): try foam_references.');
       process.exit(3);
     }
   }

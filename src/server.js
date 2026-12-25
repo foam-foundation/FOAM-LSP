@@ -268,19 +268,24 @@ function start(opts) {
     }
   }
 
+  function locationOf(info) {
+    var at = { line: info.line, character: info.character };
+    return { uri: info.uri, range: { start: at, end: at } };
+  }
+
   function byNameResult(info, op) {
     // Name-addressed lookup by resolved class id (not cursor position) — the
     // engine behind foam/byName. info = { classId, memberName?, uri, line,
     // character, kind }. Returns the same shapes the cursor-driven LSP methods
     // return, so the MCP reuses one set of shapers for both addressing modes.
     var classId = info.classId;
+    // The registry holds nothing about a class only a .java file declares. "No
+    // subtypes" would read as an answer, so the name stays unresolved for these.
+    // Its definition lists every java class of that name.
+    if ( info.javaOnly ) return op === 'definition' || op === 'typeDefinition' ? info.javaOnly.map(locationOf) : null;
     switch ( op ) {
       case 'definition':
-        return [ {
-          uri:   info.uri,
-          range: { start: { line: info.line, character: info.character },
-                   end:   { line: info.line, character: info.character } }
-        } ];
+        return [ locationOf(info) ];
       case 'hover': {
         // buildMethodHover_ returns a raw markdown string (wrap it);
         // buildClassHover already returns a { contents: {...} } hover (pass

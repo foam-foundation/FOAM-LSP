@@ -1366,3 +1366,51 @@ section('javaOnly implementors: per-file cache');
     fs_.rmSync(tmp, { recursive: true, force: true });
   }
 })();
+
+// A class only a hand-written .java file declares is found by name: by id, by
+// short name and in a symbol search, with no reindex after an edit.
+section('java-only classes by name');
+
+(function() {
+  var fs_ = require('fs'), path_ = require('path');
+  var tmp  = fs_.mkdtempSync(path_.join(require('os').tmpdir(), 'foam-lsp-java-'));
+  var pom  = { location: tmp, javaFiles: [ { name: 'OnlyJavaProbe' }, { name: 'DetailView' } ] };
+  var file = path_.join(tmp, 'OnlyJavaProbe.java');
+  try {
+    test(index.resolveSymbol('OnlyJavaProbe') === null, 'a name nothing declares resolves to null');
+    fs_.writeFileSync(file, 'package lsp.probe;\n\npublic class OnlyJavaProbe {\n  public void run() {}\n}\nrecord ProbeRow(int a) {}\n');
+    fs_.writeFileSync(path_.join(tmp, 'DetailView.java'), 'package foam.u2;\npublic class DetailView {}\n');
+    foam.poms.push(pom);
+
+    var byId = index.resolveSymbol('lsp.probe.OnlyJavaProbe');
+    test(byId && byId.uri === 'file://' + file && byId.line === 2 && byId.kind === 5 && byId.javaOnly.length === 1, 'by id: its file and line (got ' + JSON.stringify(byId) + ')');
+    test(JSON.stringify(index.resolveSymbol('OnlyJavaProbe')) === JSON.stringify(byId), 'by short name');
+    test(( index.resolveSymbol('ProbeRow') || {} ).line === 5, 'a second type of the file, a record');
+    test(index.resolveSymbol('OnlyJavaProbe.run') === null, 'its method does not resolve');
+
+    fs_.writeFileSync(path_.join(tmp, 'Twin.java'), 'package lsp.other;\nclass OnlyJavaProbe {}\n');
+    pom.javaFiles.push({ name: 'Twin' });
+    var both = index.resolveSymbol('OnlyJavaProbe');
+    test(both.classId === byId.classId && both.javaOnly.map(function(c) { return c.classId; }).join() === 'lsp.probe.OnlyJavaProbe,lsp.other.OnlyJavaProbe',
+      'a short name two java classes share: the first, and a list of both (got ' + JSON.stringify(both) + ')');
+    test(index.resolveSymbol('lsp.other.OnlyJavaProbe').javaOnly.length === 1, 'an id is one class');
+    pom.javaFiles.pop();
+
+    var view = index.resolveSymbol('DetailView');
+    test(view && view.uri.slice(-3) === '.js' && ! view.javaOnly, 'a class with a model keeps the model\'s file (got ' + JSON.stringify(view) + ')');
+
+    var hits = foam.parse.lsp.handlers.WorkspaceSymbolHandler.create({ index: index }).handle('OnlyJavaPro');
+    test(hits.length === 1 && hits[0].location.uri === 'file://' + file && hits[0].location.range.start.line === 2 && hits[0].containerName === 'lsp.probe.OnlyJavaProbe',
+      'a symbol search by part of the name finds it (got ' + JSON.stringify(hits) + ')');
+
+    fs_.writeFileSync(file, 'package lsp.probe;\n\n\n\npublic class OnlyJavaProbe {}\n');
+    test(( index.resolveSymbol('OnlyJavaProbe') || {} ).line === 4 && index.resolveSymbol('ProbeRow') === null, 'an edit shows with no reindex: the new line, and a removed type is gone');
+  } catch (err) {
+    test(false, 'java-only classes section threw: ' + err.message);
+  } finally {
+    var at = foam.poms.indexOf(pom);
+    if ( at !== -1 ) foam.poms.splice(at, 1);
+    fs_.rmSync(tmp, { recursive: true, force: true });
+  }
+  test(index.resolveSymbol('OnlyJavaProbe') === null, 'gone with its pom entry');
+})();
