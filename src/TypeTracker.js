@@ -11,6 +11,7 @@ foam.CLASS({
   documentation: 'Resolves variable types from .create() assignments. Scans backward from cursor to find var x = this.Foo.create() patterns and resolves Foo through the requires map.',
 
   requires: [
+    'foam.parse.lsp.CursorAnalyzer',
     'foam.parse.lsp.FileModelCache'
   ],
 
@@ -20,6 +21,12 @@ foam.CLASS({
       of: 'foam.parse.lsp.FileModelCache',
       name: 'cache',
       factory: function() { return this.FileModelCache.create(); }
+    },
+    {
+      class: 'FObjectProperty',
+      of: 'foam.parse.lsp.CursorAnalyzer',
+      name: 'analyzer',
+      factory: function() { return this.CursorAnalyzer.create(); }
     }
   ],
 
@@ -44,12 +51,13 @@ foam.CLASS({
       // Resolve the current class for method return type lookups
       var classId = this.cache.getClassId(model);
 
-      // Pre-pass: track .then() callback parameters typed from the chain's
-      // preceding `.select(…)` argument. Scans the whole text once and maps
-      // every `.then((param) => …)` / `.then(function(param))` parameter to
-      // the resolved sink class id. Later, cursor-local var scan can still
-      // override these when a direct assignment is closer.
-      this.collectThenParams_(text, classId, model, requiresMap, index, types);
+      // Parameters of the .then() callbacks the cursor is in, typed from the
+      // chain's preceding `.select(…)`; `at` is the line each one opens on.
+      var at = {};
+      this.collectThenParams_(text, position, classId, model, requiresMap, index, types, at);
+
+      // The nearest declaration of a name settles it, even with no type.
+      var seen = {};
 
       // Scan backward from cursor, stop at function boundary
       for ( var i = position.line ; i >= 0 ; i-- ) {
@@ -60,6 +68,12 @@ foam.CLASS({
         if ( i < position.line && /^\s*function\s+\w+\s*\(/.test(line) ) break;
         if ( i < position.line && /^\s*\w+\s*:\s*function\s*\(/.test(line) ) break;
         if ( i < position.line && /^\s*async\s+function\s+\w+\s*\(/.test(line) ) break;
+
+        var decl = line.match(/(?:var|let|const)\s+(\w+)/);
+        if ( ! decl || seen[decl[1]] ) continue;
+        seen[decl[1]] = true;
+        if ( at[decl[1]] > i ) continue;
+        delete types[decl[1]];
 
         // var x = this.ShortName.create( or var x = ClassName.create(
         var createMatch = line.match(/(?:var|let|const)\s+(\w+)\s*=\s*(?:this\.)?(\w+)\.create\s*\(/);
@@ -98,7 +112,7 @@ foam.CLASS({
       return types[varName] || null;
     },
 
-    function collectThenParams_(text, classId, model, requiresMap, index, types) {
+    function collectThenParams_(text, position, classId, model, requiresMap, index, types, at) {
       /**
        * Find every `.select(SINK).then((P) => …)` or
        * `.select(SINK).then(function(P) …)` in the text and type P as
@@ -117,6 +131,7 @@ foam.CLASS({
       // extract the callback's first parameter name.
       var i = 0;
       var n = text.length;
+      var cursor = this.analyzer.positionToOffset(text, position);
       while ( i < n ) {
         var sel = text.indexOf('.select(', i);
         if ( sel === -1 ) break;
@@ -134,15 +149,19 @@ foam.CLASS({
 
         var cbText = text.substring(thenStart, thenEnd);
         var paramName = this.extractCallbackParamName_(cbText);
-        if ( ! paramName ) { i = thenEnd; continue; }
+        // Outside its callback the name is someone else's; inside, step on
+        // into the callback for the chains nested in it.
+        if ( ! paramName || cursor < thenStart || cursor > thenEnd ) { i = thenStart; continue; }
 
         // Resolve the sink expression inside `.select(…)`
         var sinkExpr = text.substring(argStart, argEnd).trim();
         var sinkClassId = this.resolveExpressionType_(
           sinkExpr, classId, model, requiresMap, index);
+        at[paramName] = this.analyzer.offsetToPosition(text, thenStart).line;
         if ( sinkClassId ) types[paramName] = sinkClassId;
+        else delete types[paramName];
 
-        i = thenEnd + 1;
+        i = thenStart;
       }
     },
 

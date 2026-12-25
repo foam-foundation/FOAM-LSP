@@ -987,3 +987,20 @@ test(rcCommentTok >= 1,
   'comment inside a var-decl RHS emits a comment token');
 test(rcBadInComment === 0,
   'no code tokens (e.g. `while` keyword) inside a var-decl RHS comment');
+// === Java receivers, and which declaration types a JS variable ===
+section('TypeTracker — the declaration in scope');
+(function() {
+  var tt = foam.parse.lsp.TypeTracker.create();
+  var model = { package: 'test', name: 'S', requires: [ 'foam.mlang.sink.Count', 'foam.mlang.sink.GroupBy' ] };
+  var src = [ "function a() {", "  var v = this.Count.create();", "  var v = this.GroupBy.create();", "  v;",
+    "  var w = this.Count.create();", "  var w = nothing();", "  w;",
+    "  this.dao.select(this.Count.create()).then(function(s) { s; });", "  s;", "}" ].join('\n');
+  var types = tt.getVariableTypes(src, { line: 3, character: 3 }, model, index);
+  test(types.v === 'foam.mlang.sink.GroupBy', 'the nearer var wins (got ' + types.v + ')');
+  types = tt.getVariableTypes(src, { line: 6, character: 3 }, model, index);
+  test(! types.w, 'a nearer var of unknown type hides the earlier one (got ' + types.w + ')');
+  types = tt.getVariableTypes(src, { line: 8, character: 3 }, model, index);
+  test(! types.s, 'a .then parameter has no type outside its callback (got ' + types.s + ')');
+  types = tt.getVariableTypes(src, { line: 7, character: 60 }, model, index);
+  test(types.s === 'foam.mlang.sink.Count', 'and keeps it inside');
+})();
