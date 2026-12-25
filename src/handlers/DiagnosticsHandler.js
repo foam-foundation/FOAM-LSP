@@ -338,7 +338,11 @@ foam.CLASS({
             var inner = v.slice(1, -1);
             if ( inner === '' ) continue;   // empty = unfilled/mid-edit, not an error
             var names = info.enumValues.map(function(x) { return x.name; });
-            if ( names.indexOf(inner) === -1 ) {
+            // What the Enum property's adapt takes: a name in any spelling
+            // constantize() reaches, a value or an ordinal.
+            var enumCls = this.index.getClass(info.enumId);
+            if ( names.indexOf(foam.String.constantize(inner)) === -1 && names.indexOf(inner) === -1 &&
+                 isNaN(inner) && ! ( enumCls && enumCls.VALUES.some(function(x) { return x.value === inner; }) ) ) {
               this.addDiag_(diagnostics, text, off, len, 2,
                 "'" + inner + "' is not a valid " + info.enumId + " value. Expected: " + names.join(', '),
                 undefined,

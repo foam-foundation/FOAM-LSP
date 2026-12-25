@@ -1462,3 +1462,16 @@ module.exports.done = h.withServerLane(async function() {
     if ( wsDir ) { try { fs.rmSync(wsDir, { recursive: true, force: true }); } catch (e) {} }
   }
 });
+
+(function() {
+  foam.ENUM({ package: 'test.enums', name: 'Unit', values: [ { name: 'MINUTE', value: 'm' } ] });
+  foam.CLASS({ package: 'test.enums', name: 'Holder',
+    properties: [ { class: 'Enum', of: 'test.enums.Unit', name: 'unit' } ] });
+  function invalid(value) {
+    return diagHandler.handle("foam.CLASS({\n  name: 'C',\n  methods: [ function f() { test.enums.Holder.create({ unit: " +
+      value + " }); } ]\n});").filter(function(d) { return /is not a valid/.test(d.message); }).length;
+  }
+  test(! invalid("'minute'") && ! invalid("'m'") && ! invalid("'0'") && !! invalid("'hour'"),
+    'an enum value FOAM adapts is not reported, another is');
+})();
+
