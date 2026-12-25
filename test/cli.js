@@ -74,6 +74,9 @@ var mapped = libOf([ "foam.LIB({", "  name: 'a.Lib',", "  constants: { MAX: 1 },
 test(mapped === '[["one",5],["two",6],["MAX",0]]', 'a LIB that maps names to its functions and constants: ' + mapped);
 test(facts.extract('src/a/Broken.js', "foam.CLASS({ name: 'B' ").x === 'syntax', 'a file that does not parse is flagged, not dropped');
 test(facts.extract('src/a/pom.js', "foam.POM({ name: 'x' });").m === undefined, 'pom.js has no models');
+var named = function(text) { return facts.extract('src/a/x.js', text).t.sort().join(); };
+test(named('a.util.deep.go.call(x); a.util.MAX;') === 'a.util,a.util.MAX,a.util.deep,a.util.deep.go' && named("package: 'a'; f(a.util); f(e.x.y);") === 'a.util,e.x', 'a lower-case name before a member is a token, each prefix too; the whole name only from the root of a package: ' + named('a.util.deep.go.call(x); a.util.MAX;'));
+test(named("a.util.deep.Foo; x = 'a.util.deep'; import a.util.deep.*; this.a.b; self.a.b;") === 'a.util.deep.Foo', 'a package is not: before a class, a whole string, an import of it; nor is this.a.b');
 test(facts.extract('src/a/X.java', 'import foam.u2.DetailView;').t.indexOf('foam.u2.DetailView') !== -1, 'a java file gives its class-id tokens');
 test(facts.extract('src/a/T.js', "foam.CLASS({ name: 'T', properties: [ { name: 'p', factory: function() { return foam.u2.Foo.create({ a: foam.__context__.x }); } } ] }); require('fs');").m.length === 1,
   'top-level code that reaches for foam, require or process does not stop the eval');
@@ -415,8 +418,10 @@ var done = manifestLib.manifest(roots).then(function(files) {
     test(base.refinedIn.join() === 'src/b/Two.js:1,src/b/Two.js:3', 'a class lists where it is refined, not a refinement whose short name means no class: ' + base.refinedIn);
     var prop = idx.definition('foam.lang.Prop')[0], places = idx.references('foam.lang.Prop').references.map(function(x) { return x.path + ':' + x.line; });
     test(( prop.refinedIn || [] ).join() === 'src/b/Short.js:1', 'a refinement that names a foam.lang class by its short name, from another package: ' + prop.refinedIn);
+    test(! ( 'alsoIn' in prop ), 'a refinement is not listed as another foam.LIB of the name');
     test(idx.hierarchy('foam.lang.Prop').subtypes.join() === 'a.Clash' && idx.hierarchy('a.Prop').subtypes.join() === 'a.JProp',
       'a short name in a model means the foam.lang class, in java the class of its own package');
+    test(idx.describe('src/foam/lang/Prop.js').models[0].referencedBy.sort().join() === 'src/a/Clash.js,src/b/Short.js', 'describe lists the files that write the class by its short name');
     test(places.indexOf('src/a/Clash.js:1') !== -1 && places.indexOf('src/b/Short.js:1') !== -1, 'references has both short names (extends, refines): ' + places);
     test(idx.memberReferences('foam.lang.Prop.hidden').references.some(function(x) { return x.path === 'src/b/Short.js' && x.line === 2 && x.how === 'this'; }),
       'this.m in a refinement by short name is a sure reference');
@@ -451,8 +456,10 @@ var done = manifestLib.manifest(roots).then(function(files) {
   var r = makeRepo(), at = function(d) { return d.symbol + ' ' + d.path + ':' + d.line; };
   write(r, 'src/a/Add.js', "foam.LIB({\n  name: 'a.Base',\n  methods: [\n    function added() {},\n    function go() {}\n  ]\n});\n");
   write(r, 'src/a/util1.js', "foam.LIB({\n  name: 'a.util',\n  methods: [\n    function first() {},\n    function both() {}\n  ]\n});\n");
-  write(r, 'src/a/util2.js', "\nfoam.LIB({\n  name: 'a.util',\n  methods: [\n    function both() {},\n    function second() { this.both(); }\n  ]\n});\n");
-  write(r, 'src/a/Calls.js', "// a.util.second()\nfoam.CLASS({ package: 'a', name: 'Calls', methods: [ function go() {\n  a.util.second();\n} ] });\n");
+  write(r, 'src/a/util2.js', "\nfoam.LIB({\n  name: 'a.util',\n  methods: [\n    function both() {},\n    function second() { this.both(); }\n  ],\n  constants: { Strict: 1 }\n});\n");
+  write(r, 'src/a/Whole.js', "foam.CLASS({ package: 'a', name: 'Whole', methods: [ function go(e) { e.x.y; return Object.keys(a.util); } ] });\n");
+  write(r, 'src/a/Consts.js', "foam.CLASS({ package: 'a', name: 'Consts', methods: [ function go() { return a.util.Strict + a.util.MADE; } ] });\n");
+  write(r, 'src/a/Calls.js', "// a.util.second()\nfoam.CLASS({ package: 'a', name: 'Calls', methods: [ function go() {\n  a.util.second(); a.util.deep.Foo.create();\n} ] });\n");
   write(r, 'src/a/Silent.js', "foam.CLASS({ package: 'a', name: 'Silent', methods: [ function go(x) { x.second(); } ] });\n");
   git(r, [ 'add', '-A' ]);   // tracked files are read in path order: Add.js before Base.js
   return WorktreeIndex.open(r).then(function(idx) {
@@ -462,6 +469,12 @@ var done = manifestLib.manifest(roots).then(function(files) {
     test(idx.symbols('second').map(function(s) { return s.name + ' ' + s.path + ':' + s.line; }).join() === 'a.util.second src/a/util2.js:6', 'symbols lists it with its own place');
     test(defs('a.Base.added') === 'a.Base.added src/a/Add.js:4' && defs('a.Child.added') === defs('a.Base.added'), 'a LIB beside a CLASS of its name: def finds its functions, from a subclass too: ' + defs('a.Base.added'));
     test(defs('a.Base.go') === 'a.Base.go src/a/Base.js:6,a.Base.go src/a/Add.js:5' && defs('a.Child.go') === defs('a.Base.go'), 'a name that the CLASS and the LIB both declare: the CLASS\'s place is first: ' + defs('a.Base.go'));
+    var lib = idx.definition('a.util')[0], uses = idx.references('a.util').references.map(function(o) { return o.path + ':' + o.line; }).join();
+    test(lib.path === 'src/a/util1.js' && lib.alsoIn.join() === 'src/a/util2.js:2', 'def of a LIB in two files lists the other place: ' + JSON.stringify(lib));
+    test(idx.definition('a.Base')[0].alsoIn.join() === 'src/a/Add.js:1' && ! idx.definition('a.Child')[0].alsoIn, 'def of a CLASS lists the LIB of its name, and a class with none has no alsoIn');
+    test(uses === 'src/a/Calls.js:3,src/a/Consts.js:1,src/a/Consts.js:1,src/a/Whole.js:1', 'refs of a LIB with a lower-case name: where a member of it is written, a capitalized constant and its whole name too, not a comment or a class of its package: ' + uses);
+    test(! idx.references('a.util.deep').references.length, 'a package that no LIB declares has no references');
+    test(idx.describe('src/a/util1.js').models[0].referencedBy.sort().join() === 'src/a/Calls.js,src/a/Consts.js,src/a/Whole.js', 'describe counts the files that use such a LIB');
     var both = idx.memberReferences('a.util.both'), second = idx.memberReferences('a.util.second');
     test(both.references.map(function(o) { return o.path + ':' + o.line + ' ' + o.how; }).join() === 'src/a/util2.js:6 this', 'refs counts this.both() in the second file of the LIB as sure: ' + JSON.stringify(both));
     test(second.declared.path === 'src/a/util2.js' && second.references.map(function(o) { return o.path + ':' + o.line + ' ' + o.how; }).join() === 'src/a/Calls.js:3 named' && ! second.candidates.length,
@@ -492,6 +505,13 @@ var done = manifestLib.manifest(roots).then(function(files) {
   var three = run([ 'refs', 'Base.go' ]);
   test(three.status === 2 && JSON.parse(three.stdout).length === 2, 'the ambiguity listing names each member once: three classes, two members');
   [ 'src/a/lib.js', 'src/a/Uses.java', 'src/c/Base.js', 'src/d/Base.js' ].forEach(function(p) { fs.unlinkSync(path.join(r, p)); });
+  write(r, 'src/a/root.js', "foam.LIB({ name: 'root', methods: [ function go() {} ] });\n");
+  write(r, 'src/a/rootUse.js', "root.go(); a.pack.run();\n");
+  test(run([ 'refs', 'root' ]).status === 3 && run([ 'refs', 'root.go' ]).status === 0, 'refs of a LIB with no dot in its name exits 3, not an empty list; its function is found');
+  test(JSON.parse(run([ 'refs', 'root.go' ]).stdout).references.map(function(o) { return o.path + ' ' + o.how; }).join() === 'src/a/rootUse.js named', 'the function of such a LIB is found by the text of the files');
+  test(run([ 'refs', 'a.pack' ]).status === 3, 'refs of a package exits 3, also when a file writes a lower-case name after it');
+  fs.unlinkSync(path.join(r, 'src/a/root.js'));
+  fs.unlinkSync(path.join(r, 'src/a/rootUse.js'));
   test(run([ 'def', 'a.Nope' ]).status === 1, 'nothing found exits 1');
   test(run([ 'refs', 'a.Nope' ]).status === 1, 'refs with no declaration and no reference exits 1');
   write(r, 'src/b/Base.js', "foam.CLASS({ package: 'b', name: 'Base' });\n");
