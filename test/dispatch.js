@@ -353,6 +353,26 @@ module.exports.done = (async function() {
       return r.location && r.location.uri === CREATED_URI; }),
     'workspace/symbol lists the class created after boot');
 
+  // A closed file the scan reaches gets the checks an open one gets: the
+  // CSS tokens, which only the server's own handler is given.
+  var CLOSED = path.join(root, 'E.js'), CLOSED_URI = 'file://' + CLOSED;
+  var CLOSED_SRC = "foam.CLASS({\n  package: 'd',\n  name: 'E',\n  extends: 'd.C',\n" +
+    "  css: `<< { color: $noSuchToken; }`\n});\n";
+  fs.writeFileSync(CLOSED, CLOSED_SRC);
+  send('textDocument/didOpen', { textDocument: {
+    uri: CLOSED_URI, languageId: 'javascript', version: 1, text: CLOSED_SRC } });
+  await diagsFor(CLOSED_URI, 'the didOpen push for the subclass');
+  send('textDocument/didSave', { textDocument: { uri: CLOSED_URI } });
+  await diagsFor(CLOSED_URI, 'the didSave push for the subclass');
+  send('textDocument/didClose', { textDocument: { uri: CLOSED_URI } });
+  await request('textDocument/hover', {
+    textDocument: { uri: PLAIN_URI }, position: { line: 0, character: 5 } });
+  backlog = backlog.filter(function(m) { return ! m.params || m.params.uri !== CLOSED_URI; });
+  send('textDocument/didSave', { textDocument: { uri: CREATED_URI } });
+  var scanned = await diagsFor(CLOSED_URI, 'the re-analysis of the closed subclass');
+  test(scanned.some(function(d) { return d.message.indexOf('noSuchToken') !== -1; }),
+    'the workspace scan reports the unknown CSS token the open file would');
+
   // Completion over the wire: server.js hands memberHandler its feature
   // config and the client's completionItem capability at initialize. This
   // client declared no capabilities, so the auto-require item (flag on by
