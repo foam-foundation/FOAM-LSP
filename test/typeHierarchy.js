@@ -119,6 +119,7 @@ section('Subtypes that only a .java file declares');
     // `proxy: true` makes ProxyParser: a class outside the file index.
     var proxyParents = tyHandler.supertypes({ data: { classId: 'foam.lib.json.AnyParser' } }).map(function(s) { return s.detail; });
     test(proxyParents[0] === 'foam.lib.parse.ProxyParser', 'a direct parent made by proxy: true is listed (got ' + proxyParents + ')');
+    test(tyHandler.itemFor_('foam.core.menu.MenuMenuChildrenRelationship') === null, 'a class made by a relationship has no known place');
     // FObject's model names no supertype; FObject.java extends Freezable.
     var viaJava = tyHandler.subtypes(tyHandler.itemFor_('foam.lang.Freezable')).filter(function(s) { return s.detail === 'foam.lang.FObject'; });
     test(viaJava.length === 1 && /\/FObject\.js$/.test(viaJava[0].uri), 'a model that only its .java file puts here is listed at its model');

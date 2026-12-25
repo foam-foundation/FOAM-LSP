@@ -77,6 +77,8 @@ foam.CLASS({
     function itemFor_(classId) {
       // A class that `proxy: true` makes is not in the file index, but its source is known.
       var source   = this.index.getSourceLocation(classId);
+      // A relationship's class names foam.dao.Relationship's file, not the one that declares it.
+      if ( source && source.path === this.index.getFilePath('foam.dao.Relationship') ) source = null;
       var filePath = this.index.getFilePath(classId) || ( source && source.path );
       if ( ! filePath ) {
         var java = this.index.getJavaOnlyClasses().find(function(c) { return c.id === classId; });
