@@ -67,6 +67,9 @@ var listed = libOf([ "foam.LIB({", "  name: 'a.Lib',", "  constants: [ { name: '
   "    },", "    {", "      name: 'three',", "      code: foam.Function.memoize1(function() {})", "    },", "    function four() {}", "  ]", "});" ]);
 test(listed === '[["one",5],["two",8],["three",11],["four",14],["MAX",3]]',
   'a LIB that lists its functions and constants: their names, each at its source, or at its `name:` key when a call makes it: ' + listed);
+var stubs = facts.extract('src/a/Stubs.js', [ "foam.CLASS({", "  package: 'a',", "  name: 'Stubs',", "  methods: [", "    { name: 'one', code: function() {} },",
+  "    { name: 'two', code: function() {} },", "    { name: 'three', javaCode: 'return;' }", "  ]", "});" ].join('\n')).m[0];
+test(JSON.stringify(stubs.m) === '[["one",5],["two",6],["three",7]]', 'two methods with the same source have two lines, and one with only javaCode has its own: ' + JSON.stringify(stubs.m));
 var mapped = libOf([ "foam.LIB({", "  name: 'a.Lib',", "  constants: { MAX: 1 },", "  methods: {", "    one: function() { return 1; },", "    two() {}", "  }", "});" ]);
 test(mapped === '[["one",5],["two",6],["MAX",0]]', 'a LIB that maps names to its functions and constants: ' + mapped);
 test(facts.extract('src/a/Broken.js', "foam.CLASS({ name: 'B' ").x === 'syntax', 'a file that does not parse is flagged, not dropped');
@@ -425,6 +428,25 @@ var done = manifestLib.manifest(roots).then(function(files) {
     test(JSON.parse(cp.spawnSync('node', [ CLI, '--root', r, 'refs', 'a.Base' ], env).stdout).declared.path === 'src/a/Base.js', 'refs names the same declaration');
   });
 }).then(function() {
+  section('CLI - members a refinement adds, and uses written in full');
+  var r = makeRepo(), places = function(l) { return l.map(function(o) { return o.path + ':' + o.line + ' ' + o.how; }).join(); };
+  write(r, 'src/a/More.js', "foam.CLASS({\n  package: 'a',\n  name: 'MoreRefinement',\n  refines: 'a.Base',\n  methods: [\n    function more() { this.more(); },\n    function go() {}\n  ]\n});\n");
+  write(r, 'src/a/Text.js', "foam.LIB({ name: 'a.Text', methods: [ function pad(s) {} ] });\n");
+  write(r, 'src/a/Mode.js', "foam.ENUM({ package: 'a', name: 'Mode', values: [ 'HIDDEN' ] });\n");
+  write(r, 'src/b/Use.js', "foam.CLASS({ package: 'b', name: 'Use', methods: [\n  function f(x) { a.Text.pad(x.pad()); /* a.Text.pad */ },\n  function g(x) { my.a.Text.pad(x); },\n  function h() { return a.Mode.HIDDEN; }\n] });\n");
+  git(r, [ 'add', '-A' ]);
+  return WorktreeIndex.open(r).then(function(idx) {
+    var defs = function(s) { return idx.definition(s).map(function(d) { return d.symbol + ' ' + d.path + ':' + d.line; }).join(); };
+    test(defs('a.Base.more') === 'a.Base.more src/a/More.js:6' && defs('a.Child.more') === defs('a.Base.more'), 'def finds a member that a refinement adds, from a subclass too: ' + defs('a.Base.more'));
+    test(defs('a.Base.go') === 'a.Base.go src/a/Base.js:6,a.Base.go src/a/More.js:7', 'a method the refinement replaces: the class\'s place, then the refinement\'s: ' + defs('a.Base.go'));
+    test(idx.symbols('more').some(function(s) { return s.name === 'a.Base.more' && s.path === 'src/a/More.js'; }), 'symbols lists it with its own place');
+    test(places(idx.memberReferences('a.Base.more').references) === 'src/a/More.js:6 this', 'this.more in the refinement that adds it is a sure use: ' + JSON.stringify(idx.memberReferences('a.Base.more')));
+    var pad = idx.memberReferences('a.Text.pad'), hidden = idx.memberReferences('a.Mode.HIDDEN');
+    test(places(pad.references) === 'src/b/Use.js:2 named', 'a.Text.pad in full is a sure use; a comment and my.a.Text.pad are none: ' + JSON.stringify(pad.references));
+    test(places(pad.candidates) === 'src/b/Use.js:2 call,src/b/Use.js:3 call', 'pad on another receiver is a candidate: ' + JSON.stringify(pad.candidates));
+    test(places(hidden.references) === 'src/b/Use.js:4 constant' && hidden.candidates.length === 0, 'an enum value in full is listed once: ' + JSON.stringify(hidden));
+  });
+}).then(function() {
   section('CLI - the functions of a foam.LIB');
   var r = makeRepo(), at = function(d) { return d.symbol + ' ' + d.path + ':' + d.line; };
   write(r, 'src/a/Add.js', "foam.LIB({\n  name: 'a.Base',\n  methods: [\n    function added() {},\n    function go() {}\n  ]\n});\n");
@@ -442,7 +464,7 @@ var done = manifestLib.manifest(roots).then(function(files) {
     test(defs('a.Base.go') === 'a.Base.go src/a/Base.js:6,a.Base.go src/a/Add.js:5' && defs('a.Child.go') === defs('a.Base.go'), 'a name that the CLASS and the LIB both declare: the CLASS\'s place is first: ' + defs('a.Base.go'));
     var both = idx.memberReferences('a.util.both'), second = idx.memberReferences('a.util.second');
     test(both.references.map(function(o) { return o.path + ':' + o.line + ' ' + o.how; }).join() === 'src/a/util2.js:6 this', 'refs counts this.both() in the second file of the LIB as sure: ' + JSON.stringify(both));
-    test(second.declared.path === 'src/a/util2.js' && second.candidates.map(function(o) { return o.path + ':' + o.line; }).join() === 'src/a/Calls.js:3',
+    test(second.declared.path === 'src/a/util2.js' && second.references.map(function(o) { return o.path + ':' + o.line + ' ' + o.how; }).join() === 'src/a/Calls.js:3 named' && ! second.candidates.length,
       'refs of a LIB with a lower-case name searches the files that write the function in full, comments left out: ' + JSON.stringify(second));
   });
 }).then(function() {

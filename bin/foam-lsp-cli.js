@@ -16,14 +16,16 @@
 //                                  found by that name. A top-level class of a hand-written
 //                                  .java file is found too (kind `java class`), not its members.
 //                                  A function or constant of a foam.LIB is a member (kind
-//                                  `method`): one answer for each file that declares it
+//                                  `method`), and so is what a refinement adds: one answer
+//                                  for each file that declares it
 //   refs <Class>                   every place its id is written, outside comments, and its short
 //                                  name in .java files that import it or see its package;
 //                                  --subtypes adds the files that mention a subtype
 //   refs <Class.member>            by name, no types, in the files of the class, its subtypes
 //                                  and the files that name one of them. references: sure
 //                                  hits, this.m / self.m / this.M inside those classes' models
-//                                  (not inner classes or strings), Class.M constants.
+//                                  (not inner classes or strings), Class.M constants, and
+//                                  a.B.m written in full (`named`), as a foam.LIB function is.
 //                                  candidates: name matches that may be another class's member,
 //                                  .m on any receiver, java getM()/setM()/isM(), m$:, a journal
 //                                  key m: outside a string value, and this.m elsewhere. Each
@@ -116,7 +118,7 @@ function render(result) {
     // Nothing found for a member of a known class this index does not record, or a lowercase name nothing declares.
     var dot = arg.lastIndexOf('.'), owner = dot > 0 ? arg.slice(0, dot) : '';
     if ( ! defs.length && ! classes.length && ! out.references.length && ( ( owner && idx.find(owner).length ) || /\.[a-z]\w*$/.test(arg) ) ) {
-      console.error(arg + ' names no member this index records (a constant or message, an inner class, a member a refinement or mixin adds, a member of a hand-written java class, or a misspelling; for a property\'s constant ask for the property): try foam_references.');
+      console.error(arg + ' names no member this index records (a constant or message, an inner class, a member added by a mixin or by a refinement of a generated class, a member of a hand-written java class, or a misspelling; for a property\'s constant ask for the property): try foam_references.');
       process.exit(3);
     }
   }
