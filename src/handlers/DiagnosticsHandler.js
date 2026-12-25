@@ -1275,19 +1275,14 @@ foam.CLASS({
       // Walk forward to find the closing } at the same depth
       var depth = 0;
       var end = modelText.length;
+      var skip = this.nonCodeRanges_(modelText);
       for ( var i = start ; i < modelText.length ; i++ ) {
+        if ( this.offsetInRanges_(skip, i) ) continue;
         var ch = modelText.charAt(i);
         if ( ch === '{' ) depth++;
         else if ( ch === '}' ) {
           depth--;
           if ( depth === 0 ) { end = i + 1; break; }
-        }
-        // Skip strings
-        else if ( ch === "'" || ch === '"' || ch === '`' ) {
-          for ( i++ ; i < modelText.length ; i++ ) {
-            if ( modelText.charAt(i) === '\\' ) { i++; continue; }
-            if ( modelText.charAt(i) === ch ) break;
-          }
         }
       }
 

@@ -1527,6 +1527,22 @@ section('Diagnostics: no warning for what cannot be known');
 })();
 
 (function() {
+  i18nHandler.targetLanguages = [ 'fr' ];
+  var commented = "foam.CLASS({\n  name: 'C',\n  messages: [\n    // the user's name\n" +
+    "    { name: 'HELLO', message: 'Hello' }\n  ]\n});";
+  test(i18nHandler.scanMissingLanguages_('file:///C.js', commented).length === 1 &&
+       !! i18nHandler.buildMessageMapEdit(commented, 'HELLO', { fr: 'Bonjour' }, 'file:///C.js'),
+    'i18n: an apostrophe in a comment does not hide the entry');
+  var inMap = "foam.CLASS({\n  name: 'C',\n  messages: [ { name: 'HELLO', message: 'Hello', messageMap: {\n" +
+    "    // don't\n    en: 'Hello' } } ]\n});";
+  test(!! i18nHandler.buildMessageMapEdit(inMap, 'HELLO', { fr: 'Bonjour' }, 'file:///C.js'),
+    'i18n: an apostrophe in a comment inside a messageMap');
+  var enumText = "foam.ENUM({\n  name: 'E',\n  messages: [ { name: 'HELLO', message: 'Hello' } ],\n  values: [ 'A' ]\n});";
+  test(i18nHandler.scanMissingLanguages_('file:///E.js', enumText).length === 1,
+    'i18n: the messages of an ENUM file are scanned');
+})();
+
+(function() {
   foam.ENUM({ package: 'test.enums', name: 'Unit', values: [ { name: 'MINUTE', value: 'm' } ] });
   foam.CLASS({ package: 'test.enums', name: 'Holder',
     properties: [ { class: 'Enum', of: 'test.enums.Unit', name: 'unit' } ] });
