@@ -53,12 +53,9 @@ foam.CLASS({
       documentation: 'filePath → grammar.collectAxiomPositions(content) map. Lazy, per-file; lets getSymbolPosition resolve a member line with one parse per file. Dropped on reindex via invalidateSymbolIndex_.'
     },
     {
-      name: 'javaOnlyFileCache_',
-      documentation: 'Hand-written .java path → { mtimeMs, size, parsed }: the JavaParser output behind getJavaOnlySupertypeRefs. Kept across invalidateSymbolIndex_; a file is reparsed only when its mtime or size changes.'
-    },
-    {
       name: 'javaTypesCache_',
-      documentation: 'Hand-written .java path → { mtimeMs, size, parsed }: the top-level types lib/javaTypes.js reads from it, behind getJavaOnlyClasses. Kept and refreshed as javaOnlyFileCache_ is.'
+      documentation: 'Hand-written .java path → { mtimeMs, size, parsed }: what lib/javaTypes.js reads from it, behind getJavaOnlyClasses and getJavaOnlySupertypeRefs. Kept across invalidateSymbolIndex_; a file is read again only when its mtime or size changes.',
+      factory: function() { return {}; }
     },
     {
       name: 'refinementIndex_',
@@ -3767,32 +3764,23 @@ foam.CLASS({
        * the registry, so getSubclasses / getImplementors never list them.
        * Returns [{ file, line, character, length, sourceClassId, kind }].
        */
-      this.refreshJavaOnlyRefIndex_();
+      this.refreshJavaFiles_();
+      if ( ! this.javaOnlyRefIndex_ ) this.javaOnlyRefIndex_ = this.resolveJavaOnlyRefs_();
       return this.javaOnlyRefIndex_[classId] || [];
     },
 
-    function refreshJavaOnlyRefIndex_() {
-      // A class save drops javaOnlyRefIndex_, since resolve() reads the
-      // registry, but keeps the parsed clauses.
-      var cache = this.javaOnlyFileCache_ || ( this.javaOnlyFileCache_ = {} );
-      var parser;
-      var changed = this.refreshJavaFiles_(cache, function(text) {
-        if ( ! parser ) parser = foam.parse.lsp.JavaParser.create();
-        return parser.parseFile(text);
-      });
-      if ( changed || ! this.javaOnlyRefIndex_ ) this.javaOnlyRefIndex_ = this.resolveJavaOnlyRefs_(cache);
-    },
-
-    function refreshJavaFiles_(cache, parse) {
+    function refreshJavaFiles_() {
       /**
-       * Brings `cache` (path → { mtimeMs, size, parsed }) up to date with the
-       * hand-written .java files of the poms and answers whether it changed.
-       * Each call stats every javaFiles entry (about 2 ms for foam3's 412) and
-       * reparses only those whose mtime or size changed, so a .java edit shows
-       * on the next call.
+       * Brings javaTypesCache_ up to date with the hand-written .java files of
+       * the poms. Each call stats every javaFiles entry (about 2 ms for foam3's
+       * 412) and reads only those whose mtime or size changed, so a .java edit
+       * shows on the next call. A change drops javaOnlyRefIndex_ here, not in
+       * its reader: getJavaOnlyClasses may be the call that finds the change.
+       * (A class save drops it too, since the names resolve against the registry.)
        */
       var fs_   = require('fs'), path_ = require('path');
-      var dirty = false;
+      var javaTypes = require('../lib/javaTypes');
+      var cache = this.javaTypesCache_;
       var live  = {};
       var poms  = foam.poms || [];
 
@@ -3808,20 +3796,19 @@ foam.CLASS({
           try {
             st = fs_.statSync(file);
             if ( old && old.mtimeMs === st.mtimeMs && old.size === st.size ) continue;
-            parsed = parse(fs_.readFileSync(file, 'utf8'));
+            parsed = javaTypes(fs_.readFileSync(file, 'utf8'));
           } catch ( err ) {
             // Logged once, then again only after the file changes.
             if ( ! st && old && old.mtimeMs === -1 ) continue;
             require('./logError').logLspError('javaFiles entry ' + file, err);
           }
           cache[file] = { mtimeMs: st ? st.mtimeMs : -1, size: st ? st.size : -1, parsed: parsed };
-          dirty = true;
+          this.javaOnlyRefIndex_ = null;
         }
       }
       for ( var f in cache ) {
-        if ( ! live[f] ) { delete cache[f]; dirty = true; }
+        if ( ! live[f] ) { delete cache[f]; this.javaOnlyRefIndex_ = null; }
       }
-      return dirty;
     },
 
     function getJavaOnlyClasses() {
@@ -3830,10 +3817,10 @@ foam.CLASS({
        * model declares: [{ id, name, file, line (0-based), kind (SymbolKind) }].
        * They are not in the registry, so a lookup by name asks here last.
        */
-      var cache = this.javaTypesCache_ || ( this.javaTypesCache_ = {} );
+      var cache = this.javaTypesCache_;
       var kinds = { 'interface': 11, 'enum': 10 };
       var out   = [];
-      this.refreshJavaFiles_(cache, require('../lib/javaTypes'));
+      this.refreshJavaFiles_();
       for ( var file in cache ) {
         var types = cache[file].parsed ? cache[file].parsed.types : [];
         for ( var i = 0 ; i < types.length ; i++ ) {
@@ -3845,46 +3832,33 @@ foam.CLASS({
       return out;
     },
 
-    function resolveJavaOnlyRefs_(cache) {
-      var path_    = require('path');
+    function resolveJavaOnlyRefs_() {
+      /**
+       * Class id → the spans that name it as a supertype, from javaTypesCache_.
+       * A name with no import is a class of the file's own package, else of one
+       * it imports whole; a name that is neither (java.lang's) is left out.
+       */
       var byTarget = {};
       var self     = this;
 
-      function resolve(name, pkg, imports) {
+      function resolve(name, parsed) {
         if ( name.indexOf('.') !== -1 ) return name;
-        for ( var i = 0 ; i < imports.length ; i++ ) {
-          var imp = imports[i].name;
-          if ( imp.slice(-name.length - 1) === '.' + name ) return imp;
-        }
-        if ( pkg && self.classDeclared(pkg + '.' + name) ) return pkg + '.' + name;
-        for ( var i = 0 ; i < imports.length ; i++ ) {
-          var imp = imports[i].name;
-          if ( imp.slice(-2) === '.*' && self.classDeclared(imp.slice(0, -1) + name) ) return imp.slice(0, -1) + name;
-        }
-        return null;
+        return [ parsed.package ].concat(parsed.wild).filter(Boolean)
+          .map(function(pkg) { return pkg + '.' + name; })
+          .find(function(id) { return self.classDeclared(id); });
       }
 
-      for ( var file in cache ) {
-        var parsed = cache[file].parsed;
-        if ( ! parsed ) continue;
-        var base = path_.basename(file, '.java');
-        var pkg  = parsed['package'] ? parsed['package'] + '.' : '';
-        for ( var c = 0 ; c < parsed.classes.length ; c++ ) {
-          var cls = parsed.classes[c];
-          // The scan is flat, so a class not named after the file is taken
-          // as a member class of the file's own: EmptyX.XI implements XFactory.
-          var sourceId = pkg + ( cls.name === base ? base : base + '.' + cls.name );
-          var supers = cls['extends'].concat(cls['implements']);
-          for ( var s = 0 ; s < supers.length ; s++ ) {
-            var target = resolve(supers[s].name, parsed['package'], parsed.imports);
-            if ( ! target ) continue;
-            ( byTarget[target] || ( byTarget[target] = [] ) ).push({
-              file: file, line: supers[s].line, character: supers[s].col,
-              length: supers[s].name.length, sourceClassId: sourceId, kind: supers[s].kind
-            });
-          }
-        }
-      }
+      Object.keys(this.javaTypesCache_).forEach(function(file) {
+        var parsed = self.javaTypesCache_[file].parsed;
+        ( parsed ? parsed.supers : [] ).forEach(function(s) {
+          var target = resolve(s.name, parsed);
+          if ( ! target ) return;
+          ( byTarget[target] || ( byTarget[target] = [] ) ).push({
+            file: file, line: s.line - 1, character: s.col - 1, length: s.written.length,
+            sourceClassId: s.of, kind: s.clause === 'extends' ? 'javaExtends' : 'javaImplements'
+          });
+        });
+      });
       return byTarget;
     },
 
