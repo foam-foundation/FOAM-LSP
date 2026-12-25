@@ -284,7 +284,7 @@ function toolSchemas() {
     },
     {
       name:        'foam_type_hierarchy',
-      description: 'What does class X extend, and what extends it? Use instead of grep for "extends chain of X", "subclasses of X", "is A a kind of B": supertypes is the whole extends chain up to FObject (implemented interfaces are not in it); subtypes are the direct subclasses only (for an interface, also the classes that implement it), so call again on a subtype to go deeper. Address by symbol name or cursor position.',
+      description: 'What does class X extend, and what extends it? Use instead of grep for "extends chain of X", "subclasses of X", "is A a kind of B": supertypes is the whole extends chain up to FObject (implemented interfaces are not in it, nor are library classes such as HttpServlet that a hand-written .java class extends, so read the .java file when it says none); subtypes are the direct subclasses only (for an interface, also the classes that implement it), so call again on a subtype to go deeper. Address by symbol name or cursor position.',
       inputSchema: {
         type: 'object',
         properties: Object.assign({}, target, {

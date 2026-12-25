@@ -75,7 +75,9 @@ foam.CLASS({
     },
 
     function itemFor_(classId) {
-      var filePath = this.index.getFilePath(classId);
+      // A class that `proxy: true` makes is not in the file index, but its source is known.
+      var source   = this.index.getSourceLocation(classId);
+      var filePath = this.index.getFilePath(classId) || ( source && source.path );
       if ( ! filePath ) {
         var java = this.index.getJavaOnlyClasses().find(function(c) { return c.id === classId; });
         return java ? this.itemAt_(classId, java.file, java.line, java.kind) : null;

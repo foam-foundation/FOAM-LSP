@@ -152,6 +152,12 @@ var singleSubLenses = singleSubHandler.handle(SUB_A_SRC, 'file:///t/HierSubA.js'
 test(!! singleSubLenses[0] && singleSubLenses[0].command.title === '0 subclasses',
   'a leaf class (no subclasses of its own) reads "0 subclasses", not "0 subclass"');
 
+var MDAO_SRC = "foam.CLASS({\n  package: 'foam.dao',\n  name: 'MDAO'\n});\n";
+var mdaoLens = singleSubHandler.handle(MDAO_SRC, 'file:///t/MDAO.js').filter(function(l) { return / subclass/.test(l.command.title); });
+var mdaoJava = index.getDirectSubtypes('foam.dao.MDAO').length;
+test(mdaoJava > index.getSubclasses('foam.dao.MDAO').length && mdaoLens.length === 1 && parseInt(mdaoLens[0].command.title) === mdaoJava,
+  'subclasses only a .java file declares are counted');
+
 section('CodeLensHandler — multi-model file → no lenses');
 
 var TWO_MODEL = MSGS_ONE + MSGS_ONE;

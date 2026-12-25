@@ -116,6 +116,12 @@ section('Subtypes that only a .java file declares');
       'a class with a model and a .java file is listed once, at its model (got ' + JSON.stringify([ proxied, located ]) + ')');
     var supers = tyHandler.supertypes(mine[1]).map(function(s) { return s.detail; });
     test(supers.join() === 'foam.lang.ProbeImpl', 'a java class has its java parent as supertype (got ' + supers + ')');
+    // `proxy: true` makes ProxyParser: a class outside the file index.
+    var proxyParents = tyHandler.supertypes({ data: { classId: 'foam.lib.json.AnyParser' } }).map(function(s) { return s.detail; });
+    test(proxyParents[0] === 'foam.lib.parse.ProxyParser', 'a direct parent made by proxy: true is listed (got ' + proxyParents + ')');
+    // FObject's model names no supertype; FObject.java extends Freezable.
+    var viaJava = tyHandler.subtypes(tyHandler.itemFor_('foam.lang.Freezable')).filter(function(s) { return s.detail === 'foam.lang.FObject'; });
+    test(viaJava.length === 1 && /\/FObject\.js$/.test(viaJava[0].uri), 'a model that only its .java file puts here is listed at its model');
     test(tyHandler.subtypes(mine[0]).map(function(s) { return s.detail; }).join() === 'foam.lang.ProbeImpl.Inner',
       'a java class opens to its own subtypes');
     var impls = implHandler.locationsForClassId(CA).filter(function(l) { return l.uri === uri; });
