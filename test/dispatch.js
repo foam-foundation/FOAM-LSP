@@ -413,6 +413,15 @@ module.exports.done = (async function() {
   var noFileImpl = await request('foam/byName', { name: 'foam.lib.parse.ProxyParser', op: 'implementation' });
   test(noFile.result.subtypes.length > 0 && noFile.result.subtypes.length === noFileImpl.result.length,
     'a class with no known file has the same subtypes in both lookups, got: ' + noFile.result.subtypes.length + ' and ' + noFileImpl.result.length);
+  // foam.core.test.Test is a test build's model: java classes name it as their parent.
+  var unloaded = await request('foam/byName', { name: 'foam.core.test.Test', op: 'definition' });
+  test(!! unloaded.result && /\/Test\.js$/.test(unloaded.result[0].uri), 'a class that is not loaded has its definition, got: ' + JSON.stringify(unloaded.result));
+  var unloadedTypes = await request('foam/byName', { name: 'foam.core.test.Test', op: 'typeHierarchy' });
+  test(!! unloadedTypes.result && /not loaded/.test(unloadedTypes.result.unresolved), 'and says why it has no hierarchy, got: ' + JSON.stringify(unloadedTypes.result));
+  var made = await request('foam/byName', { name: 'foam.lib.parse.ProxyParser', op: 'definition' });
+  test(!! made.result && /\/Parser\.js$/.test(made.result[0].uri), 'a class that proxy: true makes is defined where its source is, got: ' + JSON.stringify(made.result));
+  var detach = await request('foam/byName', { name: 'foam.dao.MDAO.DetachSelect', op: 'typeHierarchy' });
+  test(!! detach.result && detach.result.supertypes.length > 0, 'a member class can be asked for, got: ' + JSON.stringify(detach.result));
   var deeper = await request('foam/byName', { name: 'foam.lang.ContextAwareSupport', op: 'typeHierarchy' });
   test(!! deeper.result && deeper.result.subtypes.length > 0,
     'a java class that a hierarchy lists can be asked in turn, got: ' + JSON.stringify(deeper.result));

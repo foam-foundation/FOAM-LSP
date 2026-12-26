@@ -754,11 +754,17 @@ function resolvePos(projectRoot, args) {
 // merges into the position request (e.g. references' includeDeclaration).
 // Symbol mode and position mode return the same LSP shape, so callers run one
 // shaper over either.
+// foam/byName, throwing what the caller is told when the name has no answer.
+async function byName(lsp, symbol, op) {
+  const r = await lsp.request('foam/byName', { name: symbol, op: op });
+  if ( r === null ) throw new Error('could not resolve symbol: ' + symbol);
+  if ( r.unresolved ) throw new Error(r.unresolved);
+  return r;
+}
+
 async function navRaw(lsp, projectRoot, args, op, lspMethod, extraParams) {
   if ( args.symbol ) {
-    const r = await lsp.request('foam/byName', { name: args.symbol, op: op });
-    if ( r === null ) throw new Error('could not resolve symbol: ' + args.symbol);
-    return r;
+    return byName(lsp, args.symbol, op);
   }
   const t = resolvePos(projectRoot, args);
   await lsp.ensureOpen(t.uri);
@@ -775,9 +781,7 @@ async function navRaw(lsp, projectRoot, args, op, lspMethod, extraParams) {
 // sub-calls. Returns null when the position can't be prepared.
 async function hierarchyRaw(lsp, projectRoot, args, kind) {
   if ( args.symbol ) {
-    const r = await lsp.request('foam/byName',
-      { name: args.symbol, op: kind === 'type' ? 'typeHierarchy' : 'callHierarchy' });
-    if ( r === null ) throw new Error('could not resolve symbol: ' + args.symbol);
+    const r = await byName(lsp, args.symbol, kind === 'type' ? 'typeHierarchy' : 'callHierarchy');
     if ( kind === 'type' ) return { a: r.supertypes || [], b: r.subtypes || [] };
     return { a: ( r.incoming || [] ).map(function(c) { return c.from; }),
              b: ( r.outgoing || [] ).map(function(c) { return c.to; }) };
@@ -892,9 +896,7 @@ async function callTool(lsp, projectRoot, name, args) {
       return shapeLocations(await navRaw(lsp, projectRoot, args, 'typeDefinition', 'textDocument/typeDefinition'), projectRoot);
     case 'foam_permissions': {
       if ( ! args.symbol ) throw new Error('provide "symbol": a class id or Class.member');
-      const r = await lsp.request('foam/byName', { name: args.symbol, op: 'permissions' });
-      if ( r === null ) throw new Error('could not resolve symbol: ' + args.symbol);
-      return shapePermissions(r);
+      return shapePermissions(await byName(lsp, args.symbol, 'permissions'));
     }
     case 'foam_type_hierarchy': {
       const hr = await hierarchyRaw(lsp, projectRoot, args, 'type');
@@ -1134,8 +1136,8 @@ function main() {
             'Hand-written .java files: foam_definition and foam_workspace_symbols find their top-level ' +
             'classes (not their methods), foam_references, foam_type_hierarchy and foam_implementation list ' +
             'the ones that extend or implement X, but not its other uses in them; grep *.java for those. ' +
-            'Test-flagged classes are not loaded: lookups by name miss them (foam_definition at a ' +
-            'cursor position still finds their file), and foam_references does not search their code. ' +
+            'Test-flagged classes are not loaded: by full id only their definition is found, and ' +
+            'foam_references does not search their code. ' +
             'foam_references also skips journals over 2 MB. Grep those. ' +
             'Name-addressable: symbol: "DetailView", a class id, or ' +
             '"Class.member". First call boots the LSP (~10-15s). Index reflects the ' +

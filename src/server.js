@@ -283,6 +283,10 @@ function start(opts) {
     // and subtypes; any other lookup stays unresolved, since an empty answer would read
     // as one. The definition lists every java class of that name, so a name two of them
     // share has no one hierarchy.
+    if ( info.notLoaded ) {
+      if ( op === 'definition' || op === 'typeDefinition' ) return [ locationOf(info) ];
+      return { unresolved: classId + ' is declared but not loaded (a test, node or swift build file), so only its definition is known' };
+    }
     if ( info.javaOnly ) {
       if ( op === 'definition' || op === 'typeDefinition' ) return info.javaOnly.map(locationOf);
       if ( info.javaOnly.length > 1 || ( op !== 'implementation' && op !== 'typeHierarchy' ) ) return null;

@@ -348,6 +348,16 @@ foam.CLASS({
       return source ? { path: source, line: 1 } : null;
     },
 
+    function getDeclaringFile(classId) {
+      /** The file that declares a class, or null. A class that `proxy: true` makes is
+       *  not in the file index, but its source is known. */
+      var filePath = this.getFilePath(classId);
+      if ( filePath ) return filePath;
+      var source = this.getSourceLocation(classId);
+      // A relationship's class names foam.dao.Relationship's file, not the one that declares it.
+      return source && source.path !== this.getFilePath('foam.dao.Relationship') ? source.path : null;
+    },
+
     function getInheritanceChain(classId) {
       /** Returns [classId, parentId, ..., 'foam.lang.FObject']. */
       var chain = [];
@@ -1954,7 +1964,8 @@ foam.CLASS({
        * so handlers never special-case null — falls back to the class line.
        */
       var filePath = this.getFilePath(classId);
-      var uri      = filePath ? 'file://' + filePath : '';
+      var declared = this.getDeclaringFile(classId);
+      var uri      = declared ? 'file://' + declared : '';
       var line     = this.getClassLine(classId);
       var character = 0;
 
@@ -2095,15 +2106,26 @@ foam.CLASS({
        *   - a short class name         ("DetailView")
        *   - Class.member               ("DetailView.data", "DAO.find")
        *   - FullId.member              ("foam.u2.DetailView.data")
-       *   - a class only a hand-written .java file declares, by id or short name
-       *     (not its members): the answer is the first such class, and its javaOnly
-       *     lists all of them, since two packages may each have one of that name.
-       *     The registry can say nothing more about it
-       * Returns { classId, memberName?, uri, line, character, kind, javaOnly? } or null.
+       *   - a class only a hand-written .java file declares, by id or short name,
+       *     or a member class by id (not its methods): the answer is the first such
+       *     class, and its javaOnly lists all of them, since two packages may each
+       *     have one of that name. The registry can say nothing more about it
+       *   - a class in the file index that this process did not load (a test build's),
+       *     by full id: notLoaded is set, and only its place is known
+       * Returns { classId, memberName?, uri, line, character, kind, javaOnly?, notLoaded? } or null.
        */
       if ( ! name ) return null;
 
       var classId = null, memberName = null;
+      var self = this;
+      function javaOnly() {
+        var java = self.findJavaOnlyTypes(name).map(function(c) {
+          return { classId: c.id, uri: 'file://' + c.file, line: c.line, character: 0, kind: c.kind };
+        });
+        if ( java.length ) return Object.assign({ javaOnly: java }, java[0]);
+        var file = self.getFilePath(name);
+        return file ? { classId: name, uri: 'file://' + file, line: self.getClassLine(name), character: 0, kind: 5, notLoaded: true } : null;
+      }
 
       if ( this.classExists(name) ) {
         classId = name;
@@ -2123,17 +2145,13 @@ foam.CLASS({
           classId = this.findClassByShortName_(name);
         }
       }
-      if ( ! classId ) {
-        var java = this.getJavaOnlyClasses().filter(function(c) { return c.id === name || c.name === name; }).map(function(c) {
-          return { classId: c.id, uri: 'file://' + c.file, line: c.line, character: 0, kind: c.kind };
-        });
-        return java.length ? Object.assign({ javaOnly: java }, java[0]) : null;
-      }
+      if ( ! classId ) return javaOnly();
 
       var kind;
       if ( memberName ) {
         kind = this.memberKind_(classId, memberName);
-        if ( ! kind ) return null;
+        // `Model.Name` is also how a member class of the model's java is named.
+        if ( ! kind ) return javaOnly();
       } else {
         kind = this.isInterface(classId) ? 11 :
           ( this.getClass(classId) && this.getClass(classId).VALUES ) ? 10 : 5;
@@ -3801,11 +3819,11 @@ foam.CLASS({
       return out;
     },
 
-    function getJavaOnlySuperclass(classId) {
-      /** The class that a class only a .java file declares extends, or undefined. */
+    function getJavaOnlySuperclasses(classId) {
+      /** What a class or interface only a .java file declares extends: an interface may name several. */
       this.getJavaOnlySupertypeRefs(classId);   // brings javaOnlyRefIndex_ up to date
       var refs = this.javaOnlyRefIndex_;
-      return Object.keys(refs).find(function(target) {
+      return Object.keys(refs).filter(function(target) {
         return refs[target].some(function(r) { return r.sourceClassId === classId && r.kind === 'javaExtends'; });
       });
     },
@@ -3870,6 +3888,23 @@ foam.CLASS({
         }
       }
       return out;
+    },
+
+    function findJavaOnlyTypes(name) {
+      /**
+       * What getJavaOnlyClasses has under this id or short name; else the member
+       * class of this id, known from the header that names its supertype.
+       */
+      var found = this.getJavaOnlyClasses().filter(function(c) { return c.id === name || c.name === name; });
+      if ( found.length ) return found;
+      for ( var file in this.javaTypesCache_ ) {
+        var parsed = this.javaTypesCache_[file].parsed;
+        // A top-level type left out above is a model's: it is no java-only class.
+        if ( ! parsed || parsed.types.some(function(t) { return t.id === name; }) ) continue;
+        var s = parsed.supers.find(function(s) { return s.of === name; });
+        if ( s ) found.push({ id: name, name: name.split('.').pop(), file: file, line: s.ofLine - 1, kind: this.JAVA_SYMBOL_KINDS[s.ofKind] || 5 });
+      }
+      return found;
     },
 
     function resolveJavaOnlyRefs_() {

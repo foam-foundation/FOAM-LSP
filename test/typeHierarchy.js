@@ -87,15 +87,23 @@ section('Subtypes that only a .java file declares');
 (function() {
   var fs_ = require('fs'), path_ = require('path');
   var tmp = fs_.mkdtempSync(path_.join(require('os').tmpdir(), 'foam-lsp-java-'));
-  var pom = { location: tmp, javaFiles: [ { name: 'ProbeImpl' } ] };
+  // The second entry has no file: nothing of it is parsed.
+  var pom = { location: tmp, javaFiles: [ { name: 'ProbeImpl' }, { name: 'ProbeGone' } ] };
   var CA  = 'foam.lang.ContextAware', uri = 'file://' + path_.join(tmp, 'ProbeImpl.java');
   fs_.writeFileSync(path_.join(tmp, 'ProbeImpl.java'), [
     'package foam.lang;',
+    'import foam.lang.ProbeImpl.Inner;',
     'public class ProbeImpl',
     '  implements ContextAware {',
     '  static class Inner extends ProbeImpl implements ContextAware {}',
     '}',
-    'interface ProbeSvc extends ContextAware {}'
+    'interface ProbeSvc extends ContextAware {}',
+    'interface ProbeTwo extends ContextAware, Detachable {}',
+    'interface ProbeDiamond extends ProbeSvc, ProbeTwo {}',
+    'interface ProbeLoop extends ProbeBack {}',
+    'interface ProbeBack extends ProbeLoop {}',
+    'class ProbeLeaf extends Inner {}',
+    'class ProbeTask extends java.util.TimerTask {}'
   ].join('\n'));
   foam.poms.push(pom);
   try {
@@ -103,7 +111,7 @@ section('Subtypes that only a .java file declares');
     var subs = tyHandler.subtypes(tyHandler.itemFor_(CA));
     var mine = subs.filter(function(s) { return s.uri === uri; });
     test(mine.map(function(s) { return s.detail + ':' + s.range.start.line + ':' + s.kind; }).join() ===
-      'foam.lang.ProbeImpl:1:5,foam.lang.ProbeImpl.Inner:3:5,foam.lang.ProbeSvc:5:11',
+      'foam.lang.ProbeImpl:2:5,foam.lang.ProbeImpl.Inner:4:5,foam.lang.ProbeSvc:6:11,foam.lang.ProbeTwo:7:11',
       'subtypes has each java type at its own declaration, with its kind (got ' + JSON.stringify(mine) + ')');
     test(models > 0 && subs.some(function(s) { return s.uri.slice(-3) === '.js'; }), 'and still the models');
     var ids = subs.map(function(s) { return s.detail; });
@@ -126,8 +134,31 @@ section('Subtypes that only a .java file declares');
     test(tyHandler.subtypes(mine[0]).map(function(s) { return s.detail; }).join() === 'foam.lang.ProbeImpl.Inner',
       'a java class opens to its own subtypes');
     var impls = implHandler.locationsForClassId(CA).filter(function(l) { return l.uri === uri; });
-    test(impls.map(function(l) { return l.range.start.line; }).join() === '1,3',
+    test(impls.map(function(l) { return l.range.start.line; }).join() === '2,4',
       'implementation has the two that implement it, not the interface that extends it (got ' + JSON.stringify(impls) + ')');
+    function parentsOf(name) {
+      return tyHandler.supertypes({ data: { classId: 'foam.lang.' + name } }).map(function(s) { return s.detail.replace('foam.lang.', ''); }).join();
+    }
+    test(parentsOf('ProbeTwo') === 'ContextAware,Detachable,AbstractInterface,FObject', 'an interface has every interface it extends as supertype (got ' + parentsOf('ProbeTwo') + ')');
+    test(parentsOf('ProbeDiamond') === 'ProbeSvc,ProbeTwo,ContextAware,Detachable,AbstractInterface,FObject', 'a parent two of them share is listed once (got ' + parentsOf('ProbeDiamond') + ')');
+    test(parentsOf('ProbeLoop') === 'ProbeBack', 'a cycle ends, and no type is its own supertype (got ' + parentsOf('ProbeLoop') + ')');
+    test(parentsOf('ProbeLeaf') === 'ProbeImpl.Inner,ProbeImpl', 'a member class is listed as a supertype (got ' + parentsOf('ProbeLeaf') + ')');
+    test(parentsOf('ProbeImpl') === '', 'a java class that extends nothing has no supertype (got ' + parentsOf('ProbeImpl') + ')');
+    test(parentsOf('ProbeTask') === '', 'a library parent has no place and is left out (got ' + parentsOf('ProbeTask') + ')');
+    // `proxy: true` makes ProxyParser, which the file index has no file for.
+    var PARSER = 'foam.lib.parse.Parser';
+    var listedAt = tyHandler.subtypes(tyHandler.itemFor_(PARSER)).map(function(s) { return s.uri; })
+      .concat(implHandler.locationsForClassId(PARSER).map(function(l) { return l.uri; }));
+    test(index.getDirectSubtypes(PARSER).some(function(s) { return ! s.file; }) && listedAt.length > 0 &&
+      listedAt.every(function(u) { return u !== 'file://null'; }), 'a subtype with no known file is not listed with an empty place');
+    var inner = index.resolveSymbol('foam.lang.ProbeImpl.Inner');
+    test(!! inner && inner.javaOnly.length === 1 && inner.line === 4 && inner.kind === 5,
+      'a member class resolves by id, once though its header names two supertypes (got ' + JSON.stringify(inner) + ')');
+    // MDAO is a model, so this name is first read as a member of it.
+    var detach = index.resolveSymbol('foam.dao.MDAO.DetachSelect');
+    test(!! detach && detach.classId === 'foam.dao.MDAO.DetachSelect' && /MDAO\.java$/.test(detach.uri),
+      'a member class of a model\'s java resolves (got ' + JSON.stringify(detach) + ')');
+    test(index.resolveSymbol('foam.dao.MDAO.NoSuchMember') === null, 'a name no java file declares stays unresolved');
   } catch ( err ) {
     test(false, 'java subtypes section threw: ' + err.stack);
   } finally {
