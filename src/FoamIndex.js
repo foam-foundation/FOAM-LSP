@@ -2401,8 +2401,8 @@ foam.CLASS({
       // A refinement's own name: the class it refines is the one with members.
       var file = this.getFilePath(name);
       if ( ! file ) return null;
-      var loaded = foam.USED[name] || foam.UNUSED[name];
-      return { classId: name, uri: 'file://' + file, line: this.getClassLine(name), character: 0, kind: 5, refines: loaded && loaded.refines || this.refinedByName_(file, name) };
+      var model = foam.USED[name] || foam.UNUSED[name];
+      return { classId: name, uri: 'file://' + file, line: this.getClassLine(name), character: 0, kind: 5, refines: model && model.refines || this.refinedByName_(file, name) };
     },
 
     function refinedByName_(file, name) {
