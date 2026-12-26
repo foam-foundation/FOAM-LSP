@@ -52,6 +52,8 @@ foam.CLASS({
   methods: [
     async function handle(text, position, opt_uri, opt_context) {
       /** Resolves to the Locations of the name at the cursor, as answer_ gives them. */
+      // Naming the symbol may need what every file declares.
+      await this.index.readDeclarationsInTurns();
       var symbol = this.symbolAt_(text, position, opt_uri);
       if ( ! symbol ) return this.answer_({ rows: [], unsure: [] }, opt_context);
       return this.referencesFor(symbol, opt_context);

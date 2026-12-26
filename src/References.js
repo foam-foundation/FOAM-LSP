@@ -64,6 +64,8 @@ foam.CLASS({
        * Resolves to { rows, unsure }: rows { path, line, character, length, call, inside,
        * declaration, why }, `why` set on the unsure ones only.
        */
+      // A lookup needs what every file declares.
+      await this.index.readDeclarationsInTurns();
       var target = this.target_(symbol);
       var self = this, out = { rows: [], unsure: [] };
       var files = await require('../lib/candidates').find(this.roots, target.words);

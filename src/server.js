@@ -355,12 +355,15 @@ function start(opts) {
         // answers with the class's references and says so.
         var context = { includeDeclaration: false, unsure: true };
         if ( ! info.memberName ) return referencesHandler.referencesFor({ id: classId }, context);
-        if ( referencesHandler.isMember(classId, info.memberName) ) {
-          return referencesHandler.referencesFor({ id: classId, member: info.memberName }, context);
-        }
-        return referencesHandler.referencesFor({ id: classId }, context).then(function(found) {
-          found.note = info.memberName + ' is not a member of ' + classId + ', so these are the references of the class.';
-          return found;
+        // Telling a member may need what every file declares.
+        return index.readDeclarationsInTurns().then(function() {
+          if ( referencesHandler.isMember(classId, info.memberName) ) {
+            return referencesHandler.referencesFor({ id: classId, member: info.memberName }, context);
+          }
+          return referencesHandler.referencesFor({ id: classId }, context).then(function(found) {
+            found.note = info.memberName + ' is not a member of ' + classId + ', so these are the references of the class.';
+            return found;
+          });
         });
       }
       case 'typeDefinition': {

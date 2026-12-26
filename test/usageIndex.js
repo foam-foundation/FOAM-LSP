@@ -82,6 +82,46 @@ module.exports.done = (async function() {
     var over = placesOf(await refsOf({ id: 'test.refs.Over', member: 'doIt' }, { includeDeclaration: false }));
     test(over.indexOf(lineOf('Sub.js', 'this.doIt()')) === -1, 'references: asked of an override, the calls on another subclass are left out');
 
+    // A git folder, asked again once its words are read.
+    var repo = fsR.realpathSync(fsR.mkdtempSync(pathR.join(require('os').tmpdir(), 'foam-lsp-words-')));
+    try {
+      var write = function(name, text) { fsR.writeFileSync(pathR.join(repo, name), text); };
+      require('child_process').execFileSync('git', [ 'init', '-q', repo ], { env: require('../lib/manifest').gitEnv() });
+      write('.gitignore', 'ignored.js\n');
+      write('tracked.js', 'a.zebra(); b$c();\n');
+      write('longer.js', 'a.zebras();\n');
+      write('ignored.js', 'a.zebra();\n');
+      write('edited.js', 'a.lion();\n');
+      write('gone.js', 'a.zebra();\n');
+      fsR.symlinkSync('tracked.js', pathR.join(repo, 'link.js'));
+      require('child_process').execFileSync('git', [ '-C', repo, 'add', 'tracked.js', 'link.js' ], { env: require('../lib/manifest').gitEnv() });
+      var candidates = require('../lib/candidates');
+      var named = async function(word) {
+        return ( await candidates.find([ repo ], [ word ]) ).map(function(f) { return pathR.basename(f); }).join(' ');
+      };
+      var bySearch = await named('zebra');
+      await candidates.prepare(repo);
+      var byWords = await named('zebra');
+      test(bySearch === 'gone.js tracked.js' && byWords === bySearch,
+        'candidates: the read words name the files git grep names (got ' + bySearch + ' / ' + byWords + ')');
+      write('edited.js', 'a.zebra();\n');
+      write('new.js', 'x.zebra$;\n');
+      fsR.rmSync(pathR.join(repo, 'gone.js'));
+      var after = await named('zebra');
+      test(after === 'edited.js new.js tracked.js', 'candidates: a saved, a new and a removed file show (got ' + after + ')');
+      test(( await named('b$c') ) === 'tracked.js', 'candidates: a name no single word holds is searched by git');
+    } finally {
+      fsR.rmSync(repo, { recursive: true, force: true });
+    }
+
+    // What every file declares is read in turns, and a file saved meanwhile is read again.
+    var fresh = foam.parse.lsp.FoamIndex.create();
+    var reading = fresh.readDeclarationsInTurns();
+    test(fresh.declFiles_ === undefined || fresh.declFiles_ === null, 'declarations: nothing is set before every file is read');
+    await reading;
+    test(Object.keys(fresh.declarations_().classes).length > 1000 && !! fresh.declaredClass('foam.lang.FObject'),
+      'declarations: read in turns they hold the classes of the project');
+
     var klass = placesOf(await refsOf({ id: 'test.refs.Base' }, { includeDeclaration: false }));
     test([ lineOf('Sub.js', 'extends:'), lineOf('User.js', 'as Root'), lineOf('User.js', 'this.Root.create'), lineOf('Server.js', 'javaImports') ]
       .every(function(p) { return klass.indexOf(p) !== -1; }),
