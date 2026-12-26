@@ -67,6 +67,11 @@ foam.CLASS({
 
     function handle(text, opt_uri) {
       /** Returns encoded semantic tokens array for the file. */
+      var self = this;
+      return this.resolver.binder.world.request(function() { return self.tokens_(text, opt_uri); });
+    },
+
+    function tokens_(text, opt_uri) {
       var models = this.cache.getModels(opt_uri || '', text);
       var tokens = [];
 

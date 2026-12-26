@@ -39,6 +39,14 @@ foam.CLASS({
   ],
 
   methods: [
+    function request(f) {
+      /** Runs `f` as one request: each file and member is looked up once. A nested call shares the memo. */
+      if ( this.memo ) return f();
+      this.memo = new Map();
+      try { return f(); }
+      finally { this.memo = null; }
+    },
+
     function file(path) {
       /** { models } of a file on disk, or of the open one, or null. Only what member() and place() read is kept. */
       if ( this.opened && this.opened.path === path ) return this.opened;

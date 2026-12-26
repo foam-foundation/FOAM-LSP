@@ -280,6 +280,19 @@ test(oneU2('5:11', 8, 'u2Styling') && oneU2('6:9', 11, 'u2Styling') &&
 test(oneU2('8:18', 7, 'u2Reactive'), 'Semantic tokens: dynamic() carries u2Reactive');
 test(! u2Tok['9:12'] && ! u2Tok['10:14'], 'Semantic tokens: no u2 token in a comment or a string');
 
+// One request looks at each file once, and the memo ends with it, also when it throws.
+var fsReal = require('fs'), statReal = fsReal.statSync, statted = {};
+var memoText = "foam.CLASS({ package: 't', name: 'M', requires: [ 'foam.core.auth.User' ], methods: [ function f() {\n" +
+  "  var u = this.User.create(), v = this.User.create(); u.email; u.firstName; v.lastName; v.id;\n} ] });";
+fsReal.statSync = function(p) { statted[p] = ( statted[p] || 0 ) + 1; return statReal.apply(this, arguments); };
+try { semanticHandler.handle(memoText, 'file:///tmp/lsptest-memo.js'); }
+finally { fsReal.statSync = statReal; }
+var userFiles = Object.keys(statted).filter(function(p) { return /auth\/User\.js$/.test(p); });
+test(userFiles.length === 1 && statted[userFiles[0]] === 1, 'Semantic tokens: a file is looked at once a request');
+var world = semanticHandler.resolver.binder.world, threw;
+try { world.request(function() { throw new Error('boom'); }); } catch ( e ) { threw = e.message; }
+test(threw === 'boom' && ! world.memo, 'The memo of a request ends when it throws');
+
 var u2Off = foam.parse.lsp.handlers.SemanticTokenHandler.create({
   index: h.index, cache: h.cache,
   featureConfig: require('../src/FeatureConfig').load({ initOptions: { features: { 'semanticTokens.u2': false } } })
