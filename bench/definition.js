@@ -347,26 +347,29 @@ function score(rows, old, now, outDir) {
 
 // ----
 
-const argv = process.argv.slice(2);
-if ( argv[0] === '--positions' ) positions(argv[1], argv[2], +argv[3], argv[4]);
-else if ( argv[0] === '--answers' ) answers(argv[1], argv[2], argv[3], argv[4]);
+if ( require.main !== module ) module.exports = { boot: boot, hash: hash };
 else {
-  const at = argv.indexOf('--per'), per = at === -1 ? 1500 : +argv.splice(at, 2)[1];
-  if ( argv.length !== 4 ) { console.error('usage: definition.js <root> <truth dir> <ref> <out dir> [--per N]'); process.exit(2); }
-  const [ root, truthDir, ref, outDir ] = [ path.resolve(argv[0]), path.resolve(argv[1]), argv[2], path.resolve(argv[3]) ];
-  fs.mkdirSync(outDir, { recursive: true });
-  const child = function(args) { execFileSync(process.execPath, [ __filename ].concat(args), { stdio: [ 'ignore', 'inherit', fs.openSync(path.join(outDir, 'boot.log'), 'a') ], maxBuffer: 1 << 28 }); };
-  const file = function(n) { return path.join(outDir, n); };
-  if ( ! fs.existsSync(file('positions.json')) ) child([ '--positions', root, truthDir, String(per), file('positions.json') ]);
-  // <ref>'s server, in a folder of its own.
-  if ( ! fs.existsSync(file('old.json')) ) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-ref-'));
-    const tar = execFileSync('git', [ '-C', repo, 'archive', ref ], { maxBuffer: 1 << 28 });
-    execFileSync('tar', [ '-x', '-C', dir ], { input: tar });
-    child([ '--answers', root, dir, file('positions.json'), file('old.json') ]);
-    fs.rmSync(dir, { recursive: true, force: true });
+  const argv = process.argv.slice(2);
+  if ( argv[0] === '--positions' ) positions(argv[1], argv[2], +argv[3], argv[4]);
+  else if ( argv[0] === '--answers' ) answers(argv[1], argv[2], argv[3], argv[4]);
+  else {
+    const at = argv.indexOf('--per'), per = at === -1 ? 1500 : +argv.splice(at, 2)[1];
+    if ( argv.length !== 4 ) { console.error('usage: definition.js <root> <truth dir> <ref> <out dir> [--per N]'); process.exit(2); }
+    const [ root, truthDir, ref, outDir ] = [ path.resolve(argv[0]), path.resolve(argv[1]), argv[2], path.resolve(argv[3]) ];
+    fs.mkdirSync(outDir, { recursive: true });
+    const child = function(args) { execFileSync(process.execPath, [ __filename ].concat(args), { stdio: [ 'ignore', 'inherit', fs.openSync(path.join(outDir, 'boot.log'), 'a') ], maxBuffer: 1 << 28 }); };
+    const file = function(n) { return path.join(outDir, n); };
+    if ( ! fs.existsSync(file('positions.json')) ) child([ '--positions', root, truthDir, String(per), file('positions.json') ]);
+    // <ref>'s server, in a folder of its own.
+    if ( ! fs.existsSync(file('old.json')) ) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-ref-'));
+      const tar = execFileSync('git', [ '-C', repo, 'archive', ref ], { maxBuffer: 1 << 28 });
+      execFileSync('tar', [ '-x', '-C', dir ], { input: tar });
+      child([ '--answers', root, dir, file('positions.json'), file('old.json') ]);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+    child([ '--answers', root, repo, file('positions.json'), file('new.json') ]);
+    const load = function(n) { return JSON.parse(fs.readFileSync(file(n))); };
+    score(load('positions.json'), load('old.json'), load('new.json'), outDir);
   }
-  child([ '--answers', root, repo, file('positions.json'), file('new.json') ]);
-  const load = function(n) { return JSON.parse(fs.readFileSync(file(n))); };
-  score(load('positions.json'), load('old.json'), load('new.json'), outDir);
 }
