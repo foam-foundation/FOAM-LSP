@@ -284,7 +284,7 @@ foam.CLASS({
             var nameEnd = j + 1;
             while ( j >= 0 && /[A-Za-z0-9_$]/.test(text[j]) ) j--;
             var name = text.substring(j + 1, nameEnd);
-            if ( name && scopeMap[name] ) return scopeMap[name];
+            if ( name && scopeMap.hasOwnProperty(name) ) return scopeMap[name];
           }
           // Array isn't one we know about — treat as top-level for now.
           return 'topKey';

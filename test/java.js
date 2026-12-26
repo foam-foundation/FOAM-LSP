@@ -709,8 +709,9 @@ section('Go to definition in Java (JavaBinder)');
     "a .java file beside a JavaScript model of its id is the class");
   check(go(mdao + "    m.^put_(null, null);\n  }\n}", hand), "MDAO.java", "put_(",
     "its member is the one in the .java file");
-  check(go(mdao + "    m.^addUniqueIndex_();\n  }\n}", hand), "MDAO.js", "addUniqueIndex_",
+  check(go(mdao + "    Object o = m.^autoIndex;\n  }\n}", hand), "MDAO.js", "autoIndex",
     "a member only the model writes is still found there");
+  none(mdao + "    m.^addUniqueIndex_();\n  }\n}", "a method only the JavaScript model beside a .java file has is not Java's", hand);
   none("package jb;\nclass Hand {\n  void f(foam.dao.index.Index i) {\n    i.^toString();\n  }\n}",
     "a .java interface does not get FObject from the JavaScript model of its id", hand);
 
@@ -770,6 +771,69 @@ section('Go to definition in Java (JavaBinder)');
 
   none(model('^return;'), 'a keyword of Java is looked up nowhere');
   none(model('x.get("^localUserDAO");'), 'a string of Java that is no class');
+
+  // `requires:` names a class for JavaScript; in Java the name is the class itself.
+  check(go(model('^User.create();', "  requires: [ 'foam.core.auth.User' ],\n")), 'User.js', 'foam.CLASS', 'an entry of requires: does not hide the class');
+  check(go(model('int limit = 1;\nint n = 0;\nif ( n <= 0 || n > ^limit ) return;')), 'Fix.js', 'int limit = 1', 'a range check declares nothing');
+  check(go(model('int n = 0;\nif ( n < 1 && n > (who).^getFirstName().length() ) return;')), 'User.js', 'firstName', 'a comparison before a bracket is no generic call');
+  check(go(model('Object t = null;\nif ( t instanceof ^foam.lang.FOAMException ) return;')), 'FOAMException.js', 'foam.CLASS', 'the first word of a full name, where a type stands');
+  check(go(model('', "  javaCode: `\n    public ^Fix(String s) { }\n  `,\n")), 'Fix.js', 'foam.CLASS', 'the name of a constructor is the class');
+  check(go(model('new User().^getGroup();')), 'User.js', "inverseName: 'group'", 'the getter of a relationship');
+  check(go(model('new User().^setGroup("");')), 'User.js', "inverseName: 'group'", 'its setter');
+  check(go(model('new User().setGroup("").^getFirstName();')), 'User.js', 'firstName', 'which keeps the class');
+  var live = "foam.CLASS({ package: 'foam.box', name: 'SubBox', extends: 'foam.box.ProxyBox', methods: [ { name: 'run', javaCode: `getDelegate().^send(null);` } ] });";
+  check(go(live), 'Box.js', "name: 'send'", 'a call without this. finds what only the loaded class has');
+  check(go(model('foam.dao.EasyDAO e = null;\ne.getCSpec().^getServe();')), 'CSpec.js', "name: 'serve'", 'type: says more than a default of:');
+  check(go(model('getBoss().^getFirstName();', "  imports: [ 'foam.core.auth.User boss?' ],\n")), 'User.js', 'firstName', 'an import written with its type has it');
+  var inner = "  classes: [ { name: 'Inner', methods: [ { name: 'go', javaCode: `^User u;` } ] } ],\n";
+  check(go(model('', inner)), 'User.js', 'foam.CLASS', 'a class under classes: has the javaImports of its outer class');
+  var pipe = "foam.CLASS({ package: 'foam.dao', name: 'Outer', classes: [ { name: 'Inner', methods: [ { name: 'go', javaCode: `^DAO d;` } ] } ] });";
+  check(go(pipe), 'DAO.js', 'foam.INTERFACE', 'and its package');
+  [ 'constructor', 'toString' ].forEach(function(name) {
+    var src = model('^' + name + ' c = null;'), at = src.indexOf('^'), threw;
+    try { defHandler.javaBinder.at(src.replace('^', ''), at, '/nowhere/jb/Fix.js'); } catch ( e ) { threw = e.message; }
+    test(! threw, 'a type named ' + name + ' reads nothing of Object.prototype ' + ( threw || '' ));
+  });
+  var mixed = function(code) {
+    return "foam.CLASS({ package: 'jb', name: 'M', implements: [ 'foam.mlang.Expressions' ], javaImports: [ 'foam.core.auth.User' ], methods: [ { name: 'run', javaCode: `" + code + "` } ] });";
+  };
+  none(mixed('^EQ(null, null);'), 'a function only JavaScript has does not answer a Java call');
+  none(mixed('new User().^equals(null);'), 'nor does equals');
+  check(go(mixed('new User().^toString();')), 'refinements.js', "name: 'toString'", 'toString is where Java declares it');
+
+  // Declarations.
+  check(go(model('Object o = null;\nif ( o instanceof User title && ^title.getId() > 0 ) return;')), 'Fix.js', 'instanceof User title', 'a pattern variable');
+  check(go(model('Object o = null;\nif ( ! ( o instanceof final User title ) ) return;\n^title.getId();')), 'Fix.js', 'User title', 'and after a negated test');
+  check(go(model('int i = 0, title = 0;\n^title++;')), 'Fix.js', 'int i = 0, title', 'the second name of a declaration');
+  check(go(model('for ( int i = 0, title = 2 ; i < ^title ; i++ ) ;')), 'Fix.js', 'int i = 0, title', 'the same in a for');
+  check(go(model('int i = new java.util.HashMap<String, User, Object>().size();\nObject o = ^User.FIRST_NAME;')), 'User.js', 'foam.CLASS', 'a comma between type arguments starts no name');
+  check(go(model('switch ( 1 ) { case ^title -> run(); }')), 'Fix.js', "name: 'title'", 'a switch label is no lambda parameter');
+  check(go(model('{ User title = null; }\n^title.toString();')), 'Fix.js', "name: 'title'", 'a local ends with its block');
+
+  var refined = "foam.CLASS({ package: 'jb', name: 'Fix', methods: [ { name: 'run', javaCode: `^User u;` } ] });\n" +
+    "foam.CLASS({ package: 'jb', name: 'FixRefine', refines: 'jb.Fix', javaImports: [ 'foam.core.auth.User' ] });";
+  check(go(refined), 'User.js', 'foam.CLASS', 'the javaImports of a refinement count');
+  check(go('class Hand {\n  enum Mode { ON, OFF }\n  void f() { Mode m = Mode.^ON; }\n}', javaPath), 'Hand.java', 'ON, OFF', '.java: a constant of an enum is declared');
+
+  // A .java file is read again when its time changes, at the same size.
+  (function() {
+    var dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'jb-')), file = path.join(dir, 'Kept.java');
+    var write = function(name, time) { fs.writeFileSync(file, 'class Kept { int ' + name + '; }'); fs.utimesSync(file, time, time); };
+    var read = function() { return defHandler.javaBinder.readJava_(file).u.decls[0].name; };
+    write('aa', 1000);
+    var first = read();
+    write('bb', 2000);
+    test(first === 'aa' && read() === 'bb', 'a .java file that changed is read again');
+    fs.rmSync(dir, { recursive: true });
+  })();
+
+  // An import written with its type, wherever else it is read.
+  var typed = "foam.CLASS({ package: 'jb', name: 'Typed', imports: [ 'foam.core.auth.AuthService auth?', 'foam.dao.DAO userDAO as users' ] });";
+  var names = JSON.stringify([ 'auth', 'users' ]);
+  test(JSON.stringify(cache.resolveImports('file:///nowhere/jb/Typed.js', typed)) === names, 'a typed import has its name');
+  test(JSON.stringify(analyzer.parseImports(typed)) === names, 'and in half-typed text');
+  var supers = require('../lib/javaTypes')('class A extends constructor {}\n').supers;
+  test(supers[0].name === 'constructor', 'javaTypes takes no name from Object.prototype');
 
   // Text cut off at the cursor.
   [ 'who.^', 'who.getFirstName(^', '((User) ^', 'new User.Builder(x).^set', 'foam.mlang.^' ].forEach(function(code) {

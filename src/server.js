@@ -131,54 +131,29 @@ function start(opts) {
     quit();
   });
 
-  // --- git HEAD watch (opt-in) ---------------------------------------------
+  // --- git watch (opt-in) ---------------------------------------------------
   // The registry reflects the boot-time checkout. A branch switch rewrites
   // files wholesale with no didSave, so answers silently go stale. When the
   // client sets FOAM_LSP_EXIT_ON_HEAD_CHANGE (the MCP wrapper does — it
-  // reboots us lazily on the next tool call), exit as soon as a watched
-  // repo's HEAD changes. Editors don't set it: a didSave-driven refresh plus
-  // a visible restart is better UX than a surprise server exit.
-  // HEAD content only changes on checkout/switch/rebase — not on commit —
-  // so normal work never triggers this.
+  // reboots us lazily on the next tool call), exit as soon as git moves files
+  // in a watched repo (src/gitWatch.js; a plain commit does not). Editors don't
+  // set it: a didSave-driven refresh plus a visible restart is better UX than a
+  // surprise server exit.
   var fs_   = require('fs');
   var path_ = require('path');
-
-  function resolveHeadPath(root) {
-    // .git is a directory in a normal checkout, but a "gitdir: <path>" file
-    // in worktrees and submodules.
-    var dotGit = path_.join(root, '.git');
-    try {
-      var gitdir = dotGit;
-      if ( fs_.statSync(dotGit).isFile() ) {
-        var m = fs_.readFileSync(dotGit, 'utf8').match(/^gitdir:\s*(.+)\s*$/m);
-        if ( ! m ) return null;
-        gitdir = path_.resolve(root, m[1].trim());
-      }
-      var head = path_.join(gitdir, 'HEAD');
-      fs_.accessSync(head);
-      return head;
-    } catch (e) { return null; }
-  }
-
-  function readHead(p) {
-    try { return fs_.readFileSync(p, 'utf8'); } catch (e) { return ''; }
-  }
 
   if ( process.env.FOAM_LSP_EXIT_ON_HEAD_CHANGE && ! headWatched ) {
     headWatched = true;
     // Watch the project repo and its foam3; they are one directory when the
     // project is foam3 itself.
     var roots = globalThis.__foamLSPRoots__;
-    var headPaths = [ roots.project, roots.foam3 ].
-      filter(function(p, i, a) { return a.indexOf(p) === i; }).
-      map(resolveHeadPath).filter(function(p) { return p; });
-    var headBaseline = headPaths.map(readHead);
+    var movedSince = require('./gitWatch')([ roots.project, roots.foam3 ].
+      filter(function(p, i, a) { return a.indexOf(p) === i; }));
     setInterval(function() {
-      for ( var i = 0 ; i < headPaths.length ; i++ ) {
-        if ( readHead(headPaths[i]) !== headBaseline[i] ) {
-          console.error('[LSP] git HEAD changed (' + headPaths[i] + ') — exiting so the client boots a fresh index');
-          process.exit(0);
-        }
+      var moved = movedSince();
+      if ( moved ) {
+        console.error('[LSP] git moved files (' + moved + ') — exiting so the client boots a fresh index');
+        process.exit(0);
       }
     }, Math.max(1000, Number(process.env.FOAM_LSP_HEAD_POLL_MS) || 10000)).unref();
   }
@@ -237,6 +212,16 @@ function start(opts) {
 
   function respondError(id, code, message) {
     send({ jsonrpc: '2.0', id: id, error: { code: code, message: message } });
+  }
+
+  // A request whose handler threw. An editor gets the empty answer; a client
+  // that set initializationOptions.errorsAsErrors (the MCP bridge) gets the
+  // error, since it would print an empty answer as "No results".
+  var errorsAsErrors = false;
+  function failed(id, what, e, empty) {
+    console.error('[LSP] ' + what + ' error:', e.message);
+    if ( errorsAsErrors ) respondError(id, -32603, what + ' failed: ' + e.message);
+    else respond(id, empty);
   }
 
   function notify(method, params) {
@@ -408,6 +393,10 @@ function start(opts) {
     return !! doc && fileClassifier.classify(uri, doc.text) === 'class';
   }
 
+  function isJavaDoc(uri, doc) {
+    return !! doc && /\.java$/.test(uri);
+  }
+
   function isJrlFile(uri) {
     return uri && uri.endsWith('.jrl');
   }
@@ -460,6 +449,8 @@ function start(opts) {
     // pom.js whose foam.POM( was broken mid-edit, invalidating the cache but
     // never re-pushing the diagnostics.
     var savedKind = fileClassifier.classify(uri, doc.text);
+    // Its last class is gone (deleted, commented out): that is a class save too.
+    if ( savedKind === 'other' && index.hasClassesFrom(uriToPath_(uri)) ) savedKind = 'class';
     if ( savedKind === 'pom' && typeof index.invalidatePomCache === 'function' ) {
       var pomPath = uriToPath_(uri);
       if ( pomPath ) index.invalidatePomCache(pomPath);
@@ -486,9 +477,9 @@ function start(opts) {
       var sourcePath;
       try { sourcePath = uriToPath_(uri); }
       catch ( e ) { require('./logError').logLspError('reindex: source path of ' + uri, e); }
-      index.reregisterModels(models, sourcePath);
-
-      // The classes defined in this file feed the targeted re-analyze pass below.
+      // The classes this file defines, or did, feed the targeted re-analyze pass below.
+      changedClassIds = index.reregisterModels(models, sourcePath);
+      refreshGrammar_();
       for ( var i = 0 ; i < models.length ; i++ ) {
         var classId = fileModelCache.getClassId(models[i]);
         if ( classId ) changedClassIds.push(classId);
@@ -644,6 +635,7 @@ function start(opts) {
   //
   //   list:   true  -> the empty answer is a fresh [], otherwise null
   //   anyDoc: true  -> any open document will do; the default demands a class
+  //   java: true    -> a .java file is answered too
   var DOC_REQUESTS = {
     'textDocument/documentSymbol':       { list: true,
       run: function(doc, p) { return symbolHandler.handle(doc.text, p.textDocument.uri); } },
@@ -661,7 +653,7 @@ function start(opts) {
       run: function(doc, p) { return codeActionHandler.handle(doc.text, p.range, p.context, p.textDocument.uri); } },
     'textDocument/documentHighlight':    { list: true, anyDoc: true,
       run: function(doc, p) { return documentHighlightHandler.handle(doc.text, p.position); } },
-    'textDocument/signatureHelp':        {
+    'textDocument/signatureHelp':        { java: true,
       run: function(doc, p) { return signatureHelpHandler.handle(doc.text, p.position, p.textDocument.uri); } },
     'textDocument/prepareRename':        {
       run: function(doc, p) { return renameHandler.prepare(doc.text, p.position); } },
@@ -669,7 +661,7 @@ function start(opts) {
       run: function(doc, p) { return renameHandler.handle(doc.text, p.position, p.newName, documents); } },
     'textDocument/prepareTypeHierarchy': {
       run: function(doc, p) { return typeHierarchyHandler.prepare(doc.text, p.position, p.textDocument.uri); } },
-    'textDocument/typeDefinition':       {
+    'textDocument/typeDefinition':       { java: true,
       run: function(doc, p) { return typeDefinitionHandler.handle(doc.text, p.position, p.textDocument.uri); } },
     'textDocument/prepareCallHierarchy': {
       run: function(doc, p) { return callHierarchyHandler.prepare(doc.text, p.position, p.textDocument.uri); } },
@@ -692,16 +684,25 @@ function start(opts) {
     // to happen.
     var empty = route.list ? [] : null;
 
-    if ( ! ( route.anyDoc ? !! doc : isClassDoc(uri, doc) ) ) { respond(id, empty); return; }
+    if ( ! ( route.anyDoc ? !! doc : isClassDoc(uri, doc) || route.java && isJavaDoc(uri, doc) ) ) { respond(id, empty); return; }
     try {
       respond(id, route.run(doc, params));
     } catch (e) {
-      console.error('[LSP] ' + method.split('/').pop() + ' error:', e.message);
-      respond(id, empty);
+      failed(id, method.split('/').pop(), e, empty);
     }
   }
 
+  // The grammar holds the list of class ids (completion, unknown-class
+  // findings), so the index drops it at each save, of any client.
+  function refreshGrammar_() {
+    if ( grammar === index.getGrammar() ) return;
+    grammar = index.getGrammar();
+    [ completionHandler, diagnosticsHandler, diagnosticsHandler.typingChecker, symbolHandler, inlayHintHandler ].
+      forEach(function(h) { h.grammar = grammar; });
+  }
+
   function handleMessage(msg) {
+    refreshGrammar_();
     var method = msg.method;
     var params = msg.params;
     var id     = msg.id;
@@ -729,6 +730,7 @@ function start(opts) {
     switch ( method ) {
       case 'initialize':
         watchClientProcess(params && params.processId);
+        errorsAsErrors = !! ( params && params.initializationOptions && params.initializationOptions.errorsAsErrors );
         // Feature toggles: defaults < foam-lsp.json at the workspace root <
         // this client's initializationOptions.foam. Handlers were created at
         // start()-scope with the all-defaults config; hand them the merged one
@@ -1104,19 +1106,17 @@ function start(opts) {
             var result = jrlHandler.handleHover(doc.text, params.position, params.textDocument.uri);
             respond(id, result);
           } catch (e) {
-            console.error('[LSP] JRL hover error:', e.message);
-            respond(id, null);
+            failed(id, 'JRL hover', e, null);
           }
           break;
         }
-        if ( ! isClassDoc(params.textDocument.uri, doc) ) { respond(id, null); break; }
+        if ( ! isClassDoc(params.textDocument.uri, doc) && ! isJavaDoc(params.textDocument.uri, doc) ) { respond(id, null); break; }
         try {
           var result = hoverHandler.handle(doc.text, params.position, params.textDocument.uri);
           console.error('[LSP] hover: success');
           respond(id, result);
         } catch (e) {
-          console.error('[LSP] hover error:', e.message);
-          respond(id, null);
+          failed(id, 'hover', e, null);
         }
         break;
 
@@ -1129,8 +1129,7 @@ function start(opts) {
             var result = jrlHandler.handleDefinition(doc.text, params.position, params.textDocument.uri);
             respond(id, result);
           } catch (e) {
-            console.error('[LSP] JRL definition error:', e.message);
-            respond(id, null);
+            failed(id, 'JRL definition', e, null);
           }
           break;
         }
@@ -1146,8 +1145,7 @@ function start(opts) {
           console.error('[LSP] definition: success');
           respond(id, result);
         } catch (e) {
-          console.error('[LSP] definition error:', e.message);
-          respond(id, null);
+          failed(id, 'definition', e, null);
         }
         break;
 
@@ -1228,8 +1226,7 @@ function start(opts) {
           var bnInfo = index.resolveSymbol(params && params.name);
           respond(id, bnInfo ? byNameResult(bnInfo, params && params.op) : null);
         } catch (e) {
-          console.error('[LSP] foam/byName error:', e.message);
-          respond(id, null);
+          failed(id, 'foam/byName', e, null);
         }
         break;
 
@@ -1304,8 +1301,7 @@ function start(opts) {
         try {
           respond(id, workspaceSymbolHandler.handle(params.query));
         } catch (e) {
-          console.error('[LSP] workspace/symbol error:', e.message);
-          respond(id, []);
+          failed(id, 'workspace/symbol', e, []);
         }
         break;
 
@@ -1426,8 +1422,7 @@ function start(opts) {
         try {
           respond(id, typeHierarchyHandler.supertypes(params.item));
         } catch (e) {
-          console.error('[LSP] typeHierarchy/supertypes error:', e.message);
-          respond(id, []);
+          failed(id, 'typeHierarchy/supertypes', e, []);
         }
         break;
 
@@ -1435,8 +1430,7 @@ function start(opts) {
         try {
           respond(id, typeHierarchyHandler.subtypes(params.item));
         } catch (e) {
-          console.error('[LSP] typeHierarchy/subtypes error:', e.message);
-          respond(id, []);
+          failed(id, 'typeHierarchy/subtypes', e, []);
         }
         break;
 
@@ -1470,8 +1464,7 @@ function start(opts) {
           }
           respond(id, { kind: 'full', items: items });
         } catch (e) {
-          console.error('[LSP] textDocument/diagnostic error:', e.message);
-          respond(id, { kind: 'full', items: [] });
+          failed(id, 'textDocument/diagnostic', e, { kind: 'full', items: [] });
         }
         break;
 
@@ -1479,8 +1472,7 @@ function start(opts) {
         try {
           respond(id, callHierarchyHandler.incomingCalls(params.item));
         } catch (e) {
-          console.error('[LSP] callHierarchy/incomingCalls error:', e.message);
-          respond(id, []);
+          failed(id, 'callHierarchy/incomingCalls', e, []);
         }
         break;
 
@@ -1488,8 +1480,7 @@ function start(opts) {
         try {
           respond(id, callHierarchyHandler.outgoingCalls(params.item));
         } catch (e) {
-          console.error('[LSP] callHierarchy/outgoingCalls error:', e.message);
-          respond(id, []);
+          failed(id, 'callHierarchy/outgoingCalls', e, []);
         }
         break;
 

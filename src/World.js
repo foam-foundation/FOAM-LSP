@@ -88,6 +88,7 @@ foam.CLASS({
       var name = str('name'), pkg = str('package');
       var id   = outer ? outer + '.' + name : ( pkg && type !== 'LIB' ? pkg + '.' + name : name );
       var m    = { id: refines ? '' : id, refines: refines, type: type, node: node, line: placeOf(at).line, members: new Map() };
+      if ( outer ) m.outer = outer;
       out.push(m);
 
       if ( str('extends') ) m.extends = str('extends');
@@ -114,15 +115,20 @@ foam.CLASS({
         if ( ! p ) return;
         if ( list === 'imports' || list === 'requires' ) {
           decl.items(p.value).forEach(function(el) {
-            var parts = ( decl.str(el) || '' ).trim().replace('?', '').split(/\s+as\s+/);
+            var written = decl.str(el) || '', parts = written.trim().split(/\s+as\s+/), type;
             // { path: 'a.B', name: 'C' } or, of imports:, { key: 'a', name: 'b' }
             if ( el.type === 'ObjectExpression' ) {
               var of = function(k) { var v = decl.keys(el).get(k); return v && decl.str(v.value); };
               parts = [ list === 'requires' ? of('path') : of('key') || of('name'), of('name') ];
+              type = of('javaType') || of('type');
+            } else if ( list === 'imports' ) {
+              var imp = require('../lib/importEntry')(written);
+              parts = imp ? [ imp.key, imp.name ] : [];
+              type = imp && imp.type;
             }
             if ( ! parts[0] ) return;
             var alias = parts[1] || ( list === 'requires' ? parts[0].split('.').pop() : parts[0] );
-            add(alias, list, el.start, { target: parts[0] });
+            add(alias, list, el.start, type ? { target: parts[0], typeName: type } : { target: parts[0] });
           });
           return;
         }
@@ -141,6 +147,7 @@ foam.CLASS({
           var member = m.members.get(decl.str(k.get('name').value));
           if ( ! member ) return;
           if ( k.get('args') ) member.args = world.readArgs(k.get('args').value);
+          if ( k.get('javaCode') || k.get('abstract') ) member.java = true;
           [ 'of', 'class', 'type', 'javaType' ].forEach(function(key) {
             var v = k.get(key) && decl.str(k.get(key).value);
             if ( v ) member[key === 'class' ? 'propClass' : key === 'type' ? 'typeName' : key] = v;

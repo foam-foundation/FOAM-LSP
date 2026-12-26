@@ -106,7 +106,8 @@ foam.CLASS({
 
     function buildRequiresMap(model) {
       /** Build { alias: fullClassId } from model.requires, handling 'as' aliases. */
-      var map = {};
+      // No prototype: a name from source may be `toString`.
+      var map = Object.create(null);
       var requires = model ? model.requires || [] : [];
       for ( var i = 0 ; i < requires.length ; i++ ) {
         var parsed = this.parseRequiresEntry(requires[i]);
@@ -168,8 +169,8 @@ foam.CLASS({
         var imports = model.imports || [];
         for ( var i = 0 ; i < imports.length ; i++ ) {
           var imp = imports[i];
-          var name = typeof imp === 'string' ? imp : imp.name;
-          out.push(name.replace(/\?$/, ''));
+          var name = typeof imp === 'string' ? ( require('../lib/importEntry')(imp) || {} ).name : imp.name;
+          if ( name ) out.push(name.replace(/\?$/, ''));
         }
         return out;
       }
@@ -243,16 +244,11 @@ foam.CLASS({
       };
 
       // Generic capturer for any foam.<TYPE>(model). Sets type_ from the call
-      // name (FSM → 'FSM') and a best-effort default `class` axiom so the
-      // FOAM JSON serializer can still round-trip the captured model.
+      // name (FSM → 'FSM'); the real function sets the model's `class`.
       var captureGeneric = function(typeName) {
         return function(m) {
           if ( ! m ) return;
           m.type_ = typeName;
-          if ( ! m.class ) {
-            m.class = 'foam.lang.' + typeName.charAt(0)
-              + typeName.slice(1).toLowerCase() + 'Model';
-          }
           captureClass(m);
         };
       };
@@ -326,7 +322,13 @@ foam.CLASS({
           this.evalIndividualBlocks_(text, context, calls, evalState);
         }
         // RuntimeError after some models captured — partial results are fine
+        // A reader must not take a class missing from them as removed.
+        models.partial = true;
       }
+
+      // A save registers these models, so their functions run later and look names up
+      // here: emptied, they find the real foam, require and timers.
+      Object.keys(context).forEach(function(k) { delete context[k]; });
 
       return models;
     },

@@ -20,6 +20,9 @@ foam.CLASS({
     OBJECT_HOOKS: [ 'factory', 'expression', 'adapt', 'preSet', 'postSet', 'getter', 'setter' ],
     // Calls whose function argument FOAM runs with the same `this`.
     SAME_THIS_CALLS: [ 'slot', 'dynamic' ],
+    // Keys of a property, action or section whose function FOAM calls with the members its parameters name.
+    FILLED_BY_NAME: [ 'validateObj', 'internalValidateObj', 'visibility', 'createVisibility', 'readVisibility', 'updateVisibility',
+      'isAvailable', 'isEnabled', 'confirmationRequired', 'toolTip', 'title', 'subTitle' ],
     // Lists of member names of the class that holds them.
     NAME_LISTS: [ 'tableColumns', 'searchColumns', 'ids' ]
   },
@@ -140,7 +143,8 @@ foam.CLASS({
       if ( node.type !== 'Identifier' || ! parent ) return { kind: 'other' };
       if ( parent.type === 'MemberExpression' && parent.property === node && ! parent.computed ) return { kind: 'other' };
       var model = this.modelAt_(nodes);
-      if ( parent.type === 'Property' && parent.key === node ) return { kind: 'key' };
+      // A key of an entry of an enum's values: names a property of the enum.
+      if ( parent.type === 'Property' && parent.key === node ) return { kind: this.isValueKey_(nodes, model) ? 'declared' : 'key' };
       if ( /Function/.test(parent.type) && parent.id === node )
         return { kind: model && this.isMemberFunction_(nodes, nodes.length - 2, model) ? 'declared' : 'other' };
       for ( var i = nodes.length - 2 ; i >= 0 ; i-- ) {
@@ -151,10 +155,27 @@ foam.CLASS({
         var up = nodes[i - 1], call = up && up.type === 'CallExpression' && up.callee.property;
         if ( param && up && ( up.type === 'Property' && up.key.name === 'expression' || call && this.SAME_THIS_CALLS.indexOf(call.name) !== -1 ) )
           return { kind: 'bound' };
+        if ( param && model && up && up.type === 'Property' && this.FILLED_BY_NAME.indexOf(up.key.name) !== -1 &&
+             this.hasMember(model.id, node.name.split('$')[0]) )
+          return { kind: 'bound' };
         var t = this.local_(node, nodes, new Set());
         return { kind: 'local', id: t && ( t.inst || t.cls ) || null };
       }
       return { kind: 'other' };
+    },
+
+    function isValueKey_(path, model) {
+      var n = path.length, list = path[n - 5];
+      return !! model && n - 6 === model.depth && list.type === 'Property' && list.key.name === 'values' &&
+        path[n - 4].type === 'ArrayExpression';
+    },
+
+    function hasMember(id, name) {
+      /** Whether a file writes the member, or the loaded class has it (from a mixin, a proxy or a relationship). */
+      if ( this.world.member(id, name).state === 'yes' ) return true;
+      var axiom = this.index.classExists(id) && this.index.getClass(id).getAxiomByName(name);
+      // The axiom map is a plain object: `valueOf` and `constructor` find Object's own.
+      return !! axiom && axiom !== ( {} )[name];
     },
 
     function row_(node, symbol, role, why) {
@@ -180,7 +201,7 @@ foam.CLASS({
       var whole  = dotted && this.world.classId(dotted);
       if ( whole ) return this.row_(node, { id: whole }, 'ref');
       var t = this.typeOf_(expr.object, path.slice(0, -2));
-      if ( t && t.cls && this.isOfInstances_(t.cls, node.name) ) return this.row_(node, { id: t.cls, member: node.name }, 'ref', 'no such member');
+      if ( t && t.cls && this.isOfInstances_(t.cls, node.name) ) return this.row_(node, { id: t.cls, member: node.name }, 'ref', 'only an instance has it');
       if ( t ) return this.memberRow_(node, t.inst || t.cls, node.name, 'ref');
       // What else starts with a package's name is a package or a LIB, which is no member.
       if ( dotted && this.index.isPackageRoot(dotted.slice(0, dotted.indexOf('.'))) ) return null;

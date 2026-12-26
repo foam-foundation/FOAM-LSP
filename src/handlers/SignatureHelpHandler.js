@@ -38,7 +38,8 @@ foam.CLASS({
       var blockCtx = this.analyzer.getBacktickBlockContext(text, position);
       var java     = blockCtx && blockCtx.blockKey !== 'css';
       var start    = java ? blockCtx.blockOffset : 0;
-      if ( ! blockCtx ) {
+      if ( /\.java$/.test(opt_uri || '') ) java = true;
+      else if ( ! blockCtx ) {
         // Java in a one-line string: javaCode: 'return getDelegate().put_(x, obj);'
         var quoted = /\bjava\w*\s*:\s*(['"])((?:\\.|(?!\1)[^\\\n])*)$/.exec(text.substring(text.lastIndexOf('\n', offset - 1) + 1, offset));
         if ( quoted ) { java = true; start = offset - quoted[2].length; }
@@ -109,7 +110,7 @@ foam.CLASS({
         else if ( c === '(' || c === '[' || c === '{' ) {
           if ( depth ) { depth--; continue; }
           var before = code.substring(Math.max(0, i - 200), i);
-          if ( c === '{' && /(\)|=>)\s*$/.test(before) ) return null;
+          if ( c === '{' && /(\)|=>|->)\s*$/.test(before) ) return null;
           if ( c === '(' ) {
             var m = before.match(/([A-Za-z_$][\w$]*)\s*$/);
             if ( m && keywords.indexOf(m[1]) === -1 && ! /\bfunction\s+[\w$]+\s*$/.test(before) ) {
