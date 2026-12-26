@@ -180,13 +180,23 @@ foam.CLASS({
     function codeBlocks_() {
       /** The string and template nodes of the open model file that hold Java. */
       var tree = require('../lib/read/tree'), stack = [ this.last_.root ], blocks = [];
+      var isText = function(v) { return v.type === 'TemplateLiteral' || v.type === 'Literal' && typeof v.value === 'string'; };
       while ( stack.length ) {
         var n = stack.pop();
-        if ( n.type === 'Property' && this.CODE_KEY.test(n.key.name || n.key.value) &&
-             ( n.value.type === 'TemplateLiteral' || n.value.type === 'Literal' && typeof n.value.value === 'string' ) ) blocks.push(n.value);
-        else tree.children(n).forEach(function(c) { stack.push(c); });
+        var made = this.madeJava_(n);
+        if ( made ) made.properties.forEach(function(p) { if ( p.type === 'Property' && /^(body|data)$/.test(p.key.name) && isText(p.value) ) blocks.push(p.value); });
+        if ( n.type === 'Property' && this.CODE_KEY.test(n.key.name || n.key.value) && isText(n.value) ) blocks.push(n.value);
+        else tree.children(n).forEach(function(c) { if ( blocks.indexOf(c) === -1 ) stack.push(c); });
       }
       return blocks;
+    },
+
+    function madeJava_(node) {
+      /** The object of a \`foam.java.X.create({ ... })\`, whose body and data are Java, else null. */
+      var c = node.type === 'CallExpression' && node.callee, of = c && c.type === 'MemberExpression' && c.object;
+      var made = of && c.property.name === 'create' && of.type === 'MemberExpression' && of.object.type === 'MemberExpression' &&
+        of.object.object.name === 'foam' && of.object.property.name === 'java' && node.arguments[0];
+      return made && made.type === 'ObjectExpression' ? made : null;
     },
 
     function names(text, path, wanted) {
@@ -313,7 +323,8 @@ foam.CLASS({
         var n = nodes[k], p = nodes[k - 1];
         if ( p.type !== 'Property' || p.value !== n ) continue;
         var key = p.key.name || p.key.value;
-        if ( ! this.CODE_KEY.test(key) ) continue;
+        var made = /^(body|data)$/.test(key) && nodes[k - 3] && this.madeJava_(nodes[k - 3]) === nodes[k - 2];
+        if ( ! made && ! this.CODE_KEY.test(key) ) continue;
         if ( n.type === 'TemplateLiteral' || n.type === 'Literal' && typeof n.value === 'string' ) code = n;
         break;
       }
@@ -343,6 +354,8 @@ foam.CLASS({
       /** The names a javaCode body gets from the method, action or property around it. */
       var decl = require('../lib/read/declarations'), self = this;
       var keys = decl.keys(holder);
+      // The body of a foam.java.Method takes its args: as javaCode does.
+      if ( key === 'body' ) key = 'javaCode';
       var name = keys.get('name') && decl.str(keys.get('name').value);
       if ( ! name ) return;
       var add = function(param, type, node) {
@@ -485,8 +498,12 @@ foam.CLASS({
 
     function readJava_(path) {
       var fs_ = require('fs'), stat;
+      var open = this.world.openText_(path), hit = this.files_.get(path);
+      if ( open !== undefined ) {
+        if ( ! hit || hit.ctx.text !== open ) this.files_.set(path, hit = { ctx: this.fileCtx_(open, path) });
+        return hit.ctx;
+      }
       try { stat = fs_.statSync(path); } catch ( e ) { return null; }
-      var hit = this.files_.get(path);
       if ( ! hit || hit.mtime !== stat.mtimeMs || hit.size !== stat.size ) {
         hit = { mtime: stat.mtimeMs, size: stat.size, ctx: this.fileCtx_(fs_.readFileSync(path, 'utf8'), path) };
         this.files_.set(path, hit);

@@ -14,7 +14,7 @@ The LSP boots the FOAM runtime via `pmake` (same as `build.sh`), loading all mod
 | File | Purpose | Key Functions |
 |---|---|---|
 | `Binder.js` | What the name at a position of a `.js` file means, from the syntax tree (`lib/read`): rows with `sure`/`why`. Definition answers from it; `bench/definition.js` judges it | `at()`, `place()` |
-m=>m
+| `NameResolver.js` | Which class or member hover, type definition and parameter help are about: the two binders' rows, and what to answer where they are unsure. `bench/hover.js` judges it | `at()` |
 | `JavaBinder.js` | What the name at a position in Java means, in a `javaCode` template or a `.java` file, over the token scan of `lib/javaScan`: the same rows. Definition, completion (`membersOf`) and semantic tokens (`spans`) answer from it; `bench/java.js` judges it against names a compiler resolved |
 | `References.js` | Which places mean a class or member: rows of the two binders over the candidate files, sliced so other requests run between. References and call hierarchy answer from it; `bench/references.js` judges it against the places hover and definition truth recorded | `find()`, `rowsOf_()` |
 | `World.js` | What a class has: the class order from the registry (from the files for a class not loaded), the places from the files | `member()`, `valueType()` |
@@ -96,7 +96,7 @@ Known gaps against the LSP: a class or member that code makes is not read (`lib/
 | `ScaffoldHandler.js` | `workspace/executeCommand` `foam.scaffold.newClass` | Builds a `WorkspaceEdit` (new class file + pom.js `files:` append) from `{ dir, name }`. Nothing written to disk server-side — the client applies the edit. No `featureConfig` — the command only runs when explicitly invoked. Containment: `wsRoot` and the target dir are both `fs.realpathSync`'d before comparison (a lexical compare let `ln -s / <ws>/escape` target `/etc`), and with `requireWsRoot` set and no `rootUri` from the client it refuses outright rather than inheriting `process.cwd()`. The derived package is validated as a dotted identifier path — a folder named `it's` is refused, not emitted into `package: '…'`. |
 
 ### References and lookups by class
-`References` (`src/References.js`) finds what names a class or member, with no project-wide index: `lib/candidates.js` asks `git grep` for the files holding the name in one of FOAM's forms (`name`, `name$`, `getName`, `NAME`, a short class name), and `Binder.names()` / `JavaBinder.names()` bind each. A row counts when it means the declaring class's member or one a subclass declares over it. Call hierarchy reads the same rows.
+`References` (`src/References.js`) finds what names a class or member, with no project-wide index: `lib/candidates.js` asks `git grep` (in each checked-out submodule too, plus the files a POM lists that git ignores) for the files holding the name in one of FOAM's forms (`name`, `name$`, `getName`, `NAME`, a short class name), and `Binder.names()` / `JavaBinder.names()` bind each. A row counts when it means the declaring class's member or one a subclass declares over it. Call hierarchy reads the same rows.
 
 `FoamIndex` answers the rest:
 

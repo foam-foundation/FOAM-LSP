@@ -3411,6 +3411,10 @@ foam.CLASS({
           journal, or null when it can't be read. */
       var text;
       try { text = require('fs').readFileSync(file, 'utf8'); } catch (e) { return null; }
+      return this.jrlUsagesOf_(text);
+    },
+
+    function jrlUsagesOf_(text) {
       var refs = this.scanJrlClassRefs(text);
       var out  = [];
       if ( ! refs.length ) return out;

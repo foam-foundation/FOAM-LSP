@@ -33,7 +33,16 @@ foam.CLASS({
       value: null
     },
     {
+      name: 'openFiles',
+      documentation: 'real path → text of the files an editor holds, set while find references reads.',
+      value: null
+    },
+    {
       name: 'files_',
+      factory: function() { return new Map(); }
+    },
+    {
+      name: 'openModels_',
       factory: function() { return new Map(); }
     }
   ],
@@ -45,6 +54,17 @@ foam.CLASS({
       // A request that sets memo looks at each file once.
       var seen = this.memo && this.memo.get(path);
       if ( seen ) return seen;
+      var text = this.openText_(path);
+      if ( text !== undefined ) {
+        var open = this.openModels_.get(path);
+        if ( ! open || open.text !== text ) {
+          open = { path: path, text: text, models: this.readText(text).models };
+          open.models.forEach(function(m) { delete m.node; });
+          this.openModels_.set(path, open);
+        }
+        if ( this.memo ) this.memo.set(path, open);
+        return open;
+      }
       var fs_ = require('fs'), stat;
       try { stat = fs_.statSync(path); } catch ( e ) { return null; }
       var hit = this.files_.get(path);
@@ -56,6 +76,15 @@ foam.CLASS({
       }
       if ( this.memo ) this.memo.set(path, hit);
       return hit;
+    },
+
+    function openText_(path) {
+      /** The editor's text of a file, else undefined. */
+      var open = this.openFiles;
+      if ( ! open || ! open.size ) return undefined;
+      if ( open.has(path) ) return open.get(path);
+      try { return open.get(require('fs').realpathSync(path)); }
+      catch ( e ) { if ( e.code !== 'ENOENT' && e.code !== 'ENOTDIR' ) throw e; }
     },
 
     function readText(text) {

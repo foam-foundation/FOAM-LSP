@@ -66,11 +66,14 @@ foam.CLASS({
        */
       // A lookup needs what every file declares.
       await this.index.readDeclarationsInTurns();
-      var target = this.target_(symbol);
-      var self = this, out = { rows: [], unsure: [] };
+      var self = this, open = this.openTexts();
+      var target = this.withOpen_(open, function() { return self.target_(symbol); });
+      var out = { rows: [], unsure: [] };
       var files = await require('../lib/candidates').find(this.roots, target.words);
-      var open = this.openTexts();
-      open.forEach(function(text, path) { if ( /\.(js|java)$/.test(path) && files.indexOf(path) === -1 ) files.push(path); });
+      var candidates = require('../lib/candidates');
+      var ignored = await candidates.ignored(this.roots, this.listed_());
+      var more = ignored.concat(Array.from(open.keys()).filter(function(p) { return /\.(js|java)$/.test(p); }));
+      more.forEach(function(p) { if ( files.indexOf(p) === -1 ) files.push(p); });
       var wanted = new Set(target.words);
       var texts = await this.readAll_(files, open);
       await this.sliced_(files, function(path) {
@@ -80,9 +83,36 @@ foam.CLASS({
           var verdict = self.judge_(target, row);
           if ( verdict ) ( verdict === true ? out.rows : out.unsure ).push(self.place_(text, path, row, verdict));
         });
-      });
-      this.declarations_(target).forEach(function(d) { out.rows.push(d); });
+        if ( target.member !== undefined && /\.js$/.test(path) ) self.overrides_(target, text, path).forEach(function(d) { out.rows.push(d); });
+      }, open);
+      this.withOpen_(open, function() { return self.declarations_(target); }).forEach(function(d) { out.rows.push(d); });
       this.unique_(out);
+      return out;
+    },
+
+    function withOpen_(open, fn) {
+      /** \`fn\` with the classes read from the editor's text where a file is open. */
+      var world = this.binder.world;
+      world.openFiles = open;
+      try { return fn(); } finally { world.openFiles = null; }
+    },
+
+    function listed_() {
+      /** The source files the poms list. */
+      var out = Object.keys(this.index.pathIndex_ || {});
+      this.javaBinder.readPoms_().byName.forEach(function(paths) { out.push.apply(out, paths); });
+      return out;
+    },
+
+    function overrides_(target, text, path) {
+      /** Where a class of this file writes the target's member anew over its owner's. */
+      var last = this.binder.last_, self = this, out = [];
+      if ( ! last || last.text !== text || last.path !== path ) return out;
+      last.models.forEach(function(m) {
+        var d = m.members.get(target.member), id = m.refines || m.id;
+        if ( ! d || [ 'properties', 'methods', 'actions', 'listeners' ].indexOf(d.kind) === -1 || id === target.owner ) return;
+        if ( self.means_(id, target.owner) ) out.push({ path: path, line: d.line, character: d.column, length: d.name.length, override: true });
+      });
       return out;
     },
 
@@ -163,18 +193,24 @@ foam.CLASS({
       /** The rows where the target is written. A .java file's own are among its bound rows. */
       var world = this.binder.world;
       world.opened = null;
+      // As the candidates are named, so a place of a linked folder is listed once.
+      var real = function(p) {
+        try { return require('fs').realpathSync(p); }
+        catch ( e ) { if ( e.code !== 'ENOENT' ) throw e; return p; }
+      };
       if ( target.member === undefined ) {
         var at = this.binder.place({ id: target.id });
-        return at ? [ Object.assign({ declaration: true }, at, this.nameOf_(at, target.short)) ] : [];
+        return at ? [ Object.assign({ declaration: true }, at, this.nameOf_(at, target.short), { path: real(at.path) }) ] : [];
       }
       return world.declared_(world.modelsOf(target.owner), target.member).map(function(d) {
-        return { path: d.file.path, line: d.line, character: d.column, length: d.name.length, declaration: true };
+        return { path: real(d.file.path), line: d.line, character: d.column, length: d.name.length, declaration: true };
       });
     },
 
     function nameOf_(at, short) {
       /** Where the model that starts at `at` writes its name. */
-      var lines = ( this.texts_.get(at.path) || { text: require('fs').readFileSync(at.path, 'utf8') } ).text.split('\n');
+      var open = this.binder.world.openText_(at.path);
+      var lines = ( open !== undefined ? open : ( this.texts_.get(at.path) || { text: require('fs').readFileSync(at.path, 'utf8') } ).text ).split('\n');
       for ( var i = at.line ; i < lines.length ; i++ ) {
         var found = lines[i].match(new RegExp('\\bname\\s*:\\s*[\'"](' + short + ')[\'"]'));
         if ( found ) return { line: i, character: found.index + found[0].length - short.length - 1, length: short.length };
@@ -209,7 +245,10 @@ foam.CLASS({
       if ( /\.java$/.test(path) ) {
         var method = null;
         ctx.u.decls.forEach(function(d) { if ( d.kind === 'method' && d.at < row.token ) method = d; });
-        return method && { id: ctx.ids.get(method.cls) || ctx.self, member: method.name };
+        if ( ! method ) return null;
+        var before = text.slice(0, ctx.base + ctx.u.toks[method.at].s).split('\n');
+        return { id: ctx.ids.get(method.cls) || ctx.self, member: method.name,
+          line: before.length - 1, character: before[before.length - 1].length };
       }
       var tree = require('../lib/read/tree');
       return this.binder.inside_(tree.at(this.binder.nodesAt_(text, 0, path) && this.binder.last_.root, ctx.base));
@@ -247,21 +286,23 @@ foam.CLASS({
       return out;
     },
 
-    async function sliced_(files, one) {
+    async function sliced_(files, one, open) {
       /** `one` of each file, in turns that let other requests through. */
       var world = this.binder.world, start = Date.now();
       world.memo = new Map();
+      world.openFiles = open;
       try {
         for ( var i = 0 ; i < files.length ; i++ ) {
           one(files[i]);
           if ( Date.now() - start < this.SLICE_MS ) continue;
-          world.memo = null;
+          world.memo = world.openFiles = null;
           await new Promise(setImmediate);
           world.memo = new Map();
+          world.openFiles = open;
           start = Date.now();
         }
       } finally {
-        world.memo = null;
+        world.memo = world.openFiles = null;
       }
     }
   ]

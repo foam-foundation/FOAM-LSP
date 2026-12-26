@@ -116,7 +116,13 @@ function start(opts) {
   var documents = {};
   referencesHandler.references.openTexts = function() {
     var open = new Map();
-    for ( var u in documents ) open.set(uriToPath_(u), documents[u].text);
+    for ( var u in documents ) {
+      // By real path, as the files searched are named.
+      var p = uriToPath_(u);
+      try { p = require('fs').realpathSync(p); }
+      catch ( e ) { if ( e.code !== 'ENOENT' && e.code !== 'ENOTDIR' ) throw e; }
+      open.set(p, documents[u].text);
+    }
     return open;
   };
   var rawBuffer = Buffer.alloc(0);
