@@ -389,6 +389,8 @@ rules([
   [ 'a slot assigned to x$', view('this.x$ = this.b$; this.x.both;'), 't.B' ],
   [ 'a slot handed to create()', view('this.H.create({ y$: this.b$ }).y.both;'), 't.B' ],
   [ 'slot.get()', view('this.b$.get().both;'), 't.B' ],
+  [ 'slot.value', view('this.b$.value.both;'), 't.B' ],
+  [ 'an import that is assigned', { 'a.js': a("imports: [ 'x' ], methods: [ function g() { this.x = this.B.create(); }, function f() { this.x.both; } ]") }, 't.B' ],
   [ 'slot(name)', view("this.slot('b').get().both;"), 't.B' ],
   [ 'slot(function, slots)', view('this.slot(function(v) { v.both; }, this.b$);'), 't.B' ],
   [ 'slot(function) holds what it returns', view('this.slot(function(q) { return t.B.create(); }).get().both;'), 't.B' ],
@@ -440,7 +442,8 @@ rules([
   [ 'reduce() hands on what it starts with', 'l.x = [ 1 ].reduce((x, y) => x.both, this.B.create());', 't.B' ],
   [ 'and what it returns', '[ 1 ].reduce((x, y) => { x && x.both; return this.C.create(); }, null);', 't.C' ],
   [ 'and gives that', '[ 1 ].reduce((x, y) => this.C.create(), null).both;', 't.C' ],
-  [ 'a property that holds a function', view('this.x = function(v) { return v; }; this.x(this.B.create()).both;'), 't.B' ],
+  [ 'a property that holds a function', view('function g() { this.x = function(v) { return v; }; }, function f() { this.x(this.B.create()).both; }'), 't.B' ],
+  [ 'or a method of another object', view('function g() { this.x = this.h.bind(this); }, function h(v) { v.both; }, function f() { this.x(this.B.create()); }'), 't.B' ],
   [ 'the of of a DAO made here', view('foam.dao.ProxyDAO.create({ of: this.B }).find(1).then(x => x.both);'), 't.B' ],
   [ 'or of its delegate', view('foam.dao.ProxyDAO.create({ delegate: this.bs }).find(1).then(x => x.both);'), 't.B' ],
   [ 'put() resolves to what it gets', view('this.x.put(this.C.create()).then(x => x.both); this.x = this.bs;'), 't.B,t.C' ],
@@ -458,6 +461,7 @@ section('infer — the calls that build a view');
 
 rules([
   [ 'start(property) is not the property', view('this.start(this.X).label;'), '', '.label' ],
+  [ 'nor is start(the class of one)', view('this.start(foam.lang.String).label;'), '', '.label' ],
   [ 'start(X, args) fills its properties', view('this.start(this.V, { data: this.B.create() }).data.both;'), 't.B' ],
   [ 'start(X, args, slot) stores the element', view('this.start(this.V, {}, this.x$); this.x.both;'), 't.V' ],
   [ 'the keys of a spec are properties', { 'v.js': `foam.CLASS({ package: 't', name: 'V', extends: 'foam.u2.Element', properties: [ 'data' ], methods: [ function f() { this.data.both; } ] });`,
@@ -518,6 +522,10 @@ rules([
   [ 'five classes with the name say too little', { 'a.js': [ 1, 2, 3, 4, 5 ].map(function(i) {
     return `foam.CLASS({ package: 't', name: 'K${i}', properties: [ 'both' ] });`; }).join('') +
     methods('function f(q) { var v = null; switch ( q ) { ' + [ 1, 2, 3, 4, 5 ].map(function(i) { return `case ${i}: v = t.K${i}.create(); break;`; }).join(' ') + ' } v.both; }') }, '' ],
+  [ 'a variable of too many object literals holds any object', 'var v = null; switch ( q ) { ' +
+    Array.from({ length: 30 }, function(_, i) { return `case ${i}: v = { x: this.B.create() }; break;`; }).join(' ') + ' } v.x.both;', '' ],
+  [ 'and one of too many classes any class', { 'k.js': Array.from({ length: 20 }, function(_, i) { return `foam.CLASS({ package: 't', name: 'K${i}', extends: 't.B' });`; }).join('\n'),
+    'a.js': methods('function f(q) { var v = null; switch ( q ) { ' + Array.from({ length: 20 }, function(_, i) { return `case ${i}: v = t.K${i}; break;`; }).join(' ') + ' } v.create().both; }') }, '' ],
   [ 'a guess is the class, not one that extends it', { 'd.js': `foam.CLASS({ package: 't', name: 'P', properties: [ 'rare', 'both' ] });
     foam.CLASS({ package: 't', name: 'S', extends: 't.P', properties: [ 'rare' ] });`, 'a.js': methods('function f(o) { o.rare; o.both; }') }, 'guess t.P' ]
 ]);
