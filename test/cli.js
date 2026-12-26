@@ -149,6 +149,10 @@ var calls = facts.extract('src/a/Two.js', [ "foam.CLASS({ name: 'A', properties:
 test(JSON.stringify(calls.map(function(r) { return r.p; })) === '[[["x",1]],[["x",1],["y",2]],[["z",4]],[["z",4]]]', 'two models on one line, and one call that makes two: ' + JSON.stringify(calls.map(function(r) { return r.p; })));
 var joined = libOf([ "foam.LIB({ name: 'a.Lib', methods: Object.assign({}, {", "  go: function() { return 7; }", "}) });" ]);
 test(joined === '[["go",2]]', 'a function in a map that a call makes is at its source: ' + joined);
+var commented = facts.extract('src/a/Off.js', [ "foam.CLASS({ name: 'Off',", "  // properties: [ { name: 'x' } ], methods: [ { name: 'go' } ],", "  properties: [", "    // { name: 'x' },", "    { name: 'x' }", "  ],", "  methods: [", "    /* { name: 'go' }, */", "    { name: 'go', javaCode: '' }", "  ] });" ].join('\n')).m[0];
+test(JSON.stringify([ commented.p, commented.m ]) === '[[["x",5]],[["go",9]]]', 'a `name:` key in a commented-out entry is not the member: ' + JSON.stringify([ commented.p, commented.m ]));
+var asValue = facts.extract('src/a/V.js', [ "foam.CLASS({ name: 'V', properties: [", "  { name: 'a', value: 'b', expression: function(x) { return x && 'b'; } },", "  'b' ] });" ].join('\n')).m[0].p;
+test(JSON.stringify(asValue) === '[["a",2],["b",3]]', 'a string in the property before is not the property written as a plain string: ' + JSON.stringify(asValue));
 var mapped = libOf([ "foam.LIB({", "  name: 'a.Lib',", "  constants: { MAX: 1 },", "  methods: {", "    one: function() { return 1; },", "    two() {}", "  }", "});" ]);
 test(mapped === '[["one",5],["two",6],["MAX",3]]', 'a LIB that maps names to its functions and constants: each at its key: ' + mapped);
 test(facts.extract('src/a/Broken.js', "foam.CLASS({ name: 'B' ").x === 'syntax', 'a file that does not parse is flagged, not dropped');
