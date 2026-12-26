@@ -326,13 +326,14 @@ function start(opts) {
       }
       case 'references': {
         // Class.member: return the member's call-site lines when the member
-        // scan recognizes it (own property/message/constant); null falls
-        // back to class references (methods go through callHierarchy).
-        if ( info.memberName ) {
-          var mLocs = referencesHandler.memberReferencesForClassId(classId, info.memberName);
-          if ( mLocs ) return mLocs;
-        }
-        return referencesHandler.referencesForClassId(classId);
+        // scan recognizes it (own property/message/constant); otherwise the
+        // class's references, with a note saying so.
+        if ( ! info.memberName ) return referencesHandler.referencesForClassId(classId);
+        return referencesHandler.memberReferencesForClassId(classId, info.memberName) || {
+          note: info.memberName + ' is not a property, message or constant declared by ' + classId +
+            ', so these are the references of the class (for a method, use call hierarchy).',
+          locations: referencesHandler.referencesForClassId(classId)
+        };
       }
       case 'typeDefinition': {
         // Distinct from 'definition': for a property member, jump to the
@@ -669,7 +670,7 @@ function start(opts) {
     'textDocument/prepareRename':        {
       run: function(doc, p) { return renameHandler.prepare(doc.text, p.position); } },
     'textDocument/rename':               {
-      run: function(doc, p) { return renameHandler.handle(doc.text, p.position, p.newName, p.textDocument.uri); } },
+      run: function(doc, p) { return renameHandler.handle(doc.text, p.position, p.newName, documents); } },
     'textDocument/prepareTypeHierarchy': {
       run: function(doc, p) { return typeHierarchyHandler.prepare(doc.text, p.position, p.textDocument.uri); } },
     'textDocument/typeDefinition':       {

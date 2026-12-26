@@ -137,6 +137,8 @@ function posOf(range) {
 }
 
 function shapeLocations(res, projectRoot) {
+  // { note, locations }: an answer to another question than the one asked.
+  if ( res && res.note ) return res.note + '\n' + shapeLocations(res.locations, projectRoot);
   var arr = ! res ? [] : ( Array.isArray(res) ? res : [ res ] );
   if ( arr.length === 0 ) return 'No results.';
   return arr.map(function(loc) {

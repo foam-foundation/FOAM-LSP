@@ -653,6 +653,14 @@ var byNameHoverDone = h.withServerLane(async function() {
   }
 });
 
+// === Key hover reads no comment ===
+section('HoverHandler — key scope past a comment');
+(function() {
+  var src = "foam.CLASS({\n  properties: [\n    {\n      // don't\n      value: 1\n    }\n  ]\n});";
+  var scope = hoverHandler.detectKeyScope_(src, { line: 4, character: 8 });
+  test(scope === 'propKey', 'value: under a comment with a quote is a property key (got ' + scope + ')');
+})();
+
 module.exports = { done: byNameHoverDone.catch(function(e) {
   test(false, 'byName hover lane failed — ' + ( e && e.message ? e.message : e ));
 }) };
