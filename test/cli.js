@@ -55,6 +55,10 @@ section('CLI - comment spans');
 var src = "a // x foam.A\nvar r = /\\/\\/ x/; var s = \"// no\"; /* foam.B */ foam.C(`//`)";
 test(commentSpans(src).map(function(s) { return src.slice(s[0], s[1]); }).join('|') === '// x foam.A|/* foam.B */',
   'only real comments: a // inside a string, a regex or a template is not one');
+[ "s.replace(/'/g, '')", "s /* it's */", "s // it's\n", "s + `'`", "f({ a: '}' })" ].forEach(function(code) {
+  var line = 'x = `a ${ ' + code + " } b`; // foam.D";
+  test(commentSpans(line).map(function(s) { return line.slice(s[0], s[1]); }).join('|') === '// foam.D', 'a template ends where it should with this code in it: ' + code);
+});
 
 section('CLI - facts from one file');
 var fx = facts.extract('src/a/Child.js', BASE[1]);
@@ -338,6 +342,35 @@ var took = WorktreeIndex.open(taking).then(function(idx) {
   test(! delay.references.length && due.references.length === 1, 'a this.use is of the model written around it, in any order the models are made: ' + JSON.stringify([ delay, due ]));
   test(idx.describe('src/a/All.js').models[1].endLine === 2, 'a model ends before the next one: ' + idx.describe('src/a/All.js').models[1].endLine);
   test(at('a.R') === 'a.R:7', 'a refinement never claims the class: ' + at('a.R'));
+});
+
+section('CLI - members from mixins, and constant names');
+var mixing = (function() {
+  var root = tmp();
+  git(root, [ 'init', '-q' ]);
+  write(root, 'src/foam.js', '');
+  write(root, 'src/foam/lang/Core.js', "foam.CLASS({ package: 'foam.lang', name: 'FObject', methods: [ function log() {} ] });\n");
+  write(root, 'src/b/All.js', [
+    "foam.CLASS({ package: 'b', name: 'Deep', methods: [ function deep() {} ] });",
+    "foam.CLASS({ package: 'b', name: 'Blend', mixins: [ 'b.Deep' ], methods: [ function own() {}, function both() {} ] });",
+    "foam.CLASS({ package: 'b', name: 'User', mixins: [ 'b.Blend' ], constants: { maxSize: 3 }, actions: [ { name: 'sendNow' } ],",
+    "  methods: [ function own() {}, function f() { this.log(); return this.deep(); } ] });",
+    "foam.CLASS({ refines: 'b.User', methods: [ function both() {} ] });",
+    "foam.ENUM({ package: 'b', name: 'Size', values: [ 'tooBig' ] });"
+  ].join('\n'));
+  git(root, [ 'add', '-A' ]);
+  return root;
+})();
+var mixed = WorktreeIndex.open(mixing).then(function(idx) {
+  var at   = function(s) { var d = idx.definition(s)[0]; return d ? d.symbol + ':' + d.line : 'none'; };
+  var refs = function(s) { return idx.memberReferences(s).references.map(function(r) { return r.how + ':' + r.line; }).join(); };
+  test(at('b.User.deep') === 'b.Deep.deep:1', 'a member of a mixin\'s own mixin: ' + at('b.User.deep'));
+  test(at('b.User.own') === 'b.Blend.own:2', 'a mixin\'s member wins over the class\'s own, as FOAM installs it last: ' + at('b.User.own'));
+  test(at('b.User.both') === 'b.User.both:5', '... and a refinement\'s wins over the mixin\'s: ' + at('b.User.both'));
+  test(at('b.User.MAX_SIZE') === 'b.User.maxSize:3' && at('b.User.SEND_NOW') === 'b.User.sendNow:3' && at('b.Size.TOO_BIG') === 'b.Size.tooBig:6',
+    'the constant name of a constant, an action and an enum value: ' + [ at('b.User.MAX_SIZE'), at('b.User.SEND_NOW'), at('b.Size.TOO_BIG') ]);
+  test(refs('b.Deep.deep') === 'this:4', 'a use in a class that mixes the owner in, through another mixin: ' + refs('b.Deep.deep'));
+  test(refs('b.User.log') === 'this:4', 'a use in the class asked about, of a member it has from FObject: ' + refs('b.User.log'));
 });
 
 section('CLI - manifest');
@@ -842,5 +875,5 @@ var done = manifestLib.manifest(roots).then(function(files) {
   if ( cacheWas === undefined ) delete process.env.FOAM_LSP_CACHE_DIR; else process.env.FOAM_LSP_CACHE_DIR = cacheWas;
 });
 
-module.exports = { done: Promise.all([ done, took.catch(function(e) { test(false, 'cli tests threw - ' + ( e && e.stack ? e.stack : e )); }) ]) };
+module.exports = { done: Promise.all([ done, Promise.all([ took, mixed ]).catch(function(e) { test(false, 'cli tests threw - ' + ( e && e.stack ? e.stack : e )); }) ]) };
 
