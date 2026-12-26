@@ -34,7 +34,6 @@ refsFile('Hand.java', 'package test.refs;\npublic class Hand {\n  void go(Base b
 
 var refsPom = refsFile('pom.js', "foam.POM({\n  name: 'refs',\n  files: [ " +
   [ 'Base', 'Sub', 'Over', 'Unrelated', 'User', 'Server' ].map(function(n) { return "{ name: '" + n + "', flags: 'js' }"; }).join(', ') + " ]\n});\n");
-index.reindexPath(refsPom, 'pom');
 
 var refsOf = function(symbol, context) {
   var handler = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: cache });
@@ -51,6 +50,9 @@ var lineOf = function(name, needle) {
 
 module.exports.done = (async function() {
   try {
+    // Categories loaded after this one rebuild the index; wait them out, then add the fixture.
+    await new Promise(setImmediate);
+    index.reindexPath(refsPom, 'pom');
     var got = await refsOf({ id: 'test.refs.Base', member: 'title' }, { includeDeclaration: false, unsure: true });
     var at = placesOf(got.locations);
     var has = function(p) { return at.indexOf(p) !== -1; };

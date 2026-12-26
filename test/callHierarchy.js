@@ -101,13 +101,15 @@ fs.writeFileSync(fixture, [
   "" ].join('\n'));
 var pom = path.join(dir, 'pom.js');
 fs.writeFileSync(pom, "foam.POM({ name: 'calls', files: [ { name: 'Calls', flags: 'js' } ] });\n");
-index.reindexPath(pom, 'pom');
 var calls = foam.parse.lsp.handlers.CallHierarchyHandler.create({ index: index, cache: cache });
 calls.references.roots = [ dir ];
 var itemOf = function(name) { return { data: { classId: 'test.calls.Calls', memberName: name } }; };
 
 module.exports.done = (async function() {
   try {
+    // Categories loaded after this one rebuild the index; wait them out, then add the fixture.
+    await new Promise(setImmediate);
+    index.reindexPath(pom, 'pom');
     var incoming = await calls.incomingCalls(itemOf('methodB'));
     var from = incoming.map(function(c) { return c.from.name; }).sort().join();
     test(from === 'methodA,methodC', 'incomingCalls: the methods that call methodB, not the one that only reads it (got ' + from + ')');

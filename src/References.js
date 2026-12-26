@@ -163,11 +163,21 @@ foam.CLASS({
       world.opened = null;
       if ( target.member === undefined ) {
         var at = this.binder.place({ id: target.id });
-        return at ? [ Object.assign({ declaration: true }, at) ] : [];
+        return at ? [ Object.assign({ declaration: true }, at, this.nameOf_(at, target.short)) ] : [];
       }
       return world.declared_(world.modelsOf(target.owner), target.member).map(function(d) {
         return { path: d.file.path, line: d.line, character: d.column, length: d.name.length, declaration: true };
       });
+    },
+
+    function nameOf_(at, short) {
+      /** Where the model that starts at `at` writes its name. */
+      var lines = ( this.texts_.get(at.path) || { text: require('fs').readFileSync(at.path, 'utf8') } ).text.split('\n');
+      for ( var i = at.line ; i < lines.length ; i++ ) {
+        var found = lines[i].match(new RegExp('\\bname\\s*:\\s*[\'"](' + short + ')[\'"]'));
+        if ( found ) return { line: i, character: found.index + found[0].length - short.length - 1, length: short.length };
+      }
+      return {};
     },
 
     function place_(text, path, row, verdict) {
