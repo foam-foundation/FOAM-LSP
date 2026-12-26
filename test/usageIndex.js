@@ -120,6 +120,7 @@ module.exports.done = (async function() {
     test(! fresh.declFiles_, 'declarations: nothing is set before every file is read');
     fresh.reindexPath(refsFile('Late.js', model('Late', '')));
     await reading;
+    test(Object.keys(fresh.declFiles_ || {}).length > 1000, 'declarations: read in turns, they are there with no other question');
     test(Object.keys(fresh.declarations_().classes).length > 1000 && !! fresh.declaredClass('foam.lang.FObject'),
       'declarations: read in turns they hold the classes of the project');
     test(!! fresh.declaredClass('test.refs.Late'), 'declarations: a file saved while the others are read is not missed');
@@ -194,6 +195,16 @@ module.exports.done = (async function() {
       test(seen === 'size.js time.js' && asked.indexOf('grep') === -1 && ! said.length,
         'candidates: a new size or time is read, a removed file or folder is not (got ' + seen + ' ' + said.join() + ')');
 
+      var lstat = fsR.lstatSync;
+      fsR.lstatSync = function(f) {
+        if ( f === at('time.js') ) throw Object.assign(new Error('EIO'), { code: 'EIO' });
+        return lstat.apply(this, arguments);
+      };
+      said = [];
+      try { await find(); }
+      finally { fsR.lstatSync = lstat; }
+      test(/EIO/.test(said.join()), 'candidates: a file that cannot be looked at is logged (got ' + said.join() + ')');
+
       answer = function(args, done) { if ( args[2] === 'ls-files' ) { done({ code: 1 }, ''); return true; } };
       said = [];
       await find();
@@ -202,7 +213,24 @@ module.exports.done = (async function() {
       fsR.rmSync(at('.git'), { recursive: true });
       said = [];
       test(( await find() ) === '' && ! said.length, 'candidates: a named file that is gone is left out, and no repository says nothing');
+      answer = function(args, done) { if ( args[2] === 'grep' ) { done(null, 'size.js/in.js\0'); return true; } };
+      var refused = await find().then(function() { return ''; }, function(e) { return e.code; });
+      test(refused === 'ENOTDIR', 'candidates: only a gone file is left out quietly (got ' + refused + ')');
       answer = null;
+
+      // Words read ahead: the first search opens no file.
+      var readFile = fsR.readFileSync, opened = 0;
+      fsR.writeFileSync(pathR.join(plainDir, 'y.js'), 'a.otter();\n');
+      require('child_process').execFileSync('git', [ 'init', '-q', plainDir + '/y' ], { env: manifest.gitEnv() });
+      fsR.writeFileSync(pathR.join(plainDir, 'y', 'z.js'), 'a.otter();\n');
+      await words.prepare(pathR.join(plainDir, 'y'));
+      fsR.readFileSync = function(f) { if ( String(f).indexOf(plainDir) === 0 ) opened++; return readFile.apply(this, arguments); };
+      try { var ahead = await find(pathR.join(plainDir, 'y')); }
+      finally { fsR.readFileSync = readFile; }
+      test(ahead === 'z.js' && opened === 0 && asked.indexOf('grep') === -1,
+        'candidates: the words are read once, ahead of the search (got ' + ahead + ', ' + opened + ' read)');
+      fsR.rmSync(pathR.join(plainDir, 'y'), { recursive: true });
+      fsR.rmSync(pathR.join(plainDir, 'y.js'));
 
       fsR.writeFileSync(pathR.join(plainDir, 'x.js'), 'a.otter();\n');
       said = [];
