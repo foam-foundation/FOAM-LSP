@@ -9,10 +9,16 @@ foam.CLASS({
   name: 'DefinitionHandler',
 
   requires: [
+    'foam.parse.lsp.Binder',
     'foam.parse.lsp.FoamIndex',
     'foam.parse.lsp.FileModelCache',
     'foam.parse.lsp.CursorAnalyzer'
   ],
+
+  constants: {
+    // Unsure rows for which the word-based answer is right more often than not (bench/definition.js).
+    FALLBACK_REASONS: [ 'this unknown', 'made by code' ]
+  },
 
   properties: [
     {
@@ -28,6 +34,12 @@ foam.CLASS({
       of: 'foam.parse.lsp.FoamIndex',
       name: 'index',
       factory: function() { return this.FoamIndex.create(); }
+    },
+    {
+      class: 'FObjectProperty',
+      of: 'foam.parse.lsp.Binder',
+      name: 'binder',
+      factory: function() { return this.Binder.create({ index: this.index }); }
     },
     {
       class: 'FObjectProperty',
@@ -68,6 +80,9 @@ foam.CLASS({
       if ( classToPomJump ) return classToPomJump;
 
       if ( this.fileClassifier.classify(uri || '', text) !== 'class' ) return null;
+
+      var bound = this.boundLocation_(text, position, uri);
+      if ( bound !== undefined ) return bound;
 
       var word = this.analyzer.getDottedWordAtPosition(text, position);
       if ( ! word ) return null;
@@ -199,6 +214,32 @@ foam.CLASS({
       if ( svcJump ) return svcJump;
 
       return null;
+    },
+
+    function boundLocation_(text, position, uri) {
+      /**
+       * Where the name under the cursor is written, as the Binder reads it; null when
+       * there is no answer, and undefined when the word-based rules below should try.
+       */
+      var lines = text.split('\n'), offset = position.character;
+      for ( var i = 0 ; i < position.line && i < lines.length ; i++ ) offset += lines[i].length + 1;
+      var row;
+      try {
+        row = this.binder.at(text, offset, decodeURIComponent(uri.replace(/^file:\/\//, '')));
+      } catch ( e ) {
+        // A file nested too deep for the parser.
+        require('../logError').logLspError('definition: cannot bind ' + uri, e);
+        return undefined;
+      }
+      if ( ! row ) return undefined;
+      // For any other unsure row, naming the current class's member of the same word
+      // is wrong more often than right.
+      if ( ! row.sure ) return this.FALLBACK_REASONS.indexOf(row.why) === -1 ? null : undefined;
+      var at = this.binder.place(row.symbol);
+      return at ? {
+        uri: 'file://' + at.path,
+        range: { start: { line: at.line, character: at.character }, end: { line: at.line, character: at.character + at.length } }
+      } : undefined;
     },
 
     function serviceNameJump_(text, position, opt_uri) {

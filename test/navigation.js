@@ -1072,3 +1072,70 @@ section('RenameHandler — the class\'s own declaration');
   test(renamed('rn.z.New') === null, 'rename: refused when the declaration is not found');
   fs.rmSync(dir, { recursive: true });
 })();
+
+// === The name at a position, read from the syntax tree ===
+section('DefinitionHandler — what a name means where it stands');
+(function() {
+  var uri = 'file:///tmp/Bound.js';
+  // The answer for the name that starts `off` characters into `needle`, as 'file:line text'.
+  var go = function(src, needle, off) {
+    var p = src.slice(0, src.indexOf(needle) + off + 1).split('\n');
+    var r = defHandler.handle(src, { line: p.length - 1, character: p[p.length - 1].length }, uri);
+    r = r && [].concat(r)[0];
+    if ( ! r ) return null;
+    var file = decodeURIComponent(r.uri.slice(7));
+    var text = file === uri.slice(7) ? src : fs.readFileSync(file, 'utf8');
+    return file.replace(/.*\/(src|tmp)\//, '') + ': ' + text.split('\n')[r.range.start.line].trim();
+  };
+  var is = function(got, file, part, what) {
+    test(got && got.indexOf(file + ':') === 0 && got.indexOf(part) !== -1, what + ' (got ' + got + ')');
+  };
+  var src = [
+    "foam.CLASS({",
+    "  package: 'x',",
+    "  name: 'Bound',",
+    "  extends: 'foam.core.auth.User',",
+    "  imports: [ 'userDAO' ],",
+    "  requires: [ 'foam.core.auth.User' ],",
+    "  tableColumns: [ 'lastName' ],",
+    "  properties: [",
+    "    { class: 'FObjectProperty', of: 'foam.core.auth.User', name: 'owner' }",
+    "  ],",
+    "  methods: [",
+    "    function firstMethod(o) {",
+    "      var u = this.User.create({ email: o });",
+    "      u.firstName;",
+    "      o.firstMethod;",
+    "      this.owner.lastName;",
+    "      this.userDAO.put(u);",
+    "      this.firstMethod();",
+    "      var self = this;",
+    "      o.then(function() { self.owner; this.firstMethod; });",
+    "      this.toString();",
+    "      foam.String.daoize(o);",
+    "    },",
+    "    { name: 'typed', args: 'foam.core.auth.User user', code: function(user) { user.middleName; } }",
+    "  ]",
+    "});"
+  ].join('\n');
+
+  is(go(src, 'u.firstName', 2), 'foam/core/auth/User.js', "name: 'firstName'", 'a member of a local made by create()');
+  is(go(src, 'email: o', 0), 'foam/core/auth/User.js', 'email', 'a key of create()');
+  is(go(src, 'this.owner.lastName', 11), 'foam/core/auth/User.js', 'lastName', 'a member through the of: of a property');
+  is(go(src, 'user.middleName', 5), 'foam/core/auth/User.js', 'middleName', 'a member of a parameter typed in args:');
+  is(go(src, "'lastName'", 1), 'foam/core/auth/User.js', 'lastName', 'a name in tableColumns');
+  is(go(src, 'userDAO.put', 8), 'foam/dao/DAO.js', 'put', 'a method of an imported DAO');
+  is(go(src, 'this.userDAO', 5), 'Bound.js', "imports: [ 'userDAO' ]", 'an import opens its imports: entry, read from the open text');
+  is(go(src, 'this.firstMethod();', 5), 'Bound.js', 'function firstMethod', 'a member of the open file, which no pom lists');
+  is(go(src, 'this.toString', 5), 'foam/lang/FObject.js', 'toString', "a member from the parent's parent");
+  test(go(src, 'o.firstMethod', 2) === null,
+    'a receiver with no written class gives no answer, not the member of this class with the same name');
+  var loaded = "foam.CLASS({\n  package: 'foam.core.auth', name: 'User',\n  methods: [ function f(o) { o.then(function() { this.firstName; }); } ]\n});";
+  is(go(loaded, 'this.firstName', 5), 'foam/core/auth/User.js', "name: 'firstName'", 'this in a plain nested function falls back');
+  is(go(src, 'self.owner', 5), 'Bound.js', "name: 'owner'", 'self is the object of the method');
+  is(go(src, 'foam.String.daoize', 12), 'foam/dao/Lib.js', 'daoize', 'a LIB function is left to the LIB rule');
+
+  var expr = "foam.CLASS({\n  package: 'x', name: 'E',\n  implements: [ 'foam.mlang.Expr' ],\n  methods: [ function f() { this.toString(); } ]\n});";
+  is(go(expr, 'this.toString', 5), 'foam/lang/FObject.js', 'toString',
+    'of two declarations of a method, the one whose text runs');
+})();
