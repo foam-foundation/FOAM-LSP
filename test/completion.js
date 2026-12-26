@@ -1232,7 +1232,9 @@ section('Member completion — the receiver decides');
   has(java('foam.lang.PropertyInfo p = null;\np.^'), 'getClassInfo', 'Java: an interface has those of a short name in javaExtends:');
   has(java('foam.box.ProxyBox b = null;\nb.^'), 'getX', 'Java: a class made by code has what it extends');
   has(java('foam.box.ProxyBox b = null;\nb.^'), 'toSummary', 'and the FObject methods');
-  has(java('foam.ai.llm.ClientRAGService s = null;\ns.^'), 'ask', 'Java: the methods of a stub');
+  if ( ! foam.maybeLookup('mc.ClientLogger') ) foam.CLASS({ package: 'mc', name: 'ClientLogger',
+    properties: [ { class: 'Stub', of: 'foam.core.logger.Logger', name: 'delegate' } ] });
+  has(java('mc.ClientLogger s = null;\ns.^'), 'warning', 'Java: the methods of a stub');
   lacks(java('foam.mlang.predicate.Predicate p = null;\np.^'), 'toIndex', 'Java: a method for JavaScript only, on an interface');
 
   // One of each kind of member, of a loaded class.
