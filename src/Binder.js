@@ -23,6 +23,8 @@ foam.CLASS({
     // Keys of a property, action or section whose function FOAM calls with the members its parameters name.
     FILLED_BY_NAME: [ 'validateObj', 'internalValidateObj', 'visibility', 'createVisibility', 'readVisibility', 'updateVisibility',
       'isAvailable', 'isEnabled', 'confirmationRequired', 'toolTip', 'title', 'subTitle' ],
+    // Globals that a browser has and node does not.
+    BROWSER_GLOBALS: [ 'Image', 'Element', 'Node', 'Range', 'Option', 'Audio', 'Notification', 'History', 'Location', 'Document', 'Window' ],
     // Lists of member names of the class that holds them.
     NAME_LISTS: [ 'tableColumns', 'searchColumns', 'ids' ]
   },
@@ -49,6 +51,9 @@ foam.CLASS({
       if ( node.type !== 'Identifier' || ! parent ) return null;
       if ( parent.type === 'MemberExpression' && parent.property === node && ! parent.computed ) return this.memberAccess_(nodes);
       if ( parent.type === 'Property' && parent.key === node ) return this.key_(nodes);
+      // `new Map()` is no foam.lang.Map: a row, so that no rule for class names reads it.
+      if ( this.isGlobal_(node.name) && this.world.classId(node.name) && ! this.isLocal_(node.name, nodes) )
+        return this.row_(node, {}, 'ref', 'a global of JavaScript');
       return null;
     },
 
@@ -104,28 +109,25 @@ foam.CLASS({
       this.nodesAt_(text, 0, path);
       var tree = require('../lib/read/tree'), out = [], at = [];
       var stack = [ { node: this.last_.root, depth: 0 } ];
-      // One request: a member is looked up once.
-      this.world.memo = new Map();
-      try {
+      var self = this;
+      this.world.request(function() {
         while ( stack.length ) {
           var item = stack.pop(), node = item.node;
           at.length = item.depth;
           at.push(node);
           var parent = at[at.length - 2];
           if ( node.type === 'MemberExpression' && ! node.computed ) {
-            var row = this.memberAccess_(at.concat(node.property));
-            var model = row && row.why === 'this unknown' && this.modelAt_(at);
-            if ( model && model.id ) row = this.memberRow_(node.property, model.id, node.property.name, 'ref');
+            var row = self.memberAccess_(at.concat(node.property));
+            var model = row && row.why === 'this unknown' && self.modelAt_(at);
+            if ( model && model.id ) row = self.memberRow_(node.property, model.id, node.property.name, 'ref');
             if ( row ) out.push(row);
           } else if ( node.type === 'Identifier' && parent && ! ( parent.type === 'Property' && parent.key === node ) &&
-                      ! ( parent.type === 'MemberExpression' && parent.property === node && ! parent.computed ) && this.local_(node, at, new Set()) ) {
+                      ! ( parent.type === 'MemberExpression' && parent.property === node && ! parent.computed ) && self.local_(node, at, new Set()) ) {
             out.push({ start: node.start, end: node.end, local: true, declaration: parent.type === 'VariableDeclarator' && parent.id === node });
           }
           tree.children(node).forEach(function(c) { stack.push({ node: c, depth: item.depth + 1 }); });
         }
-      } finally {
-        this.world.memo = null;
-      }
+      });
       return out;
     },
 
@@ -237,12 +239,23 @@ foam.CLASS({
       var parts = [];
       for ( ; expr.type === 'MemberExpression' && ! expr.computed ; expr = expr.object ) parts.unshift(expr.property.name);
       if ( expr.type !== 'Identifier' ) return null;
-      var name = expr.name, self = this;
-      var local = path.some(function(fn) {
+      var name = expr.name;
+      // A bare global of JavaScript is not the foam.lang class of the same name. Image is one only in a browser.
+      return this.isLocal_(name, path) || ! parts.length && this.isGlobal_(name) ? null : [ name ].concat(parts).join('.');
+    },
+
+    function isLocal_(name, path) {
+      /** Whether a function or catch around the position declares `name`. */
+      var self = this;
+      return path.some(function(fn) {
         return fn.type === 'CatchClause' ? self.binds_(fn.param, name) : /Function/.test(fn.type) &&
           ( fn.params.some(function(p) { return self.binds_(p, name); }) || !! self.declared_(fn, name) );
       });
-      return local ? null : [ name ].concat(parts).join('.');
+    },
+
+    function isGlobal_(name) {
+      // Image and its like are globals in a browser and not in node.
+      return Object.hasOwn(globalThis, name) || this.BROWSER_GLOBALS.indexOf(name) !== -1;
     },
 
     function string_(path, opt_at) {
