@@ -51,9 +51,9 @@ Content-Length: 123\r\n
 1. The editor spawns: `node ~/.foam/lsp/bin/lsp-start.js [pom-path]`
 2. `lsp-start.js` redirects console.log to stderr, sets up FOAM buildlib globals
 3. `pmake` loads the FOAM runtime, walks all POM files, loads all model definitions
-4. `LSPMaker.js` builds a file index (4300+ classes) and starts the JSON-RPC loop
+4. `LSPMaker.js` builds a file index and starts the JSON-RPC loop
 5. The server responds to `initialize` with its capability list
-6. Boot takes ~10-15 seconds (loading the full FOAM class registry)
+6. Boot takes 10 to 30 seconds (loading the full FOAM class registry)
 
 ### POM Path
 
@@ -72,7 +72,7 @@ The FOAM LSP server announces these capabilities to the editor:
 
 | Capability | LSP Method | Description |
 |---|---|---|
-| **Completion** | `textDocument/completion` | Property types (76 types), class names (4300+), `this.` members, `.create({})` properties, CSS tokens, Java getters/setters |
+| **Completion** | `textDocument/completion` | Property types, class names, `this.` members, `.create({})` properties, CSS tokens, Java getters/setters |
 | **Hover** | `textDocument/hover` | Class documentation, method signatures, property types, Java block type info, CSS token colors |
 | **Go-to-Definition** | `textDocument/definition` | Navigate to class source files, property type definitions |
 | **Find References** | `textDocument/references` | Find subclasses and interface implementors |
@@ -283,5 +283,5 @@ type tracker.
 ## Further Reading
 
 - [LSP README](../README.md) — full technical documentation
-- [LSP CLAUDE.md](../CLAUDE.md) — AI agent context and development patterns
+- [AGENTS.md](../AGENTS.md) — AI agent context and development patterns
 - [LSP Specification](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/)
