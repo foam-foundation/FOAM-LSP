@@ -335,18 +335,28 @@ test((function(){ for ( var i = 1 ; i < multiTokens.length ; i++ ) { if ( multiT
 
 // === REFERENCES HANDLER TESTS ===
 
-section('ReferencesHandler');
-var refsHandler = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index });
+// References answer a promise: asked one after another, and awaited by run.js.
+var rfh;
+var refs = Promise.resolve();
+var refsAsked = function(run) {
+  refs = refs.then(run).catch(function(e) { test(false, 'references threw: ' + e.stack); });
+  module.exports.done = refs;
+};
 
-// Find references to foam.u2.Element — should have many subclasses
-var refsText = 'foam.CLASS({ extends: ' + Q + 'foam.u2.Element' + Q + ' })';
-var refsResult = refsHandler.handle(refsText, { line: 0, character: 25 });
-test(refsResult.length > 10, 'References: Element has many subclasses: ' + refsResult.length);
+refsAsked(async function() {
+  section('ReferencesHandler');
+  var refsHandler = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index });
 
-// Find references to CreatedByAware — should have implementors
-var implRefsText = 'foam.CLASS({ implements: [' + Q + 'foam.core.auth.CreatedByAware' + Q + '] })';
-var implRefsResult = refsHandler.handle(implRefsText, { line: 0, character: 30 });
-test(implRefsResult.length > 0, 'References: CreatedByAware has implementors: ' + implRefsResult.length);
+  // Find references to foam.u2.Element — should have many subclasses
+  var refsText = 'foam.CLASS({ extends: ' + Q + 'foam.u2.Element' + Q + ' })';
+  var refsResult = await refsHandler.handle(refsText, { line: 0, character: 25 });
+  test(refsResult.length > 10, 'References: Element has many subclasses: ' + refsResult.length);
+
+  // Find references to CreatedByAware — should have implementors
+  var implRefsText = 'foam.CLASS({ implements: [' + Q + 'foam.core.auth.CreatedByAware' + Q + '] })';
+  var implRefsResult = await refsHandler.handle(implRefsText, { line: 0, character: 30 });
+  test(implRefsResult.length > 0, 'References: CreatedByAware has implementors: ' + implRefsResult.length);
+});
 
 // === JAVA BLOCK HOVER TESTS ===
 
@@ -387,145 +397,147 @@ test(sameWe === null, 'rename: returns null for same-name rename');
 
 
 // === REFERENCES EXPANDED ===
-section('ReferencesHandler — expanded coverage');
+refsAsked(async function() {
+  section('ReferencesHandler — expanded coverage');
 
-var rfh = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index });
-var fobjRefs = rfh.handle("foam.CLASS({\n  extends: 'foam.lang.FObject'\n});",
-  { line: 1, character: 20 });
-test(fobjRefs.length > 10,
-  'references: FObject has many references (subclasses + users): ' + fobjRefs.length);
-test(fobjRefs.every(function(l) { return l.uri && l.range; }),
-  'references: every location has uri and range');
+  rfh = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index });
+  var fobjRefs = await rfh.handle("foam.CLASS({\n  extends: 'foam.lang.FObject'\n});",
+    { line: 1, character: 20 });
+  test(fobjRefs.length > 10,
+    'references: FObject has many references (subclasses + users): ' + fobjRefs.length);
+  test(fobjRefs.every(function(l) { return l.uri && l.range; }),
+    'references: every location has uri and range');
 
-// References on `name: '...'` should find refs to the declared class
-var refOnNameSrc = "foam.CLASS({\n  package: 'foam.lang',\n  name: 'FObject'\n});";
-var refOnNameResolved = rfh.resolveClassAtCursor_(refOnNameSrc, { line: 2, character: 12 }, 'FObject', 'test://name');
-var refOnNameLocs = rfh.handle(refOnNameSrc, { line: 2, character: 12 }, 'test://name');
-test(refOnNameResolved === 'foam.lang.FObject',
-  'references on name: resolves to full class id (got: ' + refOnNameResolved + ')');
-test(refOnNameLocs.length > 10,
-  'references on name: value resolves via package+name (' + refOnNameLocs.length + ' refs)');
+  // References on `name: '...'` should find refs to the declared class
+  var refOnNameSrc = "foam.CLASS({\n  package: 'foam.lang',\n  name: 'FObject'\n});";
+  var refOnNameResolved = rfh.resolveClassAtCursor_(refOnNameSrc, { line: 2, character: 12 }, 'FObject', 'test://name');
+  var refOnNameLocs = await rfh.handle(refOnNameSrc, { line: 2, character: 12 }, 'test://name');
+  test(refOnNameResolved === 'foam.lang.FObject',
+    'references on name: resolves to full class id (got: ' + refOnNameResolved + ')');
+  test(refOnNameLocs.length > 10,
+    'references on name: value resolves via package+name (' + refOnNameLocs.length + ' refs)');
 
-// === REFERENCES — word-bounded match (no FlowMode-style substring drift) ===
-//
-// `foam.core.reflow.Flow` is a strict prefix of `foam.core.reflow.FlowMode`,
-// so a naive content.indexOf used to send users to the wrong line. Verify
-// every emitted range starts on text that's exactly the target id, with
-// no identifier char following.
-var refHandlerExact = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index });
-var fobjRefsBound   = refHandlerExact.handle("foam.CLASS({\n  extends: 'foam.lang.FObject'\n});",
-  { line: 1, character: 20 });
-var fsForBound = require('fs');
-var boundOk = true;
-var boundCheckedNonZero = 0;
-for ( var ri = 0 ; ri < fobjRefsBound.length && boundOk ; ri++ ) {
-  var loc = fobjRefsBound[ri];
-  if ( loc.range.start.line === 0 && loc.range.start.character === 0 ) continue;
-  boundCheckedNonZero++;
-  try {
-    var locPath = loc.uri.replace(/^file:\/\//, '');
-    var locText = fsForBound.readFileSync(locPath, 'utf8');
-    var locLines = locText.split('\n');
-    var line = locLines[loc.range.start.line] || '';
-    var slice = line.substring(loc.range.start.character,
-                               loc.range.start.character + 'foam.lang.FObject'.length);
-    var nextCh = line.charAt(loc.range.start.character + 'foam.lang.FObject'.length);
-    if ( slice !== 'foam.lang.FObject' || /\w/.test(nextCh) ) boundOk = false;
-  } catch (e) {}
-}
-// Re-check using the range's own length so short-name matches (FObject via
-// requires) are validated against their own 7-char span, not the 17-char
-// full id. Either the full id or a known short name is acceptable; the
-// next char must not extend the identifier.
-var firstBadInfo = null;
-boundOk = true;
-boundCheckedNonZero = 0;
-var ALLOWED = { 'foam.lang.FObject': true, 'FObject': true };
-for ( var ri2 = 0 ; ri2 < fobjRefsBound.length && ! firstBadInfo ; ri2++ ) {
-  var locx = fobjRefsBound[ri2];
-  if ( locx.range.start.line === 0 && locx.range.start.character === 0 ) continue;
-  boundCheckedNonZero++;
-  try {
-    var lp     = locx.uri.replace(/^file:\/\//, '');
-    var lt     = fsForBound.readFileSync(lp, 'utf8');
-    var ll     = lt.split('\n');
-    var lineS  = ll[locx.range.start.line] || '';
-    var spanLen = locx.range.end.character - locx.range.start.character;
-    var sliceX = lineS.substring(locx.range.start.character,
-                                 locx.range.start.character + spanLen);
-    var nextX  = lineS.charAt(locx.range.start.character + spanLen);
-    if ( ! ALLOWED[sliceX] || /\w/.test(nextX) ) {
-      boundOk = false;
-      firstBadInfo = lp.replace(/^.*\//, '') + ':' + locx.range.start.line + ' slice=' +
-                     JSON.stringify(sliceX) + ' next=' + JSON.stringify(nextX);
-    }
-  } catch (e) {}
-}
-test(boundOk && boundCheckedNonZero >= 1,
-  'references: every emitted non-zero range word-bounds an exact match (checked ' +
-  boundCheckedNonZero + (firstBadInfo ? '; first bad: ' + firstBadInfo : '') + ')');
+  // === REFERENCES — word-bounded match (no FlowMode-style substring drift) ===
+  //
+  // `foam.core.reflow.Flow` is a strict prefix of `foam.core.reflow.FlowMode`,
+  // so a naive content.indexOf used to send users to the wrong line. Verify
+  // every emitted range starts on text that's exactly the target id, with
+  // no identifier char following.
+  var refHandlerExact = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index });
+  var fobjRefsBound   = await refHandlerExact.handle("foam.CLASS({\n  extends: 'foam.lang.FObject'\n});",
+    { line: 1, character: 20 });
+  var fsForBound = require('fs');
+  var boundOk = true;
+  var boundCheckedNonZero = 0;
+  for ( var ri = 0 ; ri < fobjRefsBound.length && boundOk ; ri++ ) {
+    var loc = fobjRefsBound[ri];
+    if ( loc.range.start.line === 0 && loc.range.start.character === 0 ) continue;
+    boundCheckedNonZero++;
+    try {
+      var locPath = loc.uri.replace(/^file:\/\//, '');
+      var locText = fsForBound.readFileSync(locPath, 'utf8');
+      var locLines = locText.split('\n');
+      var line = locLines[loc.range.start.line] || '';
+      var slice = line.substring(loc.range.start.character,
+                                 loc.range.start.character + 'foam.lang.FObject'.length);
+      var nextCh = line.charAt(loc.range.start.character + 'foam.lang.FObject'.length);
+      if ( slice !== 'foam.lang.FObject' || /\w/.test(nextCh) ) boundOk = false;
+    } catch (e) {}
+  }
+  // Re-check using the range's own length so short-name matches (FObject via
+  // requires) are validated against their own 7-char span, not the 17-char
+  // full id. Either the full id or a known short name is acceptable; the
+  // next char must not extend the identifier.
+  var firstBadInfo = null;
+  boundOk = true;
+  boundCheckedNonZero = 0;
+  var ALLOWED = { 'foam.lang.FObject': true, 'FObject': true };
+  for ( var ri2 = 0 ; ri2 < fobjRefsBound.length && ! firstBadInfo ; ri2++ ) {
+    var locx = fobjRefsBound[ri2];
+    if ( locx.range.start.line === 0 && locx.range.start.character === 0 ) continue;
+    boundCheckedNonZero++;
+    try {
+      var lp     = locx.uri.replace(/^file:\/\//, '');
+      var lt     = fsForBound.readFileSync(lp, 'utf8');
+      var ll     = lt.split('\n');
+      var lineS  = ll[locx.range.start.line] || '';
+      var spanLen = locx.range.end.character - locx.range.start.character;
+      var sliceX = lineS.substring(locx.range.start.character,
+                                   locx.range.start.character + spanLen);
+      var nextX  = lineS.charAt(locx.range.start.character + spanLen);
+      if ( ! ALLOWED[sliceX] || /\w/.test(nextX) ) {
+        boundOk = false;
+        firstBadInfo = lp.replace(/^.*\//, '') + ':' + locx.range.start.line + ' slice=' +
+                       JSON.stringify(sliceX) + ' next=' + JSON.stringify(nextX);
+      }
+    } catch (e) {}
+  }
+  test(boundOk && boundCheckedNonZero >= 1,
+    'references: every emitted non-zero range word-bounds an exact match (checked ' +
+    boundCheckedNonZero + (firstBadInfo ? '; first bad: ' + firstBadInfo : '') + ')');
 
-// Grammar-driven classRef positions: a synthetic file mentioning both
-// `foam.lang.FObject` and `foam.lang.FObjectArray` should yield one
-// classRef hit for FObject (extends slot) and none on the longer id.
-var probe = "foam.CLASS({\n  package: 'demo',\n  name: 'X',\n  extends: 'foam.lang.FObject',\n  properties: [\n    { class: 'FObjectArray', of: 'foam.lang.FObject' }\n  ]\n});";
-var pmap = index.getGrammar().collectAxiomPositions(probe);
-var fobjPositions = (pmap.classRef && pmap.classRef['foam.lang.FObject']) || [];
-test(fobjPositions.length >= 1,
-  'grammar classRef: emits position(s) for foam.lang.FObject in extends/of slots (' + fobjPositions.length + ')');
-test(fobjPositions.every(function(p) {
-  var slice = probe.substring(p.startPos, p.endPos);
-  return slice === 'foam.lang.FObject';
-}), 'grammar classRef: every captured span equals the target id, not a prefix');
+  // Grammar-driven classRef positions: a synthetic file mentioning both
+  // `foam.lang.FObject` and `foam.lang.FObjectArray` should yield one
+  // classRef hit for FObject (extends slot) and none on the longer id.
+  var probe = "foam.CLASS({\n  package: 'demo',\n  name: 'X',\n  extends: 'foam.lang.FObject',\n  properties: [\n    { class: 'FObjectArray', of: 'foam.lang.FObject' }\n  ]\n});";
+  var pmap = index.getGrammar().collectAxiomPositions(probe);
+  var fobjPositions = (pmap.classRef && pmap.classRef['foam.lang.FObject']) || [];
+  test(fobjPositions.length >= 1,
+    'grammar classRef: emits position(s) for foam.lang.FObject in extends/of slots (' + fobjPositions.length + ')');
+  test(fobjPositions.every(function(p) {
+    var slice = probe.substring(p.startPos, p.endPos);
+    return slice === 'foam.lang.FObject';
+  }), 'grammar classRef: every captured span equals the target id, not a prefix');
 
-// References on a property name should find the prop in the own class +
-// inheriting subclasses that reference it.
-var propRefSrc = [
-  "foam.CLASS({",
-  "  package: 'foam.lang',",
-  "  name: 'Property',",
-  "  properties: [",
-  "    { class: 'String', name: 'name' }",
-  "  ]",
-  "});"
-].join('\n');
-// Line 4: `    { class: 'String', name: 'name' }` — cursor inside 'name' value
-var propRefLocs = rfh.handle(propRefSrc, { line: 4, character: 30 }, 'test://prop');
-test(propRefLocs.length > 0,
-  'property references: finds refs to `name` property (' + propRefLocs.length + ')');
-test(propRefLocs.every(function(l) { return l.uri && l.range; }),
-  'property references: each location has uri and range');
+  // References on a property name should find the prop in the own class +
+  // inheriting subclasses that reference it.
+  var propRefSrc = [
+    "foam.CLASS({",
+    "  package: 'foam.lang',",
+    "  name: 'Property',",
+    "  properties: [",
+    "    { class: 'String', name: 'name' }",
+    "  ]",
+    "});"
+  ].join('\n');
+  // Line 4: `    { class: 'String', name: 'name' }` — cursor inside 'name' value
+  var propRefLocs = await rfh.handle(propRefSrc, { line: 4, character: 30 }, 'test://prop');
+  test(propRefLocs.length > 0,
+    'property references: finds refs to `name` property (' + propRefLocs.length + ')');
+  test(propRefLocs.every(function(l) { return l.uri && l.range; }),
+    'property references: each location has uri and range');
 
-// False-positive guard: words inside comments/docs must NOT match.
-var falsePosText = [
-  "foam.CLASS({",
-  "  package: 'foam.mlang.sink',",
-  "  name: 'FakeGroupBy',",
-  "  documentation: 'the top groups based on sortOrder and their values',",
-  "  properties: [",
-  "    { class: 'Map', name: 'groups' }",
-  "  ],",
-  "  methods: [",
-  "    function m() {",
-  "      // remaining groups and includeOthers is true",
-  "      /* replace groups with only top N */",
-  "      return this.groups['k'];",
-  "    }",
-  "  ]",
-  "});"
-].join('\n');
-var fpRfh = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index });
-// Cursor on the `groups` property name (line 5 `    { class: 'Map', name: 'groups' }`)
-var fpLocs = fpRfh.handle(falsePosText, { line: 5, character: 33 }, 'test://fp');
-// Expect ONLY the real refs in this file: the quoted definition + this.groups.
-// The documentation prose, line comment, and block comment mentions must be skipped.
-var fpOwnFileLocs = fpLocs.filter(function(l) { return l.uri === 'test://fp'; });
-test(fpOwnFileLocs.length === 0 /* file not on disk, won't scan */ ||
-     fpOwnFileLocs.every(function(l) {
-       // If we scanned, none of the matches should land on the documentation line
-       return l.range.start.line !== 3;
-     }),
-  'property references: documentation prose containing the name is NOT matched');
+  // False-positive guard: words inside comments/docs must NOT match.
+  var falsePosText = [
+    "foam.CLASS({",
+    "  package: 'foam.mlang.sink',",
+    "  name: 'FakeGroupBy',",
+    "  documentation: 'the top groups based on sortOrder and their values',",
+    "  properties: [",
+    "    { class: 'Map', name: 'groups' }",
+    "  ],",
+    "  methods: [",
+    "    function m() {",
+    "      // remaining groups and includeOthers is true",
+    "      /* replace groups with only top N */",
+    "      return this.groups['k'];",
+    "    }",
+    "  ]",
+    "});"
+  ].join('\n');
+  var fpRfh = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index });
+  // Cursor on the `groups` property name (line 5 `    { class: 'Map', name: 'groups' }`)
+  var fpLocs = await fpRfh.handle(falsePosText, { line: 5, character: 33 }, 'test://fp');
+  // Expect ONLY the real refs in this file: the quoted definition + this.groups.
+  // The documentation prose, line comment, and block comment mentions must be skipped.
+  var fpOwnFileLocs = fpLocs.filter(function(l) { return l.uri === 'test://fp'; });
+  test(fpOwnFileLocs.length === 0 /* file not on disk, won't scan */ ||
+       fpOwnFileLocs.every(function(l) {
+         // If we scanned, none of the matches should land on the documentation line
+         return l.range.start.line !== 3;
+       }),
+    'property references: documentation prose containing the name is NOT matched');
+});
 
 // === METHOD RETURN-TYPE RESOLUTION ===
 
@@ -615,40 +627,30 @@ try {
 
 
 // === MESSAGE + CONSTANT REFERENCES ===
-section('ReferencesHandler — message & constant axioms');
+refsAsked(async function() {
+  section('ReferencesHandler — message & constant axioms');
 
-if ( index.classExists(SFV) ) {
-  var sfvTxt4 = require('fs').readFileSync(
-    'foam3/src/foam/u2/filter/properties/StringFilterView.js', 'utf8');
+  if ( index.classExists(SFV) ) {
+    var sfvTxt4 = require('fs').readFileSync(
+      'foam3/src/foam/u2/filter/properties/StringFilterView.js', 'utf8');
 
-  // Cursor on `name: 'LABEL_PLACEHOLDER'` inside messages: [...]
-  var lpIdx = sfvTxt4.indexOf("name: 'LABEL_PLACEHOLDER'");
-  if ( lpIdx !== -1 ) {
-    var ln = 0, col = 0;
-    for ( var i = 0 ; i < lpIdx ; i++ ) {
-      if ( sfvTxt4.charCodeAt(i) === 10 ) { ln++; col = 0; } else col++;
+    // Cursor on `name: 'LABEL_PLACEHOLDER'` inside messages: [...]
+    var lpIdx = sfvTxt4.indexOf("name: 'LABEL_PLACEHOLDER'");
+    if ( lpIdx !== -1 ) {
+      var ln = 0, col = 0;
+      for ( var i = 0 ; i < lpIdx ; i++ ) {
+        if ( sfvTxt4.charCodeAt(i) === 10 ) { ln++; col = 0; } else col++;
+      }
+      var lpRefs = await rfh.handle(sfvTxt4,
+        { line: ln, character: col + "name: '".length + 3 },
+        'file://sfv-msg');
+      test(lpRefs.length >= 1,
+        'Message references: finds uses of LABEL_PLACEHOLDER (' + lpRefs.length + ')');
+      test(lpRefs.every(function(l) { return l.uri && l.range; }),
+        'Message references: every location has uri and range');
     }
-    var lpRefs = rfh.handle(sfvTxt4,
-      { line: ln, character: col + "name: '".length + 3 },
-      'file://sfv-msg');
-    test(lpRefs.length >= 1,
-      'Message references: finds uses of LABEL_PLACEHOLDER (' + lpRefs.length + ')');
-    test(lpRefs.every(function(l) { return l.uri && l.range; }),
-      'Message references: every location has uri and range');
   }
-}
-
-// Recognition helpers — decouple from registry so they test cleanly.
-test(rfh.isOwnMessageName_({ messages: [{ name: 'HI' }] }, 'HI'),
-  'axiomReferences: recognizes message name from model.messages');
-test(rfh.isOwnConstantName_({ constants: [{ name: 'FOO' }] }, 'FOO'),
-  'axiomReferences: recognizes constant name from array form');
-test(rfh.isOwnConstantName_({ constants: { BAR: 1 } }, 'BAR'),
-  'axiomReferences: recognizes constant name from object-map form');
-test(! rfh.isOwnConstantName_({}, 'BAR'),
-  'axiomReferences: model without constants returns false');
-test(! rfh.isOwnMessageName_({}, 'HI'),
-  'axiomReferences: model without messages returns false');
+});
 
 // === JRL TRIPLE-QUOTED SERVICE SCRIPT / CLIENT ===
 
@@ -748,19 +750,20 @@ if ( anyFilePath ) {
 
 // === VIEW-SPEC-ONLY REFERENCES ===
 
-section('ReferencesHandler — view-spec-only references');
-if ( index.classExists('foam.u2.view.ReferenceArrayView') && index.classExists('foam.core.auth.Group') ) {
-  // Group references ReferenceArrayView ONLY inside a `view: { class: ... }`
-  // spec (no requires / of) — before the view-spec usage index its file was
-  // never scanned and find-references returned nothing for it.
-  var vsRefHandler = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index });
-  var vsText = "foam.CLASS({ package: 'x', name: 'T', properties: [ { name: 'p', view: { class: 'foam.u2.view.ReferenceArrayView' } } ] });";
-  var vsCol = vsText.indexOf('foam.u2.view.ReferenceArrayView') + 5;
-  var vsLocs = vsRefHandler.handle(vsText, { line: 0, character: vsCol });
-  test(vsLocs.length > 0, 'references: view-spec class resolves at cursor: ' + vsLocs.length);
-  test(vsLocs.some(function(l) { return l.uri.indexOf('Group.js') !== -1; }),
-    'references: view-spec-only user (Group.js) included via view-spec index');
-}
+refsAsked(async function() {
+  section('ReferencesHandler — view-spec-only references');
+  if ( index.classExists('foam.u2.view.ReferenceArrayView') && index.classExists('foam.core.auth.Group') ) {
+    // Group references ReferenceArrayView ONLY inside a `view: { class: ... }`
+    // spec (no requires / of) — its file is found by the name alone.
+    var vsRefHandler = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index });
+    var vsText = "foam.CLASS({ package: 'x', name: 'T', properties: [ { name: 'p', view: { class: 'foam.u2.view.ReferenceArrayView' } } ] });";
+    var vsCol = vsText.indexOf('foam.u2.view.ReferenceArrayView') + 5;
+    var vsLocs = await vsRefHandler.handle(vsText, { line: 0, character: vsCol });
+    test(vsLocs.length > 0, 'references: view-spec class resolves at cursor: ' + vsLocs.length);
+    test(vsLocs.some(function(l) { return l.uri.indexOf('Group.js') !== -1; }),
+      'references: view-spec-only user (Group.js) included');
+  }
+});
 
 // === A property declared in a refinement, from the cursor-driven path ===
 // The refinement installs the property on User, but User.js does not declare it.

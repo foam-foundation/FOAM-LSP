@@ -57,8 +57,6 @@ exports.end = function() {
   console.error('[LSP] ' + Object.keys(foam.USED).length + ' models loaded. Starting server...');
   if ( process.env.FOAM_LSP_DAEMON ) {
     require('./src/daemon').listen(process.env.FOAM_LSP_DAEMON);
-    // The MCP server starts the daemon ahead of its first client, which sends 'initialized' only at connect.
-    index.prewarmUsageIndexes();
   } else {
     require('./src/server').start();
   }
@@ -66,8 +64,7 @@ exports.end = function() {
 
 // FOAM_LSP_TIMING=1: log how long each lazy index build takes (bench/cold-start.js reads these).
 function timeIndexBuilds(index) {
-  [ 'buildSymbolIndex_', 'buildUsageIndex_', 'buildJavaUsageIndex_', 'buildStringUsageIndex_',
-    'buildJrlUsageIndex_', 'buildViewSpecUsageIndex_', 'buildMemberUsageIndex_'
+  [ 'buildSymbolIndex_', 'buildJrlUsageIndex_'
   ].forEach(function(name) {
     var orig = index[name];
     index[name] = function() {

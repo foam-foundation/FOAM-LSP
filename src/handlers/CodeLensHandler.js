@@ -156,12 +156,9 @@ foam.CLASS({
        * One lens per model in the file, anchored at the model's own
        * foam.CLASS() line (FileModelCache's sourceLine_ — no new regex),
        * naming its direct-subclass count (FoamIndex.getDirectSubtypes — about
-       * 20 ms for the first call after a save). Deliberately NOT a reference count: referencing this
-       * class through ReferencesHandler.referencesForClassId union-scans
-       * four workspace usage indexes and was measured at 1.9-16.8s on a
-       * heavily-referenced class — synchronous on the RPC loop and re-paid
-       * on every save (those indexes invalidate on reindex), unacceptable
-       * for something that runs on every codeLens request.
+       * 20 ms for the first call after a save). Deliberately NOT a reference count: find references
+       * reads every file that names the class, too much for something that runs on
+       * every codeLens request.
        *
        * Informational BY DESIGN: `command` is the no-op foam.lens.info
        * because no client-side command exists yet to act on a subclass

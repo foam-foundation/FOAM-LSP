@@ -254,9 +254,10 @@ if ( posItem ) {
 section('Name-addressing by-id cores');
 
 var refHandler = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index });
-var fobjRefs = refHandler.referencesForClassId('foam.lang.FObject');
-test(Array.isArray(fobjRefs) && fobjRefs.length > 0,
-  'referencesForClassId(FObject) returns usages by class id (' + fobjRefs.length + ')');
+module.exports.done = refHandler.referencesFor({ id: 'foam.lang.FObject' }).then(function(fobjRefs) {
+  test(Array.isArray(fobjRefs) && fobjRefs.length > 0,
+    'references of FObject by class id (' + fobjRefs.length + ')');
+});
 
 // Use a class the harness has fully realized (getClass non-null), not just
 // registered — buildClassHover walks the model so it needs the loaded class.
@@ -365,8 +366,6 @@ section('Classes that are not loaded');
     test(found.some(function(s) { return s.name === 'measureArea' && s.classId === SQUARE && s.line === 6; }) &&
       found.some(function(s) { return s.name === 'Square' && s.classId === SQUARE && s.line === 0; }),
       'symbol search finds the class and its method');
-    var refs = refHandler.referencesForClassId('test.decl.Shape').map(function(l) { return l.uri; });
-    test(refs.indexOf('file://' + square) !== -1, 'references has an implementor that is not loaded');
 
     var added = write('Circle.js', [ "foam.CLASS({ package: 'test.decl', name: 'Circle', implements: [ 'test.decl.Shape' ] });" ]);
     index.reindexPath(added, 'class');

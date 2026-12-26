@@ -77,7 +77,7 @@ function start(opts) {
   var memberHandler      = foam.parse.lsp.handlers.MemberCompletionHandler.create({ fileClassifier: fileClassifier, index: index, cache: fileModelCache, resolver: nameResolver });
 
   var semanticTokenHandler = foam.parse.lsp.handlers.SemanticTokenHandler.create({ index: index, cache: fileModelCache, resolver: nameResolver, cssTokenResolver: cssTokenResolver });
-  var referencesHandler = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index });
+  var referencesHandler = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: fileModelCache, resolver: nameResolver });
   var documentHighlightHandler = foam.parse.lsp.handlers.DocumentHighlightHandler.create();
   var renameHandler = foam.parse.lsp.handlers.RenameHandler.create({ index: index });
   var jrlHandler = foam.parse.lsp.handlers.JrlHandler.create({
@@ -99,7 +99,7 @@ function start(opts) {
   var typeHierarchyHandler   = foam.parse.lsp.handlers.TypeHierarchyHandler.create({ index: index, cache: fileModelCache });
   var implementationHandler  = foam.parse.lsp.handlers.ImplementationHandler.create({ index: index, cache: fileModelCache });
   var typeDefinitionHandler  = foam.parse.lsp.handlers.TypeDefinitionHandler.create({ index: index, cache: fileModelCache, resolver: nameResolver });
-  var callHierarchyHandler   = foam.parse.lsp.handlers.CallHierarchyHandler.create({ index: index, cache: fileModelCache });
+  var callHierarchyHandler   = foam.parse.lsp.handlers.CallHierarchyHandler.create({ index: index, cache: fileModelCache, references: referencesHandler.references });
   var pomValidator           = foam.parse.lsp.handlers.PomValidator.create({ index: index });
   diagnosticsHandler.pomValidator = pomValidator;
   // No featureConfig: scaffolding has no toggle. It only ever runs because
@@ -114,6 +114,11 @@ function start(opts) {
   var journalValuesHandler   = foam.parse.lsp.handlers.JournalValuesHandler.create({ index: index });
 
   var documents = {};
+  referencesHandler.references.openTexts = function() {
+    var open = new Map();
+    for ( var u in documents ) open.set(uriToPath_(u), documents[u].text);
+    return open;
+  };
   var rawBuffer = Buffer.alloc(0);
 
   // === JSON-RPC over stdio ===
@@ -346,15 +351,17 @@ function start(opts) {
         return hoverHandler.buildClassHover(classId);
       }
       case 'references': {
-        // Class.member: return the member's call-site lines when the member
-        // scan recognizes it (own property/message/constant); otherwise the
-        // class's references, with a note saying so.
-        if ( ! info.memberName ) return referencesHandler.referencesForClassId(classId);
-        return referencesHandler.memberReferencesForClassId(classId, info.memberName) || {
-          note: info.memberName + ' is not a property, message or constant declared by ' + classId +
-            ', so these are the references of the class (for a method, use call hierarchy).',
-          locations: referencesHandler.referencesForClassId(classId)
-        };
+        // A member answers with where it is used; a name that is no member of the class
+        // answers with the class's references and says so.
+        var context = { includeDeclaration: false, unsure: true };
+        if ( ! info.memberName ) return referencesHandler.referencesFor({ id: classId }, context);
+        if ( referencesHandler.isMember(classId, info.memberName) ) {
+          return referencesHandler.referencesFor({ id: classId, member: info.memberName }, context);
+        }
+        return referencesHandler.referencesFor({ id: classId }, context).then(function(found) {
+          found.note = info.memberName + ' is not a member of ' + classId + ', so these are the references of the class.';
+          return found;
+        });
       }
       case 'typeDefinition': {
         // Distinct from 'definition': for a property member, jump to the
@@ -383,10 +390,8 @@ function start(opts) {
       case 'callHierarchy': {
         if ( ! info.memberName ) return { incoming: [], outgoing: [] };
         var chItem = callHierarchyHandler.itemFor_(classId, info.memberName);
-        return {
-          incoming: callHierarchyHandler.incomingCalls(chItem),
-          outgoing: callHierarchyHandler.outgoingCalls(chItem)
-        };
+        return Promise.all([ callHierarchyHandler.incomingCalls(chItem), callHierarchyHandler.outgoingCalls(chItem) ])
+          .then(function(both) { return { incoming: both[0], outgoing: both[1] }; });
       }
       case 'permissions': {
         // Not an LSP shape: the MCP foam_permissions tool is the only
@@ -646,7 +651,7 @@ function start(opts) {
     'textDocument/documentSymbol':       { list: true,
       run: function(doc, p) { return symbolHandler.handle(doc.text, p.textDocument.uri); } },
     'textDocument/references':           { list: true,
-      run: function(doc, p) { return referencesHandler.handle(doc.text, p.position, p.textDocument.uri); } },
+      run: function(doc, p) { return referencesHandler.handle(doc.text, p.position, p.textDocument.uri, p.context); } },
     'textDocument/codeLens':             { list: true,
       run: function(doc, p) { return codeLensHandler.handle(doc.text, p.textDocument.uri); } },
     'textDocument/inlayHint':            { list: true,
@@ -691,12 +696,21 @@ function start(opts) {
     var empty = route.list ? [] : null;
 
     if ( ! ( route.anyDoc ? !! doc : isClassDoc(uri, doc) ) ) { respond(id, empty); return; }
-    try {
-      respond(id, route.run(doc, params));
-    } catch (e) {
+    var failed = function(e) {
       console.error('[LSP] ' + method.split('/').pop() + ' error:', e.message);
       respond(id, empty);
+    };
+    try {
+      answer_(id, route.run(doc, params), failed);
+    } catch (e) {
+      failed(e);
     }
+  }
+
+  // Sends a handler's answer, which may be a promise of one.
+  function answer_(id, result, failed) {
+    if ( ! result || typeof result.then !== 'function' ) return respond(id, result);
+    result.then(function(r) { respond(id, r); }).catch(failed);
   }
 
   function handleMessage(msg) {
@@ -1011,7 +1025,6 @@ function start(opts) {
           notify('window/showMessage', { type: 2 /* Warning */,
             message: 'FOAM LSP config: ' + featureConfig.warnings.join('; ') });
         }
-        index.prewarmUsageIndexes();
         break;
 
       case 'shutdown':
@@ -1229,6 +1242,10 @@ function start(opts) {
         break;
 
       case 'foam/byName':
+        var byNameFailed = function(e) {
+          console.error('[LSP] foam/byName error:', e.message);
+          respond(id, null);
+        };
         // Custom request: name-addressed navigation by class id. params:
         // { name, op } where op ∈ definition|typeDefinition|hover|references|
         // implementation|typeHierarchy|callHierarchy|permissions. Returns the same shapes as the
@@ -1236,10 +1253,9 @@ function start(opts) {
         // name can't be resolved.
         try {
           var bnInfo = index.resolveSymbol(params && params.name);
-          respond(id, bnInfo ? byNameResult(bnInfo, params && params.op) : null);
+          answer_(id, bnInfo ? byNameResult(bnInfo, params && params.op) : null, byNameFailed);
         } catch (e) {
-          console.error('[LSP] foam/byName error:', e.message);
-          respond(id, null);
+          byNameFailed(e);
         }
         break;
 
@@ -1486,20 +1502,26 @@ function start(opts) {
         break;
 
       case 'callHierarchy/incomingCalls':
-        try {
-          respond(id, callHierarchyHandler.incomingCalls(params.item));
-        } catch (e) {
+        var incomingCallsFailed = function(e) {
           console.error('[LSP] callHierarchy/incomingCalls error:', e.message);
           respond(id, []);
+        };
+        try {
+          answer_(id, callHierarchyHandler.incomingCalls(params.item), incomingCallsFailed);
+        } catch (e) {
+          incomingCallsFailed(e);
         }
         break;
 
       case 'callHierarchy/outgoingCalls':
-        try {
-          respond(id, callHierarchyHandler.outgoingCalls(params.item));
-        } catch (e) {
+        var outgoingCallsFailed = function(e) {
           console.error('[LSP] callHierarchy/outgoingCalls error:', e.message);
           respond(id, []);
+        };
+        try {
+          answer_(id, callHierarchyHandler.outgoingCalls(params.item), outgoingCallsFailed);
+        } catch (e) {
+          outgoingCallsFailed(e);
         }
         break;
 

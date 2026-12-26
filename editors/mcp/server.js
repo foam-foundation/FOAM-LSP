@@ -136,9 +136,22 @@ function posOf(range) {
   return s.line + ':' + s.character;
 }
 
+var UNSURE_LISTED = 40;
+
 function shapeLocations(res, projectRoot) {
   // { note, locations }: an answer to another question than the one asked.
-  if ( res && res.note ) return res.note + '\n' + shapeLocations(res.locations, projectRoot);
+  if ( res && res.note ) return res.note + '\n' + shapeLocations(Object.assign({}, res, { note: null }), projectRoot);
+  // { locations, unsure }: an agent must know what may be missing.
+  if ( res && res.locations ) {
+    var sure = shapeLocations(res.locations, projectRoot);
+    var doubt = res.unsure || [];
+    if ( ! doubt.length ) return sure;
+    return sure + '\n\n' + doubt.length + ' more may refer to it, but what they are read from is not known' +
+      ( doubt.length > UNSURE_LISTED ? ' (the first ' + UNSURE_LISTED + ')' : '' ) + ':\n' +
+      doubt.slice(0, UNSURE_LISTED).map(function(loc) {
+        return relPath(loc.uri, projectRoot) + ':' + posOf(loc.range) + ' (' + loc.why + ')';
+      }).join('\n');
+  }
   var arr = ! res ? [] : ( Array.isArray(res) ? res : [ res ] );
   if ( arr.length === 0 ) return 'No results.';
   return arr.map(function(loc) {
@@ -888,7 +901,7 @@ async function callTool(lsp, projectRoot, name, args) {
       return shapeLocations(await navRaw(lsp, projectRoot, args, 'definition', 'textDocument/definition'), projectRoot);
     case 'foam_references':
       return shapeLocations(await navRaw(lsp, projectRoot, args, 'references', 'textDocument/references',
-        { context: { includeDeclaration: false } }), projectRoot);
+        { context: { includeDeclaration: false, unsure: true } }), projectRoot);
     case 'foam_implementation':
       return shapeLocations(await navRaw(lsp, projectRoot, args, 'implementation', 'textDocument/implementation'), projectRoot);
     case 'foam_type_definition':
