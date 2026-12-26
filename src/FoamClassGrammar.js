@@ -118,7 +118,6 @@ foam.CLASS({
         classRef: bucket(), comment:  bucket(), documentation: bucket(), cssBlock: bucket(),
         instCall: bucket(), instCreateReceiver: bucket(), instTagClass: bucket(), instClassRef: bucket(),
         instKey: bucket(), instValue: bucket(), instValueRest: bucket(), memberRef: bucket(), u2Call: bucket(),
-        headEntry: bucket(), requiresEntry: bucket(),
         modelCall: [], modelName: [], modelPackage: [], modelRefines: [],
         propertyDef: [], methodDef: [], relationshipSource: [], relationshipTarget: [],
         callClose: [], bodyClose: [], propClose: [], methodClose: [], close: []
@@ -148,11 +147,7 @@ foam.CLASS({
         instClassRef: true, instKey: true, instValue: true, instValueRest: true, memberRef: true, u2Call: true,
         // pom scalar values repeat across entries ('js' in ten files:
         // rows), so unlike pomFileName these keep every span.
-        pomFlagValue: true, pomJavaFileName: true,
-        // One per model, but a file holds several models, and the record
-        // key is the entry's whole text: two models both saying
-        // `requires: [ 'foam.u2.View' ]` must keep both spans.
-        headEntry: true, requiresEntry: true };
+        pomFlagValue: true, pomJavaFileName: true };
 
       // Line-start offsets, computed once (O(n)), so each msg match resolves
       // line/col by binary search (O(log n)). Scanning text from offset 0 per
@@ -1288,25 +1283,21 @@ foam.CLASS({
         ),
 
         // === SPECIFIC ENTRIES ===
-        // The identity entries (package/name/extends/refines/implements) and
-        // requires are msg-tagged so completion can write a `requires:` edit
-        // at the right spot — see MemberCompletionHandler.requiresLayout_.
-        // Inside them, the model's `package:` and `refines:` strings are
-        // spans too, so an extent can be paired with its model by identity
-        // rather than by position (see modelEntryFor).
-        packageEntry: P.msg(P.seq(key('package'),  wsc, P.literal(':'), wsc,
-          P.msg(stringLiteral, { kind: 'modelPackage' })), { kind: 'headEntry' }),
+        // The model's `package:` and `refines:` strings are spans, so an extent
+        // can be paired with its model by identity (see modelEntryFor).
+        packageEntry: P.seq(key('package'),  wsc, P.literal(':'), wsc,
+          P.msg(stringLiteral, { kind: 'modelPackage' })),
         // The model's own `name:` string (quotes included) is a 'modelName'
         // span: the outline selects it, and inlay hints sit right after it.
-        nameEntry:    P.msg(P.seq(key('name'),     wsc, P.literal(':'), wsc,
-          P.msg(stringLiteral, { kind: 'modelName' })), { kind: 'headEntry' }),
-        extendsEntry: P.msg(P.seq(key('extends'),  wsc, P.literal(':'), wsc,
-          quoted(P.sym('classRef'))), { kind: 'headEntry' }),
+        nameEntry:    P.seq(key('name'),     wsc, P.literal(':'), wsc,
+          P.msg(stringLiteral, { kind: 'modelName' })),
+        extendsEntry: P.seq(key('extends'),  wsc, P.literal(':'), wsc,
+          quoted(P.sym('classRef'))),
 
         // refines: 'foam.x.Y' — classRef-typed top-level slot. A first-class entry so go-to-def,
         // hover, and unknown-class diagnostics work the same as `extends:`.
-        refinesEntry: P.msg(P.seq(key('refines'), wsc, P.literal(':'), wsc,
-          P.msg(quoted(P.sym('classRef')), { kind: 'modelRefines' })), { kind: 'headEntry' }),
+        refinesEntry: P.seq(key('refines'), wsc, P.literal(':'), wsc,
+          P.msg(quoted(P.sym('classRef')), { kind: 'modelRefines' })),
 
         // sourceModel/targetModel: classRef-typed slots used by
         // foam.RELATIONSHIP({...}). Same treatment as extends/refines.
@@ -1399,9 +1390,9 @@ foam.CLASS({
         // FOAM allows implements to reference any class id, not just
         // foam.INTERFACE-declared ones (e.g., StringFilterView implements
         // foam.mlang.Expressions, which is a class).
-        implementsEntry: P.msg(P.seq(key('implements'), wsc, P.literal(':'), wsc, P.literal('['), wsc,
+        implementsEntry: P.seq(key('implements'), wsc, P.literal(':'), wsc, P.literal('['), wsc,
           repeatList(P.seq(wsc, quoted(P.sym('classRef')), wsc)),
-          wsc, P.optional(P.literal(']'))), { kind: 'headEntry' }),
+          wsc, P.optional(P.literal(']'))),
 
         // A require is a class-id string, optionally aliased
         // ('foam.mlang.expr.ABS as Absolute'), or a `{ path, name?, flags? }`
@@ -1409,12 +1400,12 @@ foam.CLASS({
         // first one ended the class body — src/foam/dao/EasyDAO.js lost all
         // 104 members to an object require, src/foam/mlang/Expressions.js
         // everything after its first alias.
-        requiresEntry: P.msg(P.seq(key('requires'), wsc, P.literal(':'), wsc, P.literal('['), wsc,
+        requiresEntry: P.seq(key('requires'), wsc, P.literal(':'), wsc, P.literal('['), wsc,
           repeatList(P.seq(wsc, P.alt(
             quoted(P.seq(P.sym('classRef'),
               P.optional(P.seq(P.repeat(wsChar, null, 1), P.literal('as'), P.repeat(wsChar, null, 1), identifier)))),
             P.sym('object')), wsc)),
-          wsc, P.optional(P.literal(']'))), { kind: 'requiresEntry' }),
+          wsc, P.optional(P.literal(']'))),
 
         // messages: [ { name: 'LABEL_X', message: '…' } ]
         // Each name's string content is msg-tagged so collectAxiomPositions

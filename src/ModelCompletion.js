@@ -47,7 +47,7 @@ foam.CLASS({
       var offset = this.analyzer.positionToOffset(text, position);
       var place  = require('../lib/read/place').at(text, offset);
       var none   = { items: [], isIncomplete: false };
-      if ( ! place ) return none;
+      if ( ! place || ! place.model ) return none;
       place.range = { start: this.analyzer.offsetToPosition(text, place.from), end: position };
       // Inner classes are models of their own.
       var path = place.path;

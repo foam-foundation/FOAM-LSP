@@ -856,17 +856,14 @@ var arOffRes = arComplete(arSorted, arOff);
 test(! arOffRes.items.some(function(i) { return i.additionalTextEdits; }), 'flag off: no auto-require items');
 test(arOffRes.isIncomplete === false, 'flag off: list is complete, as before');
 
-// 13. requires: after an entry the grammar cannot parse. The harvest stops
-// at the call inside `axioms:`, so the existing requires: has no span —
-// writing a second requires: key would lose the new require (the later
-// duplicate key wins). Nothing may be offered.
+// 13. requires: after a call in axioms:. The edit goes into that array: a second
+// requires: key would win over the first and drop it.
 var arAxioms = "foam.CLASS({\n  package: 'test',\n  name: 'ArAxioms',\n" +
   "  axioms: [ foam.pattern.Faceted.create() ],\n  requires: [\n    'foam.u2.View'\n  ],\n" + arMethod('  ') + "});";
-var arAxiomsRes = arComplete(arAxioms);
-test(! arItem(arAxiomsRes), 'requires: after an unparseable axioms: entry — nothing offered');
-test(! arAxiomsRes.items.some(function(i) {
-    return ( i.additionalTextEdits || [] ).some(function(e) { return e.newText.indexOf('requires:') !== -1; }); }),
-  'requires: after an unparseable axioms: entry — no second requires: key is written');
+var arAxiomsItem = arItem(arComplete(arAxioms));
+test(arAxiomsItem && arAxiomsItem.additionalTextEdits[0].range.start.line === 5 &&
+     arAxiomsItem.additionalTextEdits[0].newText.indexOf('requires:') === -1,
+  'requires: after a call in axioms: — the class goes into that array');
 
 // 14. Java-only classes: not offered to a JS model, offered to a Java-only one.
 var JO_ID = 'foam.dao.F3FileJournal';
