@@ -240,6 +240,22 @@ test(jr('unknown key').length === 1, 'ftypechecks: a property the class lost is 
   }
 })();
 
+// A package of a large app has more lines than one call can take as arguments.
+(function() {
+  var out = path.join(os.tmpdir(), 'lsp-ftc-big-' + process.pid + '.d.ts'), n = 400000;
+  try {
+    for ( var i = 0 ; i < n ; i++ ) foam.util['bigListEntry' + i] = 1;
+    require('../src/TypesFile').generate({ out: out });
+    test(fs.readFileSync(out, 'utf8').indexOf('const bigListEntry' + ( n - 1 ) + ': any;') !== -1,
+      'ftypechecks types: a package with 400,000 members is written');
+  } catch ( e ) {
+    test(false, 'ftypechecks types: a package with 400,000 members is written (' + e.message + ')');
+  } finally {
+    for ( var j = 0 ; j < n ; j++ ) delete foam.util['bigListEntry' + j];
+    fs.rmSync(out, { force: true });
+  }
+})();
+
 // PR #38 review: many files changed at once (a branch switch) get one write.
 var wrote = function() { return logs.filter(function(m) { return /wrote types/.test(m); }); };
 var watchDone = new Promise(function(resolve) {

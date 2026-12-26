@@ -390,7 +390,10 @@ function generate_(opts, log) {
       const v = node[key];
       if ( v.__cls ) { out.push(...emitClass(key, v.__cls, ind)); continue; }
       if ( v.__any ) { out.push(`${ind}const ${seg(key)}: any;`); continue; }
-      out.push(`${ind}namespace ${seg(key)} {`, ...emit(v, ind + '  ', obj && Object.getOwnPropertyDescriptor(obj, key) && Object.getOwnPropertyDescriptor(obj, key).value), `${ind}}`);
+      out.push(`${ind}namespace ${seg(key)} {`);
+      // One at a time: a package of a large app has more lines than a call can take as arguments.
+      for ( const line of emit(v, ind + '  ', obj && Object.getOwnPropertyDescriptor(obj, key) && Object.getOwnPropertyDescriptor(obj, key).value) ) out.push(line);
+      out.push(`${ind}}`);
     }
     return out;
   }
