@@ -1474,6 +1474,9 @@ section('Diagnostics: no warning for what cannot be known');
     "foam.CLASS({ package: 'test.unlisted', name: 'Elsewhere' });\n");
   fs.writeFileSync(path.join(dir, 'src', 'Life.js'),
     "foam.FSM({ package: 'test.unlisted', name: 'Life' });\n");
+  [ 'One.js', 'Two.js' ].forEach(function(f) {
+    fs.writeFileSync(path.join(dir, 'src', f), "foam.CLASS({ package: 'test.unlisted', name: 'Twice' });\n");
+  });
   fs.writeFileSync(path.join(dir, 'src', 'pom.js'), "foam.POM({ name: 'p', files: [] });\n");
   roots.project = dir;
   delete index.cache_.unlisted;
@@ -1505,6 +1508,19 @@ section('Diagnostics: no warning for what cannot be known');
     index.reindexPath(path.join(dir, 'src', 'OtherName.js'), 'class');
     test(! index.classDeclared('test.unlisted.Elsewhere') && index.classDeclared('test.unlisted.Renamed'),
       'a class renamed in such a file is unknown under its old name after the save');
+
+    [ 'Two.js', 'One.js' ].forEach(function(f, i) {
+      fs.writeFileSync(path.join(dir, 'src', f), "foam.CLASS({ package: 'test.unlisted', name: 'Not" + f[0] + "' });\n");
+      index.reindexPath(path.join(dir, 'src', f), 'class');
+      test(index.classDeclared('test.unlisted.Twice') === ( i === 0 ),
+        'a class two files declare is unknown only once both renamed it: ' + f);
+    });
+
+    // A save registers a class whose parent is not loaded: it cannot be built.
+    foam.CLASS({ package: 'test.unlisted', name: 'Mid', extends: 'test.unlisted.Life', properties: [ 'fromMid' ] });
+    var kid = messages("foam.CLASS({\n  package: 'test.unlisted', name: 'Kid', extends: 'test.unlisted.Mid',\n" +
+      "  tableColumns: [ 'fromMid' ],\n  properties: [ { name: 'a', expression: function(fromMid) { return fromMid; } } ]\n});");
+    test(kid.length === 0, 'nothing is missing from a class whose parent cannot be built (got ' + kid.join(' / ') + ')');
 
     // The same text answers differently once the class it names exists.
     var later = "foam.CLASS({\n  package: 'test.later', name: 'User',\n  extends: 'test.later.Dep',\n" +
@@ -1549,6 +1565,11 @@ section('Diagnostics: no warning for what cannot be known');
   test(diagHandler.handle("foam.CLASS({\n  package: 'test.css', name: 'Base',\n  css: `<<sub-only { }`\n});")
     .filter(function(d) { return /Unused CSS class/.test(d.message); }).length === 0,
     'CSS: a subclass applies the name');
+
+  // A value in a model can be a live object, whose getters may throw.
+  var live = Object.defineProperty({}, 'params', { enumerable: true, get: function() { throw new Error('read'); } });
+  test(diagHandler.codeText_({ properties: [ { name: 'a', value: { x: live, value: 'held' } } ] }).indexOf("'held'") !== -1,
+    'CSS: reading the code of a model runs no getter');
 
   // The css can be in the class that inherits the code, too.
   foam.CLASS({ package: 'test.css', name: 'Applies', extends: 'foam.u2.Element',

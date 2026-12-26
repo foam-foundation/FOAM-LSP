@@ -96,8 +96,15 @@ foam.CLASS({
     },
 
     function getClass(id) {
-      /** Resolves a class by ID, returns null if not found. */
-      return foam.maybeLookup(id);
+      /** Resolves a class by ID, returns null if not found. FOAM throws on the
+       *  first lookup of a class it cannot build (its parent is not loaded)
+       *  and answers null from then on: null both times here. */
+      try {
+        return foam.maybeLookup(id);
+      } catch ( e ) {
+        require('./logError').logLspError('getClass ' + id, e);
+        return null;
+      }
     },
 
     function getGrammar() {
@@ -126,9 +133,9 @@ foam.CLASS({
        * journal classes unknown.
        */
       if ( this.classExists(id) || this.getFilePath(id) != null ) return true;
-      // Once a save puts that file in the index, the index answers for it.
-      var unlisted = this.unlistedClasses_()[id];
-      if ( unlisted && ! ( this.pathIndex_ && this.pathIndex_[unlisted] ) ) return true;
+      // Once a save puts a file in the index, the index answers for it.
+      var listed = this.pathIndex_ || {};
+      if ( ( this.unlistedClasses_()[id] || [] ).some(function(f) { return ! listed[f]; }) ) return true;
       var memo = this.cache_.javaOnly || ( this.cache_.javaOnly = Object.create(null) );
       if ( ! ( id in memo ) ) {
         var roots = globalThis.__foamLSPRoots__ || {};
@@ -141,8 +148,9 @@ foam.CLASS({
     },
 
     function unlistedClasses_() {
-      /** Class id -> its file, for the .js files under src/ that the file
-       *  index did not read. Built on the first id nothing else knows. */
+      /** Class id -> the files that declare it, for the .js files under src/
+       *  that the file index did not read. Built on the first id nothing else
+       *  knows. */
       if ( this.cache_.unlisted ) return this.cache_.unlisted;
       var ids   = this.cache_.unlisted = Object.create(null);
       var fs_   = require('fs');
@@ -166,7 +174,9 @@ foam.CLASS({
             var models = this.fileModelSummary_(file, fs_);
             for ( var m = 0 ; m < models.length ; m++ ) {
               var model = models[m];
-              if ( model.name && model.type_ !== 'LIB' ) ids[model.package ? model.package + '.' + model.name : model.name] = file;
+              if ( ! model.name || model.type_ === 'LIB' ) continue;
+              var id = model.package ? model.package + '.' + model.name : model.name;
+              ( ids[id] || ( ids[id] = [] ) ).push(file);
             }
           } catch ( x ) {
             require('./logError').logLspError('unlistedClasses ' + file, x);
@@ -181,12 +191,13 @@ foam.CLASS({
 
     function membersUnknown(classId, opt_model) {
       /** True when the class, or one it takes members from, is declared in a
-       *  file but not loaded here: what it has cannot be known, so nothing is
-       *  reported missing from it. With the class's own model at hand, only
-       *  what that takes members from counts (memberSources). */
+       *  file but not loaded here, or cannot be built because a class above it
+       *  is not: what it has cannot be known, so nothing is reported missing
+       *  from it. With the class's own model at hand, only what that takes
+       *  members from counts (memberSources). */
       var self = this;
       return ( opt_model ? this.memberSources(classId, opt_model) : [ classId ] ).some(function(id) {
-        return ! self.classExists(id) && self.classDeclared(id);
+        return self.classExists(id) ? ! self.getClass(id) : self.classDeclared(id);
       });
     },
 

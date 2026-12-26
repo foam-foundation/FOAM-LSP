@@ -933,7 +933,9 @@ foam.CLASS({
         seen.add(v);
         var obj = v.instance_ || v;
         for ( var key in obj ) {
-          var o = obj[key];
+          // Never a getter: a value can be a live object, and one in its
+          // context (Window.js, params) throws outside a browser.
+          var o = ( Object.getOwnPropertyDescriptor(obj, key) || {} ).value;
           if ( typeof o !== 'string' ) walk(o, depth + 1);
           else if ( key === 'code' ) out += '\n' + o;
           else if ( key === 'value' ) out += "\n'" + o + "'";

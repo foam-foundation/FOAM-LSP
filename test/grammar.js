@@ -1117,6 +1117,15 @@ test(nested === 'Y e=1 | X a=null', 'a create inside an expression is read (got 
   test(Date.now() - start < 1000, 'five nested calls are read at once: ' + n.join('...') + ' (' + ( Date.now() - start ) + ' ms)');
 });
 
+// Nor may a group that is still open be read again at each level.
+[ '{ b: ', '[ ', 'this.f( ', 'function() { return ' ].forEach(function(open) {
+  var start = Date.now();
+  grammar.collectAxiomPositions(classWith(( 'this.X.create({ a: ' + open ).repeat(9)));
+  test(Date.now() - start < 1000, 'nine open calls are read at once: ' + open + '(' + ( Date.now() - start ) + ' ms)');
+});
+test(entriesOf('this.X.create({ a: this.f(, b: 2 });') === 'X a=this.f(, b: 2 ',
+  'an open parenthesis takes the rest of its own create() only (got ' + entriesOf('this.X.create({ a: this.f(, b: 2 });') + ')');
+
 // A quote inside a regex opens no string.
 [ "d.replace(/`/g, '\\\\`');", "var re = /\"/g;", "d.split(/'/);" ].forEach(function(body) {
   test(grammar.collectModelExtents(classWith(body)).every(function(e) { return e.closedByTokens; }),

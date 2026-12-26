@@ -1134,7 +1134,13 @@ foam.CLASS({
       function group(open, close) {
         return P.seq0(P.literal(open), optionalRegex,
           P.repeat0(P.alt(P.seq0(P.literal(','), optionalRegex), P.sym('instSkip'))),
-          P.literal(close));
+          P.optional(P.literal(close)));
+      }
+      function codeIn(braces) {
+        return P.alt(
+          P.sym('instClassObject'), P.sym(braces), stringLiteral, backtickString,
+          lineComment, blockComment, P.sym('instantiationCall'), P.sym('thisMemberRef'),
+          P.sym('u2Call'), word, regexAfter('(,=:!&|?;['), P.notChars('{}'));
       }
 
       return {
@@ -1783,11 +1789,7 @@ foam.CLASS({
           regexInCode, P.notChars('()')
         ), null, 0)), P.literal(')')),
 
-        balancedBraces: P.seq(P.literal('{'), P.str(P.repeat(P.alt(
-          P.sym('instClassObject'), P.sym('balancedBraces'), stringLiteral, backtickString,
-          lineComment, blockComment, P.sym('instantiationCall'), P.sym('thisMemberRef'),
-          P.sym('u2Call'), word, regexAfter('(,=:!&|?;['), P.notChars('{}')
-        ), null, 0)), P.literal('}')),
+        balancedBraces: P.seq(P.literal('{'), P.str(P.repeat(codeIn('balancedBraces'), null, 0)), P.literal('}')),
 
         // A u2 builder call on any receiver: `el.start(`, or `.end()` opening
         // a line of a chain. `this.start(` never reaches here: thisMemberRef
@@ -1885,20 +1887,30 @@ foam.CLASS({
         // and arrays parse as ONE value instead of stopping at `this.slot` and
         // desyncing the rest of the object literal.
         instValueExpr: P.seq0(
-          P.alt(P.sym('instantiationCall'), stringLiteral, number, booleanLiteral, P.sym('functionBody'),
-            P.sym('balancedBraces'), P.sym('instBracketGroup'), regexLiteral, dottedId),
+          P.alt(P.sym('instantiationCall'), stringLiteral, number, booleanLiteral, P.sym('instFunction'),
+            P.sym('instBraces'), P.sym('instBracketGroup'), regexLiteral, dottedId),
           P.repeat0(P.alt(P.sym('instParenGroup'), P.sym('instBracketGroup'),
             P.seq(P.literal('.'), dottedId)))
         ),
 
+        // The closing bracket is optional in these: a group that fails for want
+        // of one, in half-typed code, is read again by the next rule to try it,
+        // and that multiplies at each nesting level.
         instParenGroup:   group('(', ')'),
         instBracketGroup: group('[', ']'),
+        instBraces: P.seq0(P.literal('{'), P.repeat0(codeIn('instBraces')), P.optional(P.literal('}'))),
+        instFunction: P.seq0(
+          P.optional(P.literal('async')), wsc,
+          P.literal('function'), wsc,
+          P.optional(identifier),
+          wsc, P.sym('balancedParens'), wsc, P.sym('instBraces')
+        ),
 
         // One step of code inside an instantiation, stopping at a comma or an
         // unmatched bracket. Calls and member refs inside it are still read.
         instSkip: P.alt(
           lineComment, blockComment, stringLiteral,
-          P.sym('instClassObject'), P.sym('balancedBraces'),
+          P.sym('instClassObject'), P.sym('instBraces'),
           P.sym('instantiationCall'), P.sym('thisMemberRef'), P.sym('u2Call'),
           P.sym('instParenGroup'), P.sym('instBracketGroup'),
           word, regexInCode, P.notChars(',{}()[]'))
