@@ -789,6 +789,12 @@ test(aliasLink.length === 1 && aliasLink[0].target === linkTarget('foam.u2.View'
 test(linkOn(aliasLinks, 6).length === 0,
   'DocumentLink: an unknown id with an alias still gets no link for its registered prefix');
 
+var anyText = "// extends: 'foam.dao.MDAO'\nfoam.CLASS({\n  name: 'AnySlot',\n" +
+  "  properties: [ { class: 'FObjectProperty', of: 'foam.dao.MDAO', value: new Date(0) }, { name: 'p', expectedParser: 'foam.u2.View' } ]\n});\n";
+var anyLinks = linkHandler.handle(anyText, 'file:///tmp/lsp-link/AnySlot.js');
+test(linkOn(anyLinks, 0).length === 0 && linkOn(anyLinks, 3).length === 2,
+  'DocumentLink: an id links in any slot, and not in a comment: ' + JSON.stringify(anyLinks.map(function(l) { return l.tooltip; })));
+
 var jrlText = 'p({"class":"foam.dao.MDAO","of":"foam.u2.View"})\n' +
               'p({"class":"no.such.ClazzZq9"})\n';
 var jrlLinks = linkHandler.handle(jrlText, 'file:///tmp/lsp-link/x.jrl');
