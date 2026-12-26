@@ -151,6 +151,143 @@ module.exports.done = (async function() {
     test(withLoose === 1 && looseLast === 1,
       'references: what one file alone declares is not carried to the next (got ' + withLoose + ' / ' + looseLast + ')');
 
+    // The word search, watched: which git commands it runs, and what it logs.
+    var cp = require('child_process'), manifest = require('../lib/manifest');
+    var run = cp.execFile, logged = console.error, asked = [], said = [], answer = null;
+    cp.execFile = function(cmd, args, opts, done) {
+      asked.push(args[2]);
+      return answer && answer(args, done) || run.apply(cp, arguments);
+    };
+    console.error = function(text) { said.push(String(text)); };
+    var watched = fsR.realpathSync(fsR.mkdtempSync(pathR.join(require('os').tmpdir(), 'foam-lsp-turns-')));
+    var plainDir = fsR.realpathSync(fsR.mkdtempSync(pathR.join(require('os').tmpdir(), 'foam-lsp-plain-')));
+    try {
+      var at = function(name) { return pathR.join(watched, name); };
+      var git = function(args) { require('child_process').execFileSync('git', [ '-C', watched ].concat(args), { env: manifest.gitEnv() }); };
+      var words = require('../lib/candidates');
+      var find = async function(dir) {
+        asked = [];
+        return ( await words.find([ dir || watched ], [ 'otter' ]) ).map(function(f) { return pathR.basename(f); }).join(' ');
+      };
+      git([ 'init', '-q' ]);
+      fsR.mkdirSync(at('sub'));
+      [ 'sub/in.js', 'dropped.js', 'size.js', 'time.js' ].forEach(function(n) { fsR.writeFileSync(at(n), 'a.heron();\n'); });
+      var then = new Date(2020, 0, 1);
+      fsR.utimesSync(at('size.js'), then, then);
+      fsR.utimesSync(at('time.js'), then, then);
+      git([ 'add', '-A' ]);
+      await find();
+      for ( var n = 0 ; n < 200 && asked.indexOf('grep') !== -1 ; n++ ) {
+        await new Promise(function(r) { setTimeout(r, 20); });
+        await find();
+      }
+      test(asked.indexOf('grep') === -1 && asked.indexOf('ls-files') !== -1,
+        'candidates: a first question has the words read for the next (got ' + asked.join(' ') + ')');
+      fsR.writeFileSync(at('size.js'), 'a.otter();a.otter();\n');
+      fsR.utimesSync(at('size.js'), then, then);
+      fsR.writeFileSync(at('time.js'), 'a.otter();\n');
+      fsR.rmSync(at('dropped.js'));
+      fsR.rmSync(at('sub'), { recursive: true });
+      fsR.writeFileSync(at('sub'), '');
+      said = [];
+      var seen = await find();
+      test(seen === 'size.js time.js' && asked.indexOf('grep') === -1 && ! said.length,
+        'candidates: a new size or time is read, a removed file or folder is not (got ' + seen + ' ' + said.join() + ')');
+
+      answer = function(args, done) { if ( args[2] === 'ls-files' ) { done({ code: 1 }, ''); return true; } };
+      said = [];
+      await find();
+      test(asked.indexOf('grep') !== -1 && /ls-files/.test(said.join()), 'candidates: a failing listing is logged and git grep asked');
+      answer = function(args, done) { if ( args[2] === 'grep' ) { done(null, 'nothing.js\0'); return true; } };
+      fsR.rmSync(at('.git'), { recursive: true });
+      said = [];
+      test(( await find() ) === '' && ! said.length, 'candidates: a named file that is gone is left out, and no repository says nothing');
+      answer = null;
+
+      fsR.writeFileSync(pathR.join(plainDir, 'x.js'), 'a.otter();\n');
+      said = [];
+      await words.prepare(plainDir);
+      test(( await find(plainDir) ) === 'x.js' && ! said.length, 'candidates: a folder of no repository is walked, with nothing logged (got ' + said.join() + ')');
+    } finally {
+      cp.execFile = run;
+      console.error = logged;
+      fsR.rmSync(watched, { recursive: true, force: true });
+      fsR.rmSync(plainDir, { recursive: true, force: true });
+    }
+
+    // A clock of 10 ms a look: every second item ends a turn.
+    var clock = Date.now, ms = 0, turns = 0, going = true;
+    Date.now = function() { return ms += 10; };
+    ( function tick() { setImmediate(function() { if ( going ) { turns++; tick(); } }); } )();
+    try { await require('../lib/inTurns')([ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 ], function() {}); }
+    finally { Date.now = clock; going = false; }
+    test(turns === 5, 'in turns: the loop is given back each time the slice is over (got ' + turns + ')');
+
+    // What is read for declarations, and what is kept of it.
+    var srcRoot = fsR.mkdtempSync(pathR.join(require('os').tmpdir(), 'foam-lsp-src-')), roots = globalThis.__foamLSPRoots__;
+    [ 'src/node_modules', 'src/.hidden', 'src/in' ].forEach(function(d) { fsR.mkdirSync(pathR.join(srcRoot, d), { recursive: true }); });
+    [ 'src/in/A.js', 'src/in/B.java', 'src/in/c.txt', 'src/node_modules/d.js', 'src/.hidden/e.js' ].forEach(function(f) { fsR.writeFileSync(pathR.join(srcRoot, f), ''); });
+    try {
+      globalThis.__foamLSPRoots__ = { project: srcRoot };
+      var listing = foam.parse.lsp.FoamIndex.create().sourceFiles_();
+      var under = function(files) { return Array.from(files).filter(function(f) { return f.indexOf(srcRoot) === 0; }).map(function(f) { return pathR.basename(f); }).join(); };
+      test(under(listing.js) === 'A.js' && under(listing.java) === 'B.java' && listing.js.length > 1000,
+        'declarations: the sources under src/ and what poms list (got ' + under(listing.js) + ' / ' + under(listing.java) + ', ' + listing.js.length + ')');
+    } finally {
+      globalThis.__foamLSPRoots__ = roots;
+      fsR.rmSync(srcRoot, { recursive: true, force: true });
+    }
+    test(fresh.declSaved_ === null && fresh.declReading_ === null && fresh.srcJava_.size > 0 && Object.keys(fresh.declFiles_).length > 1000,
+      'declarations: read in turns they are kept, and the reading is over');
+    var reads = 0, readOne = fresh.readDeclarations_;
+    fresh.readDeclarations_ = function() { reads++; return readOne.apply(this, arguments); };
+    await fresh.readDeclarationsInTurns();
+    test(reads === 0, 'declarations: they are read once');
+    var into = { 'no/such.js': [] };
+    fresh.readDeclarations_('no/such.js', into);
+    test(! ( 'no/such.js' in into ), 'declarations: a file that is gone leaves no rows');
+    var atOnce = foam.parse.lsp.FoamIndex.create(), slow = atOnce.readDeclarationsInTurns();
+    atOnce.declarations_();
+    var first = atOnce.declFiles_;
+    await slow;
+    test(atOnce.declFiles_ === first && atOnce.srcJava_.size > 0 && Object.keys(first).length > 1000,
+      'declarations: asked for while they are read, they are read at once and kept');
+
+    var waited = 0, inTurns = index.readDeclarationsInTurns;
+    index.readDeclarationsInTurns = function() { waited++; return inTurns.apply(this, arguments); };
+    try {
+      await foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: cache }).handle('', { line: 0, character: 0 });
+      var byHandler = waited;
+      await refsOf({ id: 'test.refs.Base', member: 'title' });
+      test(byHandler === 1 && waited > byHandler, 'references: a question waits for the declarations before it looks anything up');
+    } finally {
+      delete index.readDeclarationsInTurns;
+    }
+
+    // A class's text is kept, a few hundred of them.
+    var entry = binder.world.file(refsFile('Held.js', model('Held', '')));
+    var held = binder.textOf_(entry);
+    refsFile('Held.js', 'changed');
+    test(binder.textOf_(entry) === held, "references: a file's entry keeps its text");
+    for ( var k = 0 ; binder.texts_.size < 200 ; k++ ) binder.texts_.set(k, '');
+    binder.textOf_(binder.world.file(refsFile('More.js', model('More', ''))));
+    test(binder.texts_.size === 200, 'references: the texts kept are bounded (got ' + binder.texts_.size + ')');
+    var lineAt = function(text, offset) { var p = binder.place_('f', text, offset, 1); return p.line + ':' + p.character; };
+    test(lineAt('a\nbb\ncc', 6) === '2:1' && lineAt('abcdefg', 6) === '0:6', 'references: a place is counted in its own text');
+
+    // The files whose classes are found only while they are the open one.
+    var alone = function(m) {
+      var world = foam.parse.lsp.World.create({ index: {
+        getRefinements: function(id) { return id === 'a.Listed' ? [ { path: 'f' } ] : []; },
+        getDeclaringFile: function(id) { return id === 'a.Outer' ? 'f' : null; }
+      } });
+      world.opened = { path: 'f', models: [ Object.assign({ id: '', refines: '' }, m) ] };
+      return world.openedAlone_();
+    };
+    test(! alone({ id: 'a.Outer' }) && ! alone({ id: 'a.Outer.Inner' }) && ! alone({ refines: 'a.Listed' }) &&
+      alone({ id: 'a.Loose' }) && alone({ refines: 'a.Loose' }),
+      'references: a listed class, its inner classes and a listed refinement are every file\'s');
+
     var klass = placesOf(await refsOf({ id: 'test.refs.Base' }, { includeDeclaration: false }));
     test([ lineOf('Sub.js', 'extends:'), lineOf('User.js', 'as Root'), lineOf('User.js', 'this.Root.create'), lineOf('Server.js', 'javaImports') ]
       .every(function(p) { return klass.indexOf(p) !== -1; }),

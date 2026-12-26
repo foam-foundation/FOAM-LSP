@@ -229,7 +229,7 @@ foam.CLASS({
           else if ( e.name.endsWith('.java') ) java.add(file);
         });
       };
-      [ roots.project, roots.foam3 ].filter(function(r, i, a) { return r && a.indexOf(r) === i; }).
+      [ roots.project, roots.foam3 ].filter(Boolean).
         forEach(function(r) { walk(path_.join(r, 'src')); });
       Object.keys(this.pathIndex_ || {}).forEach(function(file) { js.add(file); });
       return { js: Array.from(js), java: java };
@@ -243,15 +243,10 @@ foam.CLASS({
       var self = this;
       if ( this.declFiles_ ) return Promise.resolve();
       return this.declReading_ || ( this.declReading_ = ( async function() {
-        var files = self.sourceFiles_(), into = Object.create(null), start = Date.now();
+        var files = self.sourceFiles_(), into = Object.create(null);
         // The files saved meanwhile are read again.
         var saved = self.declSaved_ = new Set();
-        for ( var i = 0 ; i < files.js.length && ! self.declFiles_ ; i++ ) {
-          self.readDeclarations_(files.js[i], into);
-          if ( Date.now() - start < 15 ) continue;
-          await new Promise(setImmediate);
-          start = Date.now();
-        }
+        await require('../lib/inTurns')(files.js, function(f) { if ( ! self.declFiles_ ) self.readDeclarations_(f, into); });
         // declarations_ may have been asked for in between, and has read them all.
         if ( ! self.declFiles_ ) {
           self.srcJava_   = files.java;
