@@ -265,7 +265,6 @@ var lintSyncDone = Promise.resolve();
   var sent = [];
   var client = Object.create(mcp.FoamLSPClient.prototype);
   client.openedUris = new Map();
-  client.diagnosticsByUri = new Map();
   client.whenReady = async function() {};
   client._notify = function(m) { sent.push(m); };
   var syncDone = client.syncFiles([ 'file://' + syncTmp ]).then(function() {
@@ -873,6 +872,34 @@ foam.CLASS({
     .then(function(out) { test(/^class references follow\na\.js:/.test(out), 'foam_references: the note comes first: ' + out); },
           function(e) { test(false, 'foam_references note threw: ' + e.message); });
   lintSyncDone = Promise.all([ lintSyncDone, noteDone ]);
+}
+
+// foam_diagnostics answers only what the server checked: it asks and waits for
+// the reply, so a slow first check never reads as a clean file.
+{
+  var diagTmp = require('path').join(require('os').tmpdir(), 'FoamDiagSlow-' + process.pid + '.js');
+  require('fs').writeFileSync(diagTmp, 'x');
+  var slow = Object.create(mcp.FoamLSPClient.prototype);
+  slow.openedUris = new Map();
+  slow.diagnosticsByUri = new Map();   // what the push-reading client used
+  slow.whenReady = async function() {};
+  slow._notify = function() {};
+  slow._rawRequest = function() {
+    return new Promise(function(resolve) {
+      setTimeout(function() {
+        resolve({ kind: 'full', items: [ { range: { start: { line: 0, character: 0 } }, severity: 1, message: 'late error' } ] });
+      }, 1500);
+    });
+  };
+  var none = mcp.callTool(slow, ROOT, 'foam_diagnostics', {})
+    .then(function(out) { test(/^No file checked/.test(out), 'foam_diagnostics: with no file opened it does not say clean: ' + out); });
+  var slowDone = none.then(function() { return mcp.callTool(slow, ROOT, 'foam_diagnostics', { uri: diagTmp }); })
+    .then(function(out) { test(/late error/.test(out), 'foam_diagnostics: waits for a check slower than a second: ' + out); })
+    .then(function() { return mcp.callTool(slow, ROOT, 'foam_diagnostics', {}); })
+    .then(function(out) { test(/late error/.test(out), 'foam_diagnostics: without uri, checks each opened file: ' + out); })
+    .catch(function(e) { test(false, 'foam_diagnostics test threw: ' + e.message); })
+    .then(function() { require('fs').unlinkSync(diagTmp); });
+  lintSyncDone = Promise.all([ lintSyncDone, slowDone ]);
 }
 
 module.exports = { done: lintSyncDone };

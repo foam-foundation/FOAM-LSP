@@ -48,7 +48,6 @@ After a `pom.js` change or a branch switch, reconnect the MCP server.
 ## When an answer looks wrong
 
 - `could not resolve symbol`: check the spelling with `foam_workspace_symbols`; for a new file see above.
-- `No diagnostics.` right after the first check of a session may mean "not ready": ask again later.
 - The first call takes 10-30 s (more on a first run) while the models load.
 - The server is down or hangs: reconnect it (Claude Code: `/mcp`). Check the install from the project
   root with `~/.foam/lsp/install.sh check`.

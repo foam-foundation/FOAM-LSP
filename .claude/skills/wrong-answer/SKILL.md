@@ -27,6 +27,4 @@ Work from a foam3 or app root. Stop at the first step that shows the fault.
    ```
 
    A handler is `foam.parse.lsp.handlers.<Name>.create({ root: process.cwd() })`. See the group in `test/` for its arguments.
-6. **Is it the timing?** The first diagnostics of a session can take longer than the MCP server waits, and the tool
-   then says `No diagnostics.`.
-7. Write the failing case as a test in `test/<group>.js` first, then fix ([add-feature](../add-feature/SKILL.md)).
+6. Write the failing case as a test in `test/<group>.js` first, then fix ([add-feature](../add-feature/SKILL.md)).

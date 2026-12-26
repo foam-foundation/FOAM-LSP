@@ -218,6 +218,8 @@ module.exports.done = (async function() {
     'definition answers in a .java file (got ' + JSON.stringify(defJava.result) + ')');
 
   // Unknown method: -32601, the JSON-RPC method-not-found contract.
+  var unread = await request('textDocument/diagnostic', { textDocument: { uri: 'file://' + path.join(root, 'absent.js') } });
+  test(!! unread.error && ! unread.result, 'a file that cannot be read is not answered as clean, got: ' + JSON.stringify(unread));
   var unknown = await request('foam/noSuchMethod', {});
   test(!! unknown.error && unknown.error.code === -32601,
     'unknown request method answers -32601');

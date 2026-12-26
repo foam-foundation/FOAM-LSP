@@ -44,7 +44,6 @@ function log() {
   process.stderr.write('[foam-mcp] ' + args.join(' ') + '\n');
 }
 
-function sleep(ms) { return new Promise(function(r) { setTimeout(r, ms); }); }
 
 // --- URI helpers ---------------------------------------------------------
 
@@ -216,6 +215,7 @@ function shapeDiagnostics(res, projectRoot, uri) {
     return res.map(function(d) { return fmt(rel, d); }).join('\n');
   }
   if ( res && typeof res === 'object' ) {
+    if ( Object.keys(res).length === 0 ) return 'No file checked: this session has opened none. Pass uri.';
     var lines = [];
     for ( var u in res ) {
       var r = relPath(u, projectRoot);
@@ -349,14 +349,14 @@ function toolSchemas() {
     },
     {
       name:        'foam_diagnostics',
-      description: 'FOAM-aware diagnostics for a file: unknown class references, wrong foam.nanos.* imports, CSS-token violations, invalid getters/setters in javaCode blocks. Without uri: only the files this session has opened, not the whole workspace. The first file checked can take longer than the tool waits, and then answers "No diagnostics.": ask again later before you trust that answer.',
+      description: 'FOAM-aware diagnostics for a file: unknown class references, wrong foam.nanos.* imports, CSS-token violations, invalid getters/setters in javaCode blocks. Without uri: only the files this session has opened, not the whole workspace. Answers after the check is done; the first one of a session can take some 20 s.',
       inputSchema: {
         type: 'object', properties: { uri: target.uri }
       }
     },
     {
       name:        'foam_code_actions',
-      description: 'Lists the titles of the quick fixes for a file\'s FOAM diagnostics (it does not apply them): extract hardcoded display strings to messages: entries (i18n), replace raw colors with $css-tokens, correct wrong Java import packages, did-you-mean class suggestions. Optionally scope to one 0-based line. Empty when the diagnostics are not ready yet (see foam_diagnostics).',
+      description: 'Lists the titles of the quick fixes for a file\'s FOAM diagnostics (it does not apply them): extract hardcoded display strings to messages: entries (i18n), replace raw colors with $css-tokens, correct wrong Java import packages, did-you-mean class suggestions. Optionally scope to one 0-based line.',
       inputSchema: {
         type:     'object',
         required: ['uri'],
@@ -446,7 +446,6 @@ class FoamLSPClient {
     this.nextId            = 1;
     this.pending           = new Map();       // id -> { resolve, reject }
     this.openedUris        = new Map();       // uri -> { mtimeMs, version }
-    this.diagnosticsByUri  = new Map();       // uri -> diagnostics[]
     this.buffer            = Buffer.alloc(0);
     this.isReady           = false;
     this.child             = null;
@@ -537,7 +536,6 @@ class FoamLSPClient {
       this.isReady = false;
       this.buffer  = Buffer.alloc(0);
       this.openedUris.clear();
-      this.diagnosticsByUri.clear();
       for ( const p of this.pending.values() ) {
         p.reject(new Error('LSP exited (code=' + code + ', signal=' + signal + ')'));
       }
@@ -621,12 +619,7 @@ class FoamLSPClient {
       else             p.resolve(msg.result);
       return;
     }
-    if ( msg.method === 'textDocument/publishDiagnostics' ) {
-      const params = msg.params || {};
-      if ( params.uri ) this.diagnosticsByUri.set(params.uri, params.diagnostics || []);
-      return;
-    }
-    // Ignore server-initiated window/* and other notifications.
+    // Ignore server-initiated notifications: diagnostics are asked for.
   }
 
   _sendRaw(message) {
@@ -675,13 +668,6 @@ class FoamLSPClient {
     const entry = this.openedUris.get(uri);
     if ( entry && entry.mtimeMs === st.mtimeMs ) return;
 
-    // The document is about to (re)load — open, refresh, or reopen after a
-    // delete (the server answers didClose with an empty publish, so the map
-    // re-fills even after a delete there). Drop the cached list here, the one
-    // spot all three paths pass, so getDiagnostics waits for the list the
-    // server publishes for the NEW text.
-    this.diagnosticsByUri.delete(uri);
-
     let text;
     try { text = fs.readFileSync(fsPath, 'utf8'); }
     catch (e) { throw new Error('file not found: ' + fsPath); }
@@ -729,20 +715,27 @@ class FoamLSPClient {
     }
   }
 
+  // Asked for, not read from publishDiagnostics: the reply comes only after the
+  // check, and the first one of a session can take 20 s. An empty list not yet
+  // published would read as a clean file.
   async getDiagnostics(uri) {
     await this.whenReady();
-    if ( ! uri ) {
-      const out = {};
-      for ( const entry of this.diagnosticsByUri ) out[entry[0]] = entry[1];
-      return out;
+    const self = this;
+    async function check(u) {
+      const report = await self.request('textDocument/diagnostic', { textDocument: { uri: u } });
+      return report.items;
     }
-    await this.ensureOpen(uri);
-    // Diagnostics are pushed asynchronously after didOpen; give the server
-    // a moment to publish for this URI.
-    for ( let i = 0 ; i < 10 && ! this.diagnosticsByUri.has(uri) ; i++ ) {
-      await sleep(100);
+    if ( uri ) {
+      await this.ensureOpen(uri);
+      return check(uri);
     }
-    return this.diagnosticsByUri.get(uri) || [];
+    const out = {};
+    for ( const u of Array.from(this.openedUris.keys()) ) {
+      try { await this.ensureOpen(u); }
+      catch (e) { continue; }   // deleted from disk: ensureOpen already closed it
+      out[u] = await check(u);
+    }
+    return out;
   }
 }
 

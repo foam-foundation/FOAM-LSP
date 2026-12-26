@@ -20,7 +20,9 @@ them on the wire only as far as the client declared in
 workspace analyzer's) as `clientDiagnosticCaps`. The pull lane passes its own
 caps to `handle(text, uri, caps)`: each field `textDocument.diagnostic`
 declares wins, an undeclared one falls back to `publishDiagnostics`. A
-bare handler (tests, other tooling) has none and sends neither. The MCP
+bare handler (tests, other tooling) has none and sends neither. An empty pull
+answer means checked and clean: a file that cannot be read or checked answers an
+error. The MCP server pulls, so it waits for the check. The MCP
 client declares `relatedInformation: false` and no `tagSupport`, so agents
 see neither.
 

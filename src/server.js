@@ -1472,7 +1472,7 @@ function start(opts) {
         // document-open round trip.
         try {
           var dUri  = params.textDocument && params.textDocument.uri;
-          if ( ! dUri ) { respond(id, { kind: 'full', items: [] }); break; }
+          if ( ! dUri ) { respondError(id, -32602, 'textDocument.uri is required'); break; }
           var dDoc  = documents[dUri];
           var dText = dDoc ? dDoc.text : null;
           if ( ! dText ) {
@@ -1481,7 +1481,8 @@ function start(opts) {
               try { dText = require('fs').readFileSync(p, 'utf8'); } catch (re) {}
             }
           }
-          if ( ! dText ) { respond(id, { kind: 'full', items: [] }); break; }
+          // An empty list means checked and clean, so a failure answers an error.
+          if ( dText === null ) { respondError(id, -32603, 'cannot read ' + dUri); break; }
           var items;
           var dKind = fileClassifier.classify(dUri, dText);
           if ( dKind === 'jrl' ) {
@@ -1495,8 +1496,8 @@ function start(opts) {
           }
           respond(id, { kind: 'full', items: items });
         } catch (e) {
-          console.error('[LSP] textDocument/diagnostic error:', e.message);
-          respond(id, { kind: 'full', items: [] });
+          require('./logError').logLspError('textDocument/diagnostic for ' + ( params.textDocument && params.textDocument.uri ), e);
+          respondError(id, -32603, 'diagnostics failed: ' + e.message);
         }
         break;
 
