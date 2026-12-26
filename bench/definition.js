@@ -24,6 +24,14 @@ function hash(s) {
   return h;
 }
 
+// A short name for these inputs: a file kept in the out folder under it is used again only for
+// the same commit (`ref`, or null), texts and files.
+function inputsKey(ref, texts, files) {
+  const sha = ref ? execFileSync('git', [ '-C', repo, 'rev-parse', ref + '^{commit}' ], { encoding: 'utf8' }).trim() : '';
+  const made = files.map(function(f) { const st = fs.statSync(f); return f + st.size + ':' + st.mtimeMs; });
+  return hash([ sha ].concat(texts, made).join('\n')).toString(16);
+}
+
 // Boots FOAM in the current folder with the maker <dir>/<name>Maker.js.
 function boot(dir, name) {
   console.log = console.warn = function() { console.error.apply(console, arguments); };
@@ -347,7 +355,7 @@ function score(rows, old, now, outDir) {
 
 // ----
 
-if ( require.main !== module ) module.exports = { boot: boot, hash: hash };
+if ( require.main !== module ) module.exports = { boot: boot, hash: hash, inputsKey: inputsKey };
 else {
   const argv = process.argv.slice(2);
   if ( argv[0] === '--positions' ) positions(argv[1], argv[2], +argv[3], argv[4]);
@@ -360,14 +368,11 @@ else {
     const child = function(args) { execFileSync(process.execPath, [ __filename ].concat(args), { stdio: [ 'ignore', 'inherit', fs.openSync(path.join(outDir, 'boot.log'), 'a') ], maxBuffer: 1 << 28 }); };
     const file = function(n) { return path.join(outDir, n); };
     // Kept for the next run, under names that say what they were made from.
-    const sha  = execFileSync('git', [ '-C', repo, 'rev-parse', '--short', ref + '^{commit}' ], { encoding: 'utf8' }).trim();
-    const made = fs.readdirSync(truthDir).filter(function(n) { return /^truth\..*\.json$/.test(n); }).sort().map(function(n) {
-      const st = fs.statSync(path.join(truthDir, n));
-      return n + st.size + ':' + st.mtimeMs;
-    });
-    const asked = 'positions-' + hash([ root, truthDir, per ].concat(made).join('\n')).toString(16) + '.json';
-    const old   = 'old-' + sha + '-' + asked;
+    const truths = fs.readdirSync(truthDir).filter(function(n) { return /^truth\..*\.json$/.test(n); }).sort().map(function(n) { return path.join(truthDir, n); });
+    const asked = 'positions-' + inputsKey(null, [ root, per ], truths) + '.json';
+    const old   = 'old-' + inputsKey(ref, [ root, per ], truths) + '.json';
     if ( ! fs.existsSync(file(asked)) ) child([ '--positions', root, truthDir, String(per), file(asked) ]);
+    console.log('positions: ' + file(asked));
     // <ref>'s server, in a folder of its own.
     if ( ! fs.existsSync(file(old)) ) {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-ref-'));
