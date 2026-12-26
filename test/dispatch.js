@@ -444,6 +444,8 @@ module.exports.done = (async function() {
   var twins = await request('foam/byName', { name: 'StringParser', op: 'definition' });
   test([ 'json', 'query' ].every(function(d) { return ( twins.result || [] ).some(function(l) { return l.uri.endsWith('/foam/lib/' + d + '/StringParser.java'); }); }),
     'foam/byName definition lists each java class of a short name, got: ' + JSON.stringify(twins.result));
+  test(( twins.result || [] ).some(function(l) { return l.uri.endsWith('/foam/swift/parse/json/StringParser.js'); }),
+    'and the class of the name that is not loaded, got: ' + JSON.stringify(twins.result));
   var strings = await request('foam/byName', { name: 'String', op: 'definition' });
   test(/\/foam\/lang\//.test(( ( strings.result || [] )[0] || { uri: '' } ).uri) && strings.result.some(function(l) { return /\/foam\/parse\//.test(l.uri); }),
     'foam/byName definition lists each class of a short name, the foam.lang one first, got: ' + JSON.stringify(strings.result));
@@ -463,7 +465,13 @@ module.exports.done = (async function() {
   var unloaded = await request('foam/byName', { name: 'foam.core.test.Test', op: 'definition' });
   test(!! unloaded.result && /\/Test\.js$/.test(unloaded.result[0].uri), 'a class that is not loaded has its definition, got: ' + JSON.stringify(unloaded.result));
   var unloadedTypes = await request('foam/byName', { name: 'foam.core.test.Test', op: 'typeHierarchy' });
-  test(!! unloadedTypes.result && /not loaded/.test(unloadedTypes.result.unresolved), 'and says why it has no hierarchy, got: ' + JSON.stringify(unloadedTypes.result));
+  test(!! unloadedTypes.result && unloadedTypes.result.supertypes[0].detail === 'foam.core.script.Script' &&
+    unloadedTypes.result.subtypes.length > 0, 'and its hierarchy, from its files, got: ' + JSON.stringify(unloadedTypes.result).slice(0, 300));
+  var unloadedHover = await request('foam/byName', { name: 'foam.core.test.Test.passed', op: 'hover' });
+  test(!! unloadedHover.result && /foam\.core\.test\.Test\.passed/.test(unloadedHover.result.contents.value),
+    'and a hover of its member, got: ' + JSON.stringify(unloadedHover.result));
+  var unloadedCalls = await request('foam/byName', { name: 'foam.core.test.Test.passed', op: 'callHierarchy' });
+  test(!! unloadedCalls.result && /not loaded/.test(unloadedCalls.result.unresolved), 'call hierarchy says it is not loaded, got: ' + JSON.stringify(unloadedCalls.result));
   var refinement = 'foam.layout.PropertySectionRefine';
   var refDef = await request('foam/byName', { name: refinement, op: 'definition' });
   test(!! refDef.result && refDef.result.length === 1, 'a refinement has its definition, got: ' + JSON.stringify(refDef.result));

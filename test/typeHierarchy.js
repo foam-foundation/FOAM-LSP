@@ -141,7 +141,9 @@ section('Subtypes that only a .java file declares');
     // `proxy: true` makes ProxyParser: a class outside the file index.
     var proxyParents = tyHandler.supertypes({ data: { classId: 'foam.lib.json.AnyParser' } }).map(function(s) { return s.detail; });
     test(proxyParents[0] === 'foam.lib.parse.ProxyParser', 'a direct parent made by proxy: true is listed (got ' + proxyParents + ')');
-    test(tyHandler.itemFor_('foam.core.menu.MenuMenuChildrenRelationship') === null, 'a class made by a relationship has no known place');
+    var relationship = tyHandler.itemFor_('foam.core.menu.MenuMenuChildrenRelationship');
+    test(!! relationship && /\/menu\/Menu\.js$/.test(relationship.uri) && relationship.range.start.line > 0,
+      'a class made by a relationship is at its declaration (got ' + JSON.stringify(relationship && [ relationship.uri, relationship.range.start.line ]) + ')');
     // FObject's model names no supertype; FObject.java extends Freezable.
     var viaJava = tyHandler.subtypes(tyHandler.itemFor_('foam.lang.Freezable')).filter(function(s) { return s.detail === 'foam.lang.FObject'; });
     test(viaJava.length === 1 && /\/FObject\.js$/.test(viaJava[0].uri), 'a model that only its .java file puts here is listed at its model');
@@ -163,8 +165,9 @@ section('Subtypes that only a .java file declares');
     var PARSER = 'foam.lib.parse.Parser';
     var listedAt = tyHandler.subtypes(tyHandler.itemFor_(PARSER)).map(function(s) { return s.uri; })
       .concat(implHandler.locationsForClassId(PARSER).map(function(l) { return l.uri; }));
-    test(index.getDirectSubtypes(PARSER).some(function(s) { return ! s.file; }) && listedAt.length > 0 &&
-      listedAt.every(function(u) { return u !== 'file://null'; }), 'a subtype with no known file is not listed with an empty place');
+    var proxy = index.getDirectSubtypes(PARSER).find(function(s) { return s.id === 'foam.lib.parse.ProxyParser'; });
+    test(!! proxy && /\/Parser\.js$/.test(proxy.file) && listedAt.every(function(u) { return u !== 'file://null'; }),
+      'a class FOAM makes from an interface is at the interface (got ' + JSON.stringify(proxy) + ')');
     var BASE = 'foam.lang.ProbeOuter.Base';
     var users = index.getDirectSubtypes(BASE).map(function(s) { return s.id.replace('foam.lang.', ''); }).sort().join();
     test(users === 'ProbeOuter.Deep.Sib2,ProbeOuter.Sib,ProbeUses', 'a member class is found as a parent, written short or as Outer.Member (got ' + users + ')');
@@ -270,3 +273,114 @@ if ( index.getClass(BYID_CLASS) ) {
 } else {
   test(true, 'buildClassHover/itemFor_ name-address test skipped (class not loaded)');
 }
+
+// === Classes FOAM did not load: answered from their files ===
+
+section('Classes that are not loaded');
+
+(function() {
+  var fs_ = require('fs'), path_ = require('path');
+  var roots = globalThis.__foamLSPRoots__, saved = roots.project;
+  var dir = fs_.mkdtempSync(path_.join(require('os').tmpdir(), 'lsp-declared-'));
+  fs_.mkdirSync(path_.join(dir, 'src'));
+  var write = function(name, lines) {
+    var file = path_.join(dir, 'src', name);
+    fs_.writeFileSync(file, lines.join('\n') + '\n');
+    return file;
+  };
+  write('Shape.js', [
+    "foam.INTERFACE({ package: 'test.decl', name: 'Shape' });" ]);
+  write('Unpackaged.js', [ "foam.CLASS({ name: 'LspUnpackaged' });" ]);
+  write('Twin.js', [ "foam.CLASS({ package: 'test.decl', name: 'Twin' });" ]);
+  write('Twin.java', [ 'package test.decl;', 'public class Twin {}' ]);
+  write('Base.js', [
+    "foam.CLASS({ package: 'test.decl', name: 'Base', methods: [ function fromBase() {} ] });" ]);
+  write('Leaf.js', [
+    "foam.CLASS({ package: 'test.decl', name: 'Leaf', extends: 'test.decl.Base' });" ]);
+  var square = write('Square.js', [
+    "foam.CLASS({",
+    "  package: 'test.decl', name: 'Square', extends: 'foam.dao.ProxyDAO',",
+    "  implements: [ 'test.decl.Shape' ],",
+    "  properties: [",
+    "    { class: 'Int', name: 'sideLength' }",
+    "  ],",
+    "  methods: [ function measureArea() {} ]",
+    "});" ]);
+  write('Refine.js', [
+    "foam.CLASS({ package: 'test.decl', name: 'Plain' });",
+    "foam.CLASS({ refines: 'test.decl.Plain', implements: [ 'test.decl.Shape' ] });" ]);
+  write('Tools.java', [
+    'package test.decl;',
+    'public class Tools {',
+    '  public static class Compass implements test.decl.Shape {}',
+    '}' ]);
+
+  // Registered, as a demo with no package: is, and so in no list of dotted ids.
+  foam.CLASS({ name: 'LspUnpackaged' });
+  var reset = function() {
+    index.declFiles_ = index.declIndex_ = index.symbolIndex_ = index.javaOnlyRefIndex_ = null;
+  };
+  roots.project = dir;
+  reset();
+  try {
+    var SQUARE = 'test.decl.Square';
+    var ids = function(list) { return list.map(function(s) { return s.id; }).sort().join(); };
+    test(index.getDirectSubtypes('foam.dao.ProxyDAO').some(function(s) { return s.id === SQUARE && s.file === square; }),
+      'a loaded class lists a subclass that is not loaded');
+    var shapes = ids(index.getDirectSubtypes('test.decl.Shape'));
+    test(shapes === 'test.decl.Plain,test.decl.Square,test.decl.Tools.Compass',
+      'implementors by implements:, by a refinement and by a java member class (got ' + shapes + ')');
+    test(implHandler.locationsForClassId('test.decl.Shape').length === 3, 'implementation has the three');
+
+    var supers = tyHandler.supertypes({ data: { classId: SQUARE } }).map(function(s) { return s.detail; });
+    test(supers[0] === 'foam.dao.ProxyDAO' && supers[supers.length - 1] === 'foam.lang.FObject',
+      'supertypes go from the written parent up the loaded chain (got ' + supers + ')');
+
+    var byShort = index.resolveSymbol('Square');
+    test(!! byShort && byShort.classId === SQUARE && byShort.uri === 'file://' + square && byShort.line === 0,
+      'a class that is not loaded resolves by its short name (got ' + JSON.stringify(byShort) + ')');
+    var property = index.resolveSymbol(SQUARE + '.sideLength');
+    test(!! property && property.kind === 7 && property.line === 4, 'and its property by name (got ' + JSON.stringify(property) + ')');
+    var method = index.resolveSymbol('Square.measureArea');
+    test(!! method && method.kind === 6 && method.line === 6, 'and its method (got ' + JSON.stringify(method) + ')');
+    var inherited = index.resolveSymbol(SQUARE + '.delegate');
+    test(!! inherited && /\/ProxyDAO\.js$/.test(inherited.uri), 'and a member it inherits (got ' + JSON.stringify(inherited) + ')');
+    var fromBase = index.resolveSymbol('test.decl.Leaf.fromBase');
+    test(!! fromBase && /\/Base\.js$/.test(fromBase.uri), 'a member of a parent no pom lists and FOAM did not load (got ' + JSON.stringify(fromBase) + ')');
+    test(index.getDirectSubtypes('foam.lang.FObject').some(function(s) { return s.id === 'test.decl.Base'; }),
+      'a class that writes no extends: is a subtype of FObject');
+    var twin = index.resolveSymbol('Twin');
+    test(!! twin && ! twin.all && ! twin.javaOnly && /Twin\.js$/.test(twin.uri), 'the .java file of a model that is not loaded is not a second class (got ' + JSON.stringify(twin) + ')');
+    test(index.searchSymbols('LspUnpackaged').length === 1, 'symbol search finds a class with no package');
+    var member = index.resolveSymbol('Compass');
+    test(!! member && member.javaOnly && member.line === 2, 'a java member class resolves by its short name (got ' + JSON.stringify(member) + ')');
+
+    var hover = h.hoverHandler.buildClassHover(SQUARE);
+    test(!! hover && /sideLength/.test(hover.contents.value) && /Not loaded/.test(hover.contents.value), 'it has a hover');
+    var propertyHover = h.hoverHandler.buildDeclaredHover(SQUARE, 'sideLength');
+    test(!! propertyHover && /test\.decl\.Square\.sideLength/.test(propertyHover.contents.value) && /Int/.test(propertyHover.contents.value),
+      'and so has its property (got ' + JSON.stringify(propertyHover) + ')');
+
+    var found = index.searchSymbols('measureArea').concat(index.searchSymbols('Square'));
+    test(found.some(function(s) { return s.name === 'measureArea' && s.classId === SQUARE && s.line === 6; }) &&
+      found.some(function(s) { return s.name === 'Square' && s.classId === SQUARE && s.line === 0; }),
+      'symbol search finds the class and its method');
+    var refs = refHandler.referencesForClassId('test.decl.Shape').map(function(l) { return l.uri; });
+    test(refs.indexOf('file://' + square) !== -1, 'references has an implementor that is not loaded');
+
+    var added = write('Circle.js', [ "foam.CLASS({ package: 'test.decl', name: 'Circle', implements: [ 'test.decl.Shape' ] });" ]);
+    index.reindexPath(added, 'class');
+    test(ids(index.getDirectSubtypes('test.decl.Shape')).indexOf('test.decl.Circle') !== -1, 'a file saved later is read');
+  } finally {
+    roots.project = saved;
+    reset();
+    fs_.rmSync(dir, { recursive: true, force: true });
+  }
+})();
+
+// A relationship, and an interface's own implements:, are in the files only.
+var membership = index.resolveSymbol('foam.core.menu.MenuMenuChildrenRelationship');
+test(!! membership && /\/menu\/Menu\.js$/.test(membership.uri), 'a relationship is defined where it is declared (got ' + JSON.stringify(membership && membership.uri) + ')');
+test(index.searchSymbols('MenuMenuChildrenRelationship').length > 0, 'and symbol search finds it');
+var capable = index.getDirectSubtypes('foam.core.crunch.lite.CapableCompatibleCapability').map(function(s) { return s.id; });
+test(capable.indexOf('foam.core.crunch.MinMaxCapability') !== -1, 'implements: that the live class does not keep is read from the file (got ' + capable + ')');

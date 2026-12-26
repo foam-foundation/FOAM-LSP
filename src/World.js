@@ -191,7 +191,7 @@ foam.CLASS({
       if ( this.index.classExists(name) ) return this.index.fullIdOf(name);
       // A class of the open file that no pom lists.
       if ( this.opened && this.opened.models.some(function(m) { return m.id === name; }) ) return name;
-      return this.index.getFilePath(name) ? name : null;
+      return this.index.getFilePath(name) || this.index.declaredClass(name) ? name : null;
     },
 
     function sources(id) {

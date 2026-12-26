@@ -503,10 +503,35 @@ foam.CLASS({
       return { contents: { kind: 'markdown', value: md } };
     },
 
+    function buildDeclaredHover(classId, memberName) {
+      /** The hover of a class FOAM did not load, or of a member of it, from its files; null for none. */
+      var found = this.index.declaredClass(classId);
+      if ( ! found ) return null;
+      var row = found.row, md;
+      if ( memberName ) {
+        var m = this.index.getWorld().member(classId, memberName);
+        if ( m.state !== 'yes' ) return null;
+        md = '```foam\n' + m.owner + '.' + m.name + '\n```\n*' + m.kind +
+          ( m.propClass || m.typeName || m.of ? ' · ' + ( m.propClass || m.typeName || m.of ) : '' ) + '*\n';
+        if ( m.args ) md += '\n(' + m.args.map(function(a) { return ( a.type + ' ' + a.name ).trim(); }).join(', ') + ')\n';
+      } else {
+        var sig = [];
+        if ( row.ext ) sig.push('extends ' + row.ext);
+        if ( row.impl ) sig.push('implements ' + row.impl.join(', '));
+        md = '```foam\n' + classId + '\n```\n' + ( sig.length ? '*' + sig.join(' · ') + '*\n' : '' );
+        [ [ 'p', 'Properties' ], [ 'm', 'Methods' ], [ 'a', 'Actions' ], [ 'v', 'Values' ] ].forEach(function(k) {
+          if ( row[k[0]] ) md += '\n**' + k[1] + '**: ' + row[k[0]].map(function(e) { return '`' + e[0] + '`'; }).join(', ') + '\n';
+        });
+      }
+      md += '\n*Not loaded in this server: read from its file.*';
+      return { contents: { kind: 'markdown', value: md } };
+    },
+
     function buildClassHover(classId) {
       var cls = this.index.getClass(classId);
       // Some ids, such as a relationship, stand for an object and not a class.
-      if ( ! cls || ! cls.getOwnAxiomsByClass ) return null;
+      if ( ! cls ) return this.buildDeclaredHover(classId);
+      if ( ! cls.getOwnAxiomsByClass ) return null;
       var m = cls.model_;
 
       var md = '';
