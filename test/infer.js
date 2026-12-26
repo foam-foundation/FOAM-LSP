@@ -437,7 +437,7 @@ async function childCases() {
     test(/run exited 1\nboom/.test(logs.join()) && ask(c, root) === null, 'a child that dies leaves a log line and no answer');
     c = await broken('process.kill(process.pid, "SIGKILL");');
     test(/run ended by SIGKILL/.test(logs.join()), 'so does one that is killed');
-    c = await broken('setInterval(function() {}, 1000);', { deadlineMs: 100, graceMs: 100 });
+    c = await broken('setTimeout(function() {}, 60000);', { deadlineMs: 100, graceMs: 100 });
     test(/run killed, not done in 100 ms/.test(logs.join()), 'a child that hangs is killed at the deadline');
     c = await broken(`require('fs').writeFileSync(${JSON.stringify(store.fileOf(root, 'rows'))}, '{ half');`);
     test(/left no result/.test(logs.join()) && ask(c, root) === null, 'a result that cannot be read is not used');
@@ -516,7 +516,7 @@ async function childCases() {
     c = await brokenHelper('console.error("boom"); process.exit(1);');
     test(/helper exited 1\nboom/.test(logs.join()), 'a helper that dies leaves a log line');
     is_(ask(c, root, '//\n' + two), 'nothing', 'and no answer for the changed text');
-    c = await brokenHelper('setInterval(function() {}, 1000);', { answerMs: 200 });
+    c = await brokenHelper('setTimeout(function() {}, 60000);', { answerMs: 200 });
     test(/no answer for src\/helper.js in 200 ms/.test(logs.join()) && /helper ended by SIGKILL/.test(logs.join()),
       'a helper that hangs is killed');
     c = await brokenHelper('process.exit(1);');
@@ -524,6 +524,49 @@ async function childCases() {
     await c.changed(path.join(root, 'src/caller.js'));
     await c.idle();
     is_(ask(c, root, two), 'a guess: t.B', 'a save the helper cannot read is followed by a run');
+
+    section('infer — a child whose server is gone, or whose time is up');
+    // The real child and helper with a main thread that never comes back.
+    var busy = function(script, module, name) {
+      var file = path.join(root, '..', path.basename(root) + '-' + script);
+      roots.push(file);
+      fs.writeFileSync(file, 'require(' + JSON.stringify(require.resolve('../lib/infer/' + module)) + ').' + name +
+        ' = function() { for (;;) {} };require(' + JSON.stringify(require.resolve('../lib/infer/' + script)) + ');');
+      return file;
+    };
+    var busyChild = busy('child', 'project', 'run'), busyHelper = busy('helper', 'changed', 'load');
+    var gone_ = async function(pid) {
+      var end = Date.now() + 30000;
+      while ( Date.now() < end ) {
+        try { process.kill(pid, 0); } catch ( e ) { if ( e.code === 'ESRCH' ) return true; throw e; }
+        await new Promise(function(done) { setTimeout(done, 100); });
+      }
+      process.kill(pid, 'SIGKILL');
+      return false;
+    };
+    var orphan = async function(script, end) {
+      // A server that starts one busy process of `script`, says its pid, and ends.
+      var server = 'var cp = require("child_process");' +
+        'var c = cp.spawn(process.execPath, ' + JSON.stringify([ script, root, '600000' ]) + ', { stdio: [ "ignore", "ignore", "ignore", "ipc" ] });' +
+        'if ( ' + ( script === busyHelper ) + ' ) c.send({ id: 1, from: ' + JSON.stringify(root) + ', key: "k", rel: "a.js", text: "" });' +
+        'c.unref(); c.channel.unref();' +
+        'setTimeout(function() { require("fs").writeSync(1, String(c.pid)); ' + end + ' }, 2000);';
+      var out = cp.spawnSync(process.execPath, [ '-e', server ], { encoding: 'utf8' });
+      return gone_(Number(out.stdout));
+    };
+    root = project_();
+    store.write(root, 'facts', { key: 'k' });
+    store.write(root, 'rows', { key: 'k', files: {}, rows: {} });
+    fs.rmSync(store.fileOf(root, 'rows'));
+    for ( var end of [ 'process.kill(process.pid, "SIGKILL");', 'process.exit(0);' ] ) {
+      var how = /SIGKILL/.test(end) ? 'killed' : 'that exits';
+      test(await orphan(busyChild, end), 'a busy run ends after a server ' + how);
+    }
+    store.write(root, 'rows', { key: 'k', files: {}, rows: {} });
+    test(await orphan(busyHelper, 'process.kill(process.pid, "SIGKILL");'), 'so does a busy helper');
+    store.unlock();
+    var late = cp.spawnSync(process.execPath, [ busyChild, root, '1000' ], { timeout: 30000 });
+    test(late.signal === 'SIGKILL' && ! late.error, 'a busy run ends at its own deadline');
 
     section('infer — a start after changes');
     root = project_();
@@ -542,7 +585,7 @@ async function childCases() {
       c.start();
       var end = Date.now() + 30000;
       // The comparison is in once something is sure again.
-      while ( Date.now() < end && ! ( ask(c, root) && ask(c, root).sure ) && c.stale.size !== 1 ) {
+      while ( Date.now() < end && ! c.compared() ) {
         await new Promise(function(done) { setTimeout(done, 100); });
       }
       return c;
