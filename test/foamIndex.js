@@ -1458,6 +1458,93 @@ section('FoamIndex — a save after FOAM refused a class, and classes a file mak
   }
 })();
 
+section('FoamIndex — a save takes away nothing the files still declare');
+(function() {
+  var os     = require('os');
+  var tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-keep-')));
+  var file = function(n) { return path.join(tmpDir, n + '.js'); };
+  var model = function(name, extra) { return "foam.CLASS({ package: 'lsp.keep', name: '" + name + "', " + extra + " });\n"; };
+  var load = function(n, text) { fs.writeFileSync(file(n), text); foam.sourceFile = file(n); eval(text); foam.sourceFile = undefined; };
+  var saveIn = function(idx, n, text) {
+    fs.writeFileSync(file(n), text);
+    idx.reindexPath(file(n), 'class');
+    return idx.reregisterModels(cache.parseFileModels(text), file(n));
+  };
+  var save = function(n, text) { return saveIn(index, n, text); };
+  var lookup = function(id) { try { return foam.maybeLookup('lsp.keep.' + id); } catch ( e ) { return null; } };
+  var has = function(id, name) { return !! ( lookup(id) && lookup(id).getAxiomByName(name) ); };
+  try {
+    fs.writeFileSync(path.join(tmpDir, 'pom.js'), "foam.POM({ name: 'keep', files: [] });\n");
+
+    foam.LSPKEEPTYPE = function(m) { return foam.CLASS({ package: m.package, name: m.name, properties: [ 'made' ] }); };
+    var custom = "foam.LSPKEEPTYPE({ package: 'lsp.keep', name: 'Custom' });\n";
+    load('Custom', custom);
+    save('OfCustom', model('OfCustom', "extends: 'lsp.keep.Custom'"));
+    save('Custom', custom);
+    test(has('Custom', 'made') && has('OfCustom', 'made'), 'a class of a custom model type is built by its own function again');
+
+    var joined = model('U', "properties: [ 'id' ]") +
+      "foam.RELATIONSHIP({ package: 'lsp.keep', sourceModel: 'lsp.keep.U', targetModel: 'lsp.keep.U', cardinality: '*:*', forwardName: 'likes', inverseName: 'likedBy' });\n" +
+      model('UURefine', "refines: 'lsp.keep.UUJunction', properties: [ 'note' ]");
+    load('U', joined);
+    lookup('U');
+    lookup('UUJunction');
+    save('U', joined);
+    test(has('UUJunction', 'note') && has('UUJunction', 'sourceId'), 'a junction that its relationship\'s file also refines stays');
+
+    var parsed = cache.parseFileModels(model('Caller', "methods: [ function seen() { return [ foam, setTimeout ]; } ]"));
+    var seen = parsed[0].methods[0]();
+    test(seen[0] === foam && seen[1] === setTimeout, 'a function of a parsed model runs with the real foam and timers');
+
+    var mood = "foam.ENUM({ package: 'lsp.keep', name: 'Mood', values: [ 'ON', 'OFF' ] });\n";
+    save('Mood', mood);
+    save('Holder', model('Holder', "properties: [ { class: 'Enum', of: 'lsp.keep.Mood', name: 'mood', value: foam.maybeLookup('lsp.keep.Mood').OFF } ]"));
+    lookup('Holder');
+    save('Mood', mood);
+    save('Heir', model('Heir', "extends: 'lsp.keep.Holder', properties: [ { name: 'mood', label: 'Now' } ]"));
+    test(has('Heir', 'mood'), 'an enum saved again: a subclass of a built class that holds one of its values builds');
+
+    var group = "( foam.maybeLookup('lsp.keep.Group') || {} ).ONE";
+    var pair = "foam.ENUM({ package: 'lsp.keep', name: 'Group', values: [ 'ONE' ] });\n" +
+      "foam.ENUM({ package: 'lsp.keep', name: 'Member', properties: [ { class: 'Enum', of: 'lsp.keep.Group', name: 'group' } ], " +
+      "values: [ { name: 'FIRST', group: " + group + " } ] });\n";
+    save('Pair', pair);
+    lookup('Member');
+    save('Pair', pair);
+    test(!! lookup('Member') && lookup('Member').FIRST.group === lookup('Group').ONE, 'an enum whose values hold another enum of the file builds');
+
+    save('Named', model('Named', "properties: [ 'own' ]") + model('Named', "refines: 'lsp.keep.Named', properties: [ 'added' ]"));
+    test(has('Named', 'own') && has('Named', 'added'), 'a file that refines the class it declares, under the same name, keeps both');
+
+    var fresh = foam.parse.lsp.FoamIndex.create();
+    var twice = function(prop) { return model('Twice', "properties: [ '" + prop + "' ]"); };
+    load('Winner', twice('winner'));
+    saveIn(fresh, 'Loser', twice('loser'));
+    test(has('Twice', 'winner') && ! has('Twice', 'loser'), 'an id two files declare: a save of the one the boot did not take changes nothing');
+    saveIn(fresh, 'Winner', '// none');
+    test(has('Twice', 'loser') && ! has('Twice', 'winner'), 'and the other one answers once the first no longer declares it');
+
+    var batch = foam.parse.lsp.FoamIndex.create(), passes = 0, rebuild = batch.rebuildDependents_;
+    batch.rebuildDependents_ = function(a, b) { passes++; return rebuild.call(this, a, b); };
+    save('One', model('One', "properties: [ 'a' ]"));
+    save('Two', model('Two', "properties: [ 'a' ]"));
+    batch.buildFileIndex();
+    batch.registeredStats_ = {};
+    batch.registeredIds_ = {};
+    [ 'One', 'Two' ].forEach(function(n) {
+      batch.registeredStats_[file(n)] = 'old';
+      fs.writeFileSync(file(n), model(n, "properties: [ 'b' ]"));
+    });
+    var n = batch.reregisterChanged();
+    test(n === 2 && passes === 1 && has('One', 'b') && has('Two', 'b'), 'two changed files are rebuilt in one pass (files ' + n + ', passes ' + passes + ')');
+  } finally {
+    foam.sourceFile = undefined;
+    delete foam.LSPKEEPTYPE;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    index.buildFileIndex();
+  }
+})();
+
 section('FoamIndex — a services.jrl edit reaches symbol search');
 (function() {
   var os     = require('os');
