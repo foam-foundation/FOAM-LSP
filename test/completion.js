@@ -1178,7 +1178,7 @@ section('Member completion — the receiver decides');
   test(names(method("foo.^")).length === 0, 'an unknown receiver lists nothing');
   test(names(method("var v = nothing();\n      v.^")).length === 0, 'nor does a variable of no written class');
 
-  test(names(method("var s = this.Suggestion.create();\n      [ 1 ].forEach(function() { s = this.Count.create(); s.^ });")).length === 0,
+  test(names(method("var s = this.Suggestion.create(), c = this.Count.create();\n      [ 1 ].forEach(function() { s = c; s.^ });")).length === 0,
     'a variable also written in a callback has no one class');
 
   // Guesses, each said in the item.
