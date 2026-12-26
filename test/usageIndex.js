@@ -951,6 +951,8 @@ try {
   test(sample.every(function(f) {
     return models[f] && JSON.stringify(models[f].value) === JSON.stringify(index.fileModelSummary_(f, fsH));
   }), 'workers return a model row for every sample file, equal to the in-process row');
+  test(sample.every(function(f) { return models[f] && models[f].sha === require('../lib/manifest').blobSha(fsH.readFileSync(f)); }),
+    'a model row carries the blob sha of its file, which the shared cache is keyed on');
   // The LSP itself refuses to start a job once its checkout differs from what it booted on.
   var cpS = require('child_process'), spawnS = cpS.spawn, spawnsS = 0, noWorkersS = process.env.FOAM_LSP_NO_WORKERS, errS = console.error;
   var staleFiles = [];

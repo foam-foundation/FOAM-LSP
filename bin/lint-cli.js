@@ -70,33 +70,45 @@ globalThis.SILENT = false; globalThis.VERBOSE = false;
 globalThis.DRY_RUN = false; globalThis.HELP = false; globalThis.NOP = '';
 process.on('unhandledRejection', function() {});
 
-// pmake finds a maker at <foam3>/tools/<path>/<name>Maker.js, so -path points
-// it from foam3's tools/ at this repo's LSPMaker.js, as bin/lsp-start.js does.
-var makerDir = path.relative(path.join(roots.foam3, 'tools'), path.join(__dirname, '..'));
-try {
-  pmake.bind(buildlib, "-makers=LSP -path='" + makerDir + "' -pom='" + path.resolve(process.cwd(), 'pom') + "'")();
-} catch (e) {
-  console.error('lint-cli: pmake boot failed: ' + e.message);
-  process.exit(2);
-}
-
-// LSPMaker started the stdio server (src/server.js:99-108). Its stdin reader
-// both keeps the process alive when stdin stays open and calls process.exit(0)
-// when stdin closes, which cuts a pending write and turns an error exit into 0.
-// A CLI run has no client to serve, so detach it before any output.
-process.stdin.removeAllListeners('data');
-process.stdin.removeAllListeners('end');
-process.stdin.pause();
-
-var index = foam.parse.lsp.FoamIndex.create();
-index.buildFileIndex();
-var validator = foam.parse.lsp.handlers.PomValidator.create({ index: index });
-var handler   = foam.parse.lsp.handlers.LintHandler.create({ index: index, pomValidator: validator });
-
-handler.lint(params).then(report, function(e) {
-  console.error('lint-cli: ' + e.message);
-  process.exit(2);
+// In a git checkout the model cache is the one the server shares between worktrees.
+require('../lib/manifest').owner(roots.project).then(function(repo) {
+  globalThis.__foamLSPRepo__ = { id: path.join(repo.common, repo.rel) };
+}, function(e) {
+  console.error('lint-cli: no shared model cache: ' + e.message);
+}).then(function() {
+  // Out of the promise, so that a throw ends the run.
+  setImmediate(run);
 });
+
+function run() {
+  // pmake finds a maker at <foam3>/tools/<path>/<name>Maker.js, so -path points
+  // it from foam3's tools/ at this repo's LSPMaker.js, as bin/lsp-start.js does.
+  var makerDir = path.relative(path.join(roots.foam3, 'tools'), path.join(__dirname, '..'));
+  try {
+    pmake.bind(buildlib, "-makers=LSP -path='" + makerDir + "' -pom='" + path.resolve(process.cwd(), 'pom') + "'")();
+  } catch (e) {
+    console.error('lint-cli: pmake boot failed: ' + e.message);
+    process.exit(2);
+  }
+
+  // LSPMaker started the stdio server (src/server.js:99-108). Its stdin reader
+  // both keeps the process alive when stdin stays open and calls process.exit(0)
+  // when stdin closes, which cuts a pending write and turns an error exit into 0.
+  // A CLI run has no client to serve, so detach it before any output.
+  process.stdin.removeAllListeners('data');
+  process.stdin.removeAllListeners('end');
+  process.stdin.pause();
+
+  var index = foam.parse.lsp.FoamIndex.create();
+  index.buildFileIndex();
+  var validator = foam.parse.lsp.handlers.PomValidator.create({ index: index });
+  var handler   = foam.parse.lsp.handlers.LintHandler.create({ index: index, pomValidator: validator });
+
+  handler.lint(params).then(report, function(e) {
+    console.error('lint-cli: ' + e.message);
+    process.exit(2);
+  });
+}
 
 function report(result) {
   var findings = result.findings;

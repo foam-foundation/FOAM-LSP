@@ -20,10 +20,10 @@ section('lint-cli — child process');
 var CLI = path.join(__dirname, '..', 'bin', 'lint-cli.js');
 var FOAM3 = globalThis.__foamLSPRoots__.foam3;
 
-function run(cwd, args) {
+function run(cwd, args, env) {
   return cp.spawnSync('node', [ CLI ].concat(args), {
     cwd: cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
-    env: Object.assign({}, process.env, { FOAM3_ROOT: FOAM3 }),
+    env: Object.assign({}, process.env, { FOAM3_ROOT: FOAM3 }, env),
     stdio: [ 'ignore', 'pipe', 'pipe' ]
   });
 }
@@ -66,7 +66,11 @@ test(paths.length === 1 && paths[0] === path.join('src', 'x', 'Changed.js'),
   '--diff from a repo subdirectory reports only the changed class (got ' + JSON.stringify(paths) + ')');
 
 // Full-workspace JSON is larger than a 64 KiB pipe buffer; it must arrive whole.
-var full = run(FOAM3, [ '--format', 'json' ]);
+var CACHE = path.join(REPO, 'cache');
+var full = run(FOAM3, [ '--format', 'json' ], { FOAM_LSP_CACHE_DIR: CACHE });
+var caches = fs.existsSync(CACHE) ? fs.readdirSync(CACHE) : [];
+test(caches.some(function(n) { return /^models-/.test(n); }) && ! caches.some(function(n) { return /^file-models-/.test(n); }),
+  'it uses the model cache the server shares between worktrees: ' + caches.join());
 var fullParsed = null;
 try { fullParsed = JSON.parse(full.stdout); } catch (e) {}
 test(fullParsed && Array.isArray(fullParsed.findings), 'large piped --format json output parses (' + full.stdout.length + ' bytes)');
