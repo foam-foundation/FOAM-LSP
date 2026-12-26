@@ -13,18 +13,18 @@ foam.CLASS({
 
     Each entry describes one axiom slot — what it does, where it lives
     (top-level vs property vs POM), and whether its value is treated
-    as a class id. Both FoamClassGrammar (for completion hints) and
-    HoverHandler (for hover text) read from this catalog so the
+    as a class id. ModelCompletion (keys), FoamClassGrammar (pom.js
+    keys) and HoverHandler (hover text) read from this catalog so the
     descriptions exist in exactly one place.
 
-    Adding a new axiom slot requires touching only this file: the
-    grammar's hint and the editor's hover both update automatically.
+    Adding a new axiom slot requires touching only this file:
+    completion and hover both follow.
   `,
 
   constants: {
     // Top-level class-body axioms. Each entry: { name, scope, hint }.
-    // scope is one of 'topKey' / 'propKey' / 'pomKey' so the grammar
-    // can route via the correct suggestion factory.
+    // scope is one of 'topKey' / 'propKey' / 'pomKey' which says
+    // where the key is written.
     AXIOMS: [
       // === Top-level class-body slots ===
       { name: 'package',       scope: 'topKey', hint: 'Java/JS package id (e.g., foam.lang)' },
@@ -208,7 +208,7 @@ foam.CLASS({
     function byScope(scope) {
       /**
        * Return all axiom entries for a given scope, in declaration order.
-       * Used by FoamClassGrammar to build the topLevelKey/propKey alts.
+       * The keys completion offers in that scope.
        */
       var axioms = this.AXIOMS;
       var out = [];
