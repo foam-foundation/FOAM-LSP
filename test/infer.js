@@ -390,6 +390,7 @@ rules([
   [ 'and back', view('this.C.create().back.dao.find(1).then(x => x.both);'), 't.A' ],
   [ 'what is not of the class of a property', view('function g() { this.b.both; }, function f() { this.b = this.C.create(); }'), 't.B' ],
   [ 'a property of any FObject says nothing', view('foam.lang.FObject.create().x = this.B.create(); this.x.both;'), '' ],
+  [ 'nor does one of an element not known', view('this.start(q).x = this.B.create(); this.x.both;'), '' ],
   [ 'VALUES of an enum', view('this.E.VALUES[0].label;'), 't.E', '.label' ],
   [ 'model_', view('this.B.model_.label;'), 'foam.lang.Model', '.label' ],
   [ 'prototype', view('this.B.prototype.both;'), 't.B' ],
@@ -548,6 +549,19 @@ inAnyOrder({ 'b.js': B,
   'm.js': `foam.CLASS({ package: 't', name: 'M', extends: 't.L', methods: [ function make() { return t.C.create(); } ] });
 foam.CLASS({ refines: 't.C', methods: [ function go() {} ] });` },
   'x.go', 't.B', 'one set of files has one answer');
+
+rules([
+  // Read first, make() of t.L is only what t.M says.
+  [ 'what a file said when it knew less is taken back', {
+    '0.js': `foam.CLASS({ package: 't', name: 'M', extends: 't.L', methods: [ function make() { return t.C.create(); } ] });`,
+    'a.js': a('methods: [ function f() { this.x = t.L.create().make(); }, function g() { this.x.both; } ]'),
+    'l.js': `foam.CLASS({ package: 't', name: 'L', methods: [ function make() { return t.B.create(); } ] });` }, 't.B' ]
+]);
+
+var T = require('../lib/infer/types').types({ isA: function(x, y) { return x === y || y === 'P' && x[0] === 'p'; },
+  common: function(ids) { return ids.every(function(i) { return i[0] === 'p'; }) ? 'P' : 'FObject'; } }, 2);
+var some = [ 'p1', 'p2', 'p3', 'q' ].map(function(id) { return T.of('i', id); });
+test(T.show(T.union(some)) === 'w:FObject' && T.union(some.slice().reverse()) === T.union(some), 'too many classes become the same one in any order');
 
 section('infer — a changed file');
 
