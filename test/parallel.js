@@ -39,7 +39,8 @@ function start(names) {
   return new Promise(function(resolve) {
     var t0 = Date.now(), out = [], hung = false, timer;
     var child = cp.spawn(process.execPath, [ path.join(__dirname, 'run.js'), names.join(',') ], { stdio: [ 'ignore', 'pipe', 'pipe' ] });
-    children.push(child);
+    children.push({ child: child, names: names, out: out });
+    child.on('error', function(e) { out.push(Buffer.from(e.message + '\n')); });
     function alive() {
       clearTimeout(timer);
       timer = setTimeout(function() {
@@ -54,6 +55,7 @@ function start(names) {
     [ child.stdout, child.stderr ].forEach(function(s) { s.on('data', function(d) { out.push(d); alive(); }); });
     child.on('close', function(code, signal) {
       clearTimeout(timer);
+      children = children.filter(function(c) { return c.child !== child; });
       var text = Buffer.concat(out).toString();
       process.stderr.write('\n##### ' + names.join(',') + ' (' + Math.round((Date.now() - t0) / 1000) + 's)\n' + text);
       var sum    = text.split('=== SUMMARY ===').slice(1).pop();
@@ -68,9 +70,14 @@ function start(names) {
 }
 
 function run(names, jobs, alone) {
-  // A stopped run takes its processes with it.
+  // A stopped run takes its processes with it, and shows how far each got.
   [ 'SIGINT', 'SIGTERM', 'SIGHUP' ].forEach(function(s) {
-    process.on(s, function() { children.forEach(function(c) { c.kill(); }); process.exit(1); });
+    process.on(s, function() {
+      children.forEach(function(c) { c.child.kill(); });
+      process.stderr.write(children.map(function(c) {
+        return '\n##### ' + c.names.join(',') + ' (stopped)\n' + Buffer.concat(c.out).toString();
+      }).join(''), function() { process.exit(1); });
+    });
   });
   var queue = split(names, jobs, alone), results = [];
   function next() {

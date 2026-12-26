@@ -140,6 +140,8 @@ function runCategories() {
 // Under require.main only: FileModelCache evaluates .js files an editor opens, and an
 // unguarded timer here once killed the LSP.
 if ( require.main === module ) {
+  // Nobody reads the output any more: the harness would report each EPIPE as a failure, for ever.
+  process.stderr.on('error', function() { process.exit(1); });
   require('./_watchdog').start(240000, function() {
     console.error('\n\x1b[31m✘ WATCHDOG: no test finished for 240s — possible infinite loop. Aborting.\x1b[0m');
     process.exit(2);

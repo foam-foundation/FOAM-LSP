@@ -301,8 +301,8 @@ var lintSyncDone = Promise.resolve();
   lintSyncDone = Promise.all([ lintSyncDone, permDone, whyDone ]);
 }
 
-// Another group's work can hold this process for seconds; a lock left behind costs 120 s.
-var AT_ONCE_MS = 60000;
+// Another group's work can hold this process for a minute; a lock left behind costs 120 s.
+var AT_ONCE_MS = 100000;
 
 // The resident daemon (src/daemon.js): one socket per project and LSP version.
 section('resident daemon — socket path');
