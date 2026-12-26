@@ -290,6 +290,10 @@ section('Classes that are not loaded');
   };
   write('Shape.js', [
     "foam.INTERFACE({ package: 'test.decl', name: 'Shape' });" ]);
+  write('Base.js', [
+    "foam.CLASS({ package: 'test.decl', name: 'Base', methods: [ function fromBase() {} ] });" ]);
+  write('Leaf.js', [
+    "foam.CLASS({ package: 'test.decl', name: 'Leaf', extends: 'test.decl.Base' });" ]);
   var square = write('Square.js', [
     "foam.CLASS({",
     "  package: 'test.decl', name: 'Square', extends: 'foam.dao.ProxyDAO',",
@@ -336,6 +340,10 @@ section('Classes that are not loaded');
     test(!! method && method.kind === 6 && method.line === 6, 'and its method (got ' + JSON.stringify(method) + ')');
     var inherited = index.resolveSymbol(SQUARE + '.delegate');
     test(!! inherited && /\/ProxyDAO\.js$/.test(inherited.uri), 'and a member it inherits (got ' + JSON.stringify(inherited) + ')');
+    var fromBase = index.resolveSymbol('test.decl.Leaf.fromBase');
+    test(!! fromBase && /\/Base\.js$/.test(fromBase.uri), 'a member of a parent no pom lists and FOAM did not load (got ' + JSON.stringify(fromBase) + ')');
+    test(index.getDirectSubtypes('foam.lang.FObject').some(function(s) { return s.id === 'test.decl.Base'; }),
+      'a class that writes no extends: is a subtype of FObject');
     var member = index.resolveSymbol('Compass');
     test(!! member && member.javaOnly && member.line === 2, 'a java member class resolves by its short name (got ' + JSON.stringify(member) + ')');
 

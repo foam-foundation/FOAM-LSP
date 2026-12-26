@@ -444,6 +444,8 @@ module.exports.done = (async function() {
   var twins = await request('foam/byName', { name: 'StringParser', op: 'definition' });
   test([ 'json', 'query' ].every(function(d) { return ( twins.result || [] ).some(function(l) { return l.uri.endsWith('/foam/lib/' + d + '/StringParser.java'); }); }),
     'foam/byName definition lists each java class of a short name, got: ' + JSON.stringify(twins.result));
+  test(( twins.result || [] ).some(function(l) { return l.uri.endsWith('/foam/swift/parse/json/StringParser.js'); }),
+    'and the class of the name that is not loaded, got: ' + JSON.stringify(twins.result));
   var strings = await request('foam/byName', { name: 'String', op: 'definition' });
   test(/\/foam\/lang\//.test(( ( strings.result || [] )[0] || { uri: '' } ).uri) && strings.result.some(function(l) { return /\/foam\/parse\//.test(l.uri); }),
     'foam/byName definition lists each class of a short name, the foam.lang one first, got: ' + JSON.stringify(strings.result));
