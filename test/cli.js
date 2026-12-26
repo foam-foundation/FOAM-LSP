@@ -66,7 +66,7 @@ var libOf = function(body) { return JSON.stringify(facts.extract('src/a/lib.js',
 var listed = libOf([ "foam.LIB({", "  name: 'a.Lib',", "  constants: [ { name: 'MAX', value: 1 } ],", "  methods: [", "    function one() {},", "    {", "      name: 'two',", "      code: function() { return 2; }",
   "    },", "    {", "      name: 'three',", "      code: foam.Function.memoize1(function() {})", "    },", "    function four() {}", "  ]", "});" ]);
 test(listed === '[["one",5],["two",7],["three",11],["four",14],["MAX",3]]',
-  'a LIB that lists its functions and constants: their names, each at its `name:` key, or at its source when it is a function: ' + listed);
+  'a LIB that lists its functions and constants: their names, each at its function or its `name:` key: ' + listed);
 var mx = facts.extract('src/a/Members.js', [
   "foam.CLASS({",
   "  package: 'a',",
@@ -122,12 +122,15 @@ var keyed = facts.extract('src/a/Keyed.js', [
 test(JSON.stringify(keyed.m) === '[["put",3],["last",9]]', 'a method with a name: key is at that key, not at its code: ' + JSON.stringify(keyed.m));
 var stubs = facts.extract('src/a/Stubs.js', [ "foam.CLASS({", "  package: 'a',", "  name: 'Stubs',", "  methods: [", "    { name: 'one', code: function() {} },",
   "    { name: 'two', code: function() {} },", "    { name: 'three', javaCode: 'return;' }", "  ]", "});" ].join('\n')).m[0];
+var same = facts.extract('src/a/Same.js', [ "foam.CLASS({", "  package: 'a', name: 'Same',", "  properties: [ { name: 'text', getter: function() { return 1; } } ],", "  methods: [",
+  "    { name:  'ask', type: 'String' },", "    {", "      name: 'text2',", "      code: function() { return 1; }", "    }", "  ]", "});" ].join('\n')).m[0];
+test(JSON.stringify(same.m) === '[["ask",5],["text2",7]]', 'a method is at its own element, though a property before it holds the same source: ' + JSON.stringify(same.m));
 test(JSON.stringify(stubs.m) === '[["one",5],["two",6],["three",7]]', 'two methods with the same source have two lines, and one with only javaCode has its own: ' + JSON.stringify(stubs.m));
 var spaced = facts.extract('src/a/Spaced.js', [ "foam.CLASS({", "  package: 'a',", "  name: 'Spaced',", "  methods: [", "    { name:'foo', javaCode: 'return;' },", "    { name: 'bar', code: function() {",
   "      return { name: 'baz' }; } },", "    { name:  'baz', javaCode: 'return;' }", "  ]", "});", "foam.CLASS({ package: 'a', name: 'Later', methods: [ { name: 'foo', code: function() {} } ] });" ].join('\n')).m[0];
 test(JSON.stringify(spaced.m) === '[["foo",5],["bar",6],["baz",8]]', 'a `name:` key with no space or two, a later class with a method of that name, and the name inside the method before: ' + JSON.stringify(spaced.m));
 var mapped = libOf([ "foam.LIB({", "  name: 'a.Lib',", "  constants: { MAX: 1 },", "  methods: {", "    one: function() { return 1; },", "    two() {}", "  }", "});" ]);
-test(mapped === '[["one",5],["two",6],["MAX",0]]', 'a LIB that maps names to its functions and constants: ' + mapped);
+test(mapped === '[["one",5],["two",6],["MAX",3]]', 'a LIB that maps names to its functions and constants: each at its key: ' + mapped);
 test(facts.extract('src/a/Broken.js', "foam.CLASS({ name: 'B' ").x === 'syntax', 'a file that does not parse is flagged, not dropped');
 test(facts.extract('src/a/pom.js', "foam.POM({ name: 'x' });").m === undefined, 'pom.js has no models');
 var named = function(text) { return facts.extract('src/a/x.js', text).t.sort().join(); };
@@ -214,7 +217,11 @@ var taking = (function() {
     "foam.CLASS({ refines: 'a.R', name: 'Claim' });",
     "foam.INTERFACE({ package: 'a', name: 'Svc', proxy: true, methods: [ { name: 'go' } ] });",
     "foam.CLASS({ package: 'a', name: 'Impl', extends: 'a.ProxySvc' });",
-    "foam.RELATIONSHIP({ sourceModel: 'a.Base', targetModel: 'a.C', forwardName: 'kids' });"
+    "foam.RELATIONSHIP({ sourceModel: 'a.Base', targetModel: 'a.C', forwardName: 'kids' });",
+    "foam.CLASS({ package: 'a', name: 'Prop', properties: [ 'required' ] });",
+    "foam.CLASS({ refines: 'a.Prop', messages: [ { name: 'REQUIRED', message: 'x' } ] });",
+    "foam.ENUM({ package: 'a', name: 'Why', values: [ 'REVERSAL_31D' ] });",
+    "foam.CLASS({ package: 'a', name: 'Asks', requires: [ 'a.Why' ], methods: [ function f() { return this.Why.REVERSAL_31D; } ] });"
   ].join('\n'));
   git(root, [ 'add', '-A' ]);
   return root;
@@ -235,6 +242,10 @@ var took = WorktreeIndex.open(taking).then(function(idx) {
   test(idx.hierarchy('a.Impl').supertypes.join() === 'a.ProxySvc,foam.lang.FObject' && idx.hierarchy('a.Svc').subtypes.join() === 'a.ProxySvc' && idx.hierarchy('a.ProxySvc').subtypes.join() === 'a.Impl',
     'the chain goes through a proxy class, and lists its subclasses');
   test(idx.defs.has('a.BaseCKidsRelationship') && idx.hierarchy('a.R').supertypes.join() === 'foam.lang.FObject', 'a nameless relationship is no parent of its package\'s classes: ' + idx.hierarchy('a.R').supertypes);
+  var req = idx.definition('a.Prop.REQUIRED');
+  test(req.length === 1 && req[0].symbol === 'a.Prop.REQUIRED' && req[0].line === 14, 'a member of that very name wins over a property whose constant name it is, a refinement\'s too: ' + JSON.stringify(req));
+  var why = idx.memberReferences('a.Why.REVERSAL_31D');
+  test(why.references.length === 1 && why.references[0].line === 16, 'a constant with a digit before a capital is found by the name FOAM gives it: ' + JSON.stringify(why));
   test(at('a.R') === 'a.R:7', 'a refinement never claims the class: ' + at('a.R'));
 });
 

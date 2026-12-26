@@ -31,8 +31,7 @@
 //                                  .m on any receiver, java getM()/setM()/isM(), m$:, a journal
 //                                  key m: outside a string value, and this.m elsewhere. Each
 //                                  entry says `how`. Java inside a journal string (a
-//                                  serviceScript) is not searched; a CLASS constants: entry
-//                                  is not indexed (exit 3)
+//                                  serviceScript) is not searched
 //   symbols <query>                classes and members whose name contains the query
 //   hierarchy <Class>              supertypes, implemented interfaces, direct subtypes, and
 //                                  mixins / mixedInto where there are any
