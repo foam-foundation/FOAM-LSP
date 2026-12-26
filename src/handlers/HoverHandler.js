@@ -325,12 +325,14 @@ foam.CLASS({
       var property = accessor && word === member ? accessor[2].charAt(0).toLowerCase() + accessor[2].slice(1) : member;
       var javaType = accessor && this.index.getPropertyJavaType(id, property);
       if ( javaType ) {
-        var sig = accessor[1] === 'get' ? javaType + ' get' + accessor[2] + '()' : 'void set' + accessor[2] + '(' + javaType + ' val)';
+        // A Builder's setter returns the Builder.
+        var returns = accessor[1] === 'set' && name.builder && name.builder() ? id + '.Builder' : 'void';
+        var sig = accessor[1] === 'get' ? javaType + ' get' + accessor[2] + '()' : returns + ' set' + accessor[2] + '(' + javaType + ' val)';
         var what = ( accessor[1] === 'get' ? 'Getter' : 'Setter' ) + ' for `' + property + '`';
         var before = line.substring(0, at);
         if ( /\.\s*$/.test(before) && ! /\bthis\s*\.\s*$/.test(before) )
           return markdown('```java\n' + sig + '\n```\n*' + id + '*\n\n' + what);
-        return markdown(( accessor[1] === 'get' ? '**' + javaType + '** get' + accessor[2] + '()' : '**void** set' + accessor[2] + '(' + javaType + ' val)' ) +
+        return markdown(( accessor[1] === 'get' ? '**' + javaType + '** get' + accessor[2] + '()' : '**' + returns + '** set' + accessor[2] + '(' + javaType + ' val)' ) +
           '\n\n' + what + ' on `' + id + '`');
       }
 

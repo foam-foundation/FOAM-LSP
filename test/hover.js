@@ -653,6 +653,112 @@ var byNameHoverDone = h.withServerLane(async function() {
   }
 });
 
+// === The names are the binders' ===
+section('Hover, type definition and parameter help name what definition opens');
+(function() {
+  var typeHandler = foam.parse.lsp.handlers.TypeDefinitionHandler.create({ index: index, cache: cache });
+  var sigHandler  = foam.parse.lsp.handlers.SignatureHelpHandler.create({ index: index, cache: cache });
+  // The class of this file is a loaded one; User is another with members of the same names.
+  var src = [
+    "foam.CLASS({",
+    "  package: 'foam.core.auth', name: 'Group',",
+    "  requires: [ 'foam.core.auth.User' ],",
+    "  properties: [",
+    "    { class: 'String', name: 'id' },",
+    "    { class: 'String', name: 'description', expression: function(id) { return id; } }",
+    "  ],",
+    "  methods: [",
+    "    function run(a) {",
+    "      var u = this.User.create({ email: a });",
+    "      u.id = u.firstName;",
+    "      a.id = 1;",
+    "      var id = 2; use(id);",
+    "      Other.create({ id: 3 });",
+    "      later(function() { this.description; this.User; });",
+    "      this.start().addClass('b');",
+    "      var t = x ? a.value : 0;",
+    "      save();",
+    "    },",
+    "    { name: 'go', javaCode: `",
+    "      foam.core.auth.User user = null;",
+    "      user.getFirstName(); user.setFirstName(\"a\");",
+    "      thing.getFirstName();",
+    "      new foam.core.auth.User.Builder(x).setFirstName(\"b\");",
+    "      x.get(\"userDAO\");",
+    "      foam.log.LogLevel.INFO.getName();",
+    "    ` }",
+    "  ]",
+    "});"
+  ].join('\n');
+  var at = function(needle, off) {
+    var p = src.slice(0, src.indexOf(needle) + ( off || 0 )).split('\n');
+    return { line: p.length - 1, character: p[p.length - 1].length };
+  };
+  var uri = 'file:///tmp/Names.js';
+  var md = function(needle, off) {
+    var r = hoverHandler.handle(src, at(needle, off), uri);
+    return r ? r.contents.value : null;
+  };
+  var is = function(needle, off, want, msg) {
+    var got = md(needle, off);
+    var ok  = want === null ? got === null : !! got && want.test(got);
+    test(ok, 'names: ' + msg + ' (got ' + JSON.stringify(got && got.slice(0, 90)) + ')');
+  };
+  var user = /^```foam\nfoam\.core\.auth\.User\n/;
+  var ownId = /^\*\*id\*\* \(`String`\)/;
+
+  is('u.id =', 2, /^\*\*id\*\* \(`Long`\)/, 'a property of another object is that class\'s, not this one\'s of the name');
+  is('a.id', 2, null, 'an unknown receiver says nothing');
+  is('use(id)', 4, null, 'a local is no member of the same name');
+  is('var u = ', 4, user, 'a local shows its class');
+  is('u.id =', 0, user, 'also where it is read');
+  is('id: 3', 0, null, 'a key of another object\'s create says nothing');
+  is('email: a', 0, /^\*\*email\*\*/, 'a key of create is the created class\'s');
+  is('return id', 7, ownId, 'a name FOAM passes in by name is the property');
+  is('this.description;', 5, /^\*\*description\*\*[^]*\*Guess: `this` is not fixed here\.\*$/, 'where this is not fixed the answer says it is a guess');
+  is('this.User;', 5, /foam\.core\.auth\.User[^]*\*Guess: /, 'and a required short name is still its class');
+  is('.addClass', 1, /addClass[^]*foam\.u2\.Element[^]*\*Guess: the chain/, 'a view builder chain is an Element');
+  is('a.value :', 2, null, 'a member before ? : is no key');
+  is("name: 'id'", 7, ownId, 'a declaration is the current class\'s');
+
+  is('user.getFirstName', 5, /get FirstName|getFirstName\(\)[^]*foam\.core\.auth\.User/, 'a Java getter of another object');
+  is('user.setFirstName', 5, /void setFirstName/, 'a Java setter returns nothing');
+  is('Builder(x).setFirstName', 11, /foam\.core\.auth\.User\.Builder setFirstName/, 'a Builder\'s returns the Builder');
+  is('thing.getFirstName', 6, null, 'an unknown Java receiver says nothing');
+  is('user = null', 0, user, 'a Java local shows its class');
+  is('x.get(', 2, /Object get\(String key\)/, 'x.get is described');
+  is('LogLevel.INFO', 9, /LogLevel\.INFO\*\*\n\nEnum value/, 'a Java enum constant');
+  is('INFO.getName', 5, /getName\(\)/, 'an accessor the loaded class has');
+
+  var type = function(needle, off) {
+    var r = typeHandler.handle(src, at(needle, off), uri);
+    return r ? r.uri.replace(/.*\/src\//, '') : null;
+  };
+  var t = type('u.id =', 2);
+  test(t === 'foam/lang/Long.js' || t === 'foam/lang/types.js' || /Long/.test(t), 'names: type definition goes by the other object\'s property (got ' + t + ')');
+  t = type('var u = ', 4);
+  test(t === 'foam/core/auth/User.js', 'names: and by the class of a local (got ' + t + ')');
+  t = type('a.id', 2);
+  test(t === null, 'names: and nowhere for an unknown receiver (got ' + t + ')');
+
+  var help = function(body) {
+    var s = src.replace("save();", function() { return body + '▮'; });
+    var p = s.split('▮')[0].split('\n');
+    var r = sigHandler.handle(s.replace('▮', ''), { line: p.length - 1, character: p[p.length - 1].length }, uri);
+    return r ? r.signatures[0].label + ( /^Guess:/.test(r.signatures[0].documentation) ? ' (guess)' : '' ) : null;
+  };
+  var h1 = help('u.copyFrom(');
+  test(h1 === 'copyFrom(o, opt_warn)', 'names: parameter help of another object\'s method (got ' + h1 + ')');
+  h1 = help('a.run(');
+  test(h1 === null, 'names: none for an unknown receiver, though this class has the method (got ' + h1 + ')');
+  h1 = help('run(');
+  test(h1 === null, 'names: none for a bare call of the same name (got ' + h1 + ')');
+
+  var java = "package x;\nimport foam.core.auth.User;\nclass Hand {\n  void go(User u) { u.getFirstName(); }\n}";
+  var r = hoverHandler.handle(java, { line: 3, character: 22 }, 'file:///tmp/x/Hand.java');
+  test(r && /getFirstName/.test(r.contents.value), 'names: a .java file is hovered too (got ' + JSON.stringify(r && r.contents.value.slice(0, 60)) + ')');
+})();
+
 // === Key hover reads no comment ===
 section('HoverHandler — key scope past a comment');
 (function() {

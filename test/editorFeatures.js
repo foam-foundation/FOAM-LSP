@@ -950,13 +950,12 @@ section('VS Code TextMate: FOAM css selectors (<< and ^)');
 section('SignatureHelpHandler — the call under the cursor');
 (function() {
   var help = function(body) {
-    var src = "foam.CLASS({\n  package: 'x', name: 'Y',\n  requires: [ 'foam.dao.ArraySink' ],\n  properties: [ { class: 'foam.dao.DAOProperty', name: 'dao' } ],\n" +
+    var src = "foam.CLASS({\n  package: 'x', name: 'Y',\n  requires: [ 'foam.dao.ArraySink' ],\n  properties: [ { class: 'FObjectProperty', of: 'foam.dao.DAO', name: 'dao' } ],\n" +
       "  methods: [\n    function foo(a, b) {},\n    function bar() {\n      " + body + "▮\n    }\n  ]\n});";
     var p = src.split('▮')[0].split('\n');
     var handler = foam.parse.lsp.handlers.SignatureHelpHandler.create({
       index: { getMethods: function(id) { return id === 'x.Y' ? [ { name: 'foo', args: [ { name: 'a' }, { name: 'b' } ] } ] : index.getMethods(id); },
         classExists: function(id) { return index.classExists(id); },
-        resolvePropertyTypeClassId: function(c, n) { return c === 'x.Y' && n === 'dao' ? 'foam.dao.DAO' : null; },
         getMethodReturnType: function(c, n) { return index.getMethodReturnType(c, n); } },
       cache: cache,
       // The names are read by the real classes; the fake index above has the methods.

@@ -71,7 +71,8 @@ foam.CLASS({
       // The class is known, and the loaded class may have what no file writes.
       var loaded = row.why === 'no written place' || row.why === 'no such member' && s.id;
       if ( ! row.sure && ! loaded ) return { java: true, unknown: true };
-      return { java: true, id: s.id, member: s.member, type: type };
+      var builder = function() { var t = row.type && row.type(); return !! ( t && t.builder ); };
+      return { java: true, id: s.id, member: s.member, type: type, builder: builder };
     },
 
     function js_(row, text, position, uri) {
@@ -79,18 +80,16 @@ foam.CLASS({
       if ( row.sure ) return { id: s.id, member: s.member };
       // `Foo.create` is no member a file writes.
       if ( s.id && s.member === 'create' ) return { id: s.id, member: s.member };
+      var model = this.cache.getModelAt(uri, text, position.line);
+      var required = model && ( row.why === 'this unknown' || row.why === 'class name' ) && this.cache.buildRequiresMap(model)[s.member];
+      if ( required ) return { id: required, guess: 'the receiver is not known; this is what requires: names' };
       // As definition: only here is the current class right more often than wrong.
       if ( row.why === 'this unknown' ) return this.current_(text, position, uri, '`this` is not fixed here');
-      if ( row.why === 'class name' ) {
-        var model = this.cache.getModelAt(uri, text, position.line);
-        var id = model && this.cache.buildRequiresMap(model)[s.member];
-        return id ? { id: id, guess: 'the receiver is not known; this is what requires: names' } : null;
-      }
       // A view builder chain (`this.start().addClass(`) stays an Element.
-      if ( row.why === 'receiver unknown' && /(^|\.)(start|startContext|end|tag|add|addClass|enableClass|style|attrs|E)\(/.test(
-             this.analyzer.receiverBefore(this.analyzer.blankCode(text.substring(0, row.start)), row.start) || '') )
-        return { id: 'foam.u2.Element', member: s.member, guess: 'the chain is taken to build an Element' };
-      return null;
+      var chain = row.why === 'receiver unknown' &&
+        this.analyzer.receiverBefore(this.analyzer.blankCode(text.substring(0, row.start)), row.start);
+      return /(^|\.)(start|startContext|end|tag|add|addClass|enableClass|style|attrs|E)\(/.test(chain || '') ?
+        { id: 'foam.u2.Element', member: s.member, guess: 'the chain is taken to build an Element' } : null;
     },
 
     function unbound_(name, text, position, uri) {
