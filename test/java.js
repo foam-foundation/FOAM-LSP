@@ -1042,7 +1042,7 @@ section('Java block — the receiver decides');
   got = on('foam.lang.FObject o = null;', 'foam.lang.FObject', 6);
   test(got === 'foam/lang/FObject.js', 'the package part of a class written in full opens the class (got ' + got + ')');
   got = on('foam.core.auth.User sub = null; sub.getEmail();', 'sub.getEmail', 1);
-  test(got === null, 'a variable named like a method of this class is not that method (got ' + got + ')');
+  test(got === 'file:///tmp/JavaReceiver.js', 'a variable named like a method of this class is its own declaration (got ' + got + ')');
   got = on('String s = null; s.equals("a");', 's.equals', 3);
   test(got === null, 'a Java String is not the property class String (got ' + got + ')');
   var hover = hoverHandler.handle(src, at(src, 'getDelegate().put_', 'getDelegate().'.length), uri);
@@ -1069,5 +1069,106 @@ section('TypeTracker — the declaration in scope');
     var one = "function a() {\n  var v = this.Count.create();\n  " + other + "\n  v;\n}";
     types = tt.getVariableTypes(one, { line: 3, character: 3 }, model, index);
     test(types.v === 'foam.mlang.sink.Count', 'a declaration out of scope does not hide the type: ' + other + ' (got ' + types.v + ')');
+  });
+})();
+
+section('Go to definition in Java (JavaBinder)');
+(function() {
+  // `^` in the source marks the cursor, just before the name asked about.
+  function go(src, opt_path) {
+    var off  = src.indexOf('^'), text = src.slice(0, off) + src.slice(off + 1);
+    var before = text.slice(0, off).split('\n');
+    var got = defHandler.handle(text, { line: before.length - 1, character: before[before.length - 1].length },
+      'file://' + ( opt_path || '/nowhere/jb/Fix.js' ));
+    if ( ! got ) return null;
+    var file = got.uri.slice(7), body = file === ( opt_path || '/nowhere/jb/Fix.js' ) ? text : fs.readFileSync(file, 'utf8');
+    return { file: file.split('/').pop(), line: body.split('\n')[got.range.start.line].trim() };
+  }
+  var is = function(got, file, text) { return !! got && got.file === file && got.line.indexOf(text) !== -1; };
+  var check = function(got, file, text, label) { test(is(got, file, text), label + ' (got ' + JSON.stringify(got) + ')'); };
+  var none = function(src, label, opt_path) { var got = go(src, opt_path); test(got === null, label + ' (got ' + JSON.stringify(got) + ')'); };
+  var model = function(code, extra) {
+    return "foam.CLASS({\n  package: 'jb', name: 'Fix',\n  javaImports: [ 'foam.core.auth.User', 'foam.mlang.sink.*', 'foam.util.SafetyUtil', 'static foam.mlang.MLang.EQ' ],\n" +
+      "  properties: [\n    { class: 'String', name: 'title' },\n    { class: 'FObjectProperty', of: 'foam.core.auth.User', name: 'owner' },\n    { class: 'List', name: 'names' }\n  ],\n" +
+      ( extra || '' ) + "  methods: [\n    {\n      name: 'run', args: 'foam.core.auth.User who, String label',\n      javaCode: `\n" + code + "\n      `\n    }\n  ]\n});";
+  };
+
+  // The JDK's names are never FOAM's classes of the same name.
+  [ '^String s;', 'java.util.^List<String> l;', '^List<String> l;', '^Date d;', 'Long n = ^Long.valueOf(1);' ].forEach(function(code) {
+    none(model(code), 'a JDK name is no FOAM class: ' + code);
+  });
+  none(model('String s = ""; s.^length();'), 'a member of a JDK value has no FOAM answer');
+
+  // Imports.
+  check(go(model('^User u;')), 'User.js', 'foam.CLASS', 'an import names the class');
+  check(go(model('^Count c;')), 'Count.js', 'foam.CLASS', 'a wildcard import names the class');
+  check(go(model('^EQ(a, b);')), 'MLang.java', 'EQ(Object', 'a static import brings the method, not the class Eq');
+  check(go(model('foam.mlang.^MLang.EQ(a, b);')), 'MLang.java', 'class MLang', 'a full name is the class, not a member of the package');
+
+  // Hand-written Java members.
+  check(go(model('SafetyUtil.^isEmpty("");')), 'SafetyUtil.java', 'isEmpty(', 'a method of a .java class');
+  check(go(model('foam.mlang.MLang.^EQ(a, b);')), 'MLang.java', 'EQ(', 'a static method called on its class');
+
+  // Variables.
+  check(go(model('User u = new User();\n^u.getFirstName();')), 'Fix.js', 'User u = new', 'a local goes to its declaration');
+  check(go(model('var u = new User();\nu.^getFirstName();')), 'User.js', 'firstName', 'var takes the class of its value');
+  check(go(model('User[] all = null;\nall[0].^getFirstName();')), 'User.js', 'firstName', 'an array element');
+  check(go(model('Object o = null;\n((User) o).^getFirstName();')), 'User.js', 'firstName', 'a cast');
+  check(go(model('new User().^getFirstName();')), 'User.js', 'firstName', 'a new expression');
+  check(go(model('for ( User u : users ) u.^getFirstName();')), 'User.js', 'firstName', 'a for-each variable');
+  check(go(model('java.util.function.Consumer<User> c = title -> ^title.toString();')), 'Fix.js', 'title ->',
+    'a lambda parameter hides the property of its name');
+  check(go(model('^who.getFirstName();')), 'Fix.js', "args: 'foam.core.auth.User who", 'a parameter goes to where args: writes it');
+  check(go(model('who.^getFirstName();')), 'User.js', 'firstName', 'a parameter has the type args: writes');
+
+  // Members of a model by their Java names.
+  check(go(model('^getTitle();')), 'Fix.js', "name: 'title'", 'a getter is the property');
+  check(go(model('^setTitle("");')), 'Fix.js', "name: 'title'", 'a setter is the property');
+  check(go(model('^title_ = "";')), 'Fix.js', "name: 'title'", 'a field is the property');
+  check(go(model('getOwner().^getFirstName();')), 'User.js', 'firstName', 'a getter has the property type');
+  check(go(model('Object p = ^TITLE;')), 'Fix.js', "name: 'title'", 'a constant is the property');
+  check(go(model('who.^FIRST_NAME.toString();')), 'User.js', 'firstName', 'a property constant of another class');
+  check(go(model('^clearTitle();')), 'Fix.js', "name: 'title'", 'clear is the property');
+  check(go(model('who.setFirstName("a").^getFirstName();')), 'User.js', 'firstName', 'a setter chain keeps the class');
+  check(go(model('((User) who.fclone()).getFirstName();\nwho.fclone().^getFirstName();')), 'User.js', 'firstName', 'fclone keeps the class');
+  check(go(model('new User.Builder(x).setFirstName("").^build();')), 'User.js', 'foam.CLASS', 'build() ends at the class');
+  check(go(model('new User.Builder(x).^setFirstName("");')), 'User.js', 'firstName', 'a builder setter is the property');
+  check(go(model('new User.Builder(x).setFirstName("").build().^getLastName();')), 'User.js', 'lastName', 'build() has the class');
+  check(go(model('who.getOwnClassInfo().^getAxiomByName("id");')), 'ClassInfo.java', 'getAxiomByName', 'getOwnClassInfo is a ClassInfo');
+
+  // A model that extends.
+  check(go(model('super.^getFirstName();', "  extends: 'foam.core.auth.User',\n")), 'User.js', 'firstName', 'super is the parent');
+
+  // Parameters an override does not repeat.
+  var override = "foam.CLASS({ package: 'jb', name: 'Act', implements: [ 'foam.core.ruler.RuleAction' ],\n  methods: [ { name: 'applyAction', javaCode: `agency.^submit(x, null, \"\");` } ]\n});";
+  check(go(override), 'Agency.js', 'submit', 'an inherited method gives its args their types');
+
+  // Java declared in the class itself, and in the block.
+  var own = "  javaCode: `\n    static User cached_;\n    public User twin() { return cached_; }\n  `,\n";
+  check(go(model('^twin().getFirstName();', own)), 'Fix.js', 'public User twin', 'a method of the class-level javaCode');
+  check(go(model('twin().^getFirstName();', own)), 'User.js', 'firstName', 'and its return type');
+  check(go(model('new Thread() { User kept; public void run() { ^kept = null; } };')), 'Fix.js', 'User kept',
+    'a field of an anonymous class');
+
+  // A class FOAM did not load is read from files: a test model.
+  check(go(model('foam.util.test.^SafetyUtilTest t;')), 'SafetyUtilTest.js', 'foam.CLASS', 'a test class is found');
+
+  // A .java file.
+  var javaPath = '/nowhere/jb/Hand.java';
+  var hand = function(body) {
+    return "package foam.util;\nimport foam.core.auth.User;\npublic class Hand {\n  private User u_;\n  void go(User u) {\n" + body + "\n  }\n  static User make() { return null; }\n}";
+  };
+  check(go(hand('u.^getFirstName();'), javaPath), 'User.js', 'firstName', '.java: a parameter');
+  check(go(hand('^u_.getFirstName();'), javaPath), 'Hand.java', 'private User u_', '.java: a field');
+  check(go(hand('make().^getFirstName();'), javaPath), 'User.js', 'firstName', '.java: a method of the file');
+  check(go(hand('SafetyUtil.^isEmpty("");'), javaPath), 'SafetyUtil.java', 'isEmpty(', '.java: a class of the same package');
+  none(hand('^String s;'), '.java: the JDK', javaPath);
+
+  // Text cut off at the cursor.
+  [ 'who.^', 'who.getFirstName(^', '((User) ^', 'new User.Builder(x).^set', 'foam.mlang.^' ].forEach(function(code) {
+    var src = model(code), end = src.indexOf('^') + 4;
+    var threw;
+    try { go(src.slice(0, end)); go(src.slice(0, end), javaPath); } catch ( e ) { threw = e.message; }
+    test(! threw, 'cut text does not throw: ' + code + ( threw ? ' ' + threw : '' ));
   });
 })();
