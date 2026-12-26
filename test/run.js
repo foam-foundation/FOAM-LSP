@@ -20,6 +20,7 @@
 //   node <FOAM-LSP>/test/run.js                  # all
 //   node <FOAM-LSP>/test/run.js diagnostics      # just diagnostics
 //   node <FOAM-LSP>/test/run.js hover,completion # comma- or space-separated
+//   node <FOAM-LSP>/test/run.js --jobs=4         # all, foamTests too, in 4 processes
 var CATEGORIES = [
   'config', 'roots',
   'foamIndex', 'grammar', 'utilities', 'completion', 'hover', 'diagnostics',
@@ -30,7 +31,10 @@ var CATEGORIES = [
 
 // Resolve the category list BEFORE booting the harness so an unknown name fails
 // instantly instead of after the ~2s pmake boot.
-var requested = process.argv.slice(2).join(',').split(',').map(function(s){ return s.trim(); }).filter(Boolean);
+var args      = process.argv.slice(2);
+var jobs      = args.reduce(function(n, a) { var m = /^--jobs=([1-9]\d*)$/.exec(a); return m ? +m[1] : n; }, 0);
+var requested = args.filter(function(a){ return ! /^--jobs=[1-9]/.test(a); })
+  .join(',').split(',').map(function(s){ return s.trim(); }).filter(Boolean);
 var unknown   = requested.filter(function(c){ return CATEGORIES.indexOf(c) === -1; });
 if ( unknown.length ) {
   console.error('Unknown categor' + (unknown.length > 1 ? 'ies' : 'y') + ': ' + unknown.join(', '));
@@ -42,7 +46,13 @@ if ( unknown.length ) {
 var OPT_IN = [ 'foamTests' ];
 var toRun = requested.length ?
   CATEGORIES.filter(function(c){ return requested.indexOf(c) !== -1; }) :
-  CATEGORIES.filter(function(c){ return OPT_IN.indexOf(c) === -1; });
+  CATEGORIES.filter(function(c){ return jobs || OPT_IN.indexOf(c) === -1; });
+
+// The processes of a split run do everything below, each for its own groups.
+if ( jobs ) {
+  require('./parallel').run(toRun, jobs);
+  return;
+}
 
 // This run's temp folder, for this process and every one it starts: two runs at once
 // no longer write the same fixed file names. The name is short because a unix socket
