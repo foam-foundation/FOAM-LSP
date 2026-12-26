@@ -55,12 +55,6 @@ foam.CLASS({
       return require('../lib/read/tree').at(this.last_.root, offset);
     },
 
-    function classAt(text, offset, path) {
-      /** The class of the model that holds `offset`, also in a file half typed, or null. */
-      var model = this.modelAt_(this.nodesAt_(text, offset, path));
-      return model && model.id;
-    },
-
     function nameAt(text, offset, path) {
       /**
        * What a name that at() gives no row is, as { kind, id }:
