@@ -278,6 +278,26 @@ try {
 }
 
 
+// === referencesForClassId — a foam.lang class written by its short name ===
+section('referencesForClassId — short names of foam.lang classes');
+(function() {
+  var refs  = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: h.cache });
+  var lines = refs.referencesForClassId('foam.lang.Int').map(function(l) {
+    var text = require('fs').readFileSync(l.uri.slice(7), 'utf8').split('\n')[l.range.start.line];
+    return { file: l.uri.split('/').pop(), code: text.trim(), at: text.slice(l.range.start.character, l.range.end.character) };
+  });
+  test(lines.some(function(l) { return l.file === 'types.js' && l.code === "extends: 'Int',"; }),
+    "a class that writes extends: 'Int' is listed (got " + lines.length + ' places)');
+  test(lines.some(function(l) { return l.file === 'CView.js' && /class: 'Int'/.test(l.code) && l.at === 'Int'; }),
+    "a property that writes class: 'Int' is listed, at the name");
+  test(lines.some(function(l) { return /\.jrl$/.test(l.file); }), 'a journal row that names Int is listed');
+  var dates = refs.referencesForClassId('foam.lang.Date').filter(function(l) {
+    var text = require('fs').readFileSync(l.uri.slice(7), 'utf8').split('\n')[l.range.start.line];
+    return /new Date\(/.test(text) && ! /['"]Date['"]|foam\.lang\.Date/.test(text);
+  });
+  test(dates.length === 0, "JavaScript's own Date is not listed (got " + dates.length + ')');
+})();
+
 // === referencesForClassId — no duplicate rows + javaCode consumer file ===
 //
 // Dup cause: a file defining multiple classes gets a full-file
@@ -984,7 +1004,7 @@ try {
   var stallFile = pathH.join(stallDir, 'Stall.js');
   fsH.writeFileSync(stallFile, "foam.CLASS({ package: 'test.stall', name: 'Stall' });\nwhile ( true ) {}\n");
   var t0H     = Date.now();
-  var stalled = runHarvestFull('models', [ stallFile ], { workers: 1, deadlineMs: 8000 });
+  var stalled = runHarvestFull('models', [ stallFile ], { workers: 1, deadlineMs: 1000 });
   test(Date.now() - t0H < 60000, 'a stalled worker does not hold the coordinator past its deadline');
   test(! ( stallFile in stalled.results ), 'the stalled file is left for the LSP');
   test(stalled.failed.length === 1 && /was killed with 1 files/.test(stalled.failed[0]),
@@ -995,9 +1015,18 @@ try {
   var earlyOut = pathH.join(earlyDir, 'out.json');
   fsH.writeFileSync(pathH.join(earlyDir, 'params.json'), JSON.stringify({
     mode: 'models', roots: globalThis.__foamLSPRoots__, files: [ stallFile ], out: earlyOut, workers: 1, deadlineMs: 60000 }));
-  require('child_process').spawnSync(process.execPath,
-    [ pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(earlyDir, 'params.json') ],
-    { stdio: 'ignore', timeout: 6000, killSignal: 'SIGTERM' });
+  // Runs harvest.js, waits for its worker to boot, then stops it with `stop`.
+  var untilWorkerUp = function(dir, stop) {
+    return 'var fs = require("fs"), cp = require("child_process");' +
+      'var c = cp.spawn(process.execPath, process.argv.slice(1), { stdio: [ "ignore", "ignore", "ignore", "ipc" ],' +
+      ' env: Object.assign({}, process.env, { FOAM_LSP_TIMING: "1" }) });' +
+      'var log = ' + JSON.stringify(pathH.join(dir, 'out.json.log')) + ';' +
+      'setInterval(function() { if ( fs.existsSync(log) && /worker ready/.test(fs.readFileSync(log, "utf8")) ) { ' + stop + ' } }, 50);';
+  };
+  require('child_process').spawnSync(process.execPath, [ '-e',
+    untilWorkerUp(earlyDir, 'c.kill("SIGTERM"); c.on("exit", function() { process.exit(0); });'),
+    pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(earlyDir, 'params.json') ],
+    { stdio: 'ignore', timeout: 60000 });
   var early = fsH.existsSync(earlyOut) && JSON.parse(fsH.readFileSync(earlyOut, 'utf8'));
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
   var orphans = ( require('child_process').spawnSync('pgrep', [ '-f', earlyDir ], { encoding: 'utf8' }).stdout || '' ).trim();
@@ -1014,9 +1043,8 @@ try {
   fsH.writeFileSync(pathH.join(goneDir, 'params.json'), JSON.stringify({
     mode: 'models', roots: globalThis.__foamLSPRoots__, files: [ goneStall ], out: pathH.join(goneDir, 'out.json'), workers: 1, deadlineMs: 60000 }));
   require('child_process').spawnSync(process.execPath, [ '-e',
-    'require("child_process").spawn(process.execPath, process.argv.slice(1), { stdio: [ "ignore", "ignore", "ignore", "ipc" ] }).channel.unref();' +
-    'setTimeout(function() { process.exit(0); }, 3000);',
-    pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(goneDir, 'params.json') ], { stdio: 'ignore', timeout: 20000 });
+    untilWorkerUp(goneDir, 'process.exit(0);'),
+    pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(goneDir, 'params.json') ], { stdio: 'ignore', timeout: 60000 });
   var goneLeft = '';
   for ( var g = 0 ; g < 50 ; g++ ) {
     goneLeft = ( require('child_process').spawnSync('pgrep', [ '-f', goneDir ], { encoding: 'utf8' }).stdout || '' ).trim();
