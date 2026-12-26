@@ -895,7 +895,10 @@ foam.CLASS({
       if ( ids.indexOf('foam.u2.Element') !== -1 ) ids.length = ids.indexOf('foam.u2.Element');
       var down = [ this.cache.getClassId(model) ];
       for ( var s = 0 ; s < down.length ; s++ ) {
-        down.push.apply(down, this.index.getSubclasses(down[s], true));
+        // A half-typed class can extend or mix in itself.
+        this.index.getSubclasses(down[s], true).forEach(function(id) {
+          if ( down.indexOf(id) === -1 ) down.push(id);
+        });
       }
       ids = ids.concat(down.slice(1));
       for ( var s = 0 ; s < ids.length ; s++ ) {

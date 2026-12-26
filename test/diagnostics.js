@@ -1567,6 +1567,17 @@ section('Diagnostics: no warning for what cannot be known');
     .filter(function(d) { return /Unused CSS class/.test(d.message); }).length === 0,
     'CSS: a subclass applies the name');
 
+  var getSubclasses = index.getSubclasses, calls = 0;
+  index.getSubclasses = function(id) {
+    if ( ++calls > 100 ) throw new Error('endless');
+    return id === 'test.css.Base' ? [ 'test.css.Base', 'test.css.Sub' ] : [];
+  };
+  try {
+    diagHandler.handle("foam.CLASS({\n  package: 'test.css', name: 'Base',\n  css: `<<sub-only { }`\n});");
+  } catch (e) {}
+  index.getSubclasses = getSubclasses;
+  test(calls > 0 && calls < 100, 'CSS: a class that extends itself does not loop');
+
   // A value in a model can be a live object, whose getters may throw.
   var live = Object.defineProperty({}, 'params', { enumerable: true, get: function() { throw new Error('read'); } });
   test(diagHandler.codeText_({ properties: [ { name: 'a', value: { x: live, value: 'held' } } ] }).indexOf("'held'") !== -1,
