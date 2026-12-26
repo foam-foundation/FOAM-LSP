@@ -158,8 +158,7 @@ foam.CLASS({
       var model = this.cache.getModelAt(uri, text, position.line);
       var member = this.analyzer.getSegmentAtPosition(text, position);
       if ( ! model || ! member ) return null;
-      var grammar = this.index.getGrammar && this.index.getGrammar();
-      var rel = grammar && grammar.relationshipPropertyAt(text, this.analyzer.positionToOffset(text, position));
+      var rel = require('../lib/read/outline').relationshipPropertyAt(text, this.analyzer.positionToOffset(text, position));
       var spec = rel && this.index.getRelationshipProperty(model, rel.side);
       var id = spec && spec.hostClassId || this.cache.getClassId(model);
       return id ? { id: id, member: member, guess: opt_guess } : null;
