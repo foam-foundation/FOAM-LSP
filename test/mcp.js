@@ -932,7 +932,7 @@ foam.CLASS({
       resolve();
     };
     // Long: the request starts only once the categories loaded after this one let go of the event loop.
-    var giveUp = setTimeout(function() { finish(false, 'request deadline: a server that never answers left the call waiting'); }, 60000);
+    var giveUp = setTimeout(function() { finish(false, 'request deadline: a server that never answers left the call waiting'); }, h.WAIT_MS);
     process.env.FOAM_LSP_REQUEST_TIMEOUT_MS = '200';
     client.request('workspace/symbol', { query: 'x' }).then(
       function() { finish(false, 'request deadline: the call must fail'); },
@@ -1011,7 +1011,7 @@ var freshDone = resendDone.then(async function() {
       },
       request: function(method, params) {
         return new Promise(function(resolve, reject) {
-          var id = nextId++, t = setTimeout(function() { reject(new Error('no answer to ' + method)); }, 60000);
+          var id = nextId++, t = setTimeout(function() { reject(new Error('no answer to ' + method)); }, h.WAIT_MS);
           waiting[id] = function(m) { clearTimeout(t); resolve(m); };
           send({ id: id, method: method, params: params });
         });
