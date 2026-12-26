@@ -21,7 +21,8 @@ Why this page: a change touches several files that nothing links, and reviewers 
 ## Before you push
 
 1. Test in `test/<group>.js`. Undo your change and see the test fail, then restore it.
-2. Ask through the server, not only the handler: a `dispatch` or `mcp` test. An unwired route and an empty answer look the same.
+2. Test the route too, not only the handler: an unwired route and an empty answer look the same. `dispatch` asks the
+   server over the wire; `mcp` calls the tool layer with a stub client and starts no server.
 3. Try it on every kind of file it can get: a model, `pom.js`, `.jrl`, `.java`, a half-typed file, a test class.
 4. Time it before and after on a large project (`bench/`, or a timed call), and time it again after a save.
 5. If a description, `--help` text or page says what it does, call it and compare.

@@ -24,6 +24,7 @@ Editor: JSON-RPC on stdio to `src/server.js`, which answers from the `DOC_REQUES
 `switch`, calls a handler, which asks `FoamIndex`, a binder or `lib/`.
 Agent: `editors/mcp/server.js` turns a tool call into an LSP request (or a `foam/*` method) to the
 resident server (`src/daemon.js`), and shapes the result as text.
+The MCP server asks for everything (diagnostics by `textDocument/diagnostic`); an editor is also pushed `publishDiagnostics`.
 
 ## Run and test
 

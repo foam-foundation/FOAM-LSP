@@ -211,7 +211,10 @@ foam.CLASS({
       if ( /\.java$/.test(path) ) {
         var method = null;
         ctx.u.decls.forEach(function(d) { if ( d.kind === 'method' && d.at < row.token ) method = d; });
-        return method && { id: ctx.ids.get(method.cls) || ctx.self, member: method.name };
+        if ( ! method ) return null;
+        var before = text.slice(0, ctx.base + ctx.u.toks[method.at].s).split('\n');
+        return { id: ctx.ids.get(method.cls) || ctx.self, member: method.name,
+          line: before.length - 1, character: before[before.length - 1].length };
       }
       var tree = require('../lib/read/tree');
       return this.binder.inside_(tree.at(this.binder.nodesAt_(text, 0, path) && this.binder.last_.root, ctx.base));

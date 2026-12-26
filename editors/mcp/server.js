@@ -145,11 +145,13 @@ function shapeLocations(res, projectRoot) {
     var sure = shapeLocations(res.locations, projectRoot);
     var doubt = res.unsure || [];
     if ( ! doubt.length ) return sure;
+    var later = doubt.some(function(l) { return l.why === 'still computing'; }) ?
+      '\n"still computing": types are still being read, call again for the full answer.' : '';
     return sure + '\n\n' + doubt.length + ' more may refer to it, but what they are read from is not known' +
       ( doubt.length > UNSURE_LISTED ? ' (the first ' + UNSURE_LISTED + ')' : '' ) + ':\n' +
       doubt.slice(0, UNSURE_LISTED).map(function(loc) {
         return relPath(loc.uri, projectRoot) + ':' + posOf(loc.range) + ' (' + loc.why + ')';
-      }).join('\n');
+      }).join('\n') + later;
   }
   var arr = ! res ? [] : ( Array.isArray(res) ? res : [ res ] );
   if ( arr.length === 0 ) return 'No results.';
@@ -192,6 +194,9 @@ function shapeWorkspaceSymbols(res, projectRoot, cap) {
     var loc  = s.location || {};
     var line = ( loc.range && loc.range.start ) ? loc.range.start.line : 0;
     var name = s.containerName ? ( s.containerName + '.' + s.name ) : s.name;
+    // A class, enum or interface is contained by its own id.
+    if ( [ 5, 10, 11 ].indexOf(s.kind) !== -1 && s.containerName &&
+         ( '.' + s.containerName ).endsWith('.' + s.name) ) name = s.containerName;
     return name + ' [' + kindName(s.kind) + '] ' + relPath(loc.uri, projectRoot) + ':' + line;
   });
   if ( res.length > cap ) {
@@ -209,6 +214,8 @@ function shapeDiagnostics(res, projectRoot, uri) {
     var code = d.code ? ( ' ' + d.code ) : '';
     return rel + ':' + line + ':' + col + ' [' + severityName(d.severity) + code + '] ' + d.message;
   }
+  var unchecked = ': not checked (only FOAM models, pom.js and .jrl files are).';
+  if ( res === null ) return relPath(uri, projectRoot) + unchecked;
   if ( Array.isArray(res) ) {
     if ( res.length === 0 ) return 'No diagnostics.';
     var rel = relPath(uri, projectRoot);
@@ -219,6 +226,7 @@ function shapeDiagnostics(res, projectRoot, uri) {
     var lines = [];
     for ( var u in res ) {
       var r = relPath(u, projectRoot);
+      if ( res[u] === null ) { lines.push(r + unchecked); continue; }
       var ds = res[u] || [];
       for ( var i = 0 ; i < ds.length ; i++ ) lines.push(fmt(r, ds[i]));
     }
@@ -299,7 +307,7 @@ function toolSchemas() {
     },
     {
       name:        'foam_type_hierarchy',
-      description: 'What does class X extend, and what extends it? Use instead of grep for "extends chain of X", "subclasses of X", "is A a kind of B": supertypes is the whole extends chain up to FObject (implemented interfaces are not in it, nor are library classes such as HttpServlet that a hand-written .java class extends, so read the .java file when it says none); subtypes are the direct subclasses only (for an interface, also the classes that implement it), so call again on a subtype to go deeper. Address by symbol name or cursor position.',
+      description: 'What does class X extend, and what extends it? Use instead of grep for "extends chain of X", "subclasses of X", "is A a kind of B": supertypes is the whole extends chain up to FObject (implemented interfaces are not in it, nor are library classes such as HttpServlet that a hand-written .java class extends, so read the .java file when it says none); subtypes are the direct subclasses only, counted (for an interface, also the classes that implement it), so call again on a subtype to go deeper. Address by symbol name or cursor position.',
       inputSchema: {
         type: 'object',
         properties: Object.assign({}, target, {
@@ -309,7 +317,7 @@ function toolSchemas() {
     },
     {
       name:        'foam_call_hierarchy',
-      description: 'Who calls method Class.method, and what does it call? Use instead of grep for "callers of X.y", "who calls y", "what does y call": returns call sites across JS, javaCode and .java files, resolving overrides that a text search cannot tell apart (a caller in a hand-written .java file has no line). Address by symbol name (Class.method) or cursor position.',
+      description: 'Who calls method Class.method, and what does it call? Use instead of grep for "callers of X.y", "who calls y", "what does y call": returns the calling and called methods (each line is that method\'s declaration, not the call) across JS, javaCode and .java files, resolving overrides that a text search cannot tell apart. Address by symbol name (Class.method) or cursor position.',
       inputSchema: {
         type: 'object',
         properties: Object.assign({}, target, {
@@ -319,7 +327,7 @@ function toolSchemas() {
     },
     {
       name:        'foam_journal_values',
-      description: 'Which journal rows have property X = value Y, counting the rows that leave X unset? Use instead of grep for "which rows have strictMode / enabled / lifecycleState ...": a .jrl row stores only what it sets, every other property takes the model default, and an Enum is stored as its ordinal, so grep misses the defaulted rows and shows numbers for the rest. Returns one line per row: row id (or line), class, the value (enum NAME, plus ordinal when stored as a number) and SET (in the journal) or DEFAULT (from the model). A dotted property reads a nested object ("action.strictMode"). Rows of one id in a file are merged as the server replays them; the same id in another journal of that name, among those the path matches, is noted. Rows whose class lacks the property, or that carry no class (the DAO supplies it), are listed as skipped, and entries that do not evaluate are counted with their lines.',
+      description: 'Which journal rows have property X = value Y, counting the rows that leave X unset? Use instead of grep for "which rows have strictMode / enabled / lifecycleState ...": a .jrl row stores only what it sets, every other property takes the model default, and an Enum is stored as its ordinal, so grep misses the defaulted rows and shows numbers for the rest. Returns one line per row (its line is 1-based, unlike positions): row id (or line), class, the value (enum NAME, plus ordinal when stored as a number) and SET (in the journal) or DEFAULT (from the model). A dotted property reads a nested object ("action.strictMode"). Rows of one id in a file are merged as the server replays them; the same id in another journal of that name, among those the path matches, is noted. Rows whose class lacks the property, or that carry no class (the DAO supplies it), are listed as skipped, and entries that do not evaluate are counted with their lines.',
       inputSchema: {
         type: 'object', required: ['path', 'property'],
         properties: {
@@ -393,7 +401,7 @@ function toolSchemas() {
     },
     {
       name:        'foam_permissions',
-      description: "Which permissions a FOAM class asks for, and the exact names to grant: properties flagged readPermissionRequired / writePermissionRequired / updatePermissionRequired / columnPermissionRequired (set on the class or inherited), sections marked permissionRequired, and actions with availablePermissions / enabledPermissions / confirmationRequiredPermissions. Names follow the runtime's rule, e.g. User.created needs 'user.ro.created' or 'user.rw.created' to be read. On an interface the class part is `<class>`: use the implementing class's short name. Address by symbol: a class, or Class.member for one property or action.",
+      description: "Which permissions a FOAM class asks for, and the exact names to grant: properties flagged readPermissionRequired / writePermissionRequired / updatePermissionRequired / columnPermissionRequired (set on the class or inherited), sections marked permissionRequired, and actions with availablePermissions / enabledPermissions / confirmationRequiredPermissions. Names follow the runtime's rule, e.g. User.created needs 'user.ro.created' or 'user.rw.created' to be read. On an interface the class part is `<class>`: use the implementing class's short name. It lists what the flags and keys of the class declare, not the auth.check calls in javaCode or JS. Address by symbol: a class, or Class.member for one property or action.",
       inputSchema: {
         type:     'object',
         required: ['symbol'],
@@ -402,7 +410,7 @@ function toolSchemas() {
     },
     {
       name:        'foam_lint',
-      description: 'Registration-completeness lint: classes missing from pom.js, Rules whose ruleGroup is undefined (rule never runs), StrategyReference entries pointing at missing classes / implementors invisible in the Rule-creation UI. Run after adding classes, rules, or jrl entries.',
+      description: 'Registration-completeness lint (it also loads the files it is given, or git\'s changed ones, so a new file\'s class becomes known to the other tools; its lines are 1-based): classes missing from pom.js, Rules whose ruleGroup is undefined (rule never runs), StrategyReference entries pointing at missing classes / implementors invisible in the Rule-creation UI. Run after adding classes, rules, or jrl entries.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -431,7 +439,7 @@ function instructions() {
     '- Journal rows by property value, unset ones too: foam_journal_values {path:"src/**/rules.jrl", property:"enabled"}',
     '- Permission names: foam_permissions {symbol:"foam.core.auth.User"}',
     '- A file you just wrote: foam_lint {scope:"paths", paths:["src/x/New.js"]} first. Until then its class is unknown to definition and hierarchy.',
-    'Positions are 0-based. symbol takes a class id, short name or Class.member.',
+    'Positions are 0-based (lint and journal lines 1-based). symbol takes a class id, short name or Class.member.',
     'Cannot see: what code builds at runtime; files or journals over 2 MB (grep them). A use through a receiver of unknown class is listed apart. Read behaviour with Read.',
     'First call loads the models: 10-30 s, more on a first run. If the server is down, reconnect it (Claude Code: /mcp); meanwhile this answers with no server:',
     'node ' + path.join(__dirname, '..', '..', 'bin', 'foam-lsp-cli.js') + ' def|refs|symbols|hierarchy <name>'
@@ -723,7 +731,7 @@ class FoamLSPClient {
     const self = this;
     async function check(u) {
       const report = await self.request('textDocument/diagnostic', { textDocument: { uri: u } });
-      return report.items;
+      return report.foamUnchecked ? null : report.items;
     }
     if ( uri ) {
       await this.ensureOpen(uri);
@@ -939,7 +947,7 @@ async function callTool(lsp, projectRoot, name, args) {
       }
       if ( dir === 'subtypes' || dir === 'both' ) {
         const lines = shapeItems(hr.b, projectRoot);
-        out.push('Subtypes:\n' + ( lines ? lines.join('\n') : '  (none)' ));
+        out.push('Subtypes' + ( lines ? ' (' + lines.length + ' direct):\n' + lines.join('\n') : ':\n  (none)' ));
       }
       return out.join('\n\n');
     }

@@ -1483,7 +1483,7 @@ function start(opts) {
           }
           // An empty list means checked and clean, so a failure answers an error.
           if ( dText === null ) { respondError(id, -32603, 'cannot read ' + dUri); break; }
-          var items;
+          var items, unchecked;
           var dKind = fileClassifier.classify(dUri, dText);
           if ( dKind === 'jrl' ) {
             items = jrlHandler.handleDiagnostics(dText, dUri, pullDiagCaps);
@@ -1493,8 +1493,9 @@ function start(opts) {
             items = diagnosticsHandler.handle(dText, dUri, pullDiagCaps);
           } else {
             items = [];
+            unchecked = true;   // no check reads this kind of file: not the same as clean
           }
-          respond(id, { kind: 'full', items: items });
+          respond(id, { kind: 'full', items: items, foamUnchecked: unchecked });
         } catch (e) {
           require('./logError').logLspError('textDocument/diagnostic for ' + ( params.textDocument && params.textDocument.uri ), e);
           respondError(id, -32603, 'diagnostics failed: ' + e.message);

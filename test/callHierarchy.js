@@ -89,6 +89,9 @@ fs.writeFileSync(fixture, [
   "foam.CLASS({",
   "  package: 'test.calls',",
   "  name: 'Calls',",
+  "  properties: [",
+  "    { name: 'made', factory: function() { return this.methodB(); } }",
+  "  ],",
   "  methods: [",
   "    function methodA() { return this.methodB(); },",
   "    function methodB() { return 1; },",
@@ -97,6 +100,16 @@ fs.writeFileSync(fixture, [
   "    function isolated() { var f = this.methodB; }",
   "  ]",
   "});",
+  "" ].join('\n'));
+var hand = path.join(dir, 'Hand.java');
+fs.writeFileSync(hand, [
+  "package test.calls;",
+  "",
+  "public class Hand {",
+  "  public void go(test.calls.Calls c) {",
+  "    c.methodB();",
+  "  }",
+  "}",
   "" ].join('\n'));
 var pom = path.join(dir, 'pom.js');
 fs.writeFileSync(pom, "foam.POM({ name: 'calls', files: [ { name: 'Calls', flags: 'js' } ] });\n");
@@ -111,7 +124,10 @@ module.exports.done = (async function() {
     index.reindexPath(pom, 'pom');
     var incoming = await calls.incomingCalls(itemOf('methodB'));
     var from = incoming.map(function(c) { return c.from.name; }).sort().join();
-    test(from === 'methodA,methodC', 'incomingCalls: the methods that call methodB, not the one that only reads it (got ' + from + ')');
+    test(from === 'go,made,methodA,methodC', 'incomingCalls: the methods that call methodB, not the one that only reads it (got ' + from + ')');
+    var placeOf = function(name) { var c = incoming.find(function(c) { return c.from.name === name; }); return c && c.from.uri.split('/').pop() + ':' + c.from.range.start.line; };
+    test(placeOf('go') === 'Hand.java:3', 'incomingCalls: a .java caller is its file, at its method (got ' + placeOf('go') + ')');
+    test(placeOf('made') === 'Calls.js:4', 'incomingCalls: a call in a factory is at the property (got ' + placeOf('made') + ')');
     test(incoming.every(function(c) { return c.fromRanges.length === 1 && c.fromRanges[0].start.line > 0; }), 'incomingCalls: where each call is written');
     var out = await calls.outgoingCalls(itemOf('methodA'));
     test(out.map(function(c) { return c.to.name; }).join() === 'methodB', 'outgoingCalls: methodA calls methodB');

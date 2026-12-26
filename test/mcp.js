@@ -902,4 +902,27 @@ foam.CLASS({
   lintSyncDone = Promise.all([ lintSyncDone, slowDone ]);
 }
 
+// What the tool texts print for agents.
+{
+  test(/a\/J\.java: not checked/.test(mcp.shapeDiagnostics(null, ROOT, 'file://' + ROOT + '/a/J.java')),
+    'foam_diagnostics: a file nothing checks is not answered as clean');
+  var at = { start: { line: 1, character: 0 } };
+  var said = mcp.shapeLocations({ locations: [], unsure: [ { uri: 'file://' + ROOT + '/a.js', range: at, why: 'still computing' } ] }, ROOT);
+  test(said.indexOf('call again') !== -1, 'foam_references: "still computing" says what to do');
+  var named = mcp.shapeWorkspaceSymbols([ { name: 'Throttle', kind: 5, containerName: 'p.Throttle',
+    location: { uri: 'file://' + ROOT + '/T.js', range: at } } ], ROOT);
+  test(named.indexOf('p.Throttle [class]') === 0, 'foam_workspace_symbols: a class prints its id once: ' + named);
+  var item = function(n) { return { name: n, detail: 'p.' + n, uri: 'file://' + ROOT + '/' + n + '.js', range: at }; };
+  var javaStub = Object.create(mcp.FoamLSPClient.prototype);
+  javaStub.openedUris = new Map();
+  javaStub.whenReady = javaStub.ensureOpen = async function() {};
+  javaStub._rawRequest = async function() { return { kind: 'full', items: [], foamUnchecked: true }; };
+  lintSyncDone = Promise.all([ lintSyncDone,
+    mcp.callTool({ request: async function() { return { supertypes: [], subtypes: [ item('A'), item('B') ] }; } },
+      ROOT, 'foam_type_hierarchy', { symbol: 'p.X', direction: 'subtypes' })
+      .then(function(out) { test(out.indexOf('Subtypes (2 direct):') === 0, 'foam_type_hierarchy: counts the direct subtypes: ' + out); }),
+    mcp.callTool(javaStub, ROOT, 'foam_diagnostics', { uri: 'J.java' })
+      .then(function(out) { test(out.indexOf('not checked') !== -1, 'foam_diagnostics: a .java file says not checked: ' + out); }) ]);
+}
+
 module.exports = { done: lintSyncDone };

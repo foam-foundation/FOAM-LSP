@@ -66,7 +66,11 @@ foam.CLASS({
       found.rows.forEach(function(r) {
         if ( ! r.call || ! r.inside ) return;
         var key = r.inside.id + ' ' + r.inside.member;
-        if ( ! callers.has(key) ) callers.set(key, { from: self.itemFor_(r.inside.id, r.inside.member), fromRanges: [] });
+        if ( ! callers.has(key) ) {
+          // A hand-written .java caller is where the call was read, at the line of its method.
+          var at = r.inside.line !== undefined && { uri: 'file://' + r.path, line: r.inside.line, character: r.inside.character };
+          callers.set(key, { from: self.itemFor_(r.inside.id, r.inside.member, at), fromRanges: [] });
+        }
         callers.get(key).fromRanges.push(self.range_(r));
       });
       return Array.from(callers.values());
@@ -102,13 +106,15 @@ foam.CLASS({
       return { start: { line: r.line, character: r.character }, end: { line: r.line, character: r.character + r.length } };
     },
 
-    function itemFor_(classId, memberName) {
+    function itemFor_(classId, memberName, opt_at) {
       // The position carries its own uri, and it is not always the class's
       // file — a method can live in a refinement or on the Java side. Pair the
       // line with the file it came from.
-      var filePath = this.index.getFilePath(classId);
-      var pos      = filePath ? this.index.getSymbolPosition(classId, memberName, this.SYMBOL_KIND_METHOD)
-                              : { line: 0, character: 0 };
+      var filePath = this.index.getDeclaringFile(classId);
+      // A call can be in a property's factory, which symbolInfo_ finds and a method's place does not.
+      var pos      = opt_at || ( filePath ? this.index.symbolInfo_(classId, memberName) ||
+                                              this.index.getSymbolPosition(classId, memberName, this.SYMBOL_KIND_METHOD)
+                                          : { line: 0, character: 0 } );
       var uri      = pos.uri || ( filePath ? 'file://' + filePath
                                            : 'file:///' + classId.replace(/\./g, '/') );
       var range    = { start: { line: pos.line, character: pos.character }, end: { line: pos.line, character: pos.character } };

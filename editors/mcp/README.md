@@ -38,7 +38,7 @@ Navigation tools are **name-addressable**: pass `symbol` (a class id like
 like `foam.u2.DetailView.data`) instead of `uri` + `line` + `character`. This lets an
 agent trace by name without first opening the file to count columns. Results
 come back as compact `path:line:character` text (paths project-relative,
-positions 0-based) rather than raw LSP JSON.
+positions 0-based; `foam_lint` and `foam_journal_values` lines are 1-based) rather than raw LSP JSON.
 
 | Tool | Arguments | Returns |
 |---|---|---|
@@ -47,17 +47,17 @@ positions 0-based) rather than raw LSP JSON.
 | `foam_references` | `symbol` \| `uri`+`line`+`character` | Direct subclasses and implementors, and JS/javaCode/`.java`/string/journal (.jrl) usages, test-flagged classes included; no files or journals over 2 MB |
 | `foam_implementation` | `symbol` \| `uri`+`line`+`character` | Classes that name the interface in `implements:` (or direct subclasses); not their subclasses |
 | `foam_type_definition` | `symbol` \| `uri`+`line`+`character` | For a property usage, the property's type class |
-| `foam_type_hierarchy` | `symbol` \| position, `direction` (`subtypes`/`supertypes`/`both`) | Supertypes (extends chain, no interfaces) and/or direct subtypes (subclasses + implementors) |
-| `foam_call_hierarchy` | `symbol` \| position, `direction` (`incoming`/`outgoing`/`both`) | Method callers and/or callees |
+| `foam_type_hierarchy` | `symbol` \| position, `direction` (`subtypes`/`supertypes`/`both`) | Supertypes (extends chain, no interfaces) and/or direct subtypes (subclasses + implementors), counted |
+| `foam_call_hierarchy` | `symbol` \| position, `direction` (`incoming`/`outgoing`/`both`) | Method callers and/or callees, each at its method's declaration |
 | `foam_document_symbols` | `uri` | Outline of a file (classes, properties, methods, actions) with lines |
 | `foam_workspace_symbols` | `query` | Ranked class/property/method matches (capped at 60; narrow to see more) |
-| `foam_diagnostics` | `uri` (optional) | Unknown classes, bad `foam.nanos.*` imports, CSS-token violations, invalid getters/setters in javaCode. Without `uri`, only the files the session has opened |
+| `foam_diagnostics` | `uri` (optional) | Unknown classes, bad `foam.nanos.*` imports, CSS-token violations, invalid getters/setters in javaCode. Without `uri`, only the files the session has opened. A `.java` or other unchecked file says `not checked` |
 | `foam_code_actions` | `uri`, `line` (optional) | The titles of the quick fixes (not applied): extract hardcoded strings to `messages:` (i18n), raw color → `$token`, wrong Java package, did-you-mean class suggestions |
 | `foam_i18n_translate` | `file`, `messageName` (optional), `languages` (optional) | Translates `messages:` entries missing configured languages. Provider up: translates + writes the edit to disk. Provider down: a `needs-translations` payload for the agent to translate itself and hand back via `foam_i18n_apply` |
 | `foam_i18n_apply` | `file`, `translations` (`{ NAME: { lang: '...' } }`) | Applies agent-supplied translations, validating every placeholder survives, and writes the edit to disk |
-| `foam_permissions` | `symbol` (class or `Class.member`) | One line per permission check and the names that grant it: flagged properties (`property created read: user.ro.created \| user.rw.created  (readPermissionRequired on foam.core.auth.User)`), `permissionRequired` sections, action permission lists |
+| `foam_permissions` | `symbol` (class or `Class.member`) | One line per permission check and the names that grant it: flagged properties (`property created read: user.ro.created \| user.rw.created  (readPermissionRequired on foam.core.auth.User)`), `permissionRequired` sections, action permission lists. Not `auth.check` calls in code |
 | `foam_journal_values` | `path` (file or glob), `property` (dotted ok), `class` (optional) | The effective value of one property per journal row: row id, class, value (enum name, ordinal when stored as a number) and SET or DEFAULT. Rows of one id in a file are merged as the server replays them; rows with no class and entries that do not evaluate are listed, so a partial answer shows. Use it for "which rows have X" instead of grep, which misses the rows that leave X to the model default |
-| `foam_lint` | `scope` (`all`/`paths`), `paths`, `checks`, `strategyTargets` (all optional) | Registration findings, one `SEVERITY  check  path:line` per finding: files in no `pom.js`, undefined rule groups, missing or dangling `StrategyReference` entries. See **Lint** in this repo's `README.md` |
+| `foam_lint` | `scope` (`all`/`paths`), `paths`, `checks`, `strategyTargets` (all optional) | Registration findings, one `SEVERITY  check  path:line` per finding: files in no `pom.js`, undefined rule groups, missing or dangling `StrategyReference` entries. It also loads the files, so a new file's class becomes known. See **Lint** in this repo's `README.md` |
 
 URIs accept: absolute paths, project-relative paths, or `file://` URIs.
 `foam_i18n_translate`/`foam_i18n_apply` take `file` (same path forms) instead

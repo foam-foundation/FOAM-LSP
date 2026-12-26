@@ -312,6 +312,15 @@ test(! index.getPropertyInfo('foam.core.app.Health', 'nope').found, 'unknown pro
 // === POSITIONS + NAME RESOLUTION (tracing) ===
 
 section('FoamIndex — getClassLine / getSymbolPosition / resolveSymbol');
+
+// A relationship's property is written by no class: it opens at the relationship,
+// not at a same-named property of another class in the file.
+[ [ 'foam.core.auth.User.group', "inverseName: 'group'" ], [ 'foam.core.auth.Group.users', "forwardName: 'users'" ] ].forEach(function(c) {
+  var at = index.resolveSymbol(c[0]), lines = require('fs').readFileSync(at.uri.slice(7), 'utf8').split('\n');
+  var block = lines.slice(at.line, at.line + 8).join('\n');
+  test(/foam\.RELATIONSHIP\(/.test(lines[at.line]) && block.indexOf("sourceModel: 'foam.core.auth.Group'") !== -1 && block.indexOf(c[1]) !== -1,
+    'resolveSymbol: ' + c[0] + ' is at its relationship (got ' + at.uri + ':' + at.line + ')');
+});
 var POS_CLASS = 'foam.core.controller.ApplicationController';
 if ( index.classExists(POS_CLASS) && index.getFilePath(POS_CLASS) ) {
   var clsLine = index.getClassLine(POS_CLASS);

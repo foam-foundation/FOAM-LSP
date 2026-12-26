@@ -2023,6 +2023,8 @@ foam.CLASS({
 
       if ( memberName && filePath ) {
         var rec = this.memberPosition(filePath, classId, memberName, kind);
+        // The file may write the name only in a class that is not this one.
+        if ( rec && rec.id !== classId && ! this.isSelfOrAbove_(classId, rec.id || rec.refines) ) rec = null;
         if ( rec ) {
           line = rec.line; character = rec.col || 0;
         } else {
@@ -2033,6 +2035,9 @@ foam.CLASS({
           // the top of the wrong file.
           var refPos = this.refinementMemberPosition_(classId, memberName, kind);
           if ( refPos ) return refPos;
+
+          var relPos = kind === 7 && this.relationshipPosition_(classId, memberName);
+          if ( relPos ) return relPos;
 
           if ( kind === 6 ) {
             // Method absent from the .js model — resolve to its Java impl.
@@ -2047,6 +2052,28 @@ foam.CLASS({
         }
       }
       return { uri: uri, line: line, character: character };
+    },
+
+    function isSelfOrAbove_(classId, other) {
+      /** Whether `other` is classId, a class above it, or a trait one of those takes in. */
+      var self = this, full = other && this.fullIdOf(other);
+      return this.getInheritanceChain(classId).some(function(id) {
+        var model = self.getClass(id).model_;
+        return id === full || [].concat(model.mixins || [], model.implements || []).some(function(t) {
+          return self.fullIdOf(t.path || t) === full;
+        });
+      });
+    },
+
+    function relationshipPosition_(classId, memberName) {
+      /** { uri, line, character } of the foam.RELATIONSHIP that gives the class this property, or null. */
+      var chain = this.getInheritanceChain(classId);
+      var rel = chain.length && this.getClass(classId).getAxiomsByClass(foam.dao.Relationship).find(function(r) {
+        return r.forwardName === memberName && chain.indexOf(r.sourceModel) !== -1 ||
+          r.inverseName === memberName && chain.indexOf(r.targetModel) !== -1;
+      });
+      var found = rel && this.declaredClass(rel.id);
+      return found ? { uri: 'file://' + found.file, line: found.row.ln - 1, character: 0 } : null;
     },
 
     function findDefiner(cls, name, list) {

@@ -217,6 +217,9 @@ module.exports.done = (async function() {
   test(!! defJava.result && /SafetyUtil\.java$/.test(defJava.result.uri),
     'definition answers in a .java file (got ' + JSON.stringify(defJava.result) + ')');
 
+  var javaDiag = await request('textDocument/diagnostic', { textDocument: { uri: JAVA_URI } });
+  test(!! javaDiag.result && javaDiag.result.foamUnchecked === true, 'a .java file is answered as not checked, got: ' + JSON.stringify(javaDiag));
+
   // Unknown method: -32601, the JSON-RPC method-not-found contract.
   var unread = await request('textDocument/diagnostic', { textDocument: { uri: 'file://' + path.join(root, 'absent.js') } });
   test(!! unread.error && ! unread.result, 'a file that cannot be read is not answered as clean, got: ' + JSON.stringify(unread));

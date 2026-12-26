@@ -9,7 +9,7 @@ The `foam_*` MCP tools read the FOAM class registry and the project's files. One
 grep sweep and finds classes whose file name differs from the class. Then read the files for behaviour.
 
 `symbol` takes a class id, a short class name or `Class.member`. Positions in MCP answers are
-0-based: add 1 before you quote a line.
+0-based: add 1 before you quote a line (`foam_lint` and `foam_journal_values` lines are already 1-based).
 
 | Question | Call |
 |---|---|
@@ -36,13 +36,14 @@ grep sweep and finds classes whose file name differs from the class. Then read t
 - A class or member that code builds while it runs (a name from a loop or a variable).
 - Files and journals over 2 MB, in references. Grep those.
 - A use through a receiver whose class is unknown: `foam_references` lists it apart as "may refer". Check it.
-- A call from a hand-written `.java` file has a path but no line in `foam_call_hierarchy`.
+- In `foam_call_hierarchy` a line is the calling method's declaration, not the call.
+- `foam_permissions` lists what a class's flags declare, not `auth.check` calls in code.
 - Behaviour. The tools say where, not what happens.
 
 ## After you write files
 
 A file written in this session is unknown by name (definition, hierarchy) until the server reads it.
-Run `foam_lint {scope:"paths", paths:[...]}` with the files first. `foam_references` finds its uses anyway.
+Run `foam_lint {scope:"paths", paths:[...]}` with the files first: linting a file is what makes its class known. `foam_references` finds its uses anyway.
 After a `pom.js` change or a branch switch, reconnect the MCP server.
 
 ## When an answer looks wrong
