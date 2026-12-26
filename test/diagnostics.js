@@ -1510,6 +1510,13 @@ section('Diagnostics: no warning for what cannot be known');
     test(inBuild.indexOf("Unknown class: 'test.unlisted.Life'") !== -1 && inBuild.indexOf("Unknown class: 'foam.util.SafetyUtil'") !== -1,
       'a file a POM lists cannot name a class no POM lists, nor one only java has (got ' + inBuild.join(' / ') + ')');
 
+    var scr = path.join(dir, 'src', 'Scr.js'), ids = [ 'One', 'Two' ].map(function(n) {
+      fs.writeFileSync(scr, "foam.SCRIPT({ package: 'test.unlisted', name: 'Scr" + n + "', code: function() {} });\n");
+      index.reindexPath(scr);
+      return [ 'One', 'Two' ].filter(function(m) { return index.scriptDeclared('test.unlisted.Scr' + m); }).join();
+    });
+    test(ids.join(' ') === 'One Two', 'a saved file has its new script and not its old one (got ' + ids.join(' ') + ')');
+
     test(index.classDeclared('test.unlisted.Life'), 'sanity: Life is declared');
     fs.unlinkSync(path.join(dir, 'src', 'Life.js'));
     test(! index.classDeclared('test.unlisted.Life'), 'a class goes with its file, when no POM lists that');
@@ -1794,4 +1801,49 @@ section('Diagnostics from the tree: what only code can tell');
     return i18n.scanMissingLanguages_('file:///tree/M.js', "foam.CLASS({ name: 'M', messages: [ { name: 'A', message: 'a', " + m + " } ] });").length;
   });
   test(! silent.length, 'i18n: a key or a spread only code can tell is no missing translation (got ' + silent + ')');
+})();
+
+// === Beside the review's cases ===
+(function() {
+  function found(text, re) {
+    return diagHandler.handle(text, 'file:///tree/R.js').map(function(d) { return d.message; }).filter(function(m) { return re.test(m); });
+  }
+  var J = "foam.CLASS({ package: 'test.tree', name: 'R', ", GET = "javaCode: `void g() { getQzNope(); }` });";
+  var java = {
+    'methods with a spread': J + 'methods: [ ...foam.X ], ' + GET,
+    'methods from code': J + 'methods: MS, ' + GET,
+    'a method name from code': J + "methods: [ { name: SOME, javaCode: '' } ], " + GET,
+    'javaImports from code': J + 'javaImports: IMPS, ' + GET,
+    'javaExtends from code': J + 'javaExtends: SOME, ' + GET,
+    'javaCode with ${}': J + 'javaCode: `${GETTERS}`, methods: [ { name: "f", javaCode: `getQzNope();` } ] });',
+    'an anonymous class of a JDK class': J + "methods: [ { name: 'f', javaCode: `new Thread() { public void run() { getName(); } };` } ] });",
+    'a pair name from code': J + "tableColumns: [ 'zz' ], properties: [ [ SOME, 1 ] ] });",
+    'a mixin path from code': J + "tableColumns: [ 'zz' ], implements: [ { path: SOME } ] });",
+    'a package from code': "foam.CLASS({ package: SOME, name: 'R', tableColumns: [ 'zz' ] });",
+    'a refined class from code': "foam.CLASS({ package: 'test.tree', name: 'R', refines: SOME, tableColumns: [ 'zz' ] });",
+    'a whole list from code': J + "tableColumns: [ 'zz' ], properties: SOME });",
+    'constants with a spread': J + "tableColumns: [ 'zz' ], constants: { ...SOME } });"
+  };
+  var reported = Object.keys(java).filter(function(k) { return found(java[k], /not found on|does not exist/).length; });
+  test(! reported.length, 'open: nor from Java members only code can tell (got ' + reported + ')');
+  test(found(J + 'methods: [ function f() {} ], ' + GET, /not found on/).length === 1, 'open: written members leave getters checked');
+  test(! found(J + 'css: `<<row-${N} { margin: 0; }` });', /Unused CSS/).length, 'css: <<row-${x} is a name only code can tell');
+  test(! found("foam.SCRIPT({ package: 't', name: 'S1', code: function() {} });\nfoam.SCRIPT({ package: 't', name: 'S2', requires: [ 't.S1' ], code: function() {} });", /Unknown class/).length,
+    'script: requires: may name a script of the same unsaved file');
+  test(found(J + "requires: [ 'foam.net.web.HTTPRequestScript' ] });", /Unknown class/).length === 1, 'class: requires: may not name a script');
+  var i18n = foam.parse.lsp.handlers.I18nHandler.create({ index: index });
+  i18n.targetLanguages = [ 'fr' ];
+  var ways = { 'fr: HI': 0, '...COMMON': 0, "fr: 'Salut'": 0, "fr: ''": 1, 'fr: null': 1, "de: 'Hallo'": 1 };
+  var wrong = Object.keys(ways).filter(function(w) {
+    var text = "foam.CLASS({ name: 'M', messages: [ { name: 'A', message: 'a', messageMap: { " + w + " } } ] });";
+    return i18n.scanMissingLanguages_('file:///tree/M.js', text).length !== ways[w] ||
+      i18n.missingLanguagesFor_('file:///tree/M.js', text, 'A', [ 'fr' ]).length !== ways[w];
+  });
+  test(! wrong.length, 'i18n: the hint and the translate action agree on what is missing (got ' + wrong + ')');
+  // A file a pom lists, as an editor has it while a class name is typed.
+  var file = index.getFilePath('foam.u2.ActionView'), kept = [ index.declIndex_, index.declFiles_ ];
+  index.declIndex_ = index.declFiles_ = null;
+  diagHandler.handle(J + "requires: [ 'zz.Nope' ] });", 'file://' + file);
+  test(! index.declFiles_, 'class: an unknown requires: does not read every source file');
+  index.declIndex_ = kept[0]; index.declFiles_ = kept[1];
 })();

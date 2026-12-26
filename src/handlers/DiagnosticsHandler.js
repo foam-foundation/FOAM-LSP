@@ -126,9 +126,9 @@ foam.CLASS({
       'border-top-color': true, 'border-bottom-color': true,
       'border-left-color': true, 'border-right-color': true
     },
-    // CSS functions that spell a raw colour (lower case).
     // A tag, an attribute or a plain addClass('x'), which names no '<<x' class.
     TAG_NAME: /\b(?:start|tag|E|on|setAttribute|addClass|enableClass)\s*\(\s*(['"`])[\w-]*\1/g,
+    // CSS functions that spell a raw colour (lower case).
     RAW_COLOR_FUNCTIONS: { rgb: true, rgba: true, hsl: true, hsla: true },
     LINE_COMMENT_MESSAGE: "'//' is not a CSS comment: the browser drops this statement; use /* */"
   },
@@ -191,20 +191,21 @@ foam.CLASS({
         }
       }
 
-      var scripts = require('../../lib/read/declarations').calls(read.root, true);
-      this.checkClassRefs_(models, scripts, text, diagnostics);
+      this.checkClassRefs_(models, read.root, text, diagnostics);
       this.validateInstantiations_(read, text, diagnostics);
       return this.toLSPDiagnostics_(diagnostics, opt_caps || this.clientDiagnosticCaps);
     },
 
-    function checkClassRefs_(models, scripts, text, diagnostics) {
+    function checkClassRefs_(models, root, text, diagnostics) {
       /** Unknown, double-quoted and deprecated class ids, and unknown property
        *  types, wherever a model writes one. */
       var decl = require('../../lib/read/declarations');
       var seen = new Set(), self = this;
+      // The buffer may be ahead of the file the index read.
+      var own = decl.scriptIds(root);
       var keysOf = function(node) { return node && node.type === 'ObjectExpression' ? decl.keys(node) : new Map(); };
       var valueOf = function(keys, key) { var p = keys.get(key); return p && p.value; };
-      var ref = function(node, opt_isType, opt_isRequire) {
+      var ref = function(node, opt_isType, opt_isRequire, opt_inScript) {
         var written = node && decl.str(node);
         if ( ! written ) return;
         var name = opt_isRequire ? written.split(/\s+as\s+/)[0] : written;
@@ -219,7 +220,7 @@ foam.CLASS({
           if ( ! self.validTypes_[name.toLowerCase()] && ! self.classKnown_(name) && ! self.classKnown_('foam.lang.' + name) ) {
             self.addDiag_(diagnostics, text, start, name.length, 3, "Unknown property type: '" + name + "'");
           }
-        } else if ( self.classKnown_(name) || opt_isRequire && self.index.scriptDeclared(name) ) {
+        } else if ( self.classKnown_(name) || opt_inScript && ( own.indexOf(name) !== -1 || self.index.scriptDeclared(name) ) ) {
           self.addDeprecatedClassDiag_(diagnostics, text, start, name);
         } else {
           self.addDiag_(diagnostics, text, start, name.length, 2, "Unknown class: '" + name + "'");
@@ -245,8 +246,8 @@ foam.CLASS({
         decl.items(valueOf(k, 'classes')).forEach(function(n) { if ( n.type === 'ObjectExpression' ) model(n); });
       };
       models.forEach(function(m) { if ( m.type_ !== 'LIB' ) model(m.node_); });
-      scripts.forEach(function(s) {
-        decl.items(valueOf(keysOf(s.model), 'requires')).forEach(function(n) { ref(n, false, true); });
+      decl.calls(root, true).forEach(function(s) {
+        decl.items(valueOf(keysOf(s.model), 'requires')).forEach(function(n) { ref(n, false, true, true); });
       });
     },
 
@@ -826,6 +827,8 @@ foam.CLASS({
           var e = caret.end;
           if ( ! /[a-zA-Z]/.test(src[e] || '') ) continue;
           while ( e < src.length && /[a-zA-Z0-9_\-]/.test(src[e]) ) e++;
+          // <<row-${x} is a name only code can tell.
+          if ( src.startsWith('${', e) ) continue;
           var name = src.substring(caret.end, e);
           if ( ! defs[name] ) { defs[name] = []; order.push(name); }
           defs[name].push({ offset: css.base + caret.start, len: e - caret.start, sym: caret.raw });

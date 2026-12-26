@@ -193,6 +193,12 @@ foam.CLASS({
       return out;
     },
 
+    function missingIn_(map, langs) {
+      /** The languages a read messageMap has no text for. A value only code can
+       *  tell reads as undefined, and counts as text. */
+      return langs.filter(function(l) { return ! map[l] && ! ( l in map && map[l] === undefined ); });
+    },
+
     function missingLanguagesFor_(uri, text, messageName, languages) {
       /** Which of `languages` the named entry's messageMap does NOT already
        *  carry. [] when the entry is fully translated — and also [] when the
@@ -209,7 +215,7 @@ foam.CLASS({
           if ( ! msgs[i] || msgs[i].name !== messageName ) continue;
           var map = msgs[i].messageMap || {};
           return ( 'messageMap' in msgs[i] || msgs[i].open_ ) && ! msgs[i].messageMap || map.open_ ? [] :
-            langs.filter(function(l) { return ! ( l in map ); });
+            this.missingIn_(map, langs);
         }
       }
       return [];
@@ -602,8 +608,7 @@ foam.CLASS({
           if ( ( 'messageMap' in msg || msg.open_ ) && ! msg.messageMap ) continue;
           var map = msg.messageMap || {};
           if ( map.open_ ) continue;
-          // A written key counts, whatever its value is.
-          var missing = langs.filter(function(l) { return ! ( l in map ); });
+          var missing = this.missingIn_(map, langs);
           if ( ! missing.length ) continue;
           if ( ! this.messageMapEditable_(text, msg.name) ) continue;
           // The `name: '...'` of this entry.

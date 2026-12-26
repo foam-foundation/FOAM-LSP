@@ -19,7 +19,7 @@ foam.CLASS({
     // The model keys whose value is Java with getters of this class in it.
     JAVA_KEYS: { javaCode: true, javaPreSet: true, javaPostSet: true, javaFactory: true, javaGetter: true },
     // getX() of these is no property of the class.
-    NO_PROPERTY: { x: true, class: true, classInfo: true, ownClassInfo: true, instance: true, logger: true,
+    NO_PROPERTY: { __proto__: null, x: true, class: true, classInfo: true, ownClassInfo: true, instance: true, logger: true,
       primaryKey: true, declaringClass: true }
   },
 
@@ -93,10 +93,10 @@ foam.CLASS({
       /** An unqualified getX() or setX() that names no property, and that the
        *  Java binder finds no method for. */
       var strings = this.javaStrings_(model);
-      if ( ! strings.length || ! classId || model.open_ || this.index.membersUnknown(classId, model) ) return;
+      if ( ! strings.length || ! classId || model.javaOpen_ || this.index.membersUnknown(classId, model) ) return;
 
       // Own properties, and those of every class the model takes members from.
-      var propNames = {};
+      var propNames = Object.create(null);
       var add = function(p) {
         var name = typeof p === 'string' ? p : p && p.name;
         if ( name ) propNames[name.toLowerCase()] = true;

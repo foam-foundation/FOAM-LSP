@@ -999,7 +999,12 @@ foam.CLASS({
 
       if ( next === '(' ) {
         var method = this.ownMethod_(ctx, i, name, this.argCount_(ctx, i + 1));
-        return method ? this.answer_(ctx, i, method, name) : this.row_(ctx, i, { id: this.thisId_(ctx, i), member: name }, null, 'no such member');
+        if ( method ) return this.answer_(ctx, i, method, name);
+        // A type written around the call may take the method from a class nothing here declares.
+        var self = this, unread = this.enclosing_(ctx, i).some(function(t) {
+          return t.supers.some(function(r) { var up = self.typeFromTokens_(ctx, r[0], r[1]); return ! up || ! up.id; });
+        });
+        return this.row_(ctx, i, { id: this.thisId_(ctx, i), member: name }, null, unread ? 'class not found' : 'no such member');
       }
       var variable = this.variable_(ctx, i, name);
       if ( variable ) return this.answer_(ctx, i, variable, name);
