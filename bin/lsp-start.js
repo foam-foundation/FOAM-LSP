@@ -49,6 +49,18 @@ globalThis.DRY_RUN = false;
 globalThis.HELP    = false;
 globalThis.NOP     = '';
 
+if ( process.argv.indexOf('--help') !== -1 || process.argv.indexOf('-h') !== -1 ) {
+  process.stdout.write([
+    'The language server, speaking LSP (JSON-RPC) on stdin and stdout. An editor starts it; you rarely do.',
+    '',
+    'usage: node lsp-start.js [pom path]     (run from the FOAM project root)',
+    'FOAM3_ROOT points it at another foam3.',
+    '',
+    'example: cd ~/myapp && node ~/.foam/lsp/bin/lsp-start.js'
+  ].join('\n') + '\n');
+  process.exit(0);
+}
+
 var path_       = require('path');
 var resolveFoam = require('../lib/resolveFoam');
 var textStore   = require('../lib/textStore');

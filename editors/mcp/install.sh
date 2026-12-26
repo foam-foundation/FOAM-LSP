@@ -13,6 +13,10 @@
 #   ./install.sh all             # every detected agent
 #   ./install.sh claude codex    # any combination
 #   ./install.sh --dry <agent>   # print what would be written, no write
+#   ./install.sh --skill claude  # also copy the daily-use guide to .claude/skills/
+#
+# Example, from the project root:
+#   ~/.foam/lsp/editors/mcp/install.sh --skill claude
 #
 # All configs are project-scoped so the FOAM_PROJECT_ROOT env the server
 # needs is correct per checkout.
@@ -49,6 +53,29 @@ if [ ! -f "$PROJECT_ROOT/pom.js" ]; then
 fi
 
 DRY=0
+SKILL=0
+SKILL_SRC="$SCRIPT_DIR/SKILL.md"
+
+# The daily-use guide: copied only with --skill, never over a file that differs.
+claude_skill() {
+  local dest="$PROJECT_ROOT/.claude/skills/foam-lsp/SKILL.md"
+  if [ "$SKILL" != 1 ]; then
+    echo "    Guide for the agent (which tool answers what): add it with $0 --skill claude"
+  elif [ -e "$dest" ]; then
+    if cmp -s "$SKILL_SRC" "$dest"; then echo "    $dest is up to date"
+    else echo "    kept $dest (it differs from $SKILL_SRC)"; fi
+  elif [ "$DRY" = 1 ]; then
+    echo "--- Dry run — would copy $SKILL_SRC to $dest ---"
+  else
+    mkdir -p "$(dirname "$dest")"
+    cp "$SKILL_SRC" "$dest"
+    echo "OK — wrote $dest"
+  fi
+}
+
+guide_line() {
+  echo "    Guide for the agent: add to $1 the line \"Before searching FOAM code, read $SKILL_SRC\""
+}
 
 # --- writers ---------------------------------------------------------------
 #
@@ -144,6 +171,7 @@ install_claude() {
   fi
   merge_mcp_json "$PROJECT_ROOT/.mcp.json"
   echo "    Restart Claude Code (or run /mcp) and approve the project .mcp.json."
+  claude_skill
 }
 
 install_codex() {
@@ -155,6 +183,7 @@ install_codex() {
   echo "    Project-scoped .codex/config.toml applies in trusted projects;"
   echo "    for the global config use: codex mcp add $SERVER_NAME \\"
   echo "      --env FOAM_PROJECT_ROOT=$PROJECT_ROOT -- node $SERVER_JS"
+  guide_line AGENTS.md
 }
 
 install_gemini() {
@@ -163,11 +192,13 @@ install_gemini() {
     echo "    note: 'gemini' CLI not found in PATH — writing config anyway."
   fi
   merge_mcp_json "$PROJECT_ROOT/.gemini/settings.json"
+  guide_line GEMINI.md
 }
 
 install_cursor() {
   echo "==> Cursor"
   merge_mcp_json "$PROJECT_ROOT/.cursor/mcp.json"
+  guide_line AGENTS.md
 }
 
 install_pi() {
@@ -176,6 +207,7 @@ install_pi() {
     echo "    note: 'pi' CLI not found in PATH — writing config anyway."
   fi
   merge_mcp_json "$PROJECT_ROOT/.pi/mcp.json"
+  guide_line AGENTS.md
 }
 
 AGENTS="claude codex gemini cursor pi"
@@ -208,15 +240,9 @@ install_agent() {
 print_tools() {
   echo ""
   echo "  Available tools:"
-  echo "    foam_hover              hover info at a cursor position"
-  echo "    foam_definition         jump to definition"
-  echo "    foam_references         find subclasses / implementors / view-spec users"
-  echo "    foam_document_symbols   outline of a file"
-  echo "    foam_workspace_symbols  search classes by name"
-  echo "    foam_diagnostics        FOAM-aware diagnostics"
-  echo "    foam_code_actions       quick fixes (i18n messages, \$css-tokens, imports)"
+  node -e 'require(process.argv[1]).toolSchemas().forEach(function(t) { console.log("    " + t.name); })' "$SERVER_JS"
   echo ""
-  echo "  First tool call pays ~10-15s LSP boot per session; then fast."
+  echo "  First tool call waits 10-30 s while the models load; then fast."
 }
 
 # --- main -------------------------------------------------------------------
@@ -225,7 +251,8 @@ ARGS=()
 for a in "$@"; do
   case "$a" in
     --dry)        DRY=1 ;;
-    --help|-h)    sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --skill)      SKILL=1 ;;
+    --help|-h)    sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *)            ARGS+=("$a") ;;
   esac
 done

@@ -22,6 +22,17 @@
 // process over an ipc channel exits, that whole folder is removed.
 'use strict';
 
+if ( process.argv[2] === '--help' || process.argv[2] === '-h' ) {
+  console.log([
+    'Internal: the server starts it to parse many files at once (FoamIndex.startJob_).',
+    '',
+    'usage: node harvest.js <params.json>    params: { mode: "models", roots, files, out, workers }',
+    '',
+    'example: node harvest.js /tmp/job/params.json'
+  ].join('\n'));
+  process.exit(0);
+}
+
 var fs    = require('fs');
 var path_ = require('path');
 var blobSha = require('../lib/manifest').blobSha;

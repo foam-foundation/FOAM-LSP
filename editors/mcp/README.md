@@ -27,7 +27,7 @@ with a `foam-lsp` MCP server entry, preserving any other entries already
 in the file. After installing, restart the agent (Claude Code: run
 `/mcp` to reload and approve the project-scoped config).
 
-The LSP takes ~10-15 seconds to index all FOAM models on first startup.
+The LSP takes 10 to 30 seconds to index all FOAM models on first startup.
 Because the MCP server keeps the LSP alive for the session, only the
 first tool call in a given session pays that cost.
 
@@ -44,15 +44,15 @@ positions 0-based) rather than raw LSP JSON.
 |---|---|---|
 | `foam_hover` | `symbol` \| `uri`+`line`+`character` | Class docs, property types, method signatures, short-name resolution |
 | `foam_definition` | `symbol` \| `uri`+`line`+`character` | Source location for classes in `extends:`, `requires:`, `of:`, property types |
-| `foam_references` | `symbol` \| `uri`+`line`+`character` | Direct subclasses and implementors, and JS/javaCode/string/journal (.jrl) usages; no hand-written `.java` callers, code of test-flagged classes or journals over 2 MB |
+| `foam_references` | `symbol` \| `uri`+`line`+`character` | Direct subclasses and implementors, and JS/javaCode/`.java`/string/journal (.jrl) usages, test-flagged classes included; no files or journals over 2 MB |
 | `foam_implementation` | `symbol` \| `uri`+`line`+`character` | Classes that name the interface in `implements:` (or direct subclasses); not their subclasses |
 | `foam_type_definition` | `symbol` \| `uri`+`line`+`character` | For a property usage, the property's type class |
 | `foam_type_hierarchy` | `symbol` \| position, `direction` (`subtypes`/`supertypes`/`both`) | Supertypes (extends chain, no interfaces) and/or direct subtypes (subclasses + implementors) |
 | `foam_call_hierarchy` | `symbol` \| position, `direction` (`incoming`/`outgoing`/`both`) | Method callers and/or callees |
 | `foam_document_symbols` | `uri` | Outline of a file (classes, properties, methods, actions) with lines |
 | `foam_workspace_symbols` | `query` | Ranked class/property/method matches (capped at 60; narrow to see more) |
-| `foam_diagnostics` | `uri` (optional) | Unknown classes, bad `foam.nanos.*` imports, CSS-token violations, invalid getters/setters in javaCode |
-| `foam_code_actions` | `uri`, `line` (optional) | Quick fixes with ready-to-apply edits: extract hardcoded strings to `messages:` (i18n), raw color → `$token`, wrong Java package, did-you-mean class suggestions |
+| `foam_diagnostics` | `uri` (optional) | Unknown classes, bad `foam.nanos.*` imports, CSS-token violations, invalid getters/setters in javaCode. Without `uri`, only the files the session has opened |
+| `foam_code_actions` | `uri`, `line` (optional) | The titles of the quick fixes (not applied): extract hardcoded strings to `messages:` (i18n), raw color → `$token`, wrong Java package, did-you-mean class suggestions |
 | `foam_i18n_translate` | `file`, `messageName` (optional), `languages` (optional) | Translates `messages:` entries missing configured languages. Provider up: translates + writes the edit to disk. Provider down: a `needs-translations` payload for the agent to translate itself and hand back via `foam_i18n_apply` |
 | `foam_i18n_apply` | `file`, `translations` (`{ NAME: { lang: '...' } }`) | Applies agent-supplied translations, validating every placeholder survives, and writes the edit to disk |
 | `foam_permissions` | `symbol` (class or `Class.member`) | One line per permission check and the names that grant it: flagged properties (`property created read: user.ro.created \| user.rw.created  (readPermissionRequired on foam.core.auth.User)`), `permissionRequired` sections, action permission lists |
@@ -62,6 +62,12 @@ positions 0-based) rather than raw LSP JSON.
 URIs accept: absolute paths, project-relative paths, or `file://` URIs.
 `foam_i18n_translate`/`foam_i18n_apply` take `file` (same path forms) instead
 of `uri` since they're single-file tools, not position-based navigation.
+
+## Daily use
+
+[SKILL.md](SKILL.md) says which question goes to which tool. `./install.sh --skill claude` copies it
+to `<root>/.claude/skills/foam-lsp/` (an existing file is kept). Other agents: add one line to
+`AGENTS.md` (Codex, Cursor, Pi) or `GEMINI.md`: "Before searching FOAM code, read <path>/SKILL.md".
 
 ## Two-Phase i18n Translation
 
@@ -140,4 +146,4 @@ starts a fresh one.
 
 ## License
 
-Apache 2.0 (FOAM Authors, 2026). Same as the rest of `foam3/`.
+Apache 2.0 (FOAM Authors, 2026), see [LICENSE](../../LICENSE).

@@ -22,6 +22,23 @@ function arg(flag) {
 }
 var has = function(flag) { return process.argv.indexOf(flag) !== -1; };
 
+if ( has('--help') || has('-h') ) {
+  process.stdout.write([
+    'Lints registration across files: pom.js entries, rule groups, StrategyReference entries.',
+    '',
+    'usage: node lint-cli.js [--diff <ref>] [--checks a,b] [--strategy-targets x,y] [--format text|json] [--strict]',
+    '',
+    'Run it from the FOAM project root (pom.js and foam3/). It boots the models (about 30 s).',
+    '--diff <ref>   only findings the files changed since <ref> can have caused',
+    '--checks       ' + require('../src/lintChecks').join(', ') + ' (default: ' + require('../src/lintChecks').DEFAULT.join(', ') + ')',
+    '--strict       warnings fail too',
+    'Exit: 0 clean or warnings only, 1 errors, 2 boot, check name or ref error.',
+    '',
+    'example: node ~/.foam/lsp/bin/lint-cli.js --diff origin/main'
+  ].join('\n') + '\n');
+  process.exit(0);
+}
+
 // Silence the console noise the LSP boot produces on stdout; findings go to
 // stdout, boot chatter to stderr (same trick as the test harness).
 console.log = function() { console.error.apply(console, arguments); };

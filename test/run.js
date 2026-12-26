@@ -43,7 +43,7 @@ var CATEGORIES = [
   'foamIndex', 'utilities', 'completion', 'hover', 'diagnostics',
   'i18n', 'codelens', 'scaffold', 'pom',
   'navigation', 'java', 'jrl', 'lint', 'lintCli', 'vscodeLint', 'bareCatch', 'editorFeatures', 'typeHierarchy', 'usageIndex',
-  'callHierarchy', 'pomValidation', 'pomNavigation', 'mcp', 'dispatch', 'classify', 'typing', 'ftypechecks', 'cli', 'textStore', 'infer', 'inferServer', 'foamTests'
+  'callHierarchy', 'pomValidation', 'pomNavigation', 'mcp', 'dispatch', 'classify', 'typing', 'ftypechecks', 'cli', 'textStore', 'infer', 'inferServer', 'guides', 'foamTests'
 ];
 
 // Resolve the category list BEFORE booting the harness so an unknown name fails
