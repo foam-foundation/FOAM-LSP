@@ -181,6 +181,7 @@ foam.CLASS({
         var fs_ = require('fs'), path_ = require('path'), roots = globalThis.__foamLSPRoots__ || {};
         if ( ! this.fileIndex_ ) this.buildFileIndex();
         this.declFiles_ = Object.create(null);
+        this.scripts_ = Object.create(null);
         var walk = function(dir) {
           var entries;
           try { entries = fs_.readdirSync(dir, { withFileTypes: true }); } catch ( e ) { return; }
@@ -236,11 +237,21 @@ foam.CLASS({
       try {
         var text = fs_.readFileSync(file, 'utf8');
         // Any X: an app declares classes with calls of its own (foam.FSM).
-        this.declFiles_[file] = /foam\.[A-Z]/.test(text) ? decl.declarations(tree.parse(text).tree, text) : [];
+        var root = /foam\.[A-Z]/.test(text) ? tree.parse(text).tree : null;
+        this.declFiles_[file] = root ? decl.declarations(root, text) : [];
+        this.scripts_[file] = root && text.indexOf('foam.SCRIPT') !== -1 ?
+          decl.scriptIds(root) : [];
       } catch ( e ) {
         delete this.declFiles_[file];
+        delete this.scripts_[file];
         if ( e.code !== 'ENOENT' ) require('./logError').logLspError('declarations of ' + file, e);
       }
+    },
+
+    function scriptDeclared(id) {
+      /** Whether a foam.SCRIPT has or registers this id, which `requires:` may name. */
+      this.declarations_();
+      return Object.values(this.scripts_).some(function(ids) { return ids.indexOf(id) !== -1; });
     },
 
     function declaredId_(name) {

@@ -247,23 +247,6 @@ var twinLines = diagWithTokens.handle(twinCssSrc, 'file:///tmp/lsptest-twin-css.
 test(twinLines.length === 2 && twinLines.indexOf(4) !== -1 && twinLines.indexOf(11) !== -1,
   "Deprecated '^': two classes with the same css: each get their own hint (got lines " + twinLines.join(',') + ')');
 
-// Two same-named classes with the same css: text and no sourceOffset_: the
-// model's extent is ambiguous. Problem: the lookup fell back to offset 0, so
-// the second class's css was read from the FIRST block and its hint landed in
-// the wrong class. Now it finds no block rather than the wrong one.
-var dupCssSrc =
-  "foam.CLASS({\n  package: 'test',\n  name: 'DupCss',\n" +
-  "  css: `\n    ^a { color: red; }\n  `\n})\n" +
-  "foam.CLASS({\n  package: 'test',\n  name: 'DupCss',\n" +
-  "  css: `\n    ^a { color: red; }\n  `\n})";
-var dupModel = { package: 'test', name: 'DupCss', css: '\n    ^a { color: red; }\n  ' };
-test(diagWithTokens.parseCSS_(dupModel, dupCssSrc) === null,
-  'css block: an ambiguous model does not resolve to the first identical css block');
-dupModel.sourceOffset_ = dupCssSrc.indexOf('foam.CLASS', 1);
-var dupBlock = diagWithTokens.parseCSS_(dupModel, dupCssSrc);
-test(dupBlock && dupBlock.base > dupModel.sourceOffset_,
-  "css block: the sourceOffset_ tie-break picks the second class's block");
-
 // Dynamic myClass(var) → suppress unused-class diagnostics entirely
 var dynamicSrc =
   "foam.CLASS({\n  package: 'test',\n  name: 'DynamicMyClass',\n" +
@@ -1049,16 +1032,16 @@ test(!!editsD && editsD.some(function(t){ return t.newText === 'this.FOO_MSG2'; 
 // === P2: WorkspaceAnalyzer threads the file URI (test/demo exemption) ===
 section('WorkspaceAnalyzer i18n URI exemption');
 var os = require('os');
-var tmpExempt = path.join(os.tmpdir(), 'WidgetTest.js');
-var tmpReal   = path.join(os.tmpdir(), 'Widget.js');
+var tmpWs     = fs.mkdtempSync(path.join(os.tmpdir(), 'flsp-exempt-'));
+var tmpExempt = path.join(tmpWs, 'WidgetTest.js');
+var tmpReal   = path.join(tmpWs, 'Widget.js');
 fs.writeFileSync(tmpExempt, "foam.CLASS({ package:'t', name:'WidgetTest', methods:[ function render(){ this.add('Should Be Exempt'); } ] })");
 fs.writeFileSync(tmpReal,   "foam.CLASS({ package:'t', name:'Widget', methods:[ function render(){ this.add('Should Be Flagged'); } ] })");
 function i18nOf(arr){ return (arr || []).filter(function(d){ return d.code === 'i18n-hardcoded-display-string'; }); }
 test(i18nOf(wsa.analyzeSingleFile(tmpExempt)).length === 0, 'P2: analyzeSingleFile exempts *Test.js by URI');
 test(i18nOf(wsa.analyzeSingleFile(tmpReal)).length === 1, 'P2: analyzeSingleFile flags a non-exempt file (control)');
 test(i18nOf(wsa.analyzeFiles([tmpExempt]).fileResults['file://' + tmpExempt]).length === 0, 'P2: analyzeFiles exempts *Test.js by URI');
-fs.unlinkSync(tmpExempt);
-fs.unlinkSync(tmpReal);
+fs.rmSync(tmpWs, { recursive: true, force: true });
 
 // === Review round 4: insertion scope, escaping, string-literal scanning ===
 section('DiagnosticsHandler i18n extract edit — robustness');
@@ -1156,11 +1139,10 @@ var rpE = rp.length === 1 ? analyzer.positionToOffset(rpSrc, rp[0].range.end)   
 test(rpS !== -1 && rpSrc.substring(rpS, rpE) === 'Upload Complete', 'range: spans the inner content exactly (no quotes)');
 test(rpS !== -1 && rpSrc[rpS - 1] === "'" && rpSrc[rpE] === "'", 'range: bounded by the surrounding quote chars');
 
-// 2. Whitespace contract. Spaces/newlines AFTER the ( are tolerated; a space
-//    BETWEEN .add and ( is NOT matched (the scanner requires a contiguous '.add(').
+// 2. Whitespace is no part of the call: a space between .add and ( changes nothing.
 test(addStrDiags("foam.CLASS({ package:'t', name:'WS1', methods:[ function render(){ this.add( 'Spaced Out' ); } ] })").length === 1, "whitespace: .add( 'x' ) with inner spaces flagged");
 test(addStrDiags("foam.CLASS({ package:'t', name:'WS2', methods:[ function render(){ this.add(\n        'Newline Arg'); } ] })").length === 1, 'whitespace: .add( newline + string ) flagged');
-test(addStrDiags("foam.CLASS({ package:'t', name:'WS3', methods:[ function render(){ this.add ('Not Matched'); } ] })").length === 0, 'whitespace: a space between .add and ( is NOT flagged (contiguous .add( required)');
+test(addStrDiags("foam.CLASS({ package:'t', name:'WS3', methods:[ function render(){ this.add ('Spaced Call'); } ] })").length === 1, 'whitespace: a space between .add and ( is flagged');
 
 // 3. Look-alike method names must NOT match — only an exact .add( call counts.
 test(addStrDiags("foam.CLASS({ package:'t', name:'AA', methods:[ function render(){ this.addAll('Some Items'); } ] })").length === 0, "look-alike: .addAll('Some Items') not flagged");
@@ -1528,6 +1510,13 @@ section('Diagnostics: no warning for what cannot be known');
     test(inBuild.indexOf("Unknown class: 'test.unlisted.Life'") !== -1 && inBuild.indexOf("Unknown class: 'foam.util.SafetyUtil'") !== -1,
       'a file a POM lists cannot name a class no POM lists, nor one only java has (got ' + inBuild.join(' / ') + ')');
 
+    var scr = path.join(dir, 'src', 'Scr.js'), ids = [ 'One', 'Two' ].map(function(n) {
+      fs.writeFileSync(scr, "foam.SCRIPT({ package: 'test.unlisted', name: 'Scr" + n + "', code: function() {} });\n");
+      index.reindexPath(scr);
+      return [ 'One', 'Two' ].filter(function(m) { return index.scriptDeclared('test.unlisted.Scr' + m); }).join();
+    });
+    test(ids.join(' ') === 'One Two', 'a saved file has its new script and not its old one (got ' + ids.join(' ') + ')');
+
     test(index.classDeclared('test.unlisted.Life'), 'sanity: Life is declared');
     fs.unlinkSync(path.join(dir, 'src', 'Life.js'));
     test(! index.classDeclared('test.unlisted.Life'), 'a class goes with its file, when no POM lists that');
@@ -1656,3 +1645,205 @@ test(diagHandler.handle("foam.CLASS({\n  package: 'test.css', name: 'Tags',\n  c
   "  methods: [ function render() { this.start('tr').addClass('label').end(); } ]\n});")
   .filter(function(d) { return /Unused CSS class/.test(d.message); }).length === 2,
   'CSS: a tag name or a plain addClass() is not a use');
+
+// === The checks read the syntax tree and the Java binder ===
+section('Diagnostics from the tree');
+
+(function() {
+  function messages(text, uri) {
+    return diagHandler.handle(text, uri || 'file:///tree/C.js').map(function(d) { return d.message; });
+  }
+  function has(text, part) { return messages(text).some(function(m) { return m.indexOf(part) !== -1; }); }
+
+  var computed = "foam.CLASS({\n  package: 'test.tree', name: 'Computed',\n" +
+    "  properties: [ foam.u2.view.ChoiceView.CHOICES ],\n  requires: [ 'test.tree.Nope' ],\n" +
+    "  tableColumns: [ 'fromElsewhere' ],\n" +
+    "  methods: [ function f() { foam.core.ruler.Rule.create({ priority: 'high' }); } ]\n});";
+  test(has(computed, "Unknown class: 'test.tree.Nope'") && has(computed, 'expects a numeric value'),
+    'tree: a member written as a reference does not end the checks');
+  test(! has(computed, 'fromElsewhere'), 'tree: a list only code can tell proves no name missing');
+
+  var inner = "foam.CLASS({\n  package: 'test.tree', name: 'Outer',\n" +
+    "  classes: [ { name: 'Inner', properties: [ { class: 'FObjectProperty', of: 'test.tree.Nope', name: 'a' } ] } ]\n});";
+  test(has(inner, "Unknown class: 'test.tree.Nope'"), 'tree: an inner class is checked');
+
+  var own = "foam.CLASS({ package: 'test.own', name: 'A', classes: [ { name: 'In' } ] });\n" +
+    "foam.CLASS({ package: 'foam.lang', name: 'TreeOwnShort', extends: 'foam.lang.Int' });\n" +
+    "foam.CLASS({ package: 'test.own', name: 'B', requires: [ 'test.own.A', 'test.own.A.In' ],\n" +
+    "  properties: [ { class: 'TreeOwnShort', name: 'r' } ] });";
+  test(! messages(own).some(function(m) { return /^Unknown/.test(m); }),
+    'tree: a file names its own classes, their inner ones, and a short foam.lang one');
+
+  test(has("foam.CLASS({ package: 'test.tree', name: 'Dq', tableColumns: [ \"nope\" ] });", "Property or action 'nope'"),
+    'tree: a double-quoted column is checked');
+
+  var add = "foam.CLASS({ package: 'test.tree', name: 'Add',\n" +
+    "  methods: [ function render() { this.add(this.mode === 'done' ? this.DONE : 'Still Working'); } ] });";
+  var added = messages(add).filter(function(m) { return /Hardcoded/.test(m); });
+  test(added.length === 1 && added[0].indexOf('Still Working') !== -1, 'tree: a compared string is not shown text');
+
+  var colors = "foam.ENUM({ package: 'test.tree', name: 'Colors', values: [\n" +
+    "  { name: 'A', color: '#123456' },\n  { name: 'B', color: '#123456' }\n] });";
+  var lines = diagHandler.handle(colors).filter(function(d) { return /#123456/.test(d.message); })
+    .map(function(d) { return d.range.start.line; });
+  test(lines.join() === '1,2', 'tree: each enum colour is reported on its own line (got ' + lines + ')');
+
+  var css = "foam.CLASS({ package: 'test.tree', name: 'Css',\n  css: `\n    ^ { width: ${W}px; color: #123456; }\n  ` });";
+  var at = diagHandler.handle(css).filter(function(d) { return /#123456/.test(d.message); })[0];
+  test(!! at && css.split('\n')[at.range.start.line].substr(at.range.start.character, 7) === '#123456',
+    'tree: css: with ${} is read as written');
+
+  var java = "foam.CLASS({ package: 'test.tree', name: 'Java',\n" +
+    "  imports: [ 'DAO treeDAO' ],\n" +
+    "  javaImports: [ 'static foam.util.DateUtil.*', 'static test.tree.Helpers.getShared' ],\n" +
+    "  javaCode: 'int getHelper() { return 1; }',\n" +
+    "  methods: [ { name: 'f', javaCode: `\n" +
+    "    // getCommented()\n" +
+    "    getTreeDAO(); getHelper(); getShared(); getTimeZoneId(x, \"getQuoted()\");\n" +
+    "    getMissing();\n  ` } ]\n});";
+  var missing = messages(java).filter(function(m) { return /not found on/.test(m); });
+  test(missing.join() === "Property 'missing' not found on test.tree.Java",
+    'tree: in a method\'s Java only a getter nothing makes is reported (got ' + missing + ')');
+
+  var thrown = "foam.CLASS({ package: 'test.tree', name: 'Err', extends: 'foam.lang.FOAMException',\n" +
+    "  methods: [ { name: 'f', javaCode: 'getSuppressed();' } ] });";
+  test(! has(thrown, 'not found on'), 'tree: a class above with javaExtends has methods no model says');
+
+  var wrapped = "foam.CLASS({ package: 'test.tree', name: 'Wrapped', methods: [\n" +
+    "  { name: 'memo', code: foam.Function.memoize1(function(v) { return v; }) } ] });";
+  var typed = foam.parse.lsp.handlers.TypingChecker.create({ index: index });
+  var read = require('../lib/read/models').read;
+  test(typed.check(read(wrapped).models[0], wrapped).some(function(f) { return f.code === 'typing-untyped-args' && f.name === 'memo'; }),
+    'tree: code wrapped in a call still has its arguments');
+
+  var half = "foam.CLASS({ package: 'test.tree', name: 'Half', extends: 'test.tree.Nope',\n" +
+    "  methods: [ function f() { this.x( } ] });";
+  test(has(half, "Unknown class: 'test.tree.Nope'"), 'tree: a file with a syntax error is still checked');
+
+  var odd = "foam.CLASS({ name: 'M', messages: [ { name: 'A', message: 'a', messageMap: MAP } ] });";
+  test(i18nHandler.scanMissingLanguages_('file:///tree/M.js', odd).length === 0,
+    'tree: a messageMap only code can tell proves no language missing');
+})();
+
+// === Review of the tree-read checks ===
+section('Diagnostics from the tree: what only code can tell');
+
+(function() {
+  function messages(text, uri) {
+    return diagHandler.handle(text, uri || 'file:///tree/R.js').map(function(d) { return d.message; });
+  }
+  function found(text, re, uri) { return messages(text, uri).filter(function(m) { return re.test(m); }); }
+  var J = "foam.CLASS({ package: 'test.tree', name: 'R', ";
+
+  var dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'foam-lsp-static-'));
+  try {
+    var pkg = path.join(dir, 'test', 'tree');
+    fs.mkdirSync(pkg, { recursive: true });
+    var base = path.join(pkg, 'StaticBase.java');
+    fs.writeFileSync(base, 'package test.tree;\npublic class StaticBase {\n  public static int getFromParent() { return 1; }\n}\n');
+    fs.writeFileSync(path.join(pkg, 'StaticKid.java'), 'package test.tree;\npublic class StaticKid extends StaticBase {\n  public static int getOwn() { return 1; }\n}\n');
+    var uri = 'file://' + path.join(pkg, 'R.js');
+    var java = J + "javaImports: [ 'static test.tree.StaticKid.*' ], javaImplements: [ 'java.lang.Runnable' ],\n" +
+      "  javaCode: `void g() { getOwn(); getFromParent(); getModelNope(); }`,\n" +
+      "  properties: [ { class: 'String', name: 's', javaPostSet: `getOwn(); getPropertyNope();` } ] });";
+    var names = found(java, /not found on/, uri).map(function(m) { return m.split("'")[1]; }).join();
+    test(names === 'modelNope,propertyNope',
+      'java: a static import of a hand-written class and javaImplements leave getters checked (got ' + names + ')');
+    fs.writeFileSync(base, fs.readFileSync(base, 'utf8').replace('getFromParent', 'getModelNope'));
+    names = found(java, /not found on/, uri).map(function(m) { return m.split("'")[1]; }).join();
+    test(names === 'fromParent,propertyNope', 'java: a changed hand-written file is read again (got ' + names + ')');
+    test(found(J + "javaImports: [ 'static zz.Nope.*' ], javaCode: `void g() { getQzNope(); }` });", /not found on/, uri).length === 0,
+      'java: a static import of a class nothing declares proves no getter missing');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  test(found(J + "properties: [ { class: 'String', name: 'id' } ], methods: [ { name: 'f', javaCode: 'getPrimaryKey(); getDeclaringClass();' } ] });", /not found on/).length === 0,
+    'java: getPrimaryKey() and getDeclaringClass() are no properties');
+
+  var css = [ '<< { width: ${W}px; }', '${S} { color: red; }', '<< { ${D} }', '@media ${Q} { << { color: red; } }' ];
+  test(css.every(function(c) { return found(J + "css: `\n  " + c + "\n` });", /^CSS syntax/).length === 0; }),
+    'css: a template with ${} gets no syntax error');
+  test(found(J + "css: `\n  << { color: red\n    margin: 0 }\n` });", /^CSS syntax/).length > 0,
+    'css: one without ${} still does');
+
+  var script = "foam.SCRIPT({ package: 'test.tree', name: 'Scr', requires: [ 'zz.Nope', 'foam.net.web.HTTPRequestScript' ], code: function() {} });";
+  var unknown = found(script, /^Unknown class/);
+  test(unknown.join() === "Unknown class: 'zz.Nope'", 'script: requires: is checked, and may name a script (got ' + unknown + ')');
+  test(found(script.replace('HTTPRequestScript', 'BaseHTTPRequest').replace('net.web', 'net.node'), /^Unknown class/).length === 1,
+    'script: requires: may name what a script registers');
+
+  var MISSING = /does not exist|not found on/;
+  var COL = "tableColumns: [ 'fromElsewhere' ], ";
+  var EXPR = "{ class: 'String', name: 'e', expression: function(fromElsewhere) { return ''; } }";
+  var open = {
+    'a spread in an inner class list': J + "classes: [ { name: 'In', properties: [ ...foam.X, " + EXPR + " ] } ] });",
+    'a reference in an inner class list': J + "classes: [ { name: 'In', properties: [ foam.X.Y, " + EXPR + " ] } ] });",
+    'a spread in the model': J + COL + "...foam.X });",
+    'a spread in a property': J + COL + "properties: [ { name: 'a', ...foam.X } ] });",
+    'a property name from code': J + COL + "properties: [ { class: 'String', name: SOME } ] });",
+    'a model name from code': "foam.CLASS({ package: 'test.tree', name: SOME, " + COL + "});",
+    'extends from code': J + "extends: SOME, " + COL + "});",
+    'a list from code, for an expression': J + "properties: [ ...foam.X, " + EXPR + " ] });",
+    'a list from code, for a Java getter': J + "properties: [ ...foam.X ], javaCode: `void g() { getQzNope(); }` });"
+  };
+  var reported = Object.keys(open).filter(function(k) { return found(open[k], MISSING).length; });
+  test(! reported.length, 'open: nothing is missing from members only code can tell (got ' + reported + ')');
+  test(found(J + COL + "properties: [ { class: 'String', name: 'a', value: SOME } ] });", MISSING).length === 1,
+    'open: a value from code takes no name away');
+
+  var built = J + "css: `\n  <<row { margin: 0; }\n`,\n  methods: [ { name: 'f', code: (function() { return function() { this.addClass(this.myClass('row')); }; })() } ] });";
+  test(found(built, /Unused CSS class/).length === 0, 'css: myClass() in a function code builds is a use');
+
+  var i18n = foam.parse.lsp.handlers.I18nHandler.create({ index: index });
+  i18n.targetLanguages = [ 'fr' ];
+  var silent = [ "messageMap: { fr: HI }", "messageMap: { ...COMMON }", "messageMap: { [F]: 'Salut' }", "...COMMON" ].filter(function(m) {
+    return i18n.scanMissingLanguages_('file:///tree/M.js', "foam.CLASS({ name: 'M', messages: [ { name: 'A', message: 'a', " + m + " } ] });").length;
+  });
+  test(! silent.length, 'i18n: a key or a spread only code can tell is no missing translation (got ' + silent + ')');
+})();
+
+// === Beside the review's cases ===
+(function() {
+  function found(text, re) {
+    return diagHandler.handle(text, 'file:///tree/R.js').map(function(d) { return d.message; }).filter(function(m) { return re.test(m); });
+  }
+  var J = "foam.CLASS({ package: 'test.tree', name: 'R', ", GET = "javaCode: `void g() { getQzNope(); }` });";
+  var java = {
+    'methods with a spread': J + 'methods: [ ...foam.X ], ' + GET,
+    'methods from code': J + 'methods: MS, ' + GET,
+    'a method name from code': J + "methods: [ { name: SOME, javaCode: '' } ], " + GET,
+    'javaImports from code': J + 'javaImports: IMPS, ' + GET,
+    'javaExtends from code': J + 'javaExtends: SOME, ' + GET,
+    'javaCode with ${}': J + 'javaCode: `${GETTERS}`, methods: [ { name: "f", javaCode: `getQzNope();` } ] });',
+    'an anonymous class of a JDK class': J + "methods: [ { name: 'f', javaCode: `new Thread() { public void run() { getName(); } };` } ] });",
+    'a pair name from code': J + "tableColumns: [ 'zz' ], properties: [ [ SOME, 1 ] ] });",
+    'a mixin path from code': J + "tableColumns: [ 'zz' ], implements: [ { path: SOME } ] });",
+    'a package from code': "foam.CLASS({ package: SOME, name: 'R', tableColumns: [ 'zz' ] });",
+    'a refined class from code': "foam.CLASS({ package: 'test.tree', name: 'R', refines: SOME, tableColumns: [ 'zz' ] });",
+    'a whole list from code': J + "tableColumns: [ 'zz' ], properties: SOME });",
+    'constants with a spread': J + "tableColumns: [ 'zz' ], constants: { ...SOME } });"
+  };
+  var reported = Object.keys(java).filter(function(k) { return found(java[k], /not found on|does not exist/).length; });
+  test(! reported.length, 'open: nor from Java members only code can tell (got ' + reported + ')');
+  test(found(J + 'methods: [ function f() {} ], ' + GET, /not found on/).length === 1, 'open: written members leave getters checked');
+  test(! found(J + 'css: `<<row-${N} { margin: 0; }` });', /Unused CSS/).length, 'css: <<row-${x} is a name only code can tell');
+  test(! found("foam.SCRIPT({ package: 't', name: 'S1', code: function() {} });\nfoam.SCRIPT({ package: 't', name: 'S2', requires: [ 't.S1' ], code: function() {} });", /Unknown class/).length,
+    'script: requires: may name a script of the same unsaved file');
+  test(found(J + "requires: [ 'foam.net.web.HTTPRequestScript' ] });", /Unknown class/).length === 1, 'class: requires: may not name a script');
+  var i18n = foam.parse.lsp.handlers.I18nHandler.create({ index: index });
+  i18n.targetLanguages = [ 'fr' ];
+  var ways = { 'fr: HI': 0, '...COMMON': 0, "fr: 'Salut'": 0, "fr: ''": 0, 'fr: null': 0, "de: 'Hallo'": 1 };
+  var wrong = Object.keys(ways).filter(function(w) {
+    var text = "foam.CLASS({ name: 'M', messages: [ { name: 'A', message: 'a', messageMap: { " + w + " } } ] });";
+    return i18n.scanMissingLanguages_('file:///tree/M.js', text).length !== ways[w] ||
+      i18n.missingLanguagesFor_('file:///tree/M.js', text, 'A', [ 'fr' ]).length !== ways[w];
+  });
+  test(! wrong.length, 'i18n: the hint and the translate action agree on what is missing (got ' + wrong + ')');
+  // A file a pom lists, as an editor has it while a class name is typed.
+  var file = index.getFilePath('foam.u2.ActionView'), kept = [ index.declIndex_, index.declFiles_ ];
+  index.declIndex_ = index.declFiles_ = null;
+  diagHandler.handle(J + "requires: [ 'zz.Nope' ] });", 'file://' + file);
+  test(! index.declFiles_, 'class: an unknown requires: does not read every source file');
+  index.declIndex_ = kept[0]; index.declFiles_ = kept[1];
+})();

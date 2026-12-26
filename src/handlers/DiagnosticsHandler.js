@@ -11,7 +11,6 @@ foam.CLASS({
   requires: [
     'foam.parse.lsp.FoamIndex',
     'foam.parse.lsp.FileModelCache',
-    'foam.parse.lsp.FoamClassGrammar',
     'foam.parse.lsp.CursorAnalyzer',
     'foam.parse.lsp.Diagnostic',
     'foam.parse.lsp.handlers.JavaBlockValidator',
@@ -39,12 +38,6 @@ foam.CLASS({
     },
     {
       class: 'FObjectProperty',
-      of: 'foam.parse.lsp.FoamClassGrammar',
-      name: 'grammar',
-      factory: function() { return this.FoamClassGrammar.create({ index: this.index }); }
-    },
-    {
-      class: 'FObjectProperty',
       of: 'foam.parse.lsp.handlers.JavaBlockValidator',
       name: 'javaValidator',
       factory: function() { return this.JavaBlockValidator.create({ index: this.index }); }
@@ -53,7 +46,11 @@ foam.CLASS({
       class: 'FObjectProperty',
       of: 'foam.parse.lsp.handlers.TypingChecker',
       name: 'typingChecker',
-      factory: function() { return this.TypingChecker.create({ index: this.index, grammar: this.grammar }); }
+      factory: function() { return this.TypingChecker.create({ index: this.index }); }
+    },
+    {
+      name: 'local_',
+      documentation: 'The ids of the classes the file being checked declares.'
     },
     {
       class: 'String',
@@ -113,8 +110,7 @@ foam.CLASS({
         var types = {};
         var propTypes = this.index.getPropertyTypes();
         for ( var i = 0 ; i < propTypes.length ; i++ ) {
-          types[propTypes[i].name] = true;
-          types[propTypes[i].id] = true;
+          types[propTypes[i].name.toLowerCase()] = true;
         }
         return types;
       }
@@ -130,6 +126,8 @@ foam.CLASS({
       'border-top-color': true, 'border-bottom-color': true,
       'border-left-color': true, 'border-right-color': true
     },
+    // A tag, an attribute or a plain addClass('x'), which names no '<<x' class.
+    TAG_NAME: /\b(?:start|tag|E|on|setAttribute|addClass|enableClass)\s*\(\s*(['"`])[\w-]*\1/g,
     // CSS functions that spell a raw colour (lower case).
     RAW_COLOR_FUNCTIONS: { rgb: true, rgba: true, hsl: true, hsla: true },
     LINE_COMMENT_MESSAGE: "'//' is not a CSS comment: the browser drops this statement; use /* */"
@@ -158,8 +156,10 @@ foam.CLASS({
       // Nothing is kept from the last call: a finding depends on other files
       // too, so the same text can answer differently.
       this.clearProperty('validTypes_');
-      var models = this.cache.getModels(uri, text);
+      var read = require('../../lib/read/models').read(text);
+      var models = read.models;
       var diagnostics = [];
+      this.local_ = this.localIds_(models);
 
       for ( var i = 0 ; i < models.length ; i++ ) {
         this.validateModel_(models[i], text, diagnostics);
@@ -167,7 +167,7 @@ foam.CLASS({
 
       // Hardcoded display strings in .add() — scanned once over the whole file
       // (not per model) so multi-class files locate each occurrence natively.
-      this.validateAddStrings_(text, diagnostics);
+      this.validateAddStrings_(read.root, text, diagnostics);
 
       // Missing-language messageMap gaps — same whole-file scoping as
       // validateAddStrings_. i18nHandler is optional/null-safe (server.js
@@ -191,167 +191,187 @@ foam.CLASS({
         }
       }
 
-      // Parser-emitted diagnostics — single grammar pass covers all class-ref
-      // and property-type positions (extends/requires/of/implements and
-      // class: '…'). Positions come straight from parser offsets, no regex.
-      this.collectGrammarDiagnostics_(text, diagnostics);
-
-      // Enum / primitive literal values inside X.create({})/.tag(this.X,{}).
-      // Whole-file scan (like validateAddStrings_); detection via the grammar.
-      this.validateInstantiations_(text, diagnostics);
+      this.checkClassRefs_(models, read.root, text, diagnostics);
+      this.validateInstantiations_(read, text, diagnostics);
       return this.toLSPDiagnostics_(diagnostics, opt_caps || this.clientDiagnosticCaps);
     },
 
-    function isWholeClassRef_(text, start, end) {
-      /** True when [start, end) is a whole quoted string, or a requires
-       *  entry that renames its class: 'foam.u2.DetailView as DV'. */
-      var q = text.charAt(start - 1);
-      if ( q !== '\'' && q !== '"' ) return false;
-      if ( text.charAt(end) === q ) return true;
-      var m = /^[ \t]+as[ \t]+[A-Za-z_$][\w$]*/.exec(text.substr(end, 120));
-      return !! m && text.charAt(end + m[0].length) === q;
-    },
-
-    function collectGrammarDiagnostics_(text, diagnostics) {
-      /**
-       * Consume msg-tagged records from grammar parse. For each record,
-       * decide whether to emit a Diagnostic based on the msg type and the
-       * matched text. All positions come from parser offsets — no regex.
-       */
-      var records = this.grammar.collectDiagnostics(text);
-      // A registered class matches the `classRef` arm; one known only to the
-      // file index (flag-filtered) falls through to `unknownClassRef`. Both
-      // can name a deprecated class, and backtracking can record one span
-      // twice, so deprecation is checked once per start offset.
-      var depSeen = {};
-      for ( var i = 0 ; i < records.length ; i++ ) {
-        var r = records[i];
-        var matched = text.substring(r.startPos, r.endPos);
-        if ( ! matched ) continue;
-
-        var knownRef = r.msg && ( r.msg.kind === 'classRef' ||
-          ( r.msg.type === 'unknownClassRef' && this.classKnown_(matched) ) );
-        if ( knownRef ) {
-          // The grammar records a registered prefix before it checks the
-          // closing quote: 'foam.u2.DetailViewNope' leaves a record for
-          // foam.u2.DetailView. Only a whole string names the class.
-          if ( ! depSeen[r.startPos] && this.isWholeClassRef_(text, r.startPos, r.endPos) ) {
-            depSeen[r.startPos] = true;
-            this.addDeprecatedClassDiag_(diagnostics, text, r.startPos, matched);
-          }
-        } else if ( r.msg && r.msg.type === 'unknownClassRef' ) {
-          this.addDiag_(diagnostics, text, r.startPos, matched.length, 2,
-            "Unknown class: '" + matched + "'");
-        } else if ( r.msg && r.msg.type === 'doubleQuotedClassRef' ) {
-          // FOAM convention is single-quoted class refs. Parse the value
-          // anyway (lenient) but surface a hint with the corrected form so
-          // the CodeAction in server.js can offer a one-click fix.
-          // `matched` here is the WHOLE "..." span including the quotes.
-          var inner = matched.replace(/^"/, '').replace(/"$/, '');
-          this.addDiag_(diagnostics, text, r.startPos, matched.length, 4,
-            "Use single quotes for FOAM class references: '" + inner + "'");
-        } else if ( r.msg && r.msg.type === 'unknownPropType' ) {
-          if ( ! this.validTypes_[matched] && ! this.classKnown_(matched) ) {
-            this.addDiag_(diagnostics, text, r.startPos, matched.length, 3,
-              "Unknown property type: '" + matched + "'");
-          }
-        } else if ( r.msg && ( r.msg.type === 'tableColumnName' ||
-                               r.msg.type === 'searchColumnName' ) ) {
-          // Cross-reference with the enclosing model's axioms. tableColumns
-          // entries may also name actions — rendered as row buttons
-          // (foam.u2.table.UnstyledTableView filters getAxiomsByClass(Action)
-          // against tableColumns). searchColumns filters properties only.
-          var pos = this.analyzer.offsetToPosition(text, r.startPos);
-          var model = this.cache.getModelAt('', text, pos.line);
-          if ( ! model ) continue;
-          var propSet = this.collectPropNames_(model);
-          // Column names can be dot paths ('owner.name') — check first segment
-          var baseName = matched.split('.')[0];
-          var isTable = r.msg.type === 'tableColumnName';
-          if ( ! propSet[baseName] && ! this.index.membersUnknown(this.cache.getClassId(model), model) &&
-               ! ( isTable && this.collectActionNames_(model)[baseName] ) ) {
-            var classId = this.cache.getClassId(model);
-            this.addDiag_(diagnostics, text, r.startPos, matched.length, 2,
-              ( isTable ? "Property or action '" : "Property '" ) + matched +
-                "' does not exist on " + classId);
-          }
+    function checkClassRefs_(models, root, text, diagnostics) {
+      /** Unknown, double-quoted and deprecated class ids, and unknown property
+       *  types, wherever a model writes one. */
+      var decl = require('../../lib/read/declarations');
+      var seen = new Set(), self = this;
+      // The buffer may be ahead of the file the index read.
+      var own = decl.scriptIds(root);
+      var keysOf = function(node) { return node && node.type === 'ObjectExpression' ? decl.keys(node) : new Map(); };
+      var valueOf = function(keys, key) { var p = keys.get(key); return p && p.value; };
+      var ref = function(node, opt_isType, opt_isRequire, opt_inScript) {
+        var written = node && decl.str(node);
+        if ( ! written ) return;
+        var name = opt_isRequire ? written.split(/\s+as\s+/)[0] : written;
+        if ( ! /^[\w.]+$/.test(name) ) return;
+        var start = node.start + 1;
+        if ( text.charAt(node.start) === '"' ) {
+          self.addDiag_(diagnostics, text, node.start, node.end - node.start, 4,
+            "Use single quotes for FOAM class references: '" + text.slice(start, node.end - 1) + "'");
         }
-      }
+        if ( opt_isType && name.indexOf('.') === -1 ) {
+          // FOAM reads a short name in foam.lang too.
+          if ( ! self.validTypes_[name.toLowerCase()] && ! self.classKnown_(name) && ! self.classKnown_('foam.lang.' + name) ) {
+            self.addDiag_(diagnostics, text, start, name.length, 3, "Unknown property type: '" + name + "'");
+          }
+        } else if ( self.classKnown_(name) || opt_inScript && ( own.indexOf(name) !== -1 || self.index.scriptDeclared(name) ) ) {
+          self.addDeprecatedClassDiag_(diagnostics, text, start, name);
+        } else {
+          self.addDiag_(diagnostics, text, start, name.length, 2, "Unknown class: '" + name + "'");
+        }
+      };
+      var property = function(node) {
+        var k = keysOf(node);
+        ref(valueOf(k, 'class'), true);
+        ref(valueOf(k, 'of'));
+        var view = valueOf(k, 'view');
+        ref(view && view.type === 'ObjectExpression' ? valueOf(keysOf(view), 'class') : view);
+      };
+      var model = function(node) {
+        if ( seen.has(node) ) return;
+        seen.add(node);
+        var k = keysOf(node);
+        [ 'extends', 'refines', 'sourceModel', 'targetModel' ].forEach(function(key) { ref(valueOf(k, key)); });
+        decl.items(valueOf(k, 'implements')).forEach(function(n) { ref(n); });
+        decl.items(valueOf(k, 'requires')).forEach(function(n) { ref(n, false, true); });
+        decl.items(valueOf(k, 'properties')).forEach(property);
+        property(valueOf(k, 'sourceProperty'));
+        property(valueOf(k, 'targetProperty'));
+        decl.items(valueOf(k, 'classes')).forEach(function(n) { if ( n.type === 'ObjectExpression' ) model(n); });
+      };
+      models.forEach(function(m) { if ( m.type_ !== 'LIB' ) model(m.node_); });
+      decl.calls(root, true).forEach(function(s) {
+        decl.items(valueOf(keysOf(s.model), 'requires')).forEach(function(n) { ref(n, false, true, true); });
+      });
     },
 
-    function validateInstantiations_(text, diagnostics) {
-      /** Validate enum/primitive LITERAL values in X.create({})/.tag(this.X,{}).
-       *  Detection is grammar-driven (collectInstantiations). Comments never
-       *  reach here — the grammar's lineComment arm consumes them before the
-       *  instantiationCall arm. Expressions/slots/identifiers are skipped;
-       *  only quoted strings, numbers, and true/false are checked. */
-      var insts = this.grammar.collectInstantiations(text);
-      for ( var i = 0 ; i < insts.length ; i++ ) {
-        var inst = insts[i];
-        var line = this.analyzer.offsetToPosition(text, inst.callSpan.startPos).line;
-        var classId = this.cache.resolveShortName(this.uri_ || '', text, inst.classText, line) || inst.classText;
+    function checkColumns_(m, text, diagnostics) {
+      /** tableColumns may also name actions, which show as row buttons;
+       *  searchColumns names properties only. */
+      var keys = require('../../lib/read/declarations').keys(m.node_);
+      var classId = this.cache.getClassId(m);
+      if ( m.open_ || ! keys.get('tableColumns') && ! keys.get('searchColumns') ) return;
+      if ( this.index.membersUnknown(classId, m) ) return;
+      var props = this.collectPropNames_(m), actions = this.collectActionNames_(m);
+      [ 'tableColumns', 'searchColumns' ].forEach(function(key) {
+        var isTable = key === 'tableColumns';
+        var list = keys.get(key) && keys.get(key).value;
+        require('../../lib/read/declarations').items(list).forEach(function(n) {
+          if ( n.type !== 'Literal' || typeof n.value !== 'string' || ! /^[\w.]+$/.test(n.value) ) return;
+          var base = n.value.split('.')[0];   // 'owner.name' reads owner
+          if ( props[base] || isTable && actions[base] ) return;
+          this.addDiag_(diagnostics, text, n.start + 1, n.value.length, 2,
+            ( isTable ? "Property or action '" : "Property '" ) + n.value + "' does not exist on " + classId);
+        }, this);
+      }, this);
+    },
+
+    function validateInstantiations_(read, text, diagnostics) {
+      /** Deprecated keys, and enum and primitive LITERAL values, of an object that
+       *  makes an instance: X.create({}), a class followed by an object in a list or
+       *  in arguments, and { class: 'X' } in code. */
+      var tree = require('../../lib/read/tree'), found = [];
+      var dotted = function(n) {
+        var parts = [];
+        for ( ; n && n.type === 'MemberExpression' && ! n.computed ; n = n.object ) parts.unshift(n.property.name);
+        if ( ! n || n.type !== 'Identifier' && n.type !== 'ThisExpression' ) return null;
+        if ( n.type === 'Identifier' && n.name !== 'self' ) parts.unshift(n.name);
+        return parts.join('.');
+      };
+      var taken = new Set();
+      var add = function(classText, object) {
+        if ( ! classText || ! object || object.type !== 'ObjectExpression' || taken.has(object) ) return;
+        taken.add(object);
+        found.push({ classText: classText, object: object });
+      };
+      var pairs = function(list) {
+        for ( var i = 1 ; i < list.length ; i++ ) add(list[i - 1] && dotted(list[i - 1]), list[i]);
+      };
+      var stack = [ { node: read.root, code: false } ];
+      while ( stack.length ) {
+        var item = stack.pop(), node = item.node, code = item.code;
+        if ( node.type === 'CallExpression' ) {
+          var c = node.callee;
+          if ( c.type === 'MemberExpression' && ! c.computed && c.property.name === 'create' ) add(dotted(c.object), node.arguments[0]);
+          pairs(node.arguments);
+        } else if ( node.type === 'ArrayExpression' ) {
+          pairs(node.elements);
+        } else if ( node.type === 'ObjectExpression' && code ) {
+          var first = node.properties[0];
+          if ( first && first.type === 'Property' && ( first.key.name || first.key.value ) === 'class' &&
+               typeof first.value.value === 'string' ) add(first.value.value, node);
+        }
+        if ( /Function/.test(node.type) ) code = true;
+        var below = tree.children(node);
+        for ( var i = below.length - 1 ; i >= 0 ; i-- ) stack.push({ node: below[i], code: code });
+      }
+
+      for ( var i = 0 ; i < found.length ; i++ ) {
+        var object = found[i].object;
+        var holder = read.models.filter(function(m) { return m.node_.start <= object.start && object.end <= m.node_.end; })[0];
+        var classId = this.cache.buildRequiresMap(holder)[found[i].classText] || found[i].classText;
         if ( ! this.index.classExists(classId) ) continue;
-
-        for ( var e = 0 ; e < inst.entries.length ; e++ ) {
-          var entry = inst.entries[e];
-          // Deprecation is about the key, whatever the value is, so it is
-          // checked before the literals-only filter below.
-          if ( entry.keyPos ) this.addDeprecatedPropertyDiag_(diagnostics, text, classId, entry);
-          if ( ! entry.valueText || ! entry.valuePos ) continue;
-          var v = entry.valueText;
-          var c0 = v.charAt(0);
-          var isStr  = c0 === "'" || c0 === '"';
-          var isNum  = c0 === '-' || ( c0 >= '0' && c0 <= '9' );
-          var isBool = v === 'true' || v === 'false';
-          if ( ! isStr && ! isNum && ! isBool ) continue;   // literals only
-
-          var info = this.index.getPropertyInfo(classId, entry.key);
-          if ( ! info.found ) continue;
-          var off = entry.valuePos.startPos;
-          var len = entry.valuePos.endPos - entry.valuePos.startPos;
-
-          if ( info.isEnum ) {
-            if ( ! isStr ) continue;
-            var inner = v.slice(1, -1);
-            if ( inner === '' ) continue;   // empty = unfilled/mid-edit, not an error
-            var names = info.enumValues.map(function(x) { return x.name; });
-            // What the Enum property's adapt takes: a name in any spelling
-            // constantize() reaches, a value or an ordinal.
-            var enumCls = this.index.getClass(info.enumId);
-            if ( names.indexOf(foam.String.constantize(inner)) === -1 && names.indexOf(inner) === -1 &&
-                 ! ( enumCls && enumCls.VALUES.some(function(x) { return x.value === inner || String(x.ordinal) === inner; }) ) ) {
-              this.addDiag_(diagnostics, text, off, len, 2,
-                "'" + inner + "' is not a valid " + info.enumId + " value. Expected: " + names.join(', '),
-                undefined,
-                { relatedInformation: this.relatedAt_(info.enumId, null, 0,
-                    info.enumId + ' values are declared here') });
-            }
-          } else if ( info.primitiveKind === 'int' || info.primitiveKind === 'float' ) {
-            if ( isStr ) {
-              this.addDiag_(diagnostics, text, off, len, 2,
-                "'" + entry.key + "' expects a numeric value, got a string literal");
-            }
-          } else if ( info.primitiveKind === 'boolean' ) {
-            if ( isStr || isNum ) {
-              this.addDiag_(diagnostics, text, off, len, 2,
-                "'" + entry.key + "' expects a boolean (true/false)");
-            }
+        for ( var e = 0 ; e < object.properties.length ; e++ ) {
+          var p = object.properties[e];
+          if ( p.type === 'Property' && ! p.computed && p.key.type === 'Identifier' ) {
+            this.checkInstanceEntry_(classId, p, text, diagnostics);
           }
         }
       }
     },
 
-    function collectPropNames_(model) {
+    function checkInstanceEntry_(classId, p, text, diagnostics) {
+      var key = p.key.name, node = p.value;
+      // Deprecation is about the key, whatever the value is.
+      this.addDeprecatedPropertyDiag_(diagnostics, text, classId,
+        { key: key, keyPos: { startPos: p.key.start, endPos: p.key.end } });
+      var minus = node.type === 'UnaryExpression' && node.operator === '-';
+      var v = minus ? node.argument.value : node.value;
+      if ( node.type !== 'Literal' && ! minus ) return;
+      var isStr = typeof v === 'string', isNum = typeof v === 'number', isBool = typeof v === 'boolean';
+      if ( ! isStr && ! isNum && ! isBool ) return;
+      var info = this.index.getPropertyInfo(classId, key);
+      if ( ! info.found ) return;
+      var off = node.start, len = node.end - node.start;
+
+      if ( info.isEnum ) {
+        // Empty is an unfilled value, mid-edit.
+        if ( ! isStr || v === '' ) return;
+        var names = info.enumValues.map(function(x) { return x.name; });
+        // What the Enum property's adapt takes: a name in any spelling
+        // constantize() reaches, a value or an ordinal.
+        var enumCls = this.index.getClass(info.enumId);
+        if ( names.indexOf(foam.String.constantize(v)) === -1 && names.indexOf(v) === -1 &&
+             ! ( enumCls && enumCls.VALUES.some(function(x) { return x.value === v || String(x.ordinal) === v; }) ) ) {
+          this.addDiag_(diagnostics, text, off, len, 2,
+            "'" + v + "' is not a valid " + info.enumId + " value. Expected: " + names.join(', '),
+            undefined,
+            { relatedInformation: this.relatedAt_(info.enumId, null, 0, info.enumId + ' values are declared here') });
+        }
+      } else if ( info.primitiveKind === 'int' || info.primitiveKind === 'float' ) {
+        if ( isStr ) this.addDiag_(diagnostics, text, off, len, 2, "'" + key + "' expects a numeric value, got a string literal");
+      } else if ( info.primitiveKind === 'boolean' ) {
+        if ( isStr || isNum ) this.addDiag_(diagnostics, text, off, len, 2, "'" + key + "' expects a boolean (true/false)");
+      }
+    },
+
+    function collectPropNames_(model, opt_classId) {
       /** Property-name set for a model: registry props + own raw props. */
       var propNames = {};
-      var classId = this.cache.getClassId(model);
+      var classId = opt_classId || this.cache.getClassId(model);
       this.index.memberSources(classId, model).forEach(function(id) {
         this.index.getProperties(id).forEach(function(p) { propNames[p.name] = true; });
       }, this);
       var ownProps = model.properties || [];
       for ( var i = 0 ; i < ownProps.length ; i++ ) {
         var p = ownProps[i];
-        var name = typeof p === 'string' ? p : p.name;
+        var name = typeof p === 'string' ? p : Array.isArray(p) ? p[0] : p.name;
         if ( name ) propNames[name] = true;
       }
       return propNames;
@@ -373,6 +393,16 @@ foam.CLASS({
         if ( name ) actionNames[name] = true;
       }
       return actionNames;
+    },
+
+    function localIds_(models) {
+      var out = Object.create(null);
+      var add = function(m, id) {
+        out[id] = true;
+        ( m.classes || [] ).forEach(function(inner) { if ( inner && inner.name ) add(inner, id + '.' + inner.name); });
+      };
+      models.forEach(function(m) { if ( m.type_ !== 'LIB' && ! m.refines && m.name ) add(m, this.cache.getClassId(m)); }, this);
+      return out;
     },
 
     function pomDiagnostics_(text, uri) {
@@ -422,12 +452,10 @@ foam.CLASS({
 
       var classId = this.cache.getClassId(m);
 
-      // Unknown class (extends/requires/of/implements) and unknown property-type
-      // diagnostics come from collectGrammarDiagnostics_ — not repeated here.
-
       // Validate Java blocks
       if ( this.featureOn_('diagnostics.java') ) {
-        this.javaValidator.validateModel(m, classId, diagnostics, text);
+        this.javaValidator.validateModel(m, classId, diagnostics, text,
+          require('../uri').uriToPath(this.uri_) || undefined);
       }
 
       // One parse of css: feeds the four css checks below.
@@ -436,9 +464,7 @@ foam.CLASS({
       // Validate CSS token references
       this.validateCSS_(m, text, css, diagnostics);
 
-      // Validate tableColumns/searchColumns
-      // tableColumns/searchColumns validation is now emitted from the grammar's
-      // columnName rule via P.msg — see collectGrammarDiagnostics_.
+      this.checkColumns_(m, text, diagnostics);
 
       // Validate raw CSS values
       this.validateRawCSSValues_(m, text, css, diagnostics);
@@ -465,138 +491,66 @@ foam.CLASS({
       // (validateAddStrings_), not here — they need whole-file scoping.
     },
 
-    function validateAddStrings_(text, diagnostics) {
+    function validateAddStrings_(root, text, diagnostics) {
       /**
        * WARNING when a hardcoded user-facing string literal is passed to .add()
        * in a view's render code. Unlike declarative property/action labels (which
        * foam/i18n/scripts.jrl auto-extracts by name), in-body .add('...') text is
        * extracted by nothing and ships untranslated.
        *
-       * Scans the raw file text directly (once per file, not per model) so every
-       * occurrence is located at its own native offset — no cross-class collision,
-       * and a per-line `i18n-ignore` only affects its own occurrence. Matches inside
-       * comments are skipped so commented-out .add() calls aren't flagged.
-       *
        * Intentionally NOT matched: .start('tag') (structural, not display text)
-       * and .translate('...') (already on the translation-service path — its
-       * literals sit one nesting level down, so the top-level scan skips them).
+       * and .translate('...') (already on the translation-service path).
        */
       if ( ! this.featureOn_('diagnostics.i18n') ) return;  // feature turned off
       if ( this.isI18nExemptUri_(this.uri_) ) return;       // test/demo/mock files exempt
 
-      var skip = this.nonCodeRanges_(text);
-      var re = /\.add\(/g;
-      var match;
-      while ( ( match = re.exec(text) ) !== null ) {
-        if ( this.offsetInRanges_(skip, match.index) ) continue;   // comment / Java / string block → skip
-        if ( this.isCollectionAddReceiver_(text, match.index) ) continue; // Set/Map .add(), not u2 display
-        // Every literal at the TOP nesting level of the argument list —
-        // direct (.add('x')), ternary arms, and '+' concatenation pieces all
-        // sit at that level (issue #5135: conditional args escaped the old
-        // literal-must-follow-the-paren regex). Literals inside nested
-        // calls/objects (.create({label:'x'}), .translate('k','v')) don't.
-        var lits = this.addArgLiterals_(text, skip, match.index + match[0].length);
-        for ( var li = 0 ; li < lits.length ; li++ ) {
-          var quote = text[lits[li][0]];
-          var inner = lits[li][0] + 1;                               // past the opening quote
-          var content = text.substring(inner, lits[li][1] - 1);
-          if ( quote === '`' && /\$\{/.test(content) ) continue;     // interpolated → dynamic
-          if ( ! this.isUserFacingText_(content) ) continue;
-          if ( this.lineHasI18nIgnore_(text, inner) ) continue;      // per-line suppression
+      var tree = require('../../lib/read/tree');
+      // A name used as a Set or Map is one: u2 elements have no delete() or has().
+      var collections = new Set(), adds = [], stack = [ root ];
+      var nameOf = function(n) {
+        return n.type === 'Identifier' ? n.name : n.type === 'MemberExpression' && ! n.computed ? n.property.name : null;
+      };
+      while ( stack.length ) {
+        var node = stack.pop(), c = node.callee;
+        if ( node.type === 'CallExpression' && c.type === 'MemberExpression' && ! c.computed ) {
+          if ( c.property.name === 'add' ) adds.push(node);
+          else if ( c.property.name === 'delete' || c.property.name === 'has' ) collections.add(nameOf(c.object));
+        }
+        var target = node.type === 'VariableDeclarator' ? node.id : node.type === 'AssignmentExpression' ? node.left : null;
+        var made = target && ( node.init || node.right );
+        if ( made && made.type === 'NewExpression' && /^(Weak)?(Set|Map)$/.test(made.callee.name) ) collections.add(nameOf(target));
+        var below = tree.children(node);
+        for ( var i = below.length - 1 ; i >= 0 ; i-- ) stack.push(below[i]);
+      }
+
+      for ( var i = 0 ; i < adds.length ; i++ ) {
+        var receiver = nameOf(adds[i].callee.object);
+        if ( receiver && receiver !== 'self' && collections.has(receiver) ) continue;
+        this.addArgLiterals_(adds[i].arguments).forEach(function(n) {
+          var inner = n.start + 1;                                   // past the opening quote
+          var content = text.substring(inner, n.end - 1);
+          if ( ! this.isUserFacingText_(content) ) return;
+          if ( this.lineHasI18nIgnore_(text, inner) ) return;        // per-line suppression
           this.addDiag_(diagnostics, text, inner, content.length, this.Diagnostic.WARNING,
             'Hardcoded display string "' + content + '" — define it as a messages: entry ' +
               '(in-body .add() text is not auto-extracted for i18n).',
             'i18n-hardcoded-display-string');
-        }
+        }, this);
       }
     },
 
-    function addArgLiterals_(text, ranges, argStart) {
-      /**
-       * Collect [start,end) spans of the string literals sitting at the top
-       * nesting level of an argument list whose opening '(' immediately
-       * precedes argStart. `ranges` is nonCodeRanges_ output (sorted): its
-       * string entries at depth 1 ARE the literals; comment entries are
-       * jumped over so brackets inside comments don't skew the depth. Stops
-       * at the matching ')' or end of text (unterminated — mid-edit).
-       */
-      var out = [];
-      var depth = 1;
-      var i = argStart, n = text.length, ri = 0;
-      while ( i < n && depth > 0 ) {
-        while ( ri < ranges.length && ranges[ri][1] <= i ) ri++;
-        if ( ri < ranges.length && ranges[ri][0] === i ) {
-          var r = ranges[ri];
-          var q = text[r[0]];
-          if ( depth === 1 && ( q === "'" || q === '"' || q === '`' ) ) out.push(r);
-          i = r[1];
-          continue;
-        }
-        var c = text[i];
-        if ( c === '(' || c === '{' || c === '[' ) depth++;
-        else if ( c === ')' || c === '}' || c === ']' ) depth--;
-        i++;
+    function addArgLiterals_(args) {
+      /** The string literals an argument can be: itself, an arm of `?:` or `||`,
+       *  a part of a `+`. A literal inside a call or an object is not shown
+       *  (.translate('key', 'text'), .create({ label: 'x' })). */
+      var out = [], stack = args.slice().reverse();
+      while ( stack.length ) {
+        var n = stack.pop();
+        if ( n.type === 'Literal' && typeof n.value === 'string' || n.type === 'TemplateLiteral' && ! n.expressions.length ) out.push(n);
+        else if ( n.type === 'ConditionalExpression' ) stack.push(n.alternate, n.consequent);
+        else if ( n.type === 'LogicalExpression' || n.type === 'BinaryExpression' && n.operator === '+' ) stack.push(n.right, n.left);
       }
       return out;
-    },
-
-    function isCollectionAddReceiver_(text, dotOffset) {
-      /**
-       * True when the `.add(` at dotOffset is a Set/Map collection add rather than a
-       * u2 display add. Display adds are either chained off an element builder
-       * (`.start(...).add(...)` → preceded by `)`), on this/self, or on an element
-       * variable. A collection receiver is a bare identifier that is ALSO used with
-       * `.delete(`/`.has(` or assigned `new Set/Map` — Set/Map APIs u2 Elements lack.
-       * Content can't tell 'type' (display) from 'scheduled' (collection) — receiver can.
-       */
-      if ( text[dotOffset - 1] === ')' ) return false;     // chained off an element call → u2
-      var j = dotOffset - 1;
-      while ( j >= 0 && /[\w$]/.test(text[j]) ) j--;
-      var receiver = text.substring(j + 1, dotOffset);
-      if ( ! receiver || receiver === 'this' || receiver === 'self' ) return false;
-      var r = this.escapeRegex_(receiver);
-      if ( new RegExp('\\b' + r + '\\s*\\.\\s*(?:delete|has)\\s*\\(').test(text) ) return true;
-      if ( new RegExp('\\b' + r + '\\s*=\\s*new\\s+(?:Set|Map|WeakSet|WeakMap)\\b').test(text) ) return true;
-      return false;
-    },
-
-    function nonCodeRanges_(text) {
-      /**
-       * Single pass over `text` collecting [start,end) ranges of // line comments,
-       * /* block comments, AND string/template literals. The .add() scanner skips
-       * matches inside these so it ignores (a) commented-out code and (b) .add()
-       * calls embedded in non-JS string blocks — Java (`javaCode: '... list.add(..)'`),
-       * doc strings, backtick templates — flagging only real JS-code .add() calls.
-       * String state is tracked so a `//` inside a string (e.g. a URL) is not a comment.
-       */
-      var ranges = [];
-      var i = 0, n = text.length, str = null, strStart = -1;
-      while ( i < n ) {
-        var c = text[i];
-        if ( str ) {
-          if ( c === '\\' ) { i += 2; continue; }
-          if ( c === str ) { ranges.push([ strStart, i + 1 ]); str = null; }
-          i++; continue;
-        }
-        if ( c === '"' || c === "'" || c === '`' ) { str = c; strStart = i; i++; continue; }
-        if ( c === '/' && text[i + 1] === '/' ) {
-          var e = text.indexOf('\n', i); if ( e === -1 ) e = n;
-          ranges.push([ i, e ]); i = e; continue;
-        }
-        if ( c === '/' && text[i + 1] === '*' ) {
-          var e2 = text.indexOf('*/', i + 2); e2 = e2 === -1 ? n : e2 + 2;
-          ranges.push([ i, e2 ]); i = e2; continue;
-        }
-        i++;
-      }
-      return ranges;
-    },
-
-    function offsetInRanges_(ranges, offset) {
-      for ( var i = 0 ; i < ranges.length ; i++ ) {
-        if ( offset >= ranges[i][0] && offset < ranges[i][1] ) return true;
-      }
-      return false;
     },
 
     function isUserFacingText_(s) {
@@ -645,17 +599,17 @@ foam.CLASS({
        * Parse model.css once for the css checks of one validateModel_ pass.
        * Returns { parser, tree, base } (base: offset of the css text in the
        * file, so file offset = base + node.start), or null when there is no
-       * css: string, it cannot be located in the file, or the registry has
-       * no CSS grammar.
+       * css: string or the registry has no CSS grammar.
        */
-      var cssStr = model.css;
-      if ( ! cssStr || typeof cssStr !== 'string' ) return null;
+      var p = require('../../lib/read/declarations').keys(model.node_).get('css');
       var parser = this.cssParser_;
-      if ( ! parser ) return null;
-      var block = this.grammar.cssBlockFor(text, model);
-      if ( ! block ) return null;
-      var base  = block.startPos;
-      return { parser: parser, tree: parser.parse(cssStr), base: base };
+      if ( ! p || ! parser ) return null;
+      var node = p.value, cssStr = model.css;
+      // A template with ${} is read as written, so that offsets still hold.
+      if ( node.type === 'TemplateLiteral' && node.expressions.length ) cssStr = text.slice(node.start + 1, node.end - 1);
+      if ( ! cssStr || typeof cssStr !== 'string' ) return null;
+      return { parser: parser, tree: parser.parse(cssStr), base: node.start + 1,
+        hasExpressions: node.type === 'TemplateLiteral' && node.expressions.length > 0 };
     },
 
     function validateCSS_(model, text, css, diagnostics) {
@@ -775,20 +729,17 @@ foam.CLASS({
       }
 
       // Check enum values with color properties
-      var values = m.values || [];
-      for ( var i = 0 ; i < values.length ; i++ ) {
-        var v = values[i];
-        if ( ! v || typeof v !== 'object' ) continue;
-        var colorVal = v.color || v.background;
-        if ( colorVal && typeof colorVal === 'string' && rawColorValue.test(colorVal) ) {
-          var loc = this.findInText_(text, 'color', colorVal, 0);
-          if ( loc === null ) loc = this.findInText_(text, 'background', colorVal, 0);
-          if ( loc !== null ) {
-            this.addDiag_(diagnostics, text, loc, colorVal.length, 2,
-              this.rawColorMessage_(colorVal, localTokenValues));
-          }
+      var decl = require('../../lib/read/declarations');
+      ( m.values || [] ).forEach(function(v) {
+        if ( ! v || ! v.node_ ) return;
+        var keys = decl.keys(v.node_);
+        var p = keys.get('color') || keys.get('background');
+        var color = p && decl.str(p.value);
+        if ( color && rawColorValue.test(color) ) {
+          this.addDiag_(diagnostics, text, p.value.start + 1, color.length, 2,
+            this.rawColorMessage_(color, localTokenValues));
         }
-      }
+      }, this);
     },
 
     function collectLocalCssTokenValueMap_(model) {
@@ -876,6 +827,8 @@ foam.CLASS({
           var e = caret.end;
           if ( ! /[a-zA-Z]/.test(src[e] || '') ) continue;
           while ( e < src.length && /[a-zA-Z0-9_\-]/.test(src[e]) ) e++;
+          // <<row-${x} is a name only code can tell.
+          if ( src.startsWith('${', e) ) continue;
           var name = src.substring(caret.end, e);
           if ( ! defs[name] ) { defs[name] = []; order.push(name); }
           defs[name].push({ offset: css.base + caret.start, len: e - caret.start, sym: caret.raw });
@@ -884,7 +837,7 @@ foam.CLASS({
       });
       if ( order.length === 0 ) return;
 
-      var hay = this.codeText_(model);
+      var hay = this.codeText_(model) + this.builtCode_(model, text);
       var used   = this.cssNamesIn_(hay);
       var unused = order.filter(function(name) { return ! used(name); });
       if ( unused.length === 0 ) return;
@@ -927,6 +880,22 @@ foam.CLASS({
       }
     },
 
+    function builtCode_(model, text) {
+      /** The source of every function a member list of the file writes: codeText_
+       *  has none of those that code builds (an IIFE, .map, a ? b : c). */
+      var decl = require('../../lib/read/declarations'), tree = require('../../lib/read/tree');
+      var keys = decl.keys(model.node_), out = '', stack = [];
+      [ 'properties', 'methods', 'listeners', 'actions', 'constants', 'values' ].forEach(function(k) {
+        if ( keys.get(k) ) stack.push(keys.get(k).value);
+      });
+      while ( stack.length ) {
+        var node = stack.pop();
+        if ( /Function/.test(node.type) ) out += '\n' + text.slice(node.start, node.end);
+        else stack.push.apply(stack, tree.children(node));
+      }
+      return out.replace(this.TAG_NAME, '');
+    },
+
     function codeText_(model) {
       /** The source of every function in a model, a property's included, and
        *  the strings it sets as values. A tag, an attribute or a plain
@@ -950,7 +919,7 @@ foam.CLASS({
       [ 'properties', 'methods', 'listeners', 'actions', 'constants', 'values' ].forEach(function(k) {
         walk(model[k], 0);
       });
-      return out.replace(/\b(?:start|tag|E|on|setAttribute|addClass|enableClass)\s*\(\s*(['"`])[\w-]*\1/g, '');
+      return out.replace(this.TAG_NAME, '');
     },
 
     function cssNamesIn_(code) {
@@ -979,7 +948,8 @@ foam.CLASS({
        * node starts on, so an error that swallowed a block does not paint
        * the rest of the file. Gated by diagnostics.cssSyntax.
        */
-      if ( ! css || ! this.featureOn_('diagnostics.cssSyntax') ) return;
+      // What a ${} stands for is unknown, so neither is the syntax around it.
+      if ( ! css || css.hasExpressions || ! this.featureOn_('diagnostics.cssSyntax') ) return;
       var self = this;
       var add  = function(start, end, severity, message) {
         var off = css.base + start;
@@ -1052,270 +1022,98 @@ foam.CLASS({
       /**
        * Validate expression function parameters are real property names.
        * Handles trailing $ (slot access), deep $ chains (block$flowParent$value),
-       * inner classes (classes: [...]), and multi-model files.
-       *
-       * Builds property scopes — one for the outer model, one per inner class —
-       * each with a text range. For each expression match, finds the narrowest
-       * enclosing scope and validates against that scope's properties.
+       * inner classes (classes: [...]), and the property objects of a relationship,
+       * which are installed on its source and target models.
        */
+      var decl = require('../../lib/read/declarations'), tree = require('../../lib/read/tree');
       var classId = this.cache.getClassId(m);
-
-      // Where this model's text starts and ends, both taken from the same scan
-      // that decides what kind of file this is. Two things used a raw regex
-      // over the source here, and a regex cannot tell a real call from one
-      // written in a comment: the end came from re-scanning, so a
-      // `// see foam.CLASS( for the pattern` cut the model off at that line and
-      // every expression below it stopped being checked at all.
-      //
-      // The start used to be the start of the model's LINE, which is not the
-      // same as the start of its call. One space of indentation put the model's
-      // own call after its start offset, so the model matched as its own next
-      // model and its text became the indentation. Matching the call by line
-      // gives the offset directly. No call on the model's line — which should
-      // not happen — falls back to the whole file: a noisy diagnostic rather
-      // than a silently missing one.
-      var calls = this.fileClassifier.significantCalls(text);
-      var modelOffset = 0;
-      var modelEnd    = text.length;
-      for ( var ci = 0 ; ci < calls.length ; ci++ ) {
-        if ( calls[ci].line === m.sourceLine_ ) {
-          modelOffset = calls[ci].offset;
-          modelEnd    = ci + 1 < calls.length ? calls[ci + 1].offset : text.length;
-          break;
-        }
-      }
-      var modelText = text.substring(modelOffset, modelEnd);
-
-      // Build property scopes: outer model + each inner class
-      var scopes = [];
-      scopes.push(this.buildPropScope_(classId, m, 0, modelText.length));
-
-      // Inner classes get their own scopes with text ranges
-      var innerClasses = m.classes || [];
-      for ( var ic = 0 ; ic < innerClasses.length ; ic++ ) {
-        var inner = innerClasses[ic];
-        var innerName = inner.name || ('InnerClass' + ic);
-        var innerClassId = classId + '.' + innerName;
-
-        // Find inner class text range within modelText
-        var innerRange = this.findInnerClassRange_(modelText, innerName);
-        scopes.push(this.buildPropScope_(innerClassId, inner,
-          innerRange ? innerRange.start : 0,
-          innerRange ? innerRange.end : modelText.length));
-      }
-
-      // A foam.RELATIONSHIP's `sourceProperty: { ... }` / `targetProperty:
-      // { ... }` is installed as a property of the source / target model, so
-      // its expressions read that model's properties: `function(firstName)`
-      // in a Group -> User targetProperty is User.firstName, not a property
-      // of GroupUserRelationship. A host the registry does not know gets no
-      // scope of names to check against (propNames null), so nothing in it
-      // is flagged.
-      var relSpans = m.type_ === 'RELATIONSHIP' ? this.grammar.collectRelationshipProperties(text) : [];
-      for ( var rs = 0 ; rs < relSpans.length ; rs++ ) {
-        var span = relSpans[rs];
-        if ( span.startPos < modelOffset || span.endPos > modelEnd ) continue;
-        var host = this.index.getRelationshipProperty(m, span.side).hostClassId;
-        var relStart = span.startPos - modelOffset, relEnd = span.endPos - modelOffset;
-        scopes.push(host && this.index.getClass(host) ?
-          this.buildPropScope_(host, {}, relStart, relEnd) :
-          { classId: host, propNames: null, start: relStart, end: relEnd });
-      }
-
-      // Find expression: function(...) patterns within this model's text
-      var exprRegex = /expression\s*:\s*function\s*\(([^)]*)\)/g;
-      var match;
-      while ( ( match = exprRegex.exec(modelText) ) !== null ) {
-        var paramsStr = match[1].trim();
-        if ( ! paramsStr ) continue;
-
-        // Find the narrowest enclosing scope for this expression
-        var exprPos = match.index;
-        var scope = this.findEnclosingScope_(scopes, exprPos);
-        if ( ! scope.propNames ) continue;
-        if ( this.index.membersUnknown(scope.classId, scope === scopes[0] ? m : null) ) continue;
-
-        var params = paramsStr.split(/\s*,\s*/);
-        var paramsOffset = modelOffset + match.index + match[0].indexOf(paramsStr);
-
-        var currentOffset = paramsOffset;
-        for ( var i = 0 ; i < params.length ; i++ ) {
-          var param = params[i].trim();
-          if ( ! param ) { currentOffset += params[i].length + 1; continue; }
-
-          var paramOffset = text.indexOf(param, currentOffset);
-          if ( paramOffset === -1 ) paramOffset = currentOffset;
-          currentOffset = paramOffset + param.length + 1;
-
-          // Strip trailing $ (slot access)
-          var cleanParam = param;
-          if ( cleanParam.charAt(cleanParam.length - 1) === '$' ) cleanParam = cleanParam.substring(0, cleanParam.length - 1);
-
-          // Split on $ for deep paths
-          var segments = cleanParam.split('$');
-          var firstSegment = segments[0];
-
-          // Skip non-property-like params
-          if ( /^[_$]$/.test(firstSegment) || firstSegment === 'x' || firstSegment === 'data' ||
-               firstSegment === 'self' || firstSegment === 'this' ) continue;
-
-          // Validate first segment against scope properties
-          if ( ! scope.propNames[firstSegment] ) {
-            this.addDiag_(diagnostics, text, paramOffset, param.length, 2,
-              "Property '" + firstSegment + "' does not exist on " + scope.classId);
-            continue;
-          }
-
-          // Walk the chain for deep paths
-          if ( segments.length > 1 ) {
-            var currentClassId = this.index.resolvePropertyTypeClassId(scope.classId, firstSegment);
-            for ( var s = 1 ; s < segments.length ; s++ ) {
-              if ( ! currentClassId || this.index.membersUnknown(currentClassId) ) break;
-              var segment = segments[s];
-              var segProps = this.index.getProperties(currentClassId);
-              var segFound = false;
-              for ( var sp = 0 ; sp < segProps.length ; sp++ ) {
-                if ( segProps[sp].name === segment ) { segFound = true; break; }
-              }
-
-              if ( ! segFound ) {
-                var segOffset = text.indexOf(segment, paramOffset);
-                if ( segOffset === -1 ) segOffset = paramOffset;
-                this.addDiag_(diagnostics, text, segOffset, segment.length, 2,
-                  "Property '" + segment + "' does not exist on " + currentClassId);
-                break;
-              }
-
-              currentClassId = this.index.resolvePropertyTypeClassId(currentClassId, segment);
-            }
-          }
-        }
-      }
-    },
-
-    function buildPropScope_(classId, modelObj, rangeStart, rangeEnd) {
-      /**
-       * Build a property scope: { classId, propNames, start, end }.
-       * Collects names that are valid as `expression:` / `postSet:` / etc.
-       * parameters — i.e., anything accessible on `this.`: own + inherited
-       * properties, plus imports (which FOAM exposes on `this` too).
-       */
-      var propNames = {};
-
-      // Registry properties (own + inherited)
-      this.index.memberSources(classId, modelObj).forEach(function(id) {
-        this.index.getProperties(id).forEach(function(p) { propNames[p.name] = true; });
+      var keys = decl.keys(m.node_);
+      var scopes = [ this.buildPropScope_(classId, m, m.node_) ];
+      ( m.classes || [] ).forEach(function(inner, i) {
+        if ( inner && inner.node_ ) scopes.push(this.buildPropScope_(classId + '.' + ( inner.name || 'InnerClass' + i ), inner, inner.node_));
+      }, this);
+      // A host the registry does not know gets no scope of names to check against.
+      if ( m.type_ === 'RELATIONSHIP' ) [ 'source', 'target' ].forEach(function(side) {
+        var p = keys.get(side + 'Property');
+        if ( ! p ) return;
+        var host = this.index.getRelationshipProperty(m, side).hostClassId;
+        scopes.push(host && this.index.getClass(host) ? this.buildPropScope_(host, {}, p.value) :
+          { classId: host, propNames: null, node: p.value });
       }, this);
 
-      // Raw model properties
-      var ownProps = modelObj.properties || [];
-      for ( var i = 0 ; i < ownProps.length ; i++ ) {
-        var p = ownProps[i];
-        var name = typeof p === 'string' ? p : p.name;
+      var stack = [ m.node_ ];
+      while ( stack.length ) {
+        var node = stack.pop(), below = tree.children(node);
+        for ( var i = below.length - 1 ; i >= 0 ; i-- ) stack.push(below[i]);
+        if ( node.type !== 'Property' || ( node.key.name || node.key.value ) !== 'expression' ||
+             ! node.value.params || ! node.value.params.length ) continue;
+        // The narrowest scope around the expression.
+        var scope = scopes[0];
+        scopes.forEach(function(s) {
+          if ( node.start >= s.node.start && node.end <= s.node.end && s.node.end - s.node.start <= scope.node.end - scope.node.start ) scope = s;
+        });
+        if ( ! scope.propNames || scope.open || this.index.membersUnknown(scope.classId, scope === scopes[0] ? m : null) ) continue;
+        node.value.params.forEach(function(param) {
+          if ( param.type === 'Identifier' ) this.checkExpressionParam_(scope, param, text, diagnostics);
+        }, this);
+      }
+    },
+
+    function checkExpressionParam_(scope, param, text, diagnostics) {
+      // A trailing $ asks for the slot; the others walk a path.
+      var segments = param.name.replace(/\$$/, '').split('$');
+      var first = segments[0];
+      if ( /^[_$]?$/.test(first) || first === 'x' || first === 'data' || first === 'self' || first === 'this' ) return;
+      if ( ! scope.propNames[first] ) {
+        this.addDiag_(diagnostics, text, param.start, param.end - param.start, 2,
+          "Property '" + first + "' does not exist on " + scope.classId);
+        return;
+      }
+      var classId = segments.length > 1 && this.index.resolvePropertyTypeClassId(scope.classId, first);
+      for ( var s = 1 ; s < segments.length ; s++ ) {
+        if ( ! classId || this.index.membersUnknown(classId) ) return;
+        var segment = segments[s];
+        if ( ! this.index.getProperties(classId).some(function(p) { return p.name === segment; }) ) {
+          var at = text.indexOf(segment, param.start);
+          this.addDiag_(diagnostics, text, at === -1 ? param.start : at, segment.length, 2,
+            "Property '" + segment + "' does not exist on " + classId);
+          return;
+        }
+        classId = this.index.resolvePropertyTypeClassId(classId, segment);
+      }
+    },
+
+    function buildPropScope_(classId, modelObj, node) {
+      /**
+       * { classId, propNames, node, open }: the names that are valid as
+       * `expression:` parameters, i.e. anything accessible on `this.`: own and
+       * inherited properties, imports and constants.
+       */
+      var propNames = this.collectPropNames_(Object.assign({}, modelObj, { classId_: classId }), classId);
+      ( modelObj.imports || [] ).forEach(function(imp) {
+        var name = typeof imp === 'string' ? imp : imp && imp.name;
+        if ( ! name ) return;
+        // 'a as b' and the optional 'x?'
+        name = name.split(/\s+as\s+/).pop().replace(/\?$/, '').trim();
         if ( name ) propNames[name] = true;
-      }
-
-      // Imports — `imports: [ 'visualizationWidth', 'ctrl?' ]` are all exposed
-      // on `this` at runtime so they're valid expression params too.
-      var imps = modelObj.imports || [];
-      for ( var i = 0 ; i < imps.length ; i++ ) {
-        var imp = imps[i];
-        var iname = typeof imp === 'string' ? imp : (imp && imp.name);
-        if ( ! iname ) continue;
-        // handle aliases `'a as b'` and optional `'x?'`
-        var asIdx = iname.indexOf(' as ');
-        if ( asIdx !== -1 ) iname = iname.substring(asIdx + 4).trim();
-        iname = iname.replace(/\?$/, '').trim();
-        if ( iname ) propNames[iname] = true;
-      }
-
-      // Constants — `constants: { NAME: 'X' }` or `constants: [{ name: 'X' }]`
+      });
       var consts = modelObj.constants;
-      if ( consts ) {
-        if ( Array.isArray(consts) ) {
-          for ( var i = 0 ; i < consts.length ; i++ ) {
-            var c = consts[i];
-            var cn = typeof c === 'string' ? c : (c && c.name);
-            if ( cn ) propNames[cn] = true;
-          }
-        } else if ( typeof consts === 'object' ) {
-          for ( var cn in consts ) {
-            if ( Object.prototype.hasOwnProperty.call(consts, cn) ) propNames[cn] = true;
-          }
-        }
-      }
-
-      return { classId: classId, propNames: propNames, start: rangeStart, end: rangeEnd };
-    },
-
-    function findInnerClassRange_(modelText, className) {
-      /**
-       * Find the text range of an inner class definition within the model text.
-       * Returns { start, end } offsets or null.
-       */
-      var namePattern = new RegExp("name\\s*:\\s*['\"]" + className + "['\"]");
-      var nameMatch = namePattern.exec(modelText);
-      if ( ! nameMatch ) return null;
-
-      // Walk backward from name match to find the opening {
-      var start = nameMatch.index;
-      for ( var i = start ; i >= 0 ; i-- ) {
-        if ( modelText.charAt(i) === '{' ) { start = i; break; }
-      }
-
-      // Walk forward to find the closing } at the same depth
-      var depth = 0;
-      var end = modelText.length;
-      var skip = this.nonCodeRanges_(modelText);
-      for ( var i = start, r = 0 ; i < modelText.length ; i++ ) {
-        while ( r < skip.length && skip[r][1] <= i ) r++;
-        if ( r < skip.length && i >= skip[r][0] ) { i = skip[r][1] - 1; continue; }
-        var ch = modelText.charAt(i);
-        if ( ch === '{' ) depth++;
-        else if ( ch === '}' ) {
-          depth--;
-          if ( depth === 0 ) { end = i + 1; break; }
-        }
-      }
-
-      return { start: start, end: end };
-    },
-
-    function findEnclosingScope_(scopes, position) {
-      /**
-       * Find the narrowest scope that contains the given position.
-       * Inner class scopes are narrower than the outer model scope.
-       */
-      var best = scopes[0]; // outer model is always the fallback
-      for ( var i = 1 ; i < scopes.length ; i++ ) {
-        var s = scopes[i];
-        if ( position >= s.start && position < s.end ) {
-          // Prefer narrower scope
-          if ( (s.end - s.start) < (best.end - best.start) ) {
-            best = s;
-          }
-        }
-      }
-      return best;
+      if ( Array.isArray(consts) ) consts.forEach(function(c) {
+        var name = typeof c === 'string' ? c : c && c.name;
+        if ( name ) propNames[name] = true;
+      });
+      else if ( consts ) Object.keys(consts).forEach(function(name) { propNames[name] = true; });
+      return { classId: classId, propNames: propNames, node: node, open: modelObj.open_ };
     },
 
     function classKnown_(classId) {
       /** Whether the file being checked can name the class. One a POM lists runs
-       *  with the classes POMs list; any other may run with any declared class. */
+       *  with the classes POMs list; any other may run with any declared class,
+       *  its own and their inner ones included. */
+      if ( this.local_[classId] ) return true;
       if ( this.index.classExists(classId) || this.index.getFilePath(classId) ) return true;
       var path = decodeURIComponent(( this.uri_ || '' ).replace(/^file:\/\//, ''));
       return ! this.index.findOwnerEntry_(path) && this.index.classDeclared(classId);
-    },
-
-    function findInText_(text, key, value, opt_startOffset) {
-      /** Find the offset of a value string in text, optionally near a key. */
-      var escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      var searchStr = key ? key + "\\s*:\\s*['\"]" + escaped : "['\"]" + escaped;
-      var regex = new RegExp(searchStr, 'g');
-      if ( opt_startOffset ) regex.lastIndex = opt_startOffset;
-      var match = regex.exec(text);
-      if ( ! match ) return null;
-      return match.index + match[0].indexOf(value);
     },
 
     function addDiag_(diagnostics, text, offset, length, severity, message, opt_code, opt_extra) {

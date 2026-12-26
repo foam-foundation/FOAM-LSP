@@ -46,6 +46,7 @@ The LSP boots the FOAM runtime via `pmake` (same as `build.sh`), loading all mod
 | `lib/manifest.js` | A worktree's `src/` .js/.java/.jrl files (project and foam3) as `{ path, sha, dirty }`: git's blob sha from `ls-files -s -v -z`; only a file that differs from the index, or that git is told not to look at (assume-unchanged, skip-worktree, unmerged), is read and hashed (git's blob hash, so one key serves both). `dirty` is "differs from HEAD" (staged, unstaged, untracked); a file deleted since HEAD is an entry with `deleted: true` and its HEAD blob sha, so `changes` can say which classes went away and who still names them |
 | `lib/read/index.js` | One file's facts from its bytes alone: class-id-shaped tokens; outside .java, the lower-case names before a member (`chains()`: `foam.util` in `foam.util.clone(x)`, for a `foam.LIB` of such a name; not a package before a class, in a string of its own or imported whole); and the model rows of `declarations.js` (a `.java` file's come from `javaTypes.js`). A `.js` file that does not parse sets `x` (`unparsed` in `status`) and still gives the rows that can be read. Editing anything it reads with starts a new store |
 | `lib/read/tree.js` | A file's text as a syntax tree; the only code that knows the parser: acorn, then acorn-loose for a file with a syntax error. Both are copied into `lib/read/acorn/`, whose README.md gives versions and licences |
+| `lib/read/models.js` | The models of a file as objects, built from the tree with no eval, for the checks: `read(text)` → `{ root, broken, models }`. Values written as literals; a function stands for itself; `node_` is the tree node. `open_` marks a member list that only code can tell, so a missing name proves nothing. `bench/checks.js` judges the checks |
 | `lib/read/declarations.js` | The model rows of a tree: each `foam.X({...})` call not inside a function (one called where it is written counts), its names as written (strings, or strings joined with `+`), member lines at the `name:` key else at the element; kinds in `MEMBERS`; the classes `proxy:` / `client:` on an interface make and a relationship's generated id are rows too; the members of a `foam.LIB` are its functions and constants. No code of the file runs, so what code makes is not read: a name from a loop or a variable, a spread of anything but a list written there, members a `.map()` builds |
 | `lib/javaTypes.js` | The one reader of hand-written `.java` files, for the CLI and the live server: the top-level types a file declares (`class`, `interface`, `enum`, `record`) with id, line, `extends` and `implements`; each supertype name with its line and column and the type that names it, member classes included (`supers`); its package and the packages it imports whole (`wild`); and the class names it writes short with no import of them (`names`). A scan of the text with comments and strings blanked by `lib/jsScan.js`; no methods. The CLI gets them as rows with kind `JAVA CLASS`, ..., and a class that also has a model keeps the model's place, though what its java extends still counts as a subtype link; the live server gets them through `FoamIndex.getJavaOnlyClasses()` and `getJavaOnlySupertypeRefs()` |
 | `lib/factStore.js` | The facts keyed by blob sha in `~/.cache/foam-lsp/facts-<hash of lib/read, javaTypes.js and jsScan.js>-<hash of the git common dir and the project's folder in it>.jsonl`: one store per repository and project, shared by its worktrees (a separate clone has its own); a submodule root (foam3 in any worktree) uses its superproject's store (`FOAM_LSP_CACHE_DIR`, `FOAM_LSP_NO_CACHE`). A new worktree parses only the files whose bytes the store has not seen: 84-97% hit across the worktrees of a large app. A cold run of 300+ files extracts on up to 4 worker threads (`factWorker.js`); a worker that exits before it answers fails the call. A store that cannot be written still answers. A load that finds at least twice as many lines as keys (cold runs at once) rewrites the store once each. `prune(file, keep)` (`status --prune`) keeps only the keys of the project's live worktrees and drops any other store (another project's, repository's or extraction version's) unused for 7 days; a run that only reads touches its store's mtime. A miss is stored under the sha of the bytes read, not the manifest's, so a save in between cannot file new facts under the old sha |
@@ -66,7 +67,7 @@ Known gaps against the LSP: a class or member that code makes is not read (`lib/
 | `HoverHandler.js` | `textDocument/hover` | Class docs, method signatures, property types, create info. A property's type carries its `of:` target — `` `Enum<ButtonStyle>` `` — except the primitive `of:` an array class already implies (`StringArray of: 'String'`). A class or property declared `deprecated:` gets a `**Deprecated.** <marker text>` line (`FoamIndex.deprecationLine`; the property one is in `FoamIndex.getPropertyDoc`, so every property hover path and `foam/byName` carry it). A property that needs a permission gets a `**Needs permission.**` line the same way (`FoamIndex.permissionLine`). Names come from `NameResolver`: an unsure name says nothing, or says it is a guess (`this` not fixed, a short name of `requires:`, a view builder chain). Hovers `.java` files too |
 | `DefinitionHandler.js` | `textDocument/definition` | A position in a `.js` file or in Java (`javaCode`, `.java`) answers from its binder, only when sure; class ids, journals and the rest from the file index |
 | `DiagnosticsHandler.js` | `textDocument/{publishDiagnostics,diagnostic}` | Push + pull diagnostic models. `tags` / `relatedInformation` only when the client declared them — see "Diagnostic tags and related locations" |
-| `JavaBlockValidator.js` | (called by Diagnostics) | Java import validation, getter/setter validation via model fields |
+| `JavaBlockValidator.js` | (called by Diagnostics) | Java import validation; an unqualified `getX()` / `setX()` in any `java*` value of the model, its properties, methods, actions and listeners is reported only when no property, import or `import static` has the name and `JavaBinder` finds no method |
 | `TypingChecker.js` | (called by Diagnostics and CodeAction) | Typing style rules, gated by `diagnostics.typing`: `typing-property-no-class`, `typing-untyped-args`, `typing-import-no-type`, `typing-dao-import-no-of` (WARNING, on the member's name). Reads the model as written (only what the file declares), and asks the live class where FOAM fills a type in: a property with no class that overrides a parent's gets the parent's class; a method override inherits the parent's `args`. For a class this process did not load (a test class) it asks what the model extends and implements. `check(m, text)` returns each finding with its fixes, so the warning and the quick fix are one answer: `class: 'Float'/'String'/'Boolean'/'Array'` from a property's literal `value:`, one fix and preferred; for a whole number `Int`, `Long` and `Float`, three fixes, none preferred (FOAM gives no class a plain `Property`, and `Int` truncates, so no auto fix may pick it), and the lint text names all three and how to pick (`NUMBER_FIX`); no fix when the value does not say. The gate is explicit, not `featureOn_`: a bare handler (no config) gets no typing warnings. Over a 1144-file app it agrees with FTypechecks' own report on every finding in a loaded class, minus 4 FOAM-added members the plugin flagged wrongly |
 | `SymbolHandler.js` | `textDocument/documentSymbol` | Document outline via model objects. `range` is the whole definition (the `foam.CLASS({...})` call, a property's `{...}` or `'name'`, a method's `function ... {}`), `selectionRange` just the name inside it, both from `collectModelExtents`. A member the grammar could not reach keeps the old zero-width point at its name |
 | `InlayHintHandler.js` | `textDocument/inlayHint` | `×N refinements` after a class name (`FoamIndex.getRefinements`, other files only), `: Type` after a property with no `class:` (the registry's resolved axiom; plain `Property` skipped), `overrides Parent` after a property a superclass declares (the parent axiom's `sourceCls_`), `🔒 read, write` after a property whose permission flag is set elsewhere and not written on this declaration (`FoamIndex.getPermissions`; tooltip names each permission and the class that sets the flag). Type hints are kind 1 (Type); the other two carry no kind. Only hints inside the requested range; none on `.jrl`. Gated by `inlayHints` |
@@ -155,14 +156,11 @@ Hand-written `.java` methods (`getJavaMethods`) are kept per file in
 
 A file's models are located by `FileClassifier.significantCalls(text)` — every
 `foam.<X>(` written outside comments and string literals, with its offset and
-line. Two things read it:
+line. `FileModelCache` sets each model's `sourceLine_` from it, and its
+SyntaxError fallback bracket-matches and evals one block at a time.
 
-- `FileModelCache` sets each model's `sourceLine_` from it (where the model STARTS).
-- `DiagnosticsHandler.validateExpressions_` takes the next call's offset as
-  where the model ENDS.
-
-A third reads it too: `FileModelCache`'s SyntaxError fallback, which
-bracket-matches and evals one block at a time when the file does not parse.
+The checks (diagnostics, typing, the i18n scan, `foam/lint`) do not eval: they
+take their models and positions from `lib/read/models.js`, one parse per text.
 
 **Known issue — `sourceLine_` pairing.** On the normal (eval) path
 `parseFileModels` gives the k-th EVALUATED model the line of the k-th
@@ -173,23 +171,13 @@ model, so `getModelAt` can answer a neighbouring model. Not fixed yet;
 `MemberCompletionHandler.modelMatchesLayout_` guards auto-require against it
 (offers nothing when the counts or the call line disagree).
 
-All three used to run their own `foam\.[A-Z]...\(` regex over the source, and a
+Both used to run their own `foam\.[A-Z]...\(` regex over the source, and a
 regex cannot tell a real call from one written in a doc comment or a test
-fixture string. `src/foam/lang/Proxy.js` has 4 real calls and 6 regex matches;
-`Enum.js` has 6 and 9. The failure was silent in the worst way: a model whose
-text was cut short at a comment simply stopped being validated, so a genuinely
-wrong `expression:` argument produced no diagnostic at all rather than a
-degraded one.
+fixture string.
 
-Two details worth keeping straight:
-
-- A model's start offset is the start of its CALL, not of its line. Taking the
-  line start made an indented `foam.CLASS(` match as its own next model, and the
-  model's text became the indentation — 93 files under `src/` have their first
-  foam call at a column other than 0.
-- The fallback path sets `sourceLine_` from the call it is evaluating
-  (`evalState.forcedLine`), not from a running count. A block that fails to eval
-  must not shift the line of the next one.
+The fallback path sets `sourceLine_` from the call it is evaluating
+(`evalState.forcedLine`), not from a running count. A block that fails to eval
+must not shift the line of the next one.
 
 If you need to know where something is in a model file, ask this scan. Adding
 another regex re-opens the same hole.
@@ -402,9 +390,9 @@ watchdog is 240s (up from a sync-only 80s baseline) to cover it
 
 ### Adding a new diagnostic check
 1. Add check in `DiagnosticsHandler.validateModel_()`
-2. Read model fields directly (e.g., `model.extends`, `model.properties`)
+2. Read model fields directly (e.g., `model.extends`, `model.properties`); they are those of `lib/read/models`
 3. Use `this.classKnown_(id)` to check class existence: any declared class, loaded or not. Before reporting a member as missing, ask `index.membersUnknown(classId, model)`
-4. Use `this.findInText_()` + `this.addDiag_()` for position-aware diagnostics
+4. Take the position from the tree (`model.node_`, `lib/read/declarations`) and pass it to `this.addDiag_()`
 5. Add test case in tools test
 
 ### Diagnostic tags and related locations

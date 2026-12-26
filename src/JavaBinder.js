@@ -340,6 +340,11 @@ foam.CLASS({
       return !! ( this.req_.open.has(id) || this.world.classId(id) || this.javaFile_(id) );
     },
 
+    function knows(id) {
+      /** Whether a model or a .java file declares the class; asked right after at(). */
+      return this.known_(id);
+    },
+
     function javaFile_(id) {
       /** { ctx, type } of the hand-written .java file that declares `id`, or a class around it, else null. */
       var open = this.req_.open.get(id);
@@ -994,7 +999,14 @@ foam.CLASS({
 
       if ( next === '(' ) {
         var method = this.ownMethod_(ctx, i, name, this.argCount_(ctx, i + 1));
-        return method ? this.answer_(ctx, i, method, name) : this.row_(ctx, i, { id: this.thisId_(ctx, i), member: name }, null, 'no such member');
+        if ( method ) return this.answer_(ctx, i, method, name);
+        // A type written around the call may take the method from a class nothing here declares.
+        var self = this, unread = this.enclosing_(ctx, i).some(function(t) {
+          return t.supers.some(function(r) { var up = self.typeFromTokens_(ctx, r[0], r[1]); return ! up || ! up.id; });
+        });
+        var none = this.row_(ctx, i, { id: this.thisId_(ctx, i), member: name }, null, 'no such member');
+        none.unread = unread;
+        return none;
       }
       var variable = this.variable_(ctx, i, name);
       if ( variable ) return this.answer_(ctx, i, variable, name);

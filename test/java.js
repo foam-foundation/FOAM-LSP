@@ -435,6 +435,11 @@ for ( var ti = 0 ; ti < streamData.length ; ti += 5 ) {
 test(hasMethodToken,
   'SemanticTokenHandler emits at least one method token (type 8) for `Loggers.logger(...)` inside javaCode');
 
+var anonSrc = "foam.CLASS({ package: 'com.example', name: 'Anon', methods: [ { name: 'f', javaCode: 'new Thread() { public void run() { getName(); } };' } ] });";
+var anonAt = anonSrc.indexOf('getName');
+test(semanticHandler.resolver.javaBinder.spans(anonSrc, null).some(function(s) { return s.start === anonAt && s.kind === 'method'; }),
+  'a call inside an anonymous class of a JDK class keeps its method colour');
+
 // === SemanticTokenHandler: comments suppress code tokens inside javaCode ===
 // Strings/keywords/etc. inside a Java /* */ block must NOT get code tokens —
 // semantic tokens override the grammar's comment coloring, so a stray

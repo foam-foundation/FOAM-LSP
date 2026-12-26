@@ -239,8 +239,8 @@ foam.CLASS({
 
     function typingFixes_(text, uri, diag) {
       /** The fixes of the typing finding this diagnostic reports, found again in the current text; [] when none. */
-      if ( ! this.cache || ! this.typingChecker ) return [];
-      var self = this, models = this.cache.getModels(uri, text);
+      if ( ! this.typingChecker ) return [];
+      var self = this, models = require('../../lib/read/models').read(text).models;
       for ( var i = 0 ; i < models.length ; i++ ) {
         var hit = this.typingChecker.check(models[i], text).filter(function(f) {
           var p = self.typingChecker.analyzer.offsetToPosition(text, f.start);

@@ -11,8 +11,17 @@ foam.CLASS({
   requires: [
     'foam.parse.lsp.FoamIndex',
     'foam.parse.lsp.CursorAnalyzer',
-    'foam.parse.lsp.Diagnostic'
+    'foam.parse.lsp.Diagnostic',
+    'foam.parse.lsp.JavaBinder'
   ],
+
+  constants: {
+    // The model keys whose value is Java with getters of this class in it.
+    JAVA_KEYS: { javaCode: true, javaPreSet: true, javaPostSet: true, javaFactory: true, javaGetter: true },
+    // getX() of these is no property of the class.
+    NO_PROPERTY: { __proto__: null, x: true, class: true, classInfo: true, ownClassInfo: true, instance: true, logger: true,
+      primaryKey: true, declaringClass: true }
+  },
 
   properties: [
     {
@@ -26,111 +35,158 @@ foam.CLASS({
       of: 'foam.parse.lsp.CursorAnalyzer',
       name: 'analyzer',
       factory: function() { return this.CursorAnalyzer.create(); }
+    },
+    {
+      class: 'FObjectProperty',
+      of: 'foam.parse.lsp.JavaBinder',
+      name: 'binder',
+      factory: function() { return this.JavaBinder.create({ index: this.index }); }
     }
   ],
 
   methods: [
-    function validateModel(model, classId, diagnostics, fullText) {
-      /** Validate Java code within a model using its fields directly. */
+    function validateModel(model, classId, diagnostics, fullText, opt_path) {
+      /** Validate the Java of a model of lib/read/models. */
       this.validateImports_(model, diagnostics, fullText);
-      this.validateGetters_(model, classId, diagnostics, fullText);
+      this.validateGetters_(model, classId, diagnostics, fullText, opt_path);
     },
 
     function validateImports_(model, diagnostics, fullText) {
       /** Check javaImports array for known bad packages. */
+      var decl = require('../../lib/read/declarations');
       var mappings = this.index.getJavaImportMappings();
-      var imports = model.javaImports || [];
+      var p = decl.keys(model.node_).get('javaImports');
 
-      for ( var i = 0 ; i < imports.length ; i++ ) {
-        var imp = imports[i];
+      decl.items(p && p.value).forEach(function(node) {
+        var imp = decl.str(node);
+        if ( ! imp ) return;
         for ( var bad in mappings ) {
           if ( imp === bad || imp.indexOf(bad) === 0 ) {
-            var idx = fullText.indexOf(imp);
-            if ( idx !== -1 ) {
-              var pos = this.analyzer.offsetToPosition(fullText, idx);
-              diagnostics.push(this.Diagnostic.create({
-                range: {
-                  start: pos,
-                  end: { line: pos.line, character: pos.character + imp.length }
-                },
-                severity: this.Diagnostic.ERROR,
-                message: "Wrong Java package: '" + imp + "' → use '" + mappings[bad] + "' instead"
-              }));
-            }
+            this.add_(diagnostics, fullText, node.start + 1, imp.length, this.Diagnostic.ERROR,
+              "Wrong Java package: '" + imp + "' → use '" + mappings[bad] + "' instead");
             break;
           }
         }
-      }
+      }, this);
     },
 
-    function validateGetters_(model, classId, diagnostics, fullText) {
-      /** Check getter/setter calls in Java code blocks against known properties. */
-      if ( ! classId || this.index.membersUnknown(classId, model) ) return;
+    function javaStrings_(model) {
+      /** The nodes of the model's Java: its own keys, and those of its members. */
+      var decl = require('../../lib/read/declarations'), out = [], self = this;
+      var of = function(object) {
+        if ( ! object || object.type !== 'ObjectExpression' ) return;
+        decl.keys(object).forEach(function(p, key) {
+          var v = p.value;
+          if ( self.JAVA_KEYS[key] && ( v.type === 'TemplateLiteral' || v.type === 'Literal' && typeof v.value === 'string' ) ) out.push(v);
+        });
+      };
+      var keys = decl.keys(model.node_);
+      of(model.node_);
+      [ 'properties', 'methods', 'actions', 'listeners' ].forEach(function(list) {
+        var p = keys.get(list);
+        if ( p ) decl.items(p.value).forEach(of);
+      });
+      return out;
+    },
+
+    function validateGetters_(model, classId, diagnostics, fullText, opt_path) {
+      /** An unqualified getX() or setX() that names no property, and that the
+       *  Java binder finds no method for. */
+      var strings = this.javaStrings_(model);
+      if ( ! strings.length || ! classId || model.javaOpen_ || this.index.membersUnknown(classId, model) ) return;
 
       // Own properties, and those of every class the model takes members from.
-      var propNames = {};
-
-      (model.properties || []).forEach(function(p) {
-        var name = typeof p === 'string' ? p : p.name;
+      var propNames = Object.create(null);
+      var add = function(p) {
+        var name = typeof p === 'string' ? p : p && p.name;
         if ( name ) propNames[name.toLowerCase()] = true;
-      });
-
-      this.index.memberSources(classId, model).forEach(function(id) {
-        this.index.getProperties(id).forEach(function(p) { propNames[p.name.toLowerCase()] = true; });
+      };
+      ( model.properties || [] ).forEach(add);
+      this.index.memberSources(classId, model).forEach(function(id) { this.index.getProperties(id).forEach(add); }, this);
+      // An interface's code reads properties that its implementors declare.
+      if ( model.type_ === 'INTERFACE' ) this.index.getImplementors(classId).forEach(function(id) {
+        this.index.getProperties(id).forEach(add);
       }, this);
 
-      // For interfaces: include properties from all implementing classes
-      // Interfaces reference properties that implementors provide (e.g., getInputFilePath())
-      if ( model.type_ === 'INTERFACE' ) {
-        var ifaceId = model.package ? model.package + '.' + model.name : model.name;
-        var implementors = this.index.getImplementors(ifaceId);
-        for ( var i = 0 ; i < implementors.length ; i++ ) {
-          var implProps = this.index.getProperties(implementors[i]);
-          for ( var j = 0 ; j < implProps.length ; j++ ) {
-            propNames[implProps[j].name.toLowerCase()] = true;
-          }
+      var other = this.otherGetters_(model, classId);
+      // Java above the class that no model describes may have any method.
+      if ( ! other ) return;
+
+      var javaScan = require('../../lib/javaScan');
+      strings.forEach(function(node) {
+        var base = node.start + 1;
+        var toks = javaScan.scan(fullText.slice(base, node.end - 1), false, true).toks;
+        for ( var i = 0 ; i < toks.length - 1 ; i++ ) {
+          var t = toks[i], m = t.word && /^(?:get|set)([A-Z]\w*)$/.exec(t.v);
+          if ( ! m || toks[i + 1].v !== '(' || i && /^([.)\]]|::)$/.test(toks[i - 1].v) ) continue;
+          var name = m[1].charAt(0).toLowerCase() + m[1].slice(1);
+          if ( this.NO_PROPERTY[name] || propNames[name.toLowerCase()] || other.names[t.v] || other.names[name.toLowerCase()] ) continue;
+          var row = this.binder.at(fullText, base + t.s, opt_path);
+          if ( ! row || row.why !== 'no such member' || row.unread ) continue;
+          // A static import of a class nothing declares may bring in any name.
+          if ( ! other.statics.every(function(id) { return this.binder.knows(id); }, this) ) continue;
+          this.add_(diagnostics, fullText, base + t.s, t.v.length, this.Diagnostic.INFORMATION,
+            "Property '" + name + "' not found on " + classId);
+        }
+      }, this);
+    },
+
+    function otherGetters_(model, classId) {
+      /** The getters that no property makes: { names: those of imports, and the methods
+       *  an `import static` brings in, statics: classes imported whole that are not
+       *  loaded }. Null when javaExtends brings in a Java class. */
+      var out = Object.create(null), statics = [];
+      var from = [ model ].concat(this.index.memberSources(classId, model).map(function(id) {
+        var cls = this.index.getClass(id);
+        return cls && cls.model_;
+      }, this).filter(Boolean));
+      for ( var i = 0 ; i < from.length ; i++ ) {
+        // javaExtends of a class above brings in the methods of a Java class.
+        // A list is there, empty, on a loaded interface.
+        if ( this.named_(from[i].javaExtends) ) return null;
+        ( from[i].imports || [] ).forEach(function(imp) {
+          var name = typeof imp === 'string' ? imp : imp && imp.name;
+          if ( ! name ) return;
+          // 'key', 'key? as name' or 'Type name'
+          out[name.replace(/\?/g, '').trim().split(/\s+/).pop().toLowerCase()] = true;
+        });
+        var javaImports = from[i].javaImports || [];
+        for ( var j = 0 ; j < javaImports.length ; j++ ) {
+          var m = /^static\s+([\w.]+)\.(\w+|\*)$/.exec(javaImports[j]);
+          if ( m && m[2] !== '*' ) out[m[2]] = true;
+          else if ( m && this.index.classExists(m[1]) ) this.staticNames_(m[1]).forEach(function(name) { out[name] = true; });
+          else if ( m ) statics.push(m[1]);
         }
       }
+      return { names: out, statics: statics };
+    },
 
-      // Check all Java code strings on the model AND on each property
-      var javaKeys = ['javaCode', 'javaPreSet', 'javaPostSet', 'javaFactory', 'javaGetter'];
-      var self = this;
-
-      function checkJavaBlock(key, javaStr) {
-        if ( ! javaStr || typeof javaStr !== 'string' ) return;
-        // Find this Java string's position in fullText for accurate diagnostics
-        var baseOffset = fullText.indexOf(javaStr);
-        if ( baseOffset === -1 ) return;
-
-        var getSetRegex = /(get|set)([A-Z][a-zA-Z0-9_]*)\s*\(/g;
-        var gs;
-        while ( ( gs = getSetRegex.exec(javaStr) ) !== null ) {
-          var charBefore = gs.index > 0 ? javaStr[gs.index - 1] : ' ';
-          if ( charBefore === '.' || charBefore === ')' || charBefore === ']' ) continue;
-
-          var propName = gs[2].charAt(0).toLowerCase() + gs[2].substring(1);
-          if ( ['x', 'class', 'classInfo', 'ownClassInfo', 'instance', 'logger'].indexOf(propName) !== -1 ) continue;
-
-          if ( ! propNames[propName.toLowerCase()] ) {
-            var absOffset = baseOffset + gs.index;
-            var pos = self.analyzer.offsetToPosition(fullText, absOffset);
-            diagnostics.push(self.Diagnostic.create({
-              range: {
-                start: pos,
-                end: { line: pos.line, character: pos.character + gs[0].length - 1 }
-              },
-              severity: self.Diagnostic.INFORMATION,
-              message: "Property '" + propName + "' not found on " + classId
-            }));
-          }
-        }
-      }
-
-      javaKeys.forEach(function(key) { checkJavaBlock(key, model[key]); });
-      (model.properties || []).forEach(function(p) {
-        if ( typeof p !== 'object' ) return;
-        javaKeys.forEach(function(key) { checkJavaBlock(key, p[key]); });
+    function staticNames_(classId) {
+      /** The `static:` methods and `methods:` of the file that declares a class. */
+      var file = this.index.getFilePath(classId), names = [];
+      if ( ! file ) return names;
+      var text;
+      try { text = require('fs').readFileSync(file, 'utf8'); }
+      catch ( e ) { require('../logError').logLspError('static imports of ' + classId, e); return names; }
+      require('../../lib/read/models').read(text).models.forEach(function(model) {
+        [ 'static', 'methods' ].forEach(function(list) {
+          ( model[list] || [] ).forEach(function(f) { if ( f && f.name ) names.push(f.name); });
+        });
       });
+      return names;
+    },
+
+    function named_(value) {
+      return !! value && value.length > 0;
+    },
+
+    function add_(diagnostics, text, offset, length, severity, message) {
+      var pos = this.analyzer.offsetToPosition(text, offset);
+      diagnostics.push(this.Diagnostic.create({
+        range: { start: pos, end: { line: pos.line, character: pos.character + length } },
+        severity: severity,
+        message: message
+      }));
     }
   ]
 });
