@@ -1614,6 +1614,10 @@ section('FoamIndex — a save that rebuilds, repeated, broken or declared twice'
     test(queried === 'lsp.again.Kid', 'and the subclasses are still listed (got ' + queried + ')');
     test(! logs.slice(at).some(function(l) { return l.indexOf('reverseMaps_ lsp.again.Typo') === 0; }),
       'nor again by a query (got ' + logs.slice(at).join('; ') + ')');
+    var typed = 'written';
+    try { require('../src/TypesFile').generate({ out: path.join(tmpDir, 'types.d.ts'), level: 'strict', 'package': 'lsp.again' }); }
+    catch ( e ) { typed = e.message; }
+    test(typed === 'written', 'and the types file is still written (got ' + typed + ')');
     foam.USED['foam.parse.lsp.LspAgain'] = { id: 'foam.parse.lsp.LspAgain', implements: 5 };
     var keeps = null;
     try { keeps = index.lspRuns_(); }
