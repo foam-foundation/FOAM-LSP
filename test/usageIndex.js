@@ -133,6 +133,13 @@ module.exports.done = (async function() {
       'declarations: read in turns they hold the classes of the project');
     test(!! fresh.declaredClass('test.refs.Late'), 'declarations: a file saved while the others are read is not missed');
 
+    var again = foam.parse.lsp.FoamIndex.create(), failed = null;
+    again.sourceFiles_ = function() { throw new Error('no list'); };
+    await again.readDeclarationsInTurns().catch(function(e) { failed = e.message; });
+    again.sourceFiles_ = function() { return { js: [ refsFile('Again.js', model('Again', '')) ], java: new Set() }; };
+    await again.readDeclarationsInTurns().catch(function() {});
+    test(failed === 'no list' && Object.keys(again.declFiles_ || {}).length === 1, 'declarations: a read that failed is tried again by the next question');
+
     // The text of a class's file is kept, until the file changes.
     var binder = foam.parse.lsp.JavaBinder.create({ index: index });
     var kept = refsFile('Kept.js', model('Kept', ''));

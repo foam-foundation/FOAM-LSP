@@ -253,8 +253,7 @@ foam.CLASS({
           self.declFiles_ = into;
           saved.forEach(function(f) { self.readDeclarations_(f); });
         }
-        self.declSaved_ = self.declReading_ = null;
-      } )());
+      } )().finally(function() { self.declSaved_ = self.declReading_ = null; }));
     },
 
     function readDeclarations_(file, into) {
