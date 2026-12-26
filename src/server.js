@@ -278,7 +278,7 @@ function start(opts) {
     }
     // Permissions and calls are read off the live class.
     if ( ( op === 'permissions' || op === 'callHierarchy' ) && ! info.javaOnly && ! index.getClass(classId) ) {
-      return { unresolved: classId + ' is not loaded (a test, node or swift build file), so it has no ' + op };
+      return { unresolved: classId + ' is not loaded in this server, so it has no ' + op };
     }
     if ( info.javaOnly ) {
       if ( op === 'definition' || op === 'typeDefinition' ) return ( info.all || info.javaOnly ).map(locationOf);
@@ -337,8 +337,11 @@ function start(opts) {
         // class's references, with a note saying so.
         if ( ! info.memberName ) return referencesHandler.referencesForClassId(classId);
         return referencesHandler.memberReferencesForClassId(classId, info.memberName) || {
-          note: info.memberName + ' is not a property, message or constant declared by ' + classId +
-            ', so these are the references of the class (for a method, use call hierarchy).',
+          note: ( index.getClass(classId) ?
+            info.memberName + ' is not a property, message or constant declared by ' + classId +
+              ', so these are the references of the class (for a method, use call hierarchy).' :
+            classId + ' is not loaded in this server, so uses of ' + info.memberName +
+              ' are not searched; these are the references of the class.' ),
           locations: referencesHandler.referencesForClassId(classId)
         };
       }

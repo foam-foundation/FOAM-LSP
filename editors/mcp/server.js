@@ -1177,8 +1177,8 @@ function main() {
             'classes (not their methods), foam_references, foam_type_hierarchy and foam_implementation list ' +
             'the ones that extend or implement X, but not its other uses in them; grep *.java for those. ' +
             'Test-flagged classes are not loaded: they are answered from their files (definition, hover, ' +
-            'hierarchy, implementation, symbol search), with no call hierarchy or permissions, and ' +
-            'foam_references does not search their code. ' +
+            'hierarchy, implementation, symbol search), with no call hierarchy or permissions. ' +
+            'foam_references lists the ones that extend or implement X, but does not search their code for other uses. ' +
             'foam_references also skips journals over 2 MB. Grep those. ' +
             'Name-addressable: symbol: "DetailView", a class id, or ' +
             '"Class.member". First call boots the LSP (~10-15s). Index reflects the ' +
