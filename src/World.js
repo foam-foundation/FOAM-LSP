@@ -100,17 +100,7 @@ foam.CLASS({
         var p = keys.get(list);
         if ( ! p ) return;
         if ( list === 'imports' || list === 'requires' ) {
-          decl.items(p.value).forEach(function(el) {
-            var parts = ( decl.str(el) || '' ).trim().replace('?', '').split(/\s+as\s+/);
-            // { path: 'a.B', name: 'C' } or, of imports:, { key: 'a', name: 'b' }
-            if ( el.type === 'ObjectExpression' ) {
-              var of = function(k) { var v = decl.keys(el).get(k); return v && decl.str(v.value); };
-              parts = [ list === 'requires' ? of('path') : of('key') || of('name'), of('name') ];
-            }
-            if ( ! parts[0] ) return;
-            var alias = parts[1] || ( list === 'requires' ? parts[0].split('.').pop() : parts[0] );
-            add(alias, list, el.start, { target: parts[0] });
-          });
+          decl.aliases(p.value, list === 'requires').forEach(function(e) { add(e.name, list, e.at, { target: e.target }); });
           return;
         }
         decl.elements(p.value, list !== 'methods', list === 'constants').forEach(function(e) {
