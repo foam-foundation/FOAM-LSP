@@ -101,7 +101,8 @@ foam.CLASS({
       /** Whether a file writes the member, or the loaded class has it (from a mixin, a proxy or a relationship). */
       if ( this.world.member(id, name).state === 'yes' ) return true;
       var axiom = this.index.classExists(id) && this.index.getClass(id).getAxiomByName(name);
-      return !! axiom;
+      // The axiom map is a plain object: `valueOf` and `constructor` find Object's own.
+      return !! axiom && axiom !== ( {} )[name];
     },
 
     function row_(node, symbol, role, why) {

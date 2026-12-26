@@ -856,6 +856,11 @@ section('HoverHandler — members FOAM fills by name');
     try { got = hover("  methods: [ function f() { var o = function() { this." + name.slice(0, 2) + "|" + name.slice(2) + "(); }; } ]"); } catch ( e ) { got = e.message; }
     test(got === null, 'nor a short name of requires: ' + name + ' (got ' + got + ')');
   });
+  var binder = foam.parse.lsp.Binder.create({ index: index });
+  [ 'valueOf', 'constructor' ].forEach(function(name) {
+    test(binder.hasMember('foam.core.auth.User', name) === false, 'hasMember: ' + name + ' of Object is no member');
+  });
+  test(binder.hasMember('foam.core.auth.User', 'email') === true, 'hasMember: email is one');
   var sig = foam.parse.lsp.handlers.SignatureHelpHandler.create({ index: index, cache: cache });
   var call = "foam.CLASS({\n  package: 'foam.parse.lsp.test', name: 'Filled',\n  methods: [ function f() { var o = function() { this.hasOwnProperty(); }; } ]\n});";
   var help = sig.handle(call, { line: 2, character: call.split('\n')[2].indexOf('hasOwnProperty(') + 15 }, 'file:///tmp/Filled.js');
