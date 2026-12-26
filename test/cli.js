@@ -136,6 +136,19 @@ test(JSON.stringify(forms) === '[["javaType",2],["of",4],["plain",6],["last",7],
 var args = facts.extract('src/a/Args.js', [ "foam.INTERFACE({", "  package: 'a',", "  name: 'Args',", "  methods: [",
   "    { name: 'select', args: [ { name: 'limit' } ] },", "    { name: 'where' },", "    { name: 'limit' }", "  ]", "});" ].join('\n')).m[0].m;
 test(JSON.stringify(args) === '[["select",5],["where",6],["limit",7]]', 'the name of an argument of an earlier method is not the method: ' + JSON.stringify(args));
+var pOf = function(lines) { return JSON.stringify(facts.extract('src/a/P.js', lines.join('\n')).m[0].p); };
+var off = pOf([ "/* foam.CLASS({ */ var s = 'foam.CLASS({'; foam.CLASS( /* c */ { name: 'P', properties: // these", "  [", "    // { name: 'x' },", "    { name: 'x' }, 'y' ] });" ]);
+test(off === '[["x",4],["y",4]]', 'a comment before the model or its list, a commented-out entry, and a call in a comment or a string: ' + off);
+var tpl = pOf([ "foam.CLASS({ name: 'P', properties: [", "  { name: 'a', value: x => `${ x ? `it's [` : { b: \"}`\" }.b } \\` [` },", "  'b',", "  [ 'c', 1 ] ] });" ]);
+test(tpl === '[["a",2],["b",3],["c",4]]', 'a quote or a bracket in a template inside a template hides no later member: ' + tpl);
+var spread = pOf([ "var M = [ 'q', 'bar' ]; foam.CLASS({ name: 'P', properties: [", "  ...M,", "  'r',", "  { name: 'ab', value: 'bar' },", "  [ 'x', 'xy' ] ] });" ]);
+test(spread === '[["q",0],["bar",0],["r",3],["ab",4],["x",5]]', 'after a spread, each member is at the element that names it: ' + spread);
+var made = pOf([ "foam.CLASS({ name: 'P', properties: [", "  'a',", "  ...[ 'x', 'y' ].map(function(n) { return { name: n }; }) ] });" ]);
+test(made === '[["a",2],["x",3],["y",0]]', 'a member that a call makes is at the call: ' + made);
+var calls = facts.extract('src/a/Two.js', [ "foam.CLASS({ name: 'A', properties: [ 'x' ] }); foam.CLASS({ name: 'B', properties: [ 'x',", "  'y' ] });", "[ 'C', 'D' ].forEach(function(n) { foam.CLASS({ name: n, properties: [", "  'z' ] }); });" ].join('\n')).m;
+test(JSON.stringify(calls.map(function(r) { return r.p; })) === '[[["x",1]],[["x",1],["y",2]],[["z",4]],[["z",4]]]', 'two models on one line, and one call that makes two: ' + JSON.stringify(calls.map(function(r) { return r.p; })));
+var joined = libOf([ "foam.LIB({ name: 'a.Lib', methods: Object.assign({}, {", "  go: function() { return 7; }", "}) });" ]);
+test(joined === '[["go",2]]', 'a function in a map that a call makes is at its source: ' + joined);
 var mapped = libOf([ "foam.LIB({", "  name: 'a.Lib',", "  constants: { MAX: 1 },", "  methods: {", "    one: function() { return 1; },", "    two() {}", "  }", "});" ]);
 test(mapped === '[["one",5],["two",6],["MAX",3]]', 'a LIB that maps names to its functions and constants: each at its key: ' + mapped);
 test(facts.extract('src/a/Broken.js', "foam.CLASS({ name: 'B' ").x === 'syntax', 'a file that does not parse is flagged, not dropped');
