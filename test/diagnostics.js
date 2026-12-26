@@ -1032,16 +1032,16 @@ test(!!editsD && editsD.some(function(t){ return t.newText === 'this.FOO_MSG2'; 
 // === P2: WorkspaceAnalyzer threads the file URI (test/demo exemption) ===
 section('WorkspaceAnalyzer i18n URI exemption');
 var os = require('os');
-var tmpExempt = path.join(os.tmpdir(), 'WidgetTest.js');
-var tmpReal   = path.join(os.tmpdir(), 'Widget.js');
+var tmpWs     = fs.mkdtempSync(path.join(os.tmpdir(), 'flsp-exempt-'));
+var tmpExempt = path.join(tmpWs, 'WidgetTest.js');
+var tmpReal   = path.join(tmpWs, 'Widget.js');
 fs.writeFileSync(tmpExempt, "foam.CLASS({ package:'t', name:'WidgetTest', methods:[ function render(){ this.add('Should Be Exempt'); } ] })");
 fs.writeFileSync(tmpReal,   "foam.CLASS({ package:'t', name:'Widget', methods:[ function render(){ this.add('Should Be Flagged'); } ] })");
 function i18nOf(arr){ return (arr || []).filter(function(d){ return d.code === 'i18n-hardcoded-display-string'; }); }
 test(i18nOf(wsa.analyzeSingleFile(tmpExempt)).length === 0, 'P2: analyzeSingleFile exempts *Test.js by URI');
 test(i18nOf(wsa.analyzeSingleFile(tmpReal)).length === 1, 'P2: analyzeSingleFile flags a non-exempt file (control)');
 test(i18nOf(wsa.analyzeFiles([tmpExempt]).fileResults['file://' + tmpExempt]).length === 0, 'P2: analyzeFiles exempts *Test.js by URI');
-fs.unlinkSync(tmpExempt);
-fs.unlinkSync(tmpReal);
+fs.rmSync(tmpWs, { recursive: true, force: true });
 
 // === Review round 4: insertion scope, escaping, string-literal scanning ===
 section('DiagnosticsHandler i18n extract edit — robustness');
