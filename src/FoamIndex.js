@@ -126,7 +126,9 @@ foam.CLASS({
        * journal classes unknown.
        */
       if ( this.classExists(id) || this.getFilePath(id) != null ) return true;
-      if ( this.unlistedClasses_()[id] ) return true;
+      // Once a save puts that file in the index, the index answers for it.
+      var unlisted = this.unlistedClasses_()[id];
+      if ( unlisted && ! ( this.pathIndex_ && this.pathIndex_[unlisted] ) ) return true;
       var memo = this.cache_.javaOnly || ( this.cache_.javaOnly = Object.create(null) );
       if ( ! ( id in memo ) ) {
         var roots = globalThis.__foamLSPRoots__ || {};
@@ -139,8 +141,8 @@ foam.CLASS({
     },
 
     function unlistedClasses_() {
-      /** Ids declared by the .js files under src/ that the file index did not
-       *  read. Built on the first id nothing else knows. */
+      /** Class id -> its file, for the .js files under src/ that the file
+       *  index did not read. Built on the first id nothing else knows. */
       if ( this.cache_.unlisted ) return this.cache_.unlisted;
       var ids   = this.cache_.unlisted = Object.create(null);
       var fs_   = require('fs');
@@ -158,12 +160,13 @@ foam.CLASS({
           }
           if ( ! e.name.endsWith('.js') || ( this.pathIndex_ && this.pathIndex_[file] ) ) continue;
           try {
-            // Only a file that declares a class is worth evaluating.
-            if ( ! /foam\.(CLASS|ENUM|INTERFACE)\s*\(/.test(fs_.readFileSync(file, 'utf8')) ) continue;
+            // Only a file with a foam.X( call is worth evaluating. Any X: an
+            // app declares classes with calls of its own (foam.FSM).
+            if ( ! /foam\.(?!(?:POM|SCRIPT|LIB)\b)[A-Z][A-Z0-9_]*\s*\(/.test(fs_.readFileSync(file, 'utf8')) ) continue;
             var models = this.fileModelSummary_(file, fs_);
             for ( var m = 0 ; m < models.length ; m++ ) {
               var model = models[m];
-              if ( model.name ) ids[model.package ? model.package + '.' + model.name : model.name] = true;
+              if ( model.name && model.type_ !== 'LIB' ) ids[model.package ? model.package + '.' + model.name : model.name] = file;
             }
           } catch ( x ) {
             require('./logError').logLspError('unlistedClasses ' + file, x);
@@ -179,17 +182,20 @@ foam.CLASS({
     function membersUnknown(classId, opt_model) {
       /** True when the class, or one it takes members from, is declared in a
        *  file but not loaded here: what it has cannot be known, so nothing is
-       *  reported missing from it. */
+       *  reported missing from it. With the class's own model at hand, only
+       *  what that takes members from counts (memberSources). */
       var self = this;
-      var ids  = [ classId ];
-      if ( opt_model ) {
-        ids = ids.concat(opt_model.extends || [], opt_model.refines || [],
-          opt_model.implements || [], opt_model.mixins || []);
-      }
-      return ids.some(function(id) {
-        id = typeof id === 'string' ? id : id && id.path;
-        return !! id && ! self.classExists(id) && self.classDeclared(id);
+      return ( opt_model ? this.memberSources(classId, opt_model) : [ classId ] ).some(function(id) {
+        return ! self.classExists(id) && self.classDeclared(id);
       });
+    },
+
+    function memberSources(classId, model) {
+      /** Ids of the classes whose members a file's model has besides its own:
+       *  the class itself when it is loaded, and what the model names. */
+      return ( this.classExists(classId) ? [ classId ] : [] ).concat(
+        model.extends || [], model.refines || [], model.implements || [], model.mixins || []).
+        map(function(id) { return typeof id === 'string' ? id : id && id.path; }).filter(Boolean);
     },
 
     function getPropertyTypes() {
@@ -415,13 +421,17 @@ foam.CLASS({
       return chain;
     },
 
-    function getSubclasses(classId) {
-      /** Returns all direct subclasses of a class. */
+    function getSubclasses(classId, opt_mixins) {
+      /** Returns all direct subclasses of a class, with opt_mixins also the
+       *  classes that mix it in. */
       var subs = [];
       var ids = this.getAllClassIds();
       for ( var i = 0 ; i < ids.length ; i++ ) {
         var m = foam.USED[ids[i]] || foam.UNUSED[ids[i]];
-        if ( m && m.extends === classId ) subs.push(ids[i]);
+        if ( ! m ) continue;
+        if ( m.extends === classId || ( opt_mixins && ( m.mixins || [] ).some(function(x) {
+          return ( x.path || x ) === classId;
+        }) ) ) subs.push(ids[i]);
       }
       return subs;
     },

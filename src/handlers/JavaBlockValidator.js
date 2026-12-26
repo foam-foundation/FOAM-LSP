@@ -67,7 +67,7 @@ foam.CLASS({
       /** Check getter/setter calls in Java code blocks against known properties. */
       if ( ! classId || this.index.membersUnknown(classId, model) ) return;
 
-      // Build property set: own model properties + implements + refines
+      // Own properties, and those of every class the model takes members from.
       var propNames = {};
 
       (model.properties || []).forEach(function(p) {
@@ -75,30 +75,9 @@ foam.CLASS({
         if ( name ) propNames[name.toLowerCase()] = true;
       });
 
-      (model.implements || []).forEach(function(iface) {
-        var id = typeof iface === 'string' ? iface : iface.path;
-        if ( ! id ) return;
-        var ifaceProps = this.index.getProperties(id);
-        for ( var i = 0 ; i < ifaceProps.length ; i++ ) {
-          propNames[ifaceProps[i].name.toLowerCase()] = true;
-        }
-      }.bind(this));
-
-      if ( model.refines ) {
-        var refProps = this.index.getProperties(model.refines);
-        for ( var i = 0 ; i < refProps.length ; i++ ) {
-          propNames[refProps[i].name.toLowerCase()] = true;
-        }
-      }
-
-      // Also add inherited properties from the class if it exists in registry
-      var cls = this.index.getClass(classId);
-      if ( cls ) {
-        var inhProps = cls.getAxiomsByClass(foam.lang.Property);
-        for ( var i = 0 ; i < inhProps.length ; i++ ) {
-          propNames[inhProps[i].name.toLowerCase()] = true;
-        }
-      }
+      this.index.memberSources(classId, model).forEach(function(id) {
+        this.index.getProperties(id).forEach(function(p) { propNames[p.name.toLowerCase()] = true; });
+      }, this);
 
       // For interfaces: include properties from all implementing classes
       // Interfaces reference properties that implementors provide (e.g., getInputFilePath())

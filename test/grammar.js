@@ -1110,6 +1110,13 @@ test(mixed === 'Y e=1 | X a=null b=null c=this.Y.create({ e: 1 }) f=true',
 var nested = entriesOf('this.X.create({ a: x ? this.Y.create({ e: 1 }) : null });');
 test(nested === 'Y e=1 | X a=null', 'a create inside an expression is read (got ' + nested + ')');
 
+// A rule that keeps the values of a nested call copies them at each level.
+[ [ 'this.X.create({ a: ', ' })' ], [ 'this.X.create({ a: ', ' + 1 })' ], [ 'this.X.create({ a: ', '' ] ].forEach(function(n) {
+  var start = Date.now();
+  grammar.collectAxiomPositions(classWith(n[0].repeat(5) + '1' + n[1].repeat(5)));
+  test(Date.now() - start < 1000, 'five nested calls are read at once: ' + n.join('...') + ' (' + ( Date.now() - start ) + ' ms)');
+});
+
 // A quote inside a regex opens no string.
 [ "d.replace(/`/g, '\\\\`');", "var re = /\"/g;", "d.split(/'/);" ].forEach(function(body) {
   test(grammar.collectModelExtents(classWith(body)).every(function(e) { return e.closedByTokens; }),

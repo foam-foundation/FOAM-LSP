@@ -677,8 +677,10 @@ foam.CLASS({
        * block, which is specific to where IT inserts and isn't part of this
        * shared check.
        */
-      var classMatches = text.match(/foam\.(?:CLASS|ENUM|INTERFACE)\s*\(/g);
-      if ( ! classMatches || classMatches.length !== 1 ) return true;
+      // An ENUM or INTERFACE beside the one CLASS is no second place to edit:
+      // the messages: count below refuses the file when both have messages.
+      var count = function(re) { return ( text.match(re) || [] ).length; };
+      if ( ( count(/foam\.CLASS\s*\(/g) || count(/foam\.(?:ENUM|INTERFACE)\s*\(/g) ) !== 1 ) return true;
       if ( /\bclasses\s*:\s*\[/.test(text) ) return true;
       if ( ( text.match(/\bmessages\s*:\s*\[/g) || [] ).length > 1 ) return true;
       return false;

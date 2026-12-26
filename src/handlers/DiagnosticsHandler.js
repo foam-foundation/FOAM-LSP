@@ -319,7 +319,7 @@ foam.CLASS({
             // constantize() reaches, a value or an ordinal.
             var enumCls = this.index.getClass(info.enumId);
             if ( names.indexOf(foam.String.constantize(inner)) === -1 && names.indexOf(inner) === -1 &&
-                 isNaN(inner) && ! ( enumCls && enumCls.VALUES.some(function(x) { return x.value === inner; }) ) ) {
+                 ! ( enumCls && enumCls.VALUES.some(function(x) { return x.value === inner || String(x.ordinal) === inner; }) ) ) {
               this.addDiag_(diagnostics, text, off, len, 2,
                 "'" + inner + "' is not a valid " + info.enumId + " value. Expected: " + names.join(', '),
                 undefined,
@@ -345,12 +345,9 @@ foam.CLASS({
       /** Property-name set for a model: registry props + own raw props. */
       var propNames = {};
       var classId = this.cache.getClassId(model);
-      var props = this.index.getProperties(classId);
-      for ( var i = 0 ; i < props.length ; i++ ) propNames[props[i].name] = true;
-      if ( props.length === 0 && model.extends ) {
-        var parentProps = this.index.getProperties(model.extends);
-        for ( var i = 0 ; i < parentProps.length ; i++ ) propNames[parentProps[i].name] = true;
-      }
+      this.index.memberSources(classId, model).forEach(function(id) {
+        this.index.getProperties(id).forEach(function(p) { propNames[p.name] = true; });
+      }, this);
       var ownProps = model.properties || [];
       for ( var i = 0 ; i < ownProps.length ; i++ ) {
         var p = ownProps[i];
@@ -366,12 +363,9 @@ foam.CLASS({
        *  not yet in the registry. */
       var actionNames = {};
       var classId = this.cache.getClassId(model);
-      var actions = this.index.getActions(classId);
-      for ( var i = 0 ; i < actions.length ; i++ ) actionNames[actions[i].name] = true;
-      if ( actions.length === 0 && model.extends ) {
-        var parentActions = this.index.getActions(model.extends);
-        for ( var i = 0 ; i < parentActions.length ; i++ ) actionNames[parentActions[i].name] = true;
-      }
+      this.index.memberSources(classId, model).forEach(function(id) {
+        this.index.getActions(id).forEach(function(a) { actionNames[a.name] = true; });
+      }, this);
       var ownActions = model.actions || [];
       for ( var i = 0 ; i < ownActions.length ; i++ ) {
         var a = ownActions[i];
@@ -857,9 +851,10 @@ foam.CLASS({
        * Flag ^classname rules in css: that no JS code applies via
        * this.myClass('name') / myClass("name") / myClass(`name`).
        *
-       * Suppressed entirely when the class or a subclass builds a class name
+       * Suppressed entirely when the class, or one it shares the css with
+       * (a parent, a subclass, a class that mixes it in), builds a class name
        * at run time (myClass(state), myClass('status-' + x),
-       * myClass() + '-' + x); per name when its code holds the name in a
+       * myClass() + '-' + x); per name when their code holds the name in a
        * string.
        */
       if ( ! css ) return;
@@ -893,16 +888,24 @@ foam.CLASS({
       var unused = order.filter(function(name) { return ! this.namesCSSClass_(hay, name); }, this);
       if ( unused.length === 0 ) return;
 
-      // A subclass inherits the css and may be the one that applies a class.
-      var ids = this.index.getSubclasses(this.cache.getClassId(model));
+      // myClass() names the class of the object it runs on, so a parent's
+      // code applies this css, and a subclass or a class that mixes this one
+      // in inherits it. Element has the myClass() all of them share.
+      var ids = this.index.getInheritanceChain(model.refines || model.extends);
+      if ( ids.indexOf('foam.u2.Element') !== -1 ) ids.length = ids.indexOf('foam.u2.Element');
+      var down = [ this.cache.getClassId(model) ];
+      for ( var s = 0 ; s < down.length ; s++ ) {
+        down.push.apply(down, this.index.getSubclasses(down[s], true));
+      }
+      ids = ids.concat(down.slice(1));
       for ( var s = 0 ; s < ids.length ; s++ ) {
-        var sub = this.index.getClass(ids[s]);
-        if ( sub ) hay += this.codeText_(sub.model_);
-        ids.push.apply(ids, this.index.getSubclasses(ids[s]));
+        var cls = this.index.getClass(ids[s]);
+        if ( cls ) hay += this.codeText_(cls.model_);
       }
 
       // myClass() takes no name or one whole literal; anything else is built.
-      if ( /myClass\s*\(\s*(?!\))(?!(['"`])(?:(?!\1)[^\\$\n])*\1\s*\))/.test(hay) ||
+      // The spaces are inside the lookaheads, or backtracking skips them.
+      if ( /myClass\s*\((?!\s*\))(?!\s*(['"`])(?:(?!\1)[^\\$\n])*\1\s*\))/.test(hay) ||
            /myClass\s*\(\s*\)\s*\+/.test(hay) ) return;
 
       for ( var i = 0 ; i < order.length ; i++ ) {
@@ -920,7 +923,8 @@ foam.CLASS({
 
     function codeText_(model) {
       /** The source of every function in a model, a property's included, and
-       *  the strings it sets as values. */
+       *  the strings it sets as values. A tag, an attribute or a plain
+       *  addClass('x') is left out: it names no '<<x' class. */
       var out  = '';
       var seen = new Set();
       var walk = function(v, depth) {
@@ -938,13 +942,11 @@ foam.CLASS({
       [ 'properties', 'methods', 'listeners', 'actions', 'constants', 'values' ].forEach(function(k) {
         walk(model[k], 0);
       });
-      return out;
+      return out.replace(/\b(?:start|tag|E|on|setAttribute|addClass|enableClass)\s*\(\s*(['"`])[\w-]*\1/g, '');
     },
 
     function namesCSSClass_(code, name) {
-      /** True when a string in the code holds the class name. A tag name or
-       *  a plain addClass('x') names no '<<x' class. */
-      code = code.replace(/\b(?:start|tag|E|on|addClass|enableClass)\s*\(\s*(['"`])[\w-]*\1/g, '');
+      /** True when a string in codeText_()'s answer holds the class name. */
       return new RegExp("['\"`](?:[^'\"`\\n]*[\\s.\\-])?" + this.escapeRegex_(name) +
         "(?:\\s[^'\"`\\n]*)?['\"`]").test(code);
     },
@@ -1184,14 +1186,9 @@ foam.CLASS({
       var propNames = {};
 
       // Registry properties (own + inherited)
-      var props = this.index.getProperties(classId);
-      for ( var i = 0 ; i < props.length ; i++ ) propNames[props[i].name] = true;
-
-      // If class not registered, try parent
-      if ( props.length === 0 && modelObj.extends ) {
-        var parentProps = this.index.getProperties(modelObj.extends);
-        for ( var i = 0 ; i < parentProps.length ; i++ ) propNames[parentProps[i].name] = true;
-      }
+      this.index.memberSources(classId, modelObj).forEach(function(id) {
+        this.index.getProperties(id).forEach(function(p) { propNames[p.name] = true; });
+      }, this);
 
       // Raw model properties
       var ownProps = modelObj.properties || [];
@@ -1253,8 +1250,9 @@ foam.CLASS({
       var depth = 0;
       var end = modelText.length;
       var skip = this.nonCodeRanges_(modelText);
-      for ( var i = start ; i < modelText.length ; i++ ) {
-        if ( this.offsetInRanges_(skip, i) ) continue;
+      for ( var i = start, r = 0 ; i < modelText.length ; i++ ) {
+        while ( r < skip.length && skip[r][1] <= i ) r++;
+        if ( r < skip.length && i >= skip[r][0] ) { i = skip[r][1] - 1; continue; }
         var ch = modelText.charAt(i);
         if ( ch === '{' ) depth++;
         else if ( ch === '}' ) {
@@ -1285,12 +1283,7 @@ foam.CLASS({
     },
 
     function classKnown_(classId) {
-      /**
-       * Check if a class is known — registered in FOAM runtime OR in the
-       * POM file index. The file index includes all files from the POM walk
-       * with the current flags, so flag-filtered classes (test, swift, etc.)
-       * are correctly excluded unless the user enables those flags.
-       */
+      /** Whether any file declares the class, loaded here or not. */
       return this.index.classDeclared(classId);
     },
 

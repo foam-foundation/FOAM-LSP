@@ -117,7 +117,7 @@ foam.CLASS({
         pomFileName: bucket(), pomFlagValue: bucket(), pomJavaFileName: bucket(),
         classRef: bucket(), comment:  bucket(), documentation: bucket(), cssBlock: bucket(),
         instCall: bucket(), instCreateReceiver: bucket(), instTagClass: bucket(), instClassRef: bucket(),
-        instKey: bucket(), instValue: bucket(), memberRef: bucket(), u2Call: bucket(),
+        instKey: bucket(), instValue: bucket(), instValueRest: bucket(), memberRef: bucket(), u2Call: bucket(),
         headEntry: bucket(), requiresEntry: bucket(),
         modelCall: [], modelName: [], modelPackage: [], modelRefines: [],
         propertyDef: [], methodDef: [], relationshipSource: [], relationshipTarget: [],
@@ -145,7 +145,7 @@ foam.CLASS({
       // see the same first record they always did.
       var MULTI = { classRef: true, comment: true, documentation: true, cssBlock: true,
         instCall: true, instCreateReceiver: true, instTagClass: true,
-        instClassRef: true, instKey: true, instValue: true, memberRef: true, u2Call: true,
+        instClassRef: true, instKey: true, instValue: true, instValueRest: true, memberRef: true, u2Call: true,
         // pom scalar values repeat across entries ('js' in ten files:
         // rows), so unlike pomFileName these keep every span.
         pomFlagValue: true, pomJavaFileName: true,
@@ -329,7 +329,8 @@ foam.CLASS({
       }
       var calls = recs('instCall'), creators = recs('instCreateReceiver'),
           tags = recs('instTagClass'), classRefs = recs('instClassRef'),
-          keys = recs('instKey'), vals = recs('instValue');
+          keys = recs('instKey'), rests = new Set(recs('instValueRest').map(function(r) { return r.startPos; })),
+          vals = recs('instValue').filter(function(v) { return ! rests.has(v.endPos); });
       function within(r, span) { return r.startPos >= span.startPos && r.endPos <= span.endPos; }
       function innermost(r) {
         var best = null;
@@ -1115,19 +1116,24 @@ foam.CLASS({
       // the entry rules do not read (`...d`, `x ? 1 : 2`) is stepped over up to
       // the next comma: a rule that stops there has eaten the opening bracket
       // and not its partner, and the parse loses the rest of the class.
+      // seq0, here and in the inst* rules: repeat0 answers with the value before
+      // it, so seq() would hold a nested call's value many times per level.
       var rest = P.repeat0(P.sym('instSkip'));
       function instList(entry) {
-        return P.seq(optionalRegex, P.optional(entry), rest,
-          P.repeat0(P.seq(comma, P.optional(entry), rest)));
+        return P.seq0(optionalRegex, P.optional(entry), rest,
+          P.repeat0(P.seq0(comma, P.optional(entry), rest)));
       }
       // A '/' after an opening bracket or an operator can only open a regex.
       // It is read whole: a quote or bracket inside it opens nothing.
       var optionalRegex = P.seq(wsc, P.optional(regexLiteral));
       function regexAfter(chars) { return P.seq(P.chars(chars), wsc, regexLiteral); }
       var regexInCode = regexAfter(',=:!&|?;');
+      // The rest of a word no rule before it took. Read whole, or each rule is
+      // tried again at every letter of it.
+      var word = P.repeat0(identChars, null, 1);
       function group(open, close) {
-        return P.seq(P.literal(open), optionalRegex,
-          P.repeat0(P.alt(P.seq(P.literal(','), optionalRegex), P.sym('instSkip'))),
+        return P.seq0(P.literal(open), optionalRegex,
+          P.repeat0(P.alt(P.seq0(P.literal(','), optionalRegex), P.sym('instSkip'))),
           P.literal(close));
       }
 
@@ -1780,7 +1786,7 @@ foam.CLASS({
         balancedBraces: P.seq(P.literal('{'), P.str(P.repeat(P.alt(
           P.sym('instClassObject'), P.sym('balancedBraces'), stringLiteral, backtickString,
           lineComment, blockComment, P.sym('instantiationCall'), P.sym('thisMemberRef'),
-          P.sym('u2Call'), regexAfter('(,=:!&|?;['), P.notChars('{}')
+          P.sym('u2Call'), word, regexAfter('(,=:!&|?;['), P.notChars('{}')
         ), null, 0)), P.literal('}')),
 
         // A u2 builder call on any receiver: `el.start(`, or `.end()` opening
@@ -1808,7 +1814,7 @@ foam.CLASS({
         ), null, 0)), P.literal(']')),
 
         // === INSTANTIATION RULES (F3) ===
-        instCreateCall: P.msg(P.seq(
+        instCreateCall: P.msg(P.seq0(
           P.msg(instReceiverChain, { kind: 'instCreateReceiver' }),
           P.literal('.create'), wsc, P.literal('('), wsc,
           instList(P.sym('instObject')),
@@ -1822,7 +1828,7 @@ foam.CLASS({
         // irrelevant, so the LSP works it out without per-helper knowledge.
         // Anchored on `classRef, {` adjacency. Non-class refs are dropped later
         // by resolution (classExists), so matching broadly is safe.
-        instArgCall: P.msg(P.seq(
+        instArgCall: P.msg(P.seq0(
           P.msg(dottedId, { kind: 'instTagClass' }),
           wsc, P.literal(','), wsc,
           P.sym('instObject'),
@@ -1835,13 +1841,13 @@ foam.CLASS({
         // `properties:`/`actions:`/etc. arrays are parsed by their own object
         // rules and never hit this, so `{ class: 'String', name: 'x' }` defs
         // are untouched.
-        instClassObject: P.msg(P.seq(
+        instClassObject: P.msg(P.seq0(
           P.literal('{'), wsc,
           P.literal('class'), wsc, P.literal(':'), wsc,
           quotedAny(P.msg(P.str(P.repeat(P.alt(alphaNum, P.chars('._')), null, 1)),
             { kind: 'instClassRef' })),
           rest,
-          P.repeat0(P.seq(comma, P.optional(P.sym('instEntry')), rest)),
+          P.repeat0(P.seq0(comma, P.optional(P.sym('instEntry')), rest)),
           wsc, P.optional(P.literal('}'))
         ), { kind: 'instCall' }),
 
@@ -1861,23 +1867,24 @@ foam.CLASS({
 
         instantiationCall: P.alt(P.sym('instCreateCall'), P.sym('instArgCall')),
 
-        instObject: P.seq(P.literal('{'), wsc,
+        instObject: P.seq0(P.literal('{'), wsc,
           instList(P.sym('instEntry')),
           wsc, P.optional(P.literal('}'))),
 
-        // A value is recorded only when it is the whole value, so `'a' + b` is
-        // not checked as the literal 'a'.
-        instEntry: P.seq(P.msg(identifier, { kind: 'instKey' }), wsc, P.literal(':'), wsc,
-          P.alt(
-            P.msg(P.seq1(0, P.sym('instValueExpr'),
-              P.peek(P.seq(wsc, P.alt(P.chars(',})'), P.not(P.anyChar()))))), { kind: 'instValue' }),
-            P.sym('instValueExpr'))),
+        // What follows a value that is not the whole value (`'a' + b`) is
+        // recorded, so 'a' is not checked as the value. One read of the value:
+        // a second try at it would double the work at each nesting level.
+        instEntry: P.seq0(P.msg(identifier, { kind: 'instKey' }), wsc, P.literal(':'), wsc,
+          P.msg(P.sym('instValueExpr'), { kind: 'instValue' }),
+          P.optional(P.msg(P.seq0(
+            P.not(P.seq(wsc, P.alt(P.chars(',})'), P.not(P.anyChar())))),
+            P.sym('instSkip')), { kind: 'instValueRest' }))),
 
         // A property value: a primary token plus any call/index/member trailers,
         // so call expressions (this.slot(...)), slots (this.x$), nested objects
         // and arrays parse as ONE value instead of stopping at `this.slot` and
         // desyncing the rest of the object literal.
-        instValueExpr: P.seq(
+        instValueExpr: P.seq0(
           P.alt(P.sym('instantiationCall'), stringLiteral, number, booleanLiteral, P.sym('functionBody'),
             P.sym('balancedBraces'), P.sym('instBracketGroup'), regexLiteral, dottedId),
           P.repeat0(P.alt(P.sym('instParenGroup'), P.sym('instBracketGroup'),
@@ -1894,7 +1901,7 @@ foam.CLASS({
           P.sym('instClassObject'), P.sym('balancedBraces'),
           P.sym('instantiationCall'), P.sym('thisMemberRef'), P.sym('u2Call'),
           P.sym('instParenGroup'), P.sym('instBracketGroup'),
-          regexInCode, P.notChars(',{}()[]'))
+          word, regexInCode, P.notChars(',{}()[]'))
       };
     }
   ]
