@@ -83,7 +83,8 @@ function start(opts) {
     journalEntryIndex: journalEntryIndex
   });
   jrlHandler.buildJournalClassMap();
-  var workspaceAnalyzer = foam.parse.lsp.handlers.WorkspaceAnalyzer.create({ index: index });
+  // The scan answers with the open file's handler, so both report the same.
+  var workspaceAnalyzer = foam.parse.lsp.handlers.WorkspaceAnalyzer.create({ index: index, diagnosticsHandler: diagnosticsHandler });
   // Client capabilities for textDocument/diagnostic answers, set at initialize.
   var pullDiagCaps = null;
 
@@ -775,7 +776,6 @@ function start(opts) {
         var clientTD    = params && params.capabilities && params.capabilities.textDocument;
         var pubDiagCaps = ( clientTD && clientTD.publishDiagnostics ) || null;
         diagnosticsHandler.clientDiagnosticCaps = pubDiagCaps;
-        workspaceAnalyzer.diagnosticsHandler.clientDiagnosticCaps = pubDiagCaps;
         jrlHandler.clientDiagnosticCaps = pubDiagCaps;
         jrlHandler.featureConfig        = featureConfig;
         // The pull lane (textDocument/diagnostic) has its own capability

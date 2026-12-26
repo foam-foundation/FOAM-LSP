@@ -12,7 +12,8 @@
 //
 // params.json: { mode: 'usage' | 'models', roots, files, out, workers } plus,
 // for 'usage', { classIds, propTypes, slotNames, kinds }, and optionally
-// deadlineMs (default DEADLINE_MS).
+// deadlineMs: the limit for one batch (default DEADLINE_MS, which also bounds a
+// worker's boot).
 // This process only coordinates: it forks `workers` copies of itself, each
 // boots foam3's core plus the LSP classes (~1-3 s, no project models), and hands
 // them batches of files. It writes { results: { file: <the mode's row> },
@@ -24,6 +25,7 @@
 
 var fs    = require('fs');
 var path_ = require('path');
+var blobSha = require('../lib/manifest').blobSha;
 
 var BATCH       = 40;
 // How long a worker may take to boot or to parse one batch before it is killed.
@@ -74,9 +76,10 @@ function coordinator(paramsFile) {
 
   // A worker that stops answering (a file whose eval never returns) is killed,
   // and the files in its hands are left for the LSP to parse itself.
-  var arm = function(c) {
+  var arm = function(c, ms) {
     clearTimeout(c.timer);
-    c.timer = setTimeout(function() { c.stalled = true; c.kill('SIGKILL'); }, deadline);
+    c.limit = ms;
+    c.timer = setTimeout(function() { c.stalled = true; c.kill('SIGKILL'); }, ms);
   };
 
   for ( var i = 0 ; i < params.workers ; i++ ) {
@@ -84,7 +87,7 @@ function coordinator(paramsFile) {
     children.push(child);
     alive++;
     child.batch = 0;
-    arm(child);
+    arm(child, DEADLINE_MS);
     child.on('message', function(msg) {
       // A message queued before the deadline kill would hand the next batch to a dead worker.
       if ( this.stalled ) return;
@@ -94,7 +97,7 @@ function coordinator(paramsFile) {
       skipped += msg.skipped || 0;
       var next = files.splice(0, BATCH);
       this.batch = next.length;
-      arm(this);
+      arm(this, deadline);
       if ( next.length ) this.send({ files: next });
       else this.send({ done: true });
     });
@@ -103,7 +106,7 @@ function coordinator(paramsFile) {
     child.on('error', function(e) { this.error = this.error || e.message; });
     child.on('close', function(code, signal) {
       clearTimeout(this.timer);
-      if ( this.stalled ) failed.push('a worker took over ' + deadline + ' ms and was killed with ' + this.batch + ' files');
+      if ( this.stalled ) failed.push('a worker took over ' + this.limit + ' ms and was killed with ' + this.batch + ' files');
       else if ( code !== 0 ) failed.push('a worker exited with ' + ( signal || code ) + ' holding ' + this.batch + ' files' + ( this.error ? ': ' + this.error : '' ));
       if ( --alive === 0 ) finish();
     });
@@ -158,12 +161,8 @@ function worker(paramsFile) {
       // stopped early returns fewer models than it has calls, and is left to
       // the LSP to eval itself.
       models: function(file, text) {
-        var calls = foam.parse.lsp.FileClassifier.create().significantCalls(text).filter(function(c) {
-          return c.name !== 'POM' && c.name !== 'SCRIPT';
-        });
         var rows = index.modelRows_(text);
-        if ( rows.length !== calls.length ) return null;
-        return rows;
+        return index.isWhole_(text, rows) ? rows : null;
       }
     };
     var handle = handlers[params.mode];
@@ -174,11 +173,13 @@ function worker(paramsFile) {
       msg.files.forEach(function(file) {
         try {
           var st   = fs.statSync(file);
-          var text = fs.readFileSync(file, 'utf8');
+          var buf  = fs.readFileSync(file);
+          var text = buf.toString('utf8');
           if ( params.mode === 'usage' && text.length > 2 * 1024 * 1024 ) return;
           var value = handle(file, text);
           // The row FoamIndex.diskCache_ stores for a file.
-          if ( value ) results[file] = { mtimeMs: st.mtimeMs, size: st.size, value: value };
+          // sha: the bytes parsed, which a shared cache keys by.
+          if ( value ) results[file] = { mtimeMs: st.mtimeMs, size: st.size, sha: blobSha(buf), value: value };
         } catch (e) { skipped++; /* left out: the caller parses it itself */ }
       });
       process.send({ results: results, skipped: skipped });
