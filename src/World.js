@@ -119,6 +119,7 @@ foam.CLASS({
       var add = function(name, kind, at, extra) {
         if ( ! m.members.has(name) ) m.members.set(name, Object.assign({ name: name, kind: kind, at: at }, placeOf(at, name), extra));
       };
+      var world = this;
       this.MEMBER_LISTS.forEach(function(list) {
         var p = keys.get(list);
         if ( ! p ) return;
@@ -142,11 +143,11 @@ foam.CLASS({
           return;
         }
         decl.elements(p.value, list !== 'methods', list === 'constants').forEach(function(e) {
-          add(list === 'messages' ? decl.constantize(e.name) : e.name, list, e.at);
+          add(list === 'messages' ? decl.constantize(e.name) : e.name, list, e.at, e.type && { typeName: e.type, args: world.readArgs(e.args) });
         });
       });
-      // ids: makes the property id.
-      if ( keys.get('ids') ) add('id', 'properties', keys.get('ids').start);
+      // ids: makes the property id, but [ 'id' ] keeps the one the class has.
+      if ( keys.get('ids') && listed('ids').join() !== 'id' ) add('id', 'properties', keys.get('ids').start);
 
       // { __copyFrom__: 'a.B.SOME_NAME' } has the name of what it copies, which is read when asked.
       var listedProps = keys.get('properties');
@@ -157,13 +158,10 @@ foam.CLASS({
       }).filter(Boolean);
 
       // What a member writes about its type, which Java needs for a class FOAM did not load.
-      var world = this;
       [ 'properties', 'methods', 'actions', 'listeners', 'constants' ].forEach(function(list) {
         var p = keys.get(list);
         if ( p ) decl.items(p.value).forEach(function(el) {
           var k = el.type === 'ObjectExpression' && decl.keys(el);
-          var signed = list === 'methods' && ( ! k || ! k.get('name') ) && decl.signature(k && k.get('signature') ? k.get('signature').value : el);
-          if ( signed ) m.members.get(signed.name).typeName = signed.type;
           if ( ! k || ! k.get('name') ) return;
           var member = m.members.get(decl.str(k.get('name').value));
           if ( ! member ) return;
@@ -188,12 +186,12 @@ foam.CLASS({
     function readArgs(node) {
       /** [ { name, type } ] of a written args: value, a list of objects or one 'Type name, ...' string. */
       var decl = require('../lib/read/declarations'), out = [];
-      var written = decl.str(node);
-      if ( written ) written.split(',').forEach(function(a) {
+      var written = typeof node === 'string' ? node : decl.str(node);
+      if ( written !== undefined ) written.split(',').forEach(function(a) {
         var p = a.trim().split(/\s+/);
         if ( p.length > 1 ) out.push({ type: p.slice(0, -1).join(' '), name: p[p.length - 1] });
       });
-      else if ( node.type === 'ArrayExpression' ) node.elements.forEach(function(el) {
+      else if ( node && node.type === 'ArrayExpression' ) node.elements.forEach(function(el) {
         var k = el && el.type === 'ObjectExpression' && decl.keys(el);
         var name = k && k.get('name') && decl.str(k.get('name').value);
         var type = k && ( k.get('javaType') || k.get('type') );

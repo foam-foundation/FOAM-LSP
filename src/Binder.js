@@ -22,7 +22,7 @@ foam.CLASS({
     SAME_THIS_CALLS: [ 'slot', 'dynamic' ],
     // Keys of a property, action or section whose function FOAM calls with the members its parameters name.
     FILLED_BY_NAME: [ 'validateObj', 'internalValidateObj', 'visibility', 'createVisibility', 'readVisibility', 'updateVisibility',
-      'isAvailable', 'isEnabled', 'confirmationRequired', 'toolTip', 'title', 'subTitle' ],
+      'isAvailable', 'internalIsAvailable', 'isEnabled', 'internalIsEnabled', 'confirmationRequired', 'toolTip', 'title', 'subTitle' ],
     // Lists of member names of the class that holds them.
     NAME_LISTS: [ 'tableColumns', 'searchColumns', 'ids' ]
   },
@@ -84,9 +84,7 @@ foam.CLASS({
         var up = nodes[i - 1], call = up && up.type === 'CallExpression' && up.callee.property;
         if ( param && up && ( up.type === 'Property' && up.key.name === 'expression' || call && this.SAME_THIS_CALLS.indexOf(call.name) !== -1 ) )
           return { kind: 'bound' };
-        if ( param && model && up && up.type === 'Property' && this.FILLED_BY_NAME.indexOf(up.key.name) !== -1 &&
-             this.hasMember(model.id, node.name.split('$')[0]) )
-          return { kind: 'bound' };
+        if ( param && up && up.type === 'Property' && this.FILLED_BY_NAME.indexOf(up.key.name) !== -1 ) return { kind: 'filled' };
         var t = this.local_(node, nodes, new Set());
         return { kind: 'local', id: t && ( t.inst || t.cls ) || null };
       }
@@ -112,9 +110,9 @@ foam.CLASS({
     },
 
     function memberRow_(node, id, name, role) {
-      // `x$` is the slot of the property x, unless a member is named `x$` itself.
-      if ( name.length > 1 && name.endsWith('$') && this.world.member(id, name).state !== 'yes' ) name = name.slice(0, -1);
+      // `x$` is the slot of the property x, unless a member is really named so.
       var m = this.world.member(id, name);
+      if ( m.state !== 'yes' && name.length > 1 && name.endsWith('$') ) m = this.world.member(id, name = name.slice(0, -1));
       if ( m.state !== 'yes' ) return this.row_(node, { id: id, member: name }, role,
         m.state === 'no' ? 'no such member' : 'class not loaded');
       if ( m.kind === 'requires' ) {
