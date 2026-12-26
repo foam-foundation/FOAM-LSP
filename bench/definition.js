@@ -3,6 +3,7 @@
 // positions of an app and its foam3. The truth comes from neither: the classes each
 // receiver had while FOAM ran, and what the foam.CLASS calls declared while FOAM loaded.
 //
+//   node bench/record.js <root> <truth dir>
 //   node bench/definition.js <root> <truth dir> <ref> <out dir> [--per 1500]
 //
 // <truth dir> holds truth.<phase>.json, { file: { offset where a name ends: [ 'i:<class>'
@@ -181,11 +182,11 @@ function positions(root, truthDir, per, out) {
     }
   });
 
-  const realRoot = fs.realpathSync(root);
+  const realRoot = fs.realpathSync(root), foam3 = globalThis.__foamLSPRoots__.foam3 + path.sep;
   const found = new Map();   // group -> rows
   const add = function(file, offset, what, name, places) {
     if ( ! places.length ) return;
-    const rel = path.relative(realRoot, file), corpus = rel.startsWith('foam3' + path.sep) ? 'foam3' : 'app';
+    const rel = path.relative(realRoot, file), corpus = file.startsWith(foam3) ? 'foam3' : 'app';
     const group = corpus + '|' + what;
     if ( ! found.has(group) ) found.set(group, []);
     found.get(group).push({ rel: rel, offset: offset, corpus: corpus, what: what, name: name, places: places,
