@@ -394,7 +394,7 @@ foam.CLASS({
         var t = self.typeFromTokens_(java.ctx, r[0], r[1]);
         if ( t && t.id && t.id !== id ) out.push(t.id);
       });
-      var models = this.world.modelsOf(id), extended = false, type = '';
+      var models = java && this.jsOnly_(id) ? [] : this.world.modelsOf(id), extended = false, type = '';
       models.forEach(function(d) {
         var m = d.model;
         if ( m.extends ) extended = true;

@@ -1157,6 +1157,8 @@ section('Go to definition in Java (JavaBinder)');
     "its member is the one in the .java file");
   check(go(mdao + "    m.^addUniqueIndex_();\n  }\n}", hand), "MDAO.js", "addUniqueIndex_",
     "a member only the model writes is still found there");
+  none("package jb;\nclass Hand {\n  void f(foam.dao.index.Index i) {\n    i.^toString();\n  }\n}",
+    "a .java interface does not get FObject from the JavaScript model of its id", hand);
 
   // Parameters an override does not repeat.
   var override = "foam.CLASS({ package: 'jb', name: 'Act', implements: [ 'foam.core.ruler.RuleAction' ],\n  methods: [ { name: 'applyAction', javaCode: `agency.^submit(x, null, \"\");` } ]\n});";
