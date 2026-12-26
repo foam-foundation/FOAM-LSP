@@ -1,5 +1,5 @@
 // The part of FOAM that test/infer.js needs: the classes the inference rules name.
-foam.CLASS({ package: 'foam.lang', name: 'FObject', methods: [ function clone() {}, function sub() {}, function slot() {}, function dynamic() {}, function onDetach() {} ] });
+foam.CLASS({ package: 'foam.lang', name: 'FObject', methods: [ function clone() {}, function copyFrom() {}, function sub() {}, function slot() {}, function dynamic() {}, function onDetach() {} ] });
 foam.CLASS({ package: 'foam.lang', name: 'Property', properties: [ 'name', 'label' ] });
 foam.CLASS({ package: 'foam.lang', name: 'String', extends: 'foam.lang.Property' });
 foam.CLASS({ package: 'foam.lang', name: 'Int', extends: 'foam.lang.Property' });
@@ -13,8 +13,20 @@ foam.CLASS({ package: 'foam.lang', name: 'ExpressionSlot', extends: 'foam.lang.S
 foam.CLASS({ package: 'foam.lang.internal', name: 'PropertySlot', extends: 'foam.lang.Slot', properties: [ 'propName' ] });
 foam.CLASS({ package: 'foam.dao', name: 'DAOProperty', extends: 'foam.lang.FObjectProperty' });
 foam.CLASS({ package: 'foam.dao', name: 'OneToManyRelationshipProperty', extends: 'foam.dao.DAOProperty' });
-foam.CLASS({ package: 'foam.dao', name: 'DAO', methods: [ function find() {}, function put() {}, function select() {}, function where() {} ] });
+foam.CLASS({ package: 'foam.dao', name: 'DAO', methods: [ function find() {}, function put() {}, function select() {}, function where() {}, function listen() {}, function pipe() {} ] });
 foam.CLASS({ package: 'foam.dao', name: 'ArraySink', properties: [ 'array' ] });
-foam.CLASS({ package: 'foam.u2', name: 'Element', methods: [ function start() {}, function end() {}, function add() {}, function tag() {}, function select() {}, function forEach() {}, function call() {}, function on() {}, function addClass() {} ] });
+foam.CLASS({ package: 'foam.lang', name: 'Fluent', methods: [ function call() {}, function callIf() {}, function callIfElse() {}, function forEach() {} ] });
+foam.CLASS({ package: 'foam.lang', name: 'StringArray', extends: 'foam.lang.Property' });
+foam.CLASS({ package: 'foam.lang', name: 'Enum', extends: 'foam.lang.Property' });
+foam.CLASS({ package: 'foam.lang', name: 'Action', properties: [ 'name', 'label', 'isEnabled' ] });
+foam.CLASS({ package: 'foam.lang', name: 'Method', properties: [ 'name', 'code' ] });
+foam.CLASS({ package: 'foam.lang', name: 'Model', properties: [ 'name', 'label' ] });
+foam.CLASS({ package: 'foam.dao', name: 'ProxyDAO', implements: [ 'foam.dao.DAO' ], properties: [ 'delegate' ] });
+foam.CLASS({ package: 'foam.dao', name: 'ManyToManyRelationshipProperty', extends: 'foam.lang.Property' });
+foam.CLASS({ package: 'foam.dao', name: 'ManyToManyRelationship', properties: [ 'dao' ] });
+foam.CLASS({ package: 'foam.mlang', name: 'Expr' });
+foam.CLASS({ package: 'foam.mlang', name: 'ExprProperty', extends: 'foam.lang.Property' });
+foam.LIB({ name: 'foam.u2.ViewSpec', methods: [ function createView() {} ] });
+foam.CLASS({ package: 'foam.u2', name: 'Element', mixins: [ 'foam.lang.Fluent' ], methods: [ function start() {}, function end() {}, function add() {}, function tag() {}, function select() {}, function repeat() {}, function on() {}, function addClass() {} ] });
 foam.CLASS({ package: 'foam.u2', name: 'FunctionNode', extends: 'foam.u2.Element' });
 foam.CLASS({ package: 'foam.u2', name: 'DAOSelectNode', extends: 'foam.u2.Element' });
