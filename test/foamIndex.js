@@ -348,6 +348,22 @@ if ( index.classExists(POS_CLASS) && index.getFilePath(POS_CLASS) ) {
   test(index.resolveSymbol('String.width') && index.resolveSymbol('String.width').classId === 'foam.lang.String' && idsOf(index.resolveSymbol('String.width')).indexOf('foam.parse.String') === -1,
     'resolveSymbol: Class.member by short name leaves out the classes without that member');
   var parsed = index.resolveSymbol('String.parse');
+  test(! index.resolveSymbol('FObject').all, 'resolveSymbol: FObject is listed once, not by its short name and its id');
+  test(index.resolveSymbol('DetailView.noSuchMember') === null, 'resolveSymbol: a member no class of the name has gives null');
+  test(index.resolveSymbol('clearProperty') === null, 'resolveSymbol: a member name alone is not a class');
+  test(! index.resolveSymbol('ProxyLogger').all, 'resolveSymbol: all leaves out a class with no known file');
+  test(( index.resolveSymbol('AuthService') || {} ).kind === 11 && ( index.resolveSymbol('LifecycleState') || {} ).kind === 10,
+    'resolveSymbol: an interface and an enum resolve by short name');
+  test(index.resolveSymbol('Box.clearProperty') && ! index.resolveSymbol('Box.clearProperty').all,
+    'resolveSymbol: a member two classes of the name inherit from one place is listed once');
+  test(/\/foam\/lang\/Model\.js$/.test(index.resolveSymbol('Model').uri),
+    'resolveSymbol: Model is at Model.js, not at a refinement (got ' + index.resolveSymbol('Model').uri + ')');
+  // The foam.lang files write `extends: 'Property'`, others the full id.
+  var propSubs = index.getSubclasses('foam.lang.Property');
+  test(propSubs.indexOf('foam.lang.String') !== -1,
+    'getSubclasses: a class that extends Property by its short name is listed');
+  test(propSubs.length && index.getSubclasses('Property').join() === propSubs.join(),
+    'getSubclasses: the short name and the full id give the same classes');
   test(parsed && parsed.classId.indexOf('foam.parse') === 0,
     'resolveSymbol: Class.member finds the class that has the member, also when it is not the first of that name (got ' + ( parsed && parsed.classId ) + ')');
 
@@ -435,10 +451,10 @@ test(floatFromCSV && floatFromCSV.file === 'FromCsvRefines.js' && floatFromCSV.l
 
 // A refinement needs no `name:` of its own. EndBoot.js has the repo's only
 // nameless one; the name guard used to drop it before its target was recorded.
-var modelProps = refPos('foam.lang.Model', 'properties');
-test(modelProps && modelProps.file === 'EndBoot.js' && modelProps.line === 42,
-  'nameless refinement: Model.properties resolves to EndBoot.js:42'
-  + ' (got ' + ( modelProps ? modelProps.file + ':' + modelProps.line : 'null' ) + ')');
+var modelPlural = refPos('foam.lang.Model', 'plural');
+test(modelPlural && modelPlural.file === 'EndBoot.js' && modelPlural.line === 101,
+  'nameless refinement: Model.plural resolves to EndBoot.js:101'
+  + ' (got ' + ( modelPlural ? modelPlural.file + ':' + modelPlural.line : 'null' ) + ')');
 
 // Non-regression: a member declared in the class's own file still wins.
 var ownFile = index.getSymbolPosition('foam.lang.Property', 'name', 7);

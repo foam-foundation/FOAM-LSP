@@ -374,6 +374,24 @@ foam.CLASS({
       return chain;
     },
 
+    function fullIdOf(name) {
+      /** The full id of a class, also for the short name FOAM registers a foam.lang class under. */
+      if ( name.indexOf('.') !== -1 ) return name;
+      try {
+        var cls = this.getClass(name);
+        return cls && cls.id || name;
+      } catch (e) { return name; }   // a class that does not build
+    },
+
+    function registeredNamesOf(classId) {
+      /**
+       * The names FOAM knows a class by: its full id, and for a foam.lang class
+       * its short name ('Int'), which `extends:`, `of:` and `class:` may use.
+       */
+      var short = classId.split('.').pop();
+      return short !== classId && this.classExists(short) && this.fullIdOf(short) === classId ? [ classId, short ] : [ classId ];
+    },
+
     function reverseMaps_() {
       /**
        * { sub, req, of, impl }: target class id → ids of the classes that extend,
@@ -382,6 +400,7 @@ foam.CLASS({
        */
       if ( this.cache_.reverseMaps ) return this.cache_.reverseMaps;
 
+      var self = this;
       var maps = {
         sub:  Object.create(null),
         req:  Object.create(null),
@@ -391,6 +410,7 @@ foam.CLASS({
       // One class's entries arrive together, so checking the last one is enough.
       var add = function(map, target, id) {
         if ( ! target ) return;
+        target = self.fullIdOf(target);   // the foam.lang files write `extends: 'Property'`
         var list = map[target] || ( map[target] = [] );
         if ( list[list.length - 1] !== id ) list.push(id);
       };
@@ -465,7 +485,7 @@ foam.CLASS({
 
     function getSubclasses(classId) {
       /** Returns all direct subclasses of a class. */
-      return ( this.reverseMaps_().sub[classId] || [] ).slice();
+      return ( this.reverseMaps_().sub[this.fullIdOf(classId)] || [] ).slice();
     },
 
     function getAffectedFiles(classIds) {
@@ -527,7 +547,7 @@ foam.CLASS({
 
     function getImplementors(interfaceId) {
       /** Returns class IDs of all classes that implement the given interface. */
-      return ( this.reverseMaps_().impl[interfaceId] || [] ).slice();
+      return ( this.reverseMaps_().impl[this.fullIdOf(interfaceId)] || [] ).slice();
     },
 
     function getRequirers(classId) {
@@ -535,7 +555,7 @@ foam.CLASS({
        * Return class IDs of all classes, refinements included, whose
        * `requires: [...]` array contains the given class.
        */
-      return ( this.reverseMaps_().req[classId] || [] ).slice();
+      return ( this.reverseMaps_().req[this.fullIdOf(classId)] || [] ).slice();
     },
 
     function getOfUsers(classId) {
@@ -543,7 +563,7 @@ foam.CLASS({
        * Return class IDs of classes that have at least one property with
        * `of: classId`.
        */
-      return ( this.reverseMaps_().of[classId] || [] ).slice();
+      return ( this.reverseMaps_().of[this.fullIdOf(classId)] || [] ).slice();
     },
 
     function getImports(classId) {
@@ -2135,7 +2155,7 @@ foam.CLASS({
       var found = ids.map(function(id) { return self.symbolInfo_(id, memberName); }).filter(Boolean);
       if ( found.length ) {
         if ( dot === -1 ) found = found.concat(java(this.getJavaOnlyClasses().filter(function(c) { return c.name === name; })));
-        // Two classes may inherit the member from one place.
+        // One answer for each place: ids may name a class twice, and two classes may inherit one member.
         var seen = {};
         var all  = found.filter(function(f) {
           var at = f.uri + ':' + f.line;
@@ -2182,16 +2202,12 @@ foam.CLASS({
        * read from the class, and what FOAM means by the name comes first.
        */
       var ids = [];
-      if ( this.classExists(name) ) {
-        var cls = this.getClass(name);
-        ids.push(cls && cls.id || name);
-      }
+      if ( this.classExists(name) ) ids.push(this.fullIdOf(name));
       if ( name.indexOf('.') !== -1 ) return ids;
 
       // The symbol index holds the members too, so ask for a class, interface or enum.
       this.buildSymbolIndex_().forEach(function(s) {
-        if ( s.name === name && s.filePath && ( s.kind === 5 || s.kind === 11 || s.kind === 10 ) &&
-             ids.indexOf(s.classId) === -1 ) ids.push(s.classId);
+        if ( s.name === name && s.filePath && ( s.kind === 5 || s.kind === 11 || s.kind === 10 ) ) ids.push(s.classId);
       });
       return ids;
     },

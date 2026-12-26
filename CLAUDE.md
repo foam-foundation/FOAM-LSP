@@ -103,7 +103,8 @@ off journal text rather than the class registry, so it carries its own
 that drops all of them together.
 
 `getSubclasses`, `getImplementors`, `getRequirers` and `getOfUsers` read four
-reverse maps that `reverseMaps_` builds in one pass over the registry.
+reverse maps that `reverseMaps_` builds in one pass over the registry. Their
+keys are full ids (`fullIdOf()`): the foam.lang files write `extends: 'Property'`.
 `invalidate` and `invalidateAll` drop them, so code that calls `foam.CLASS`
 itself after they were built (a test) has to call `invalidate`.
 Hand-written `.java` methods (`getJavaMethods`) are kept per file in
