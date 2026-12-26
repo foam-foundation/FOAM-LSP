@@ -1757,77 +1757,23 @@ foam.CLASS({
     },
 
     function findPomEntryLocation_(pomFile, entryName) {
-      // Find the line + column of the `name: 'entryName'` slot inside the
-      // pom.js. Cached per pom file. The lookup goes through FoamClassGrammar
-      // — same parser the LSP uses everywhere else — so we never re-invent
-      // POM tokenisation with regex.
+      // The line and column of the `name: 'entryName'` slot of a files: entry of
+      // the pom.js. Cached per pom file.
       if ( ! this.pomEntryLineCache_ ) this.pomEntryLineCache_ = {};
       var cache = this.pomEntryLineCache_[pomFile];
       if ( ! cache ) {
+        cache = this.pomEntryLineCache_[pomFile] = {};
         try {
           var text = require('fs').readFileSync(pomFile, 'utf8');
-          cache = this.collectPomNameAxiomPositions_(text);
-        } catch (e) {
-          cache = {};
-        }
-        this.pomEntryLineCache_[pomFile] = cache;
+          var lineOf = require('../lib/read/declarations').lines(text);
+          require('../lib/read/outline').pom(text).files.forEach(function(e) {
+            if ( ! e.name || cache[e.name.value] ) return;
+            var line = lineOf(e.name.start);
+            cache[e.name.value] = { line: line, character: e.name.start - text.lastIndexOf('\n', e.name.start) - 1 };
+          });
+        } catch ( e ) { require('./logError').logLspError('pom entry positions ' + pomFile, e); }
       }
       return cache[entryName] || null;
-    },
-
-    function collectPomNameAxiomPositions_(pomText) {
-      // Walk the pom.js as a stream of axiom positions emitted by
-      // FoamClassGrammar (the parser the rest of the LSP uses for hover /
-      // completion / diagnostics). The grammar's pomFileName rule wraps
-      // both quote styles in quotedAny() and emits a position-tagged msg
-      // so collectAxiomPositions returns the file-entry name spans.
-      var byName = {};
-      try {
-        var grammar = this.getGrammar();
-        var map     = grammar.collectAxiomPositions(pomText);
-        var posMap  = map.pomFileName || {};
-        for ( var name in posMap ) {
-          var p = posMap[name];
-          if ( byName[name] !== undefined ) continue;
-          byName[name] = { line: p.line, character: p.col };
-        }
-      } catch (e) {
-        // Grammar failed (mid-edit pom). Leave cache empty rather than
-        // fall back — navigation just doesn't fire until the POM parses.
-      }
-      return byName;
-    },
-
-    function extractLIBMethodNames_(methodsArr) {
-      /** Names from foam.LIB methods — supports bare functions and {name, code} objects. */
-      if ( ! methodsArr || ! Array.isArray(methodsArr) ) return [];
-      var names = [];
-      for ( var i = 0 ; i < methodsArr.length ; i++ ) {
-        var m = methodsArr[i];
-        var name = '';
-        if ( typeof m === 'function' ) {
-          name = m.name || '';
-        } else if ( m && typeof m === 'object' ) {
-          name = m.name || (m.code && typeof m.code === 'function' ? m.code.name : '') || '';
-        }
-        if ( name ) names.push(name);
-      }
-      return names;
-    },
-
-    function extractLIBConstantNames_(constants) {
-      /** Names from foam.LIB constants — array of {name, ...} or plain object map. */
-      if ( ! constants ) return [];
-      if ( Array.isArray(constants) ) {
-        var names = [];
-        for ( var i = 0 ; i < constants.length ; i++ ) {
-          var c = constants[i];
-          if ( c && c.name ) names.push(c.name);
-        }
-        return names;
-      }
-      if ( typeof constants === 'object' ) return Object.keys(constants);
-      return [];
     },
 
     function walkSkippedProjects_(pom, path_, fs_, visited) {
