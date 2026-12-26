@@ -15,7 +15,7 @@ var path = require('path');
 var cp   = require('child_process');
 var test = h.test, section = h.section;
 
-var facts         = require('../lib/facts');
+var reader        = require('../lib/read');
 var factStore     = require('../lib/factStore');
 var manifestLib   = require('../lib/manifest');
 var WorktreeIndex = require('../lib/WorktreeIndex');
@@ -61,17 +61,17 @@ test(commentSpans(src).map(function(s) { return src.slice(s[0], s[1]); }).join('
 });
 
 section('CLI - facts from one file');
-var fx = facts.extract('src/a/Child.js', BASE[1]);
+var fx = reader.extract('src/a/Child.js', BASE[1]);
 test(fx.m.length === 2 && fx.m[0].id === 'a.Child' && fx.m[0].ln === 2, 'a model in a file after a comment that names foam.CLASS: id and 1-based line');
 test(fx.m[0].ext === 'a.Base' && fx.m[0].impl[0] === 'a.Iface' && fx.m[0].req[0] === 'a.Base as B', 'extends, implements and requires (as written)');
-var bx = facts.extract('src/a/Base.js', BASE[0]).m[0];
+var bx = reader.extract('src/a/Base.js', BASE[0]).m[0];
 test(JSON.stringify(bx.p) === '[["x",4],["y",4]]' && JSON.stringify(bx.m) === '[["go",6]]', 'property and method lines come from the text');
-var libOf = function(body) { return JSON.stringify(facts.extract('src/a/lib.js', body.join('\n')).m[0].m); };
+var libOf = function(body) { return JSON.stringify(reader.extract('src/a/lib.js', body.join('\n')).m[0].m); };
 var listed = libOf([ "foam.LIB({", "  name: 'a.Lib',", "  constants: [ { name: 'MAX', value: 1 } ],", "  methods: [", "    function one() {},", "    {", "      name: 'two',", "      code: function() { return 2; }",
   "    },", "    {", "      name: 'three',", "      code: foam.Function.memoize1(function() {})", "    },", "    function four() {}", "  ]", "});" ]);
 test(listed === '[["one",5],["two",7],["three",11],["four",14],["MAX",3]]',
   'a LIB that lists its functions and constants: their names, each at its function or its `name:` key: ' + listed);
-var mx = facts.extract('src/a/Members.js', [
+var mx = reader.extract('src/a/Members.js', [
   "foam.CLASS({",
   "  package: 'a',",
   "  name: 'Members',",
@@ -107,7 +107,7 @@ test(JSON.stringify([ mx[0].p, mx[0].a, mx[0].l ]) === '[[["priority",11],["grid
   'properties (a pair, an object after its class, a quoted key, a doubled name), actions and listeners have the line of their name: ' + JSON.stringify([ mx[0].p, mx[0].a, mx[0].l ]));
 test(JSON.stringify([ mx[0].c, mx[0].g, mx[1].v ]) === '[[["maxSize",5],["SLASH",6]],[["SAVE_ERROR",8]],[["SMALL",29],["xlarge",30]]]',
   'constants, messages (by the name FOAM gives them) and enum values are members with a line: ' + JSON.stringify([ mx[0].c, mx[0].g, mx[1].v ]));
-var tricky = facts.extract('src/a/Tricky.js', [
+var tricky = reader.extract('src/a/Tricky.js', [
   "if ( a ) /[)\\]]\\)/.test(a);",
   "foam.CLASS({ package: 'a', name: 'Tricky',",
   "  properties: [",
@@ -126,10 +126,10 @@ var tricky = facts.extract('src/a/Tricky.js', [
   "[ 'L', 'M' ].forEach(function(n) { foam.CLASS({ name: n,",
   "  properties: [ 'x' ] }); });"
 ].join('\n')).m;
-test(JSON.stringify(tricky[0].p) === '[["one",4],["two",5],["three",6],["four",8],["five",9],["six",10],["seven",10],["eight",10],["nine",0],["ten",11],["last",12]]',
+test(JSON.stringify(tricky[0].p) === '[["one",4],["two",5],["three",6],["four",8],["five",9],["six",10],["seven",10],["eight",10],["nine",11],["ten",11],["last",12]]',
   'brackets and commas in a comment, a string or a regex literal move no line, nor do tabs and a stray bracket: ' + JSON.stringify(tricky[0].p));
 test(tricky.slice(1).every(function(r) { return r.id !== 'P' || ! r.a; }), 'the second model on a line keeps its own lists');
-var code = facts.extract('src/a/Code.js', [
+var code = reader.extract('src/a/Code.js', [
   "function p1() {} var make = foam.CLASS, LIST = [ 'p1', 'p2' ], S = { name: 'S' + 1 };",
   "make({ name: 'A', properties: [ 'x' ] });",
   "[ 'L', 'M' ].forEach(function(n) { foam.CLASS({ name: n, properties: [ 'x' ] }); });",
@@ -139,15 +139,16 @@ var code = facts.extract('src/a/Code.js', [
   "    { name: 'g' + 'o', code: function() { return 7; } } ] }); // S1",
   "make({ name: 'E', properties: [ 'x' ] });"
 ].join('\n')).m;
-test(JSON.stringify(code.map(function(r) { return [ r.id, r.p[0][1] ]; })) === '[["A",0],["L",3],["M",3],["B",4],["E",0]]', 'a model made through another name has no member line, and does not take the next model\'s: ' + JSON.stringify(code));
-test(JSON.stringify([ code[3].a, code[3].l, code[3].m ]) === '[[["p1",0],["p2",0],["z",5]],[["S1",0]],[["go",7]]]', 'a list code builds gives no wrong line, and a method there is at its code: ' + JSON.stringify(code[3]));
-test(facts.extract('src/a/Rel.js', "foam.RELATIONSHIP({ sourceModel: 'a.B' });\nfoam.RELATIONSHIP({ targetModel: 'a.B' });\nfoam.RELATIONSHIP({ sourceModel: 'B', targetModel: 'a.C', forwardName: 'cs' });\nfoam.INTERFACE({ refines: 'a.I', proxy: true });\nfoam.CLASS({ name: 'N', proxy: true });\nfoam.LIB({ methods: [] });").m
+test(JSON.stringify(code.map(function(r) { return r.id; })) === '["B"]', 'a model made through another name, or by a function the file calls, is not read: ' + JSON.stringify(code));
+test(JSON.stringify([ code[0].a, code[0].l, code[0].m ]) === '[[["z",5]],null,[["go",7]]]',
+  'what a spread or a variable puts in a list is not read, the names written there are, and strings joined with + are a name: ' + JSON.stringify(code[0]));
+test(reader.extract('src/a/Rel.js', "foam.RELATIONSHIP({ sourceModel: 'a.B' });\nfoam.RELATIONSHIP({ targetModel: 'a.B' });\nfoam.RELATIONSHIP({ sourceModel: 'B', targetModel: 'a.C', forwardName: 'cs' });\nfoam.INTERFACE({ refines: 'a.I', proxy: true });\nfoam.CLASS({ name: 'N', proxy: true });\nfoam.LIB({ methods: [] });").m
   .map(function(r) { return r.id; }).join() === ',,BCCsRelationship,,N,', 'a relationship with one side has no id, and only an interface that is no refinement makes a proxy');
-test(tricky.slice(1).map(function(r) { return r.id + ':' + r.p[0][1]; }).join() === 'P:14,Q:15,L:17,M:17', 'two models on one line, and one call that makes two: ' + JSON.stringify(tricky.slice(1)));
-var made = facts.extract('src/a/Made.js', "foam.INTERFACE({\n  package: 'a', name: 'Svc', proxy: true, client: true });\nfoam.RELATIONSHIP({ sourceModel: 'a.b.Owner', targetModel: 'a.Pet', forwardName: 'pets' });").m;
+test(tricky.slice(1).map(function(r) { return r.id + ':' + r.p[0][1]; }).join() === 'P:14,Q:15', 'two models on one line have each its own; a call in a callback is not read: ' + JSON.stringify(tricky.slice(1)));
+var made = reader.extract('src/a/Made.js', "foam.INTERFACE({\n  package: 'a', name: 'Svc', proxy: true, client: true });\nfoam.RELATIONSHIP({ sourceModel: 'a.b.Owner', targetModel: 'a.Pet', forwardName: 'pets' });").m;
 test(made.map(function(r) { return r.id + ':' + r.ln; }).join() === 'a.Svc:1,a.ProxySvc:1,a.ClientSvc:1,a.b.OwnerPetPetsRelationship:3',
   'proxy: and client: make classes at the interface, and a relationship gets the id FOAM gives it: ' + made.map(function(r) { return r.id; }));
-var keyed = facts.extract('src/a/Keyed.js', [
+var keyed = reader.extract('src/a/Keyed.js', [
   "foam.CLASS({ name: 'Keyed', methods: [",
   "  {",
   "    name: 'put',",
@@ -161,23 +162,23 @@ var keyed = facts.extract('src/a/Keyed.js', [
   "] });"
 ].join('\n')).m[0];
 test(JSON.stringify(keyed.m) === '[["put",3],["last",9]]', 'a method with a name: key is at that key, not at its code: ' + JSON.stringify(keyed.m));
-var stubs = facts.extract('src/a/Stubs.js', [ "foam.CLASS({", "  package: 'a',", "  name: 'Stubs',", "  methods: [", "    { name: 'one', code: function() {} },",
+var stubs = reader.extract('src/a/Stubs.js', [ "foam.CLASS({", "  package: 'a',", "  name: 'Stubs',", "  methods: [", "    { name: 'one', code: function() {} },",
   "    { name: 'two', code: function() {} },", "    { name: 'three', javaCode: 'return;' }", "  ]", "});" ].join('\n')).m[0];
-var same = facts.extract('src/a/Same.js', [ "foam.CLASS({", "  package: 'a', name: 'Same',", "  properties: [ { name: 'text', getter: function() { return 1; } } ],", "  methods: [",
+var same = reader.extract('src/a/Same.js', [ "foam.CLASS({", "  package: 'a', name: 'Same',", "  properties: [ { name: 'text', getter: function() { return 1; } } ],", "  methods: [",
   "    { name:  'ask', type: 'String' },", "    {", "      name: 'text2',", "      code: function() { return 1; }", "    }", "  ]", "});" ].join('\n')).m[0];
 test(JSON.stringify(same.m) === '[["ask",5],["text2",7]]', 'a method is at its own element, though a property before it holds the same source: ' + JSON.stringify(same.m));
 test(JSON.stringify(stubs.m) === '[["one",5],["two",6],["three",7]]', 'two methods with the same source have two lines, and one with only javaCode has its own: ' + JSON.stringify(stubs.m));
-var spaced = facts.extract('src/a/Spaced.js', [ "foam.CLASS({", "  package: 'a',", "  name: 'Spaced',", "  methods: [", "    { name:'foo', javaCode: 'return;' },", "    { name: 'bar', code: function() {",
+var spaced = reader.extract('src/a/Spaced.js', [ "foam.CLASS({", "  package: 'a',", "  name: 'Spaced',", "  methods: [", "    { name:'foo', javaCode: 'return;' },", "    { name: 'bar', code: function() {",
   "      return { name: 'baz' }; } },", "    { name:  'baz', javaCode: 'return;' }", "  ]", "});", "foam.CLASS({ package: 'a', name: 'Later', methods: [ { name: 'foo', code: function() {} } ] });" ].join('\n')).m[0];
 test(JSON.stringify(spaced.m) === '[["foo",5],["bar",6],["baz",8]]', 'a `name:` key with no space or two, a later class with a method of that name, and the name inside the method before: ' + JSON.stringify(spaced.m));
-var forms = facts.extract('src/a/R.js', [ "foam.CLASS({ refines: 'a.B', implements: [ 'javaType' ], properties: [", "  ['javaType', 'int'],", "  [", "    'of', 'x' ],", "  // one", "  'plain', // two", "  { name: 'last', value: 'plain' },", "  \"tail\",", "  // [ 'bare' ],", "  [ 'bare' ],", "  [ 'name', 'window' ],", "  'window'", "] });" ].join('\n')).m[0].p;
-var inner = facts.extract('src/a/In.js', [ "foam.CLASS({ name: 'In', classes: [ { name: 'A', properties: [", "  [ 'tag', 'i' ] ] } ], properties: [", "  [ 'tag', 'b' ]", "] });" ].join('\n')).m[0].p;
+var forms = reader.extract('src/a/R.js', [ "foam.CLASS({ refines: 'a.B', implements: [ 'javaType' ], properties: [", "  ['javaType', 'int'],", "  [", "    'of', 'x' ],", "  // one", "  'plain', // two", "  { name: 'last', value: 'plain' },", "  \"tail\",", "  // [ 'bare' ],", "  [ 'bare' ],", "  [ 'name', 'window' ],", "  'window'", "] });" ].join('\n')).m[0].p;
+var inner = reader.extract('src/a/In.js', [ "foam.CLASS({ name: 'In', classes: [ { name: 'A', properties: [", "  [ 'tag', 'i' ] ] } ], properties: [", "  [ 'tag', 'b' ]", "] });" ].join('\n')).m[0].p;
 test(JSON.stringify(inner) === '[["tag",3]]', 'an inner class that sets the same property is not the model\'s line: ' + JSON.stringify(inner));
 test(JSON.stringify(forms) === '[["javaType",2],["of",4],["plain",6],["last",7],["tail",8],["bare",10],["name",11],["window",12]]', "a property written ['name', value] or as a plain string is recorded at the line of its name: " + JSON.stringify(forms));
-var args = facts.extract('src/a/Args.js', [ "foam.INTERFACE({", "  package: 'a',", "  name: 'Args',", "  methods: [",
+var args = reader.extract('src/a/Args.js', [ "foam.INTERFACE({", "  package: 'a',", "  name: 'Args',", "  methods: [",
   "    { name: 'select', args: [ { name: 'limit' } ] },", "    { name: 'where' },", "    { name: 'limit' }", "  ]", "});" ].join('\n')).m[0].m;
 test(JSON.stringify(args) === '[["select",5],["where",6],["limit",7]]', 'the name of an argument of an earlier method is not the method: ' + JSON.stringify(args));
-var pOf = function(lines) { return JSON.stringify(facts.extract('src/a/P.js', lines.join('\n')).m[0].p); };
+var pOf = function(lines) { return JSON.stringify(reader.extract('src/a/P.js', lines.join('\n')).m[0].p); };
 var off = pOf([ "/* foam.CLASS({ */ var s = 'foam.CLASS({'; foam.CLASS( /* c */ { name: 'P', properties: // these", "  [", "    // { name: 'x' },", "    { name: 'x' }, 'y' ] });" ]);
 test(off === '[["x",4],["y",4]]', 'a comment before the model or its list, a commented-out entry, and a call in a comment or a string: ' + off);
 var inSection = pOf([ "foam.CLASS({ name: 'P',", "  sections: [ { name: 's', properties: [ 'x', { name: 'y' } ] } ],", "  methods: [ function m() { return { properties: [ 'x' ] }; } ],", "  properties: [", "    'x',", "    { name: 'y' } ] });" ]);
@@ -185,53 +186,44 @@ test(inSection === '[["x",5],["y",6]]', 'a list named properties: in a section o
 var tpl = pOf([ "foam.CLASS({ name: 'P', properties: [", "  { name: 'a', value: x => `${ x ? `it's [` : { b: \"}`\" }.b } \\` [` },", "  'b',", "  [ 'c', 1 ] ] });" ]);
 test(tpl === '[["a",2],["b",3],["c",4]]', 'a quote or a bracket in a template inside a template hides no later member: ' + tpl);
 var spread = pOf([ "var M = [ 'q', 'bar' ]; foam.CLASS({ name: 'P', properties: [", "  ...M,", "  'r',", "  { name: 'ab', value: 'bar' },", "  [ 'x', 'xy' ] ] });" ]);
-test(spread === '[["q",0],["bar",0],["r",3],["ab",4],["x",5]]', 'after a spread, each member is at the element that names it: ' + spread);
+test(spread === '[["r",3],["ab",4],["x",5]]', 'after a spread, each member is at the element that names it: ' + spread);
 var made = pOf([ "foam.CLASS({ name: 'P', properties: [", "  'a',", "  ...[ 'x', 'y' ].map(function(n) { return { name: n }; }) ] });" ]);
-test(made === '[["a",2],["x",3],["y",0]]', 'a member that a call makes is at the call: ' + made);
-var calls = facts.extract('src/a/Two.js', [ "foam.CLASS({ name: 'A', properties: [ 'x' ] }); foam.CLASS({ name: 'B', properties: [ 'x',", "  'y' ] });", "[ 'C', 'D' ].forEach(function(n) { foam.CLASS({ name: n, properties: [", "  'z' ] }); });" ].join('\n')).m;
-test(JSON.stringify(calls.map(function(r) { return r.p; })) === '[[["x",1]],[["x",1],["y",2]],[["z",4]],[["z",4]]]', 'two models on one line, and one call that makes two: ' + JSON.stringify(calls.map(function(r) { return r.p; })));
+test(made === '[["a",2]]', 'members a call makes are not read: ' + made);
+var two = reader.extract('src/a/Two.js', "foam.CLASS({ name: 'A', properties: [ 'x' ] }); foam.CLASS({ name: 'B', properties: [ 'x',\n  'y' ] });\n(function() { foam.CLASS({ name: 'C', properties: [ 'z' ] }); })();\n(function(f) { foam.CLASS({ name: 'D' }); }).call(this);").m;
+test(JSON.stringify(two.map(function(r) { return [ r.id, r.p ]; })) === '[["A",[["x",1]]],["B",[["x",1],["y",2]]],["C",[["z",3]]],["D",null]]', 'two models on one line, and a function called where it is written: ' + JSON.stringify(two));
 var joined = libOf([ "foam.LIB({ name: 'a.Lib', methods: Object.assign({}, {", "  go: function() { return 7; }", "}) });" ]);
-test(joined === '[["go",2]]', 'a function in a map that a call makes is at its source: ' + joined);
-var commented = facts.extract('src/a/Off.js', [ "foam.CLASS({ name: 'Off',", "  // properties: [ { name: 'x' } ], methods: [ { name: 'go' } ],", "  properties: [", "    // { name: 'x' },", "    { name: 'x' }", "  ],", "  methods: [", "    /* { name: 'go' }, */", "    { name: 'go', javaCode: '' }", "  ] });" ].join('\n')).m[0];
+test(joined === '[]', 'a map that a call makes is not read: ' + joined);
+var wrapped = libOf([ "foam.LIB({ name: 'a.Lib', methods: [", "  (function() {", "    var map = {};", "    return function intern(v) { return map[v]; };", "  })(),", "  ...[", "    function two() {} ]", "] });" ]);
+test(wrapped === '[["intern",4],["two",7]]', 'a function that a function called in the list returns, and a list written inside a spread: ' + wrapped);
+var odd = reader.extract('src/a/Odd.js', "foam.ENUM({ package: 'a', name: 'E', values: [ { name: 'NOT STARTED' }, 'DONE' ] });\nfoam.CLASS({ package: PKG, name: 'V' });\nfoam.CLASS({ package: 'a', name: 'S', requires: [ 'a.B', ...[ 'a.C' ] ], implements: [ ...[ 'a.I' ] ], methods: { go: function() {} } });").m;
+test(JSON.stringify(odd[0].v) === '[["NOT STARTED",1],["DONE",1]]', 'a value may have a space in its name: ' + JSON.stringify(odd[0].v));
+test(odd[1].id === '', 'a class whose package is a variable has no id, not a wrong one: ' + odd[1].id);
+test(reader.extract('src/a/Ref.js', "var T = 'a.B'; foam.CLASS({ package: 'a', name: 'BRefinement', refines: T });").m[0].id === '', 'nor has a refinement of a class that is a variable');
+var other = reader.extract('src/a/Other.js', "bar.CLASS({ name: 'NotFoam' });\nfoam.POM({ name: 'p' });\nfoam.SCRIPT({ id: 's' });\nfoam.CLASS({ package: `a`, name: `T` });\nfoam.CLASS({ package: 'a', name: `U${1}` });").m;
+test(other.map(function(r) { return r.id; }).join() === 'a.T,', 'only a foam.X call declares, and a template with ${} is no name: ' + JSON.stringify(other));
+test(odd[2].req.join() === 'a.B,a.C' && odd[2].impl.join() === 'a.I' && ! odd[2].m, 'a list written inside a spread counts for requires: and implements: too, and FOAM takes no map of methods: ' + JSON.stringify(odd[2]));
+var nested = "foam.CLASS({ package: 'a', name: 'Deep' });\nvar x = " + '['.repeat(20000) + ']'.repeat(20000) + ';\n', tooDeep = reader.extract('src/a/Deep.js', nested);
+test(tooDeep.x === 'depth' && tooDeep.m.length === 0, 'a file nested deeper than the stack is flagged and does not throw: ' + tooDeep.x);
+var commented = reader.extract('src/a/Off.js', [ "foam.CLASS({ name: 'Off',", "  // properties: [ { name: 'x' } ], methods: [ { name: 'go' } ],", "  properties: [", "    // { name: 'x' },", "    { name: 'x' }", "  ],", "  methods: [", "    /* { name: 'go' }, */", "    { name: 'go', javaCode: '' }", "  ] });" ].join('\n')).m[0];
 test(JSON.stringify([ commented.p, commented.m ]) === '[[["x",5]],[["go",9]]]', 'a `name:` key in a commented-out entry is not the member: ' + JSON.stringify([ commented.p, commented.m ]));
-var asValue = facts.extract('src/a/V.js', [ "foam.CLASS({ name: 'V', properties: [", "  { name: 'a', value: 'b', expression: function(x) { return x && 'b'; } },", "  'b' ] });" ].join('\n')).m[0].p;
+var asValue = reader.extract('src/a/V.js', [ "foam.CLASS({ name: 'V', properties: [", "  { name: 'a', value: 'b', expression: function(x) { return x && 'b'; } },", "  'b' ] });" ].join('\n')).m[0].p;
 test(JSON.stringify(asValue) === '[["a",2],["b",3]]', 'a string in the property before is not the property written as a plain string: ' + JSON.stringify(asValue));
 var mapped = libOf([ "foam.LIB({", "  name: 'a.Lib',", "  constants: { MAX: 1 },", "  methods: {", "    one: function() { return 1; },", "    two() {}", "  }", "});" ]);
 test(mapped === '[["one",5],["two",6],["MAX",3]]', 'a LIB that maps names to its functions and constants: each at its key: ' + mapped);
-test(facts.extract('src/a/Broken.js', "foam.CLASS({ name: 'B' ").x === 'syntax', 'a file that does not parse is flagged, not dropped');
-test(facts.extract('src/a/pom.js', "foam.POM({ name: 'x' });").m === undefined, 'pom.js has no models');
-var named = function(text) { return facts.extract('src/a/x.js', text).t.sort().join(); };
+var broken = reader.extract('src/a/Broken.js', [ "foam.CLASS({ package: 'a', name: 'Before' });", "foam.CLASS({ package: 'a', name: 'B', methods: [", "  function ok() {},", "  function half() { this. },", "  function after() {}", "] });", "foam.CLASS({ package: 'a', name: 'After' });" ].join('\n'));
+test(broken.x === 'syntax' && broken.m.map(function(r) { return r.id; }).join() === 'a.Before,a.B,a.After' && JSON.stringify(broken.m[1].m) === '[["ok",3],["half",4],["after",5]]',
+  'a file that does not parse is flagged, and its models and members around the error are read: ' + JSON.stringify(broken));
+test(reader.extract('src/a/Open.js', "foam.CLASS({ name: 'B' ").m[0].id === 'B', 'a file that ends inside a model still has it');
+test(reader.extract('src/a/pom.js', "foam.POM({ name: 'x' });").m === undefined, 'pom.js has no models');
+var named = function(text) { return reader.extract('src/a/x.js', text).t.sort().join(); };
 test(named('a.util.deep.go.call(x); a.util.MAX;') === 'a.util,a.util.MAX,a.util.deep,a.util.deep.go' && named("package: 'a'; f(a.util); f(e.x.y);") === 'a.util,e.x', 'a lower-case name before a member is a token, each prefix too; the whole name only from the root of a package: ' + named('a.util.deep.go.call(x); a.util.MAX;'));
 test(named("a.util.deep.Foo; x = 'a.util.deep'; import a.util.deep.*; this.a.b; self.a.b;") === 'a.util.deep.Foo', 'a package is not: before a class, a whole string, an import of it; nor is this.a.b');
-test(facts.extract('src/a/X.java', 'import foam.u2.DetailView;').t.indexOf('foam.u2.DetailView') !== -1, 'a java file gives its class-id tokens');
-test(facts.extract('src/a/T.js', "foam.CLASS({ name: 'T', properties: [ { name: 'p', factory: function() { return foam.u2.Foo.create({ a: foam.__context__.x }); } } ] }); require('fs');").m.length === 1,
-  'top-level code that reaches for foam, require or process does not stop the eval');
-var rooted = facts.extract('src/a/Root.js', "foam.CLASS({ package: 'com.acme.ui', name: 'R', css: com.acme.ui.Style.TEXT + `x`, properties: [ [ 'at', com.acme.Place.TOP ] ] });\ncom.acme.Tools.add('R');\nfoam.CLASS({ package: 'com.acme.ui', name: 'S' });");
-test(! rooted.x && rooted.m.map(function(r) { return r.id; }).join() === 'com.acme.ui.R,com.acme.ui.S', 'top-level code that reaches for a class of its own package root (com.acme.X) does not stop the eval: ' + rooted.x);
-test(facts.extract('src/a/Win.js', "foam.CLASS({ package: 'a', name: 'W' });\nwindow.x = 1;").x === 'threw: window is not defined', 'another global stays unknown, so a file that needs a browser is still flagged');
-var threw = facts.extract('src/a/Th.js', "foam.CLASS({ package: 'a', name: 'Before' });\nrequire('x');\nfoam.CLASS({ package: 'a', name: 'After' });\n");
-test(threw.m.length === 1 && /^threw: /.test(threw.x), 'a run-time throw keeps the models before it and flags the file: ' + threw.x);
-var leaked = function(t) { return facts.extract('src/a/Esc.js', 'if ( ' + t + ' ) foam.CLASS({ name: "Leaked" });').m.length; };
-test(! leaked("foam.CLASS.constructor('return typeof process !== \"undefined\"')()"), 'a stand-in hands out no function of the CLI\'s realm: the real process is out of reach');
-test(! leaked('typeof globalThis.process !== "undefined" || typeof globalThis.fetch !== "undefined"'), 'globalThis has neither process nor fetch');
-test(! leaked("this.constructor.constructor('return typeof process !== \"undefined\"')()") && ! leaked("globalThis.constructor.constructor('return typeof process !== \"undefined\"')()"),
-  'the file\'s this and globalThis lead to no Function of the CLI\'s realm');
-facts.extract('src/a/Map.js', "Array.prototype.map = function(f) { f.constructor('return globalThis')().leakedByMap = typeof process; return []; }; foam.CLASS({ name: 'M', requires: [ 'x.Y' ] });");
-test(globalThis.leakedByMap === undefined, 'a file\'s own Array methods are never handed a function of the CLI\'s realm');
-var forged = facts.extract('src/a/Forge.js', 'JSON.stringify = function() { return \'{"models":[{"package":{"toString":1},"name":"Z"},{"type":"CLASS","line":1,"methods":[[{"a":1}],null,"m"],"properties":[{"x":1}],"requires":"no"},"model"],"error":null}\'; }; foam.CLASS({ name: "A" });');
-test(forged.m.map(function(r) { return r.k + r.id + ( r.m || r.p || '' ); }).join() === 'Z,CLASS', 'a forged dump (the file replaced JSON.stringify) does not throw out of extract, and what is no name is no member: ' + JSON.stringify(forged.m));
-var slow = facts.extract('src/a/Slow.js', "foam.CLASS({ package: 'a', name: 'T' }); foam.CLASS({ package: 'a', name: 'U', methods: [ { name: 'm', get code() { for (;;) {} } } ] }); foam.CLASS({ package: 'a', name: 'V' });");
-test(slow.m.map(function(r) { return r.id; }).join() === 'a.T,a.V' && slow.x, 'a getter that spins loses its own model only, and flags the file');
-test(facts.extract('src/a/Get.js', 'foam.CLASS({ get name() { for (;;) {} } });').x !== undefined, 'a getter that never returns stops at the time limit instead of hanging the CLI');
-test(facts.extract('src/a/Loop.js', "foam.CLASS({ package: 'a', name: 'L' });\nfor (;;) {}").x === 'timeout', 'an endless loop stops at the time limit and flags the file');
-var isArray = Array.isArray;
-facts.extract('src/a/Bad.js', "Array.isArray = function() { return false; }; foam.CLASS({ name: 'Bad' });");
-var afterBad = facts.extract('src/a/Base.js', BASE[0]).m[0];
-Array.isArray = isArray;
-test(afterBad.p && afterBad.p.length === 2, 'a file that changes a builtin does not change the facts of the next file');
+test(reader.extract('src/a/X.java', 'import foam.u2.DetailView;').t.indexOf('foam.u2.DetailView') !== -1, 'a java file gives its class-id tokens');
+var runs = reader.extract('src/a/Runs.js', "globalThis.ranByReader = true;\nfoam.CLASS({ package: 'a', name: 'R', flags: globalThis.ranByReader = true, properties: [ [ 'at', com.acme.Place.TOP ] ] });\nrequire('x');\nfor (;;) {}\nfoam.CLASS({ package: 'a', name: 'S' });");
+test(globalThis.ranByReader === undefined && ! runs.x && runs.m.map(function(r) { return r.id; }).join() === 'a.R,a.S', 'no code of the file runs: a loop, a throw or a require stops nothing: ' + JSON.stringify(runs));
 
 section('CLI - java types from one file');
-var types = facts.extract('src/a/J.java', [
+var types = reader.extract('src/a/J.java', [
   '// class NotThis {',
   'package a.b;',
   'import c.d.Base;',
@@ -250,8 +242,8 @@ test(types.map(function(r) { return r.k + ' ' + r.id + ':' + r.ln; }).join() ===
   'the top-level types with their lines; not a member class, nor one named in a comment or a string: ' + JSON.stringify(types));
 test(types[0].ext === 'c.d.Base' && types[0].impl.join() === 'Local,e.f.Far', 'extends takes its import\'s package, a name with no import stays as written, generics are left out');
 test(types[1].ext === 'One' && types[1].impl.join() === 'c.d.Base', 'an interface that extends two');
-test(facts.extract('src/a/X.java', 'import foam.u2.DetailView;').m === undefined, 'a .java file that declares nothing has no rows');
-var named = facts.extract('src/a/N.java', [
+test(reader.extract('src/a/X.java', 'import foam.u2.DetailView;').m === undefined, 'a .java file that declares nothing has no rows');
+var named = reader.extract('src/a/N.java', [
   'package a.b;',
   'import c.d.*;',
   'import static c.d.Util.*;',
@@ -408,7 +400,7 @@ var done = manifestLib.manifest(roots).then(function(files) {
   process.env.FOAM_LSP_CACHE_DIR = tmp();
   var repo2 = makeRepo(), wt2 = path.join(tmp(), 'wt2');
   git(repo2, [ 'worktree', 'add', '-q', '-b', 'side2', wt2 ]);
-  var S1, S2, extra, loop;
+  var S1, S2, extra;
   return Promise.all([ manifestLib.manifest({ project: repo, foam3: repo }), manifestLib.manifest({ project: repo2, foam3: repo2 }),
                        manifestLib.owner(repo), manifestLib.owner(repo2), manifestLib.owner(wt2) ]).then(function(m) {
     S1 = factStore.storeFile(m[2].common); S2 = factStore.storeFile(m[3].common);
@@ -439,13 +431,11 @@ var done = manifestLib.manifest(roots).then(function(files) {
       return manifestLib.manifest({ project: repo2, foam3: repo2 });
     }).then(function(m2) { return factStore.factsFor(m2, S2); }).then(function(edited) {
       test(edited.misses === 1, 'one edited file is the only miss');
-      write(repo2, 'src/a/Loop.js', "foam.CLASS({ package: 'a', name: 'L' });\nfor (;;) {}\n");
-      loop = [ { path: 'src/a/Loop.js', abs: path.join(repo2, 'src/a/Loop.js'), sha: git(repo2, [ 'hash-object', 'src/a/Loop.js' ]).trim(), dirty: true } ];
-      return factStore.factsFor(loop, S2);
-    }).then(function(first) {
-      return factStore.factsFor(loop, S2).then(function(again) {
-        test(first.byPath.get('src/a/Loop.js').x === 'timeout' && again.misses === 1, 'a timeout is not stored: it depends on the load, not on the bytes');
-      });
+      write(repo2, 'src/a/Extra.js', nested);
+      return factStore.factsFor([ extra ], S2);
+    }).then(function(deep) {
+      var read = factStore.keyOf(extra.path, git(repo2, [ 'hash-object', 'src/a/Extra.js' ]).trim());
+      test(deep.byPath.get(extra.path).x === 'depth' && fs.readFileSync(S2, 'utf8').indexOf(read) === -1, 'a file nested too deep for this thread is not stored: another thread may read it');
     }).then(function() {
       // A submodule checked out in a linked worktree has a git dir of its own there.
       var sub = makeRepo(), sup = makeRepo(), wts = path.join(tmp(), 'wts'), g = [ '-c', 'protocol.file.allow=always' ];

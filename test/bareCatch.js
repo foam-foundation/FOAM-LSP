@@ -36,9 +36,9 @@ function scanBareCatches(roots) {
     catch (e) { test(false, 'bare-catch scan: read dir ' + dir + ' — ' + e.message); return; }
     for ( var i = 0 ; i < names.length ; i++ ) {
       // Vendor and generated trees (the VS Code extension's node_modules,
-      // compiled out/) are not ours to scan.
+      // compiled out/, the copied parser) are not ours to scan.
       if ( names[i].charAt(0) === '.' )                continue;
-      if ( names[i] === 'node_modules' )               continue;
+      if ( names[i] === 'node_modules' || names[i] === 'acorn' ) continue;
       if ( names[i] === 'build' || names[i] === 'out' ) continue;
       var p = path.join(dir, names[i]);
       var st = fs.lstatSync(p);
