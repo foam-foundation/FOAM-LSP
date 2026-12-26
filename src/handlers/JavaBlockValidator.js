@@ -19,7 +19,8 @@ foam.CLASS({
     // The model keys whose value is Java with getters of this class in it.
     JAVA_KEYS: { javaCode: true, javaPreSet: true, javaPostSet: true, javaFactory: true, javaGetter: true },
     // getX() of these is no property of the class.
-    NO_PROPERTY: { x: true, class: true, classInfo: true, ownClassInfo: true, instance: true, logger: true }
+    NO_PROPERTY: { x: true, class: true, classInfo: true, ownClassInfo: true, instance: true, logger: true,
+      primaryKey: true, declaringClass: true }
   },
 
   properties: [
@@ -119,9 +120,11 @@ foam.CLASS({
           var t = toks[i], m = t.word && /^(?:get|set)([A-Z]\w*)$/.exec(t.v);
           if ( ! m || toks[i + 1].v !== '(' || i && /^([.)\]]|::)$/.test(toks[i - 1].v) ) continue;
           var name = m[1].charAt(0).toLowerCase() + m[1].slice(1);
-          if ( this.NO_PROPERTY[name] || propNames[name.toLowerCase()] || other[t.v] || other[name.toLowerCase()] ) continue;
+          if ( this.NO_PROPERTY[name] || propNames[name.toLowerCase()] || other.names[t.v] || other.names[name.toLowerCase()] ) continue;
           var row = this.binder.at(fullText, base + t.s, opt_path);
           if ( ! row || row.why !== 'no such member' ) continue;
+          // A static import of a class nothing declares may bring in any name.
+          if ( ! other.statics.every(function(id) { return this.binder.knows(id); }, this) ) continue;
           this.add_(diagnostics, fullText, base + t.s, t.v.length, this.Diagnostic.INFORMATION,
             "Property '" + name + "' not found on " + classId);
         }
@@ -129,9 +132,10 @@ foam.CLASS({
     },
 
     function otherGetters_(model, classId) {
-      /** The getters that no property makes: those of imports, and the methods an
-       *  `import static` brings in. Null when Java code of an unknown class is inherited. */
-      var out = Object.create(null);
+      /** The getters that no property makes: { names: those of imports, and the methods
+       *  an `import static` brings in, statics: classes imported whole that are not
+       *  loaded }. Null when javaExtends brings in a Java class. */
+      var out = Object.create(null), statics = [];
       var from = [ model ].concat(this.index.memberSources(classId, model).map(function(id) {
         var cls = this.index.getClass(id);
         return cls && cls.model_;
@@ -139,7 +143,7 @@ foam.CLASS({
       for ( var i = 0 ; i < from.length ; i++ ) {
         // javaExtends of a class above brings in the methods of a Java class.
         // A list is there, empty, on a loaded interface.
-        if ( this.named_(from[i].javaExtends) || from[i] === model && this.named_(from[i].javaImplements) ) return null;
+        if ( this.named_(from[i].javaExtends) ) return null;
         ( from[i].imports || [] ).forEach(function(imp) {
           var name = typeof imp === 'string' ? imp : imp && imp.name;
           if ( ! name ) return;
@@ -150,13 +154,11 @@ foam.CLASS({
         for ( var j = 0 ; j < javaImports.length ; j++ ) {
           var m = /^static\s+([\w.]+)\.(\w+|\*)$/.exec(javaImports[j]);
           if ( m && m[2] !== '*' ) out[m[2]] = true;
-          else if ( m ) {
-            if ( ! this.index.classExists(m[1]) ) return null;
-            this.staticNames_(m[1]).forEach(function(name) { out[name] = true; });
-          }
+          else if ( m && this.index.classExists(m[1]) ) this.staticNames_(m[1]).forEach(function(name) { out[name] = true; });
+          else if ( m ) statics.push(m[1]);
         }
       }
-      return out;
+      return { names: out, statics: statics };
     },
 
     function staticNames_(classId) {

@@ -340,6 +340,11 @@ foam.CLASS({
       return !! ( this.req_.open.has(id) || this.world.classId(id) || this.javaFile_(id) );
     },
 
+    function knows(id) {
+      /** Whether a model or a .java file declares the class; asked right after at(). */
+      return this.known_(id);
+    },
+
     function javaFile_(id) {
       /** { ctx, type } of the hand-written .java file that declares `id`, or a class around it, else null. */
       var open = this.req_.open.get(id);
