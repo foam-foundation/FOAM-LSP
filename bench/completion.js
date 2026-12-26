@@ -106,7 +106,8 @@ function answers(root, checkout, corpus, positions, out, per) {
       asked = [];
       const c = timed(function() { return complete(half, positionAt(half, head.length), uri); });
       const items = c.got ? c.got.items : [];
-      row.cases.push({ size: items.length, ms: c.ms, error: c.error, asked: Array.from(new Set(asked)).slice(-4),
+      const guess = items.length && /\*Guess: ([^*]*)\*/.exec(JSON.stringify(items[0].documentation));
+      row.cases.push({ size: items.length, ms: c.ms, error: c.error, guess: guess ? guess[1] : undefined, asked: Array.from(new Set(asked)).slice(-4),
         has: items.some(function(i) { return String(i.label).replace(/\(.*$/, '') === r.name; }) });
     });
     result.push(row);
@@ -178,7 +179,7 @@ function judge(root, corpus, positions, oldFile, newFile, out, per) {
     const r = { set: row.set, what: row.what, cases: [], miss: [] };
     now.rows[i].cases.forEach(function(n, k) {
       const o = old.rows[i].cases[k];
-      const c = { name: CASES[k], old: verdict(row, o, classes), now: verdict(row, n, classes),
+      const c = { name: CASES[k], old: verdict(row, o, classes), now: verdict(row, n, classes), guess: n.guess,
         osize: o.size, size: n.size, oms: o.ms, ms: n.ms, errors: n.error ? 1 : 0 };
       r.cases.push(c);
       if ( c.old === 'right' && c.now !== 'right' || c.now === 'wrong' )
@@ -216,6 +217,7 @@ function report(results, outDir, held) {
       r.cases.forEach(function(c) {
         if ( ! /^JDK/.test(r.what) ) add(lists, r.set + ' | ' + c.name, c.old, c.now);
         add(lists, r.set + ' | ' + r.what, c.old, c.now);
+        if ( c.guess ) add(lists, r.set + ' | guess: ' + c.guess, c.old, c.now);
       });
       if ( r.token ) { add(tokens, r.set + ' | all', r.token.old, r.token.now); add(tokens, r.set + ' | ' + r.what, r.token.old, r.token.now); }
       if ( /tuned/.test(r.set) ) misses.push.apply(misses, r.miss);

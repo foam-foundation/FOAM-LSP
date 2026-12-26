@@ -187,6 +187,8 @@ foam.CLASS({
         });
       }
 
+      Array.prototype.push.apply(items, this.restItems_(classId));
+
       // Required classes (model-first, text fallback) — this.ShortName is available
       var requiresMap = this.cache.resolveRequiresMap(opt_uri, text, position.line);
       for ( var alias in requiresMap ) {
@@ -761,7 +763,38 @@ foam.CLASS({
         });
       }
 
+      Array.prototype.push.apply(items, this.restItems_(classId));
       return { isIncomplete: false, items: items };
+    },
+
+    function restItems_(classId) {
+      /**
+       * A loaded class's constants and messages. A class FOAM did not load, as a test's
+       * is, gets every member its files write.
+       */
+      var items = [], seen = new Set();
+      var add = function(name, kind, detail) {
+        if ( seen.has(name) ) return;
+        seen.add(name);
+        items.push({ label: name, kind: kind === 2 ? 2 : kind, detail: detail, insertText: kind === 2 ? name + '()' : name, sortText: '!2_' + name });
+      };
+      var cls = classId && this.index.classExists(classId) && this.index.getClass(classId);
+      if ( cls ) {
+        cls.getAxiomsByClass(foam.lang.Constant).forEach(function(a) { add(a.name, 21, 'constant'); });
+        cls.getAxiomsByClass(foam.i18n.MessageAxiom).forEach(function(a) { add(a.name, 21, 'message'); });
+        return items;
+      }
+      if ( ! classId ) return items;
+      this.resolver.binder.world.sources(classId).forEach(function(from) {
+        from.rows.forEach(function(r) {
+          r.model.members.forEach(function(m) {
+            if ( m.kind === 'requires' || m.kind === 'imports' || m.kind === 'classes' || m.kind === 'topics' ) return;
+            var call = m.kind === 'methods' || m.kind === 'actions' || m.kind === 'listeners';
+            add(m.name, call ? 2 : m.kind === 'properties' ? 10 : 21, from.id);
+          });
+        });
+      });
+      return items;
     },
 
     function getRequiredClassItems(classId) {
