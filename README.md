@@ -173,6 +173,7 @@ File text ──► FileModelCache.parseFileModels()
 - **Permissioned properties**: a property flagged `readPermissionRequired`, `writePermissionRequired`, `updatePermissionRequired` or `columnPermissionRequired` (set on it or inherited) says which permissions grant access, e.g. `user.ro.created` or `user.rw.created`
 - **Java block getters/setters**: shows return/parameter types inside `javaCode` blocks
 - **Java block type names**: resolves FOAM class names inside Java blocks
+- **Which name**: hover, type definition and signature help describe what go-to-definition opens. A variable shows its class. Where the class of a receiver is not known they say nothing, and a hover that is a guess says so
 
 ### Go-to-Definition
 - Classes in `extends:`, `requires:`, `of:` → navigates to source file
@@ -544,6 +545,7 @@ cd <foam3 or app root> && node <FOAM-LSP>/test/run.js
 - Flag-aware file index (test classes not flagged as unknown)
 - Java block completions (getters/setters, variable.method, empty-line)
 - Java block hover (getter types, class name resolution)
+- `bench/hover.js`: hover and signature help judged against the classes a running app and a compiler saw
 - ReferencesHandler (subclasses, implementors)
 
 ### FOAM Test Framework
