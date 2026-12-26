@@ -68,17 +68,17 @@ section('runner - the watchdog');
 section('runner - a split run');
 (function() {
   var parallel = require('./parallel');
-  var groups = parallel.split([ 'cli', 'textStore', 'aNewGroup', 'foamTests' ], 2);
-  test(groups.length === 2 && groups[0].join() === 'cli,textStore,aNewGroup' && groups[1].join() === 'foamTests',
-    'tied groups stay together, a group with no time is placed, foamTests is alone (' + JSON.stringify(groups) + ')');
+  var groups = parallel.split([ 'cli', 'textStore', 'aNewGroup', 'foamTests' ], 2, [ 'foamTests' ]);
+  test(JSON.stringify(groups) === '[["textStore"],["cli","aNewGroup"],["foamTests"]]',
+    'the slowest first, a group with no time is placed, foamTests is alone and last (' + JSON.stringify(groups) + ')');
 
   // The processes are stand-ins: a preload answers for each in place of run.js.
   var dir = fs.mkdtempSync(path.join(os.tmpdir(), 's-')), probe = path.join(dir, 'probe.js'), seen = path.join(dir, 'seen');
-  function split(child) {
+  function split(child, silentMs) {
     fs.writeFileSync(probe, "var fs = require('fs'), list = process.argv[2] || '';" +
       "function summary(p, f) { fs.writeSync(2, '=== SUMMARY ===\\n' + p + ' passed, ' + f + ' failed\\n'); }" +
       "if ( /run\\.js$/.test(process.argv[1]) ) {" +
-      " if ( /^--jobs/.test(list) ) { var real = setTimeout; global.setTimeout = function(f, ms) { return real(f, ms === 300000 ? 3000 : ms); }; }" +
+      " if ( /^--jobs/.test(list) ) { var real = setTimeout; global.setTimeout = function(f, ms) { return real(f, ms === 300000 ? " + ( silentMs || 60000 ) + " : ms); }; }" +
       " else { fs.appendFileSync(" + JSON.stringify(seen) + ", list + ',');" +
       "  var bad = list.split(',').indexOf('roots') !== -1;" + child + " } }");
     var env = Object.assign({}, process.env, { NODE_OPTIONS: '--require=' + JSON.stringify(probe) });
@@ -92,17 +92,43 @@ section('runner - a split run');
       .stderr.split('Available: ')[1].trim().split(', ');
     var ran = fs.readFileSync(seen, 'utf8').split(',').filter(Boolean);
     test(ran.sort().join() === all.sort().join(), 'every group runs exactly once');
-    test(r.status === 0 && /6 passed, 0 failed/.test(r.stderr), 'one summary adds the processes up (' + r.status + ')');
+    test(r.status === 0 && /8 passed, 0 failed/.test(r.stderr), 'one summary adds the processes up (' + r.status + ')');
 
     [ [ "if ( bad ) process.exit(0);", /printed no summary \(exit 0\)/, 'a process that exits 0 with no summary' ],
       [ "if ( bad ) process.kill(process.pid, 'SIGKILL');", /printed no summary \(exit SIGKILL\)/, 'a process that is killed' ],
       [ "if ( bad ) { summary(2, 0); process.exit(1); }", /failed \(exit 1\)/, 'a process that exits 1 with nothing failed' ],
-      [ "if ( bad ) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);", /hung: no output/, 'a process that hangs' ],
+      [ "if ( bad ) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);", /hung: no output/, 'a process that hangs', 3000 ],
+      [ "if ( bad ) { summary(2, 0); process.kill(process.pid, 'SIGKILL'); }", /failed \(exit SIGKILL\)/, 'a process killed after its summary' ],
       [ "if ( bad ) { fs.writeSync(2, '  ✘ FAIL: the check\\n'); summary(1, 1); process.exit(1); }",
-        /=== TOTAL ===\n.*FAIL: the check\n5 passed, 1 failed/, 'a failed check, named again' ]
+        /=== TOTAL ===\n.*FAIL: the check\n7 passed, 1 failed/, 'a failed check, named again' ]
     ].forEach(function(c) {
-      var r = split(c[0] + ok);
+      var r = split(c[0] + ok, c[3]);
       test(r.status === 1 && c[1].test(r.stderr), c[2] + ' fails the run (' + r.status + ')');
     });
+
+    r = split("if ( bad ) { for ( var i = 0 ; i < 6 ; i++ ) { fs.writeSync(2, '.'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000); } }" + ok, 4000);
+    test(r.status === 0, 'a process that keeps printing is not hung, however long it takes (' + r.status + ')');
+
+    r = cp.spawnSync(process.execPath, [ path.join(__dirname, 'run.js'), '--jobs=4x' ], { encoding: 'utf8', timeout: 20000 });
+    test(r.status === 2 && /--jobs=4x/.test(r.stderr), 'a mistyped --jobs is refused (' + r.status + ')');
+
+    fs.writeFileSync(probe, "if ( /run\\.js$/.test(process.argv[1]) ) { var log = console.error; console.error = function(s) {" +
+      " if ( / passed, /.test(s) ) log('x'.repeat(1e6)); log.apply(console, arguments); }; }");
+    r = cp.spawnSync(process.execPath, [ path.join(__dirname, 'run.js'), 'roots' ],
+      { env: Object.assign({}, process.env, { NODE_OPTIONS: '--require=' + JSON.stringify(probe) }), encoding: 'utf8', timeout: 60000, maxBuffer: 1e8 });
+    test(/ passed, 0 failed\n$/.test(r.stderr), 'a run that wrote a lot still ends with its summary');
+
+    // Told to stop, it takes its processes with it.
+    fs.writeFileSync(probe, "if ( /run\\.js$/.test(process.argv[1]) && ! /^--jobs/.test(process.argv[2]) ) {" +
+      " require('fs').appendFileSync(" + JSON.stringify(seen) + ", process.pid + ',');" +
+      " Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000); }");
+    fs.writeFileSync(seen, '');
+    var env = Object.assign({}, process.env, { NODE_OPTIONS: '--require=' + JSON.stringify(probe) });
+    r = cp.spawnSync(process.execPath, [ path.join(__dirname, 'run.js'), '--jobs=2' ], { env: env, encoding: 'utf8', timeout: 4000 });
+    var alive = fs.readFileSync(seen, 'utf8').split(',').filter(Boolean).map(Number).filter(function(pid) {
+      try { process.kill(pid, 0); return true; } catch ( e ) { return false; }
+    });
+    test(fs.readFileSync(seen, 'utf8') !== '' && ! alive.length, 'a stopped run leaves none of its processes (' + alive.length + ')');
+    alive.forEach(function(pid) { process.kill(pid, 'SIGKILL'); });
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 })();

@@ -33,7 +33,7 @@ var CATEGORIES = [
 // instantly instead of after the ~2s pmake boot.
 var args      = process.argv.slice(2);
 var jobs      = args.reduce(function(n, a) { var m = /^--jobs=([1-9]\d*)$/.exec(a); return m ? +m[1] : n; }, 0);
-var requested = args.filter(function(a){ return ! /^--jobs=[1-9]/.test(a); })
+var requested = args.filter(function(a){ return ! /^--jobs=[1-9]\d*$/.test(a); })
   .join(',').split(',').map(function(s){ return s.trim(); }).filter(Boolean);
 var unknown   = requested.filter(function(c){ return CATEGORIES.indexOf(c) === -1; });
 if ( unknown.length ) {
@@ -50,7 +50,7 @@ var toRun = requested.length ?
 
 // The processes of a split run do everything below, each for its own groups.
 if ( jobs ) {
-  require('./parallel').run(toRun, jobs);
+  require('./parallel').run(toRun, jobs, OPT_IN);
   return;
 }
 
@@ -122,7 +122,8 @@ function runCategories() {
   function printSummaryAndExit() {
     h.section('SUMMARY');
     console.error(h.counters.passes + ' passed, ' + h.counters.failures + ' failed');
-    process.exit(h.counters.failures > 0 ? 1 : 0);
+    // Through a pipe the last lines are still queued; process.exit would drop them.
+    process.stderr.write('', function() { process.exit(h.counters.failures > 0 ? 1 : 0); });
   }
 
   // .catch guard: a category whose own async code forgets to catch its

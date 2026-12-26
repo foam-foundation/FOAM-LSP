@@ -394,7 +394,7 @@ so a collector added later cannot reintroduce duplicate rows.
 cd <foam3 or app root> && node <FOAM-LSP>/test/run.js
 
 # The same in N processes with one summary, foamTests included (CI uses 4).
-# test/parallel.js ties groups that must share a process; a new group needs no entry.
+# A new group needs no entry in test/parallel.js, only a slow one.
 node <FOAM-LSP>/test/run.js --jobs=4
 
 # One category (see test/run.js CATEGORIES for the full list —

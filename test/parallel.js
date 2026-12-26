@@ -11,39 +11,35 @@ var cp = require('child_process'), path = require('path');
 // Seconds on a CI runner, for the slow groups only; any other group counts as 1.
 var SECONDS = { textStore: 35, ftypechecks: 17, usageIndex: 14, lintCli: 13, cli: 11, jrl: 11, mcp: 11,
   foamIndex: 10, navigation: 6, foamTests: 5, runner: 3, editorFeatures: 3, lint: 3 };
-// textStore waits for cli through require.cache.
-var TIED = [ [ 'cli', 'textStore' ] ];
-// foamTests loads test-flagged poms into the registry, which other groups would index.
-var ALONE = [ 'foamTests' ];
 // No output for this long is a hang: longer than the watchdog's 240s, which a blocked
 // event loop never reaches.
 var SILENT_MS = 300000;
 
-// Longest first, each to the process with the least so far.
-function split(names, jobs) {
-  var units = [], alone = [], bins = [];
+// Longest first, each to the process with the least so far. Each of `alone` gets a
+// process of its own, started when one of the others has ended.
+function split(names, jobs, alone) {
+  var units = [], own = [], bins = [];
   names.forEach(function(n) {
-    if ( ALONE.indexOf(n) !== -1 ) { alone.push([ n ]); return; }
-    var tie  = TIED.filter(function(t) { return t.indexOf(n) !== -1; })[0];
-    var unit = tie && units.filter(function(u) { return u.tie === tie; })[0];
-    if ( ! unit ) units.push(unit = { tie: tie, names: [], s: 0 });
-    unit.names.push(n);
-    unit.s += SECONDS[n] || 1;
+    if ( alone.indexOf(n) !== -1 ) own.push([ n ]);
+    else units.push({ name: n, s: SECONDS[n] || 1 });
   });
-  for ( var i = Math.max(1, jobs - alone.length) ; i > 0 ; i-- ) bins.push({ names: [], s: 0 });
+  for ( var i = jobs ; i > 0 ; i-- ) bins.push({ names: [], s: 0 });
   units.sort(function(a, b) { return b.s - a.s; }).forEach(function(u) {
     var bin = bins.reduce(function(a, b) { return b.s < a.s ? b : a; });
-    bin.names = bin.names.concat(u.names);
+    bin.names.push(u.name);
     bin.s += u.s;
   });
-  return bins.map(function(b) { return b.names; }).concat(alone).filter(function(g) { return g.length; });
+  return bins.map(function(b) { return b.names; }).concat(own).filter(function(g) { return g.length; });
 }
+
+var children = [];
 
 // One process for a list of groups. Its output is written in one piece when it ends.
 function start(names) {
   return new Promise(function(resolve) {
     var t0 = Date.now(), out = [], hung = false, timer;
     var child = cp.spawn(process.execPath, [ path.join(__dirname, 'run.js'), names.join(',') ], { stdio: [ 'ignore', 'pipe', 'pipe' ] });
+    children.push(child);
     function alive() {
       clearTimeout(timer);
       timer = setTimeout(function() {
@@ -64,15 +60,23 @@ function start(names) {
       var counts = sum && /(\d+) passed, (\d+) failed/.exec(sum);
       var failed = text.split('\n').filter(function(l) { return /✘ (FAIL|WATCHDOG)/.test(l); });
       var died   = hung ? 'hung: no output for ' + SILENT_MS / 1000 + 's' :
-        ! counts ? 'printed no summary' : ( code && ! +counts[2] ) ? 'failed' : '';
+        ! counts ? 'printed no summary' : ( ( code || signal ) && ! +counts[2] ) ? 'failed' : '';
       if ( died ) failed.push('process ' + names.join(',') + ' ' + died + ' (exit ' + ( signal || code ) + ')');
       resolve({ passes: counts ? +counts[1] : 0, failures: ( counts ? +counts[2] : 0 ) + ( died ? 1 : 0 ), failed: failed });
     });
   });
 }
 
-function run(names, jobs) {
-  Promise.all(split(names, jobs).map(start)).then(function(results) {
+function run(names, jobs, alone) {
+  // A stopped run takes its processes with it.
+  [ 'SIGINT', 'SIGTERM', 'SIGHUP' ].forEach(function(s) {
+    process.on(s, function() { children.forEach(function(c) { c.kill(); }); process.exit(1); });
+  });
+  var queue = split(names, jobs, alone), results = [];
+  function next() {
+    return queue.length ? start(queue.shift()).then(function(r) { results.push(r); return next(); }) : null;
+  }
+  Promise.all(queue.slice(0, jobs).map(next)).then(function() {
     var passes = 0, failures = 0;
     console.error('\n=== TOTAL ===');
     results.forEach(function(r) {
