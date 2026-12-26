@@ -2096,37 +2096,32 @@ foam.CLASS({
        *     (not its members): the answer is the first such class, and its javaOnly
        *     lists all of them, since two packages may each have one of that name.
        *     The registry can say nothing more about it
-       * Returns { classId, memberName?, uri, line, character, kind, javaOnly? } or null.
+       * Returns { classId, memberName?, uri, line, character, kind, javaOnly?, all? } or null.
+       * `all` is there when several classes have the short name (and the member): one
+       * such answer for each, this one first, those only a .java file declares last.
        */
       if ( ! name ) return null;
 
-      var classId = null, memberName = null;
-
-      if ( this.classExists(name) ) {
-        classId = name;
-      } else {
-        var dot = name.lastIndexOf('.');
-        if ( dot > 0 ) {
-          var left  = name.substring(0, dot);
-          var right = name.substring(dot + 1);
-          if ( this.classExists(left) ) {
-            classId = left; memberName = right;
-          } else if ( left.indexOf('.') === -1 ) {
-            var lc = this.findClassByShortName_(left);
-            if ( lc ) { classId = lc; memberName = right; }
-          }
-        }
-        if ( ! classId && name.indexOf('.') === -1 ) {
-          classId = this.findClassByShortName_(name);
-        }
+      var self = this;
+      var ids  = this.classIdsNamed_(name), memberName = null;
+      var dot  = name.lastIndexOf('.');
+      if ( ! ids.length && dot > 0 ) {
+        ids        = this.classIdsNamed_(name.substring(0, dot));
+        memberName = name.substring(dot + 1);
       }
-      if ( ! classId ) {
-        var java = this.getJavaOnlyClasses().filter(function(c) { return c.id === name || c.name === name; }).map(function(c) {
-          return { classId: c.id, uri: 'file://' + c.file, line: c.line, character: 0, kind: c.kind };
-        });
-        return java.length ? Object.assign({ javaOnly: java }, java[0]) : null;
-      }
+      // A full id that has a model is one class, so only the other names ask for these.
+      var java = ids.length && name.indexOf('.') !== -1 ? [] : this.getJavaOnlyClasses().filter(function(c) { return c.id === name || c.name === name; }).map(function(c) {
+        return { classId: c.id, uri: 'file://' + c.file, line: c.line, character: 0, kind: c.kind };
+      });
+      if ( ! ids.length ) return java.length ? Object.assign({ javaOnly: java }, java[0]) : null;
 
+      var found = ids.map(function(id) { return self.symbolInfo_(id, memberName); }).filter(Boolean).concat(java);
+      if ( ! found.length ) return null;
+      return found.length === 1 ? found[0] : Object.assign({ all: found }, found[0]);
+    },
+
+    function symbolInfo_(classId, memberName) {
+      /** resolveSymbol's answer for one class, or null when it has no such member. */
       var kind;
       if ( memberName ) {
         kind = this.memberKind_(classId, memberName);
@@ -2147,18 +2142,27 @@ foam.CLASS({
       };
     },
 
-    function findClassByShortName_(shortName) {
-      /** Resolve a short class name to a full id via the symbol index — an
-       *  exact, class-kind (Class/Interface/Enum) name match. Null if none or
-       *  ambiguous-but-no-exact. */
-      var hits = this.searchSymbols(shortName, { limit: 50 });
-      for ( var i = 0 ; i < hits.length ; i++ ) {
-        var h = hits[i];
-        if ( h.name === shortName && ( h.kind === 5 || h.kind === 11 || h.kind === 10 ) && this.classExists(h.classId) ) {
-          return h.classId;
-        }
+    function classIdsNamed_(name) {
+      /**
+       * The full ids of the classes a name may mean: one for a full id, every
+       * class of that name for a short one. FOAM registers each foam.lang class
+       * under its short name too ('FObject'), and the file index has no place
+       * for that name, or the one of a refinement that writes it. So the id is
+       * read from the class, and what FOAM means by the name comes first.
+       */
+      var ids = [];
+      if ( this.classExists(name) ) {
+        var cls = this.getClass(name);
+        ids.push(cls && cls.id || name);
       }
-      return null;
+      if ( name.indexOf('.') !== -1 ) return ids;
+
+      // The symbol index holds the members too, so ask for a class, interface or enum.
+      this.buildSymbolIndex_().forEach(function(s) {
+        if ( s.name === name && s.filePath && ( s.kind === 5 || s.kind === 11 || s.kind === 10 ) &&
+             ids.indexOf(s.classId) === -1 ) ids.push(s.classId);
+      });
+      return ids;
     },
 
     function memberKind_(classId, memberName) {

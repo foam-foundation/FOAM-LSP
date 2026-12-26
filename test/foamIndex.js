@@ -331,6 +331,26 @@ if ( index.classExists(POS_CLASS) && index.getFilePath(POS_CLASS) ) {
   test(rsShort && rsShort.classId === POS_CLASS,
     'resolveSymbol: short class name resolves to full id');
 
+  // FOAM registers a foam.lang class under its short name too, and a refinement
+  // that writes only that name must not become its place.
+  [ 'FObject', 'Property', 'String', 'Action' ].forEach(function(n) {
+    var short = index.resolveSymbol(n), full = index.resolveSymbol('foam.lang.' + n);
+    test(short && short.classId === full.classId && short.uri === full.uri && /\/foam\/lang\//.test(short.uri) && short.line === full.line && ! full.all,
+      'resolveSymbol: ' + n + ' is the foam.lang class, at its own place (got ' + ( short && short.classId + ' ' + short.uri + ':' + short.line ) + ')');
+  });
+  var idsOf = function(r) { return ( r && r.all || [] ).map(function(x) { return x.classId; }); };
+  var strings = idsOf(index.resolveSymbol('String'));
+  test(strings[0] === 'foam.lang.String' && strings.indexOf('foam.parse.String') !== -1 && strings.indexOf('foam.parse.json.String') !== -1,
+    'resolveSymbol: all lists every class of a short name, the foam.lang one first (got ' + strings + ')');
+  var outputters = idsOf(index.resolveSymbol('Outputter'));
+  test(outputters.indexOf('foam.json.Outputter') !== -1 && outputters.indexOf('foam.lib.html.Outputter') > outputters.indexOf('foam.json.Outputter'),
+    'resolveSymbol: a class only a .java file declares comes after those with a model (got ' + outputters + ')');
+  test(index.resolveSymbol('String.width') && index.resolveSymbol('String.width').classId === 'foam.lang.String' && idsOf(index.resolveSymbol('String.width')).indexOf('foam.parse.String') === -1,
+    'resolveSymbol: Class.member by short name leaves out the classes without that member');
+  var parsed = index.resolveSymbol('String.parse');
+  test(parsed && parsed.classId.indexOf('foam.parse') === 0,
+    'resolveSymbol: Class.member finds the class that has the member, also when it is not the first of that name (got ' + ( parsed && parsed.classId ) + ')');
+
   var acCls = index.getClass(POS_CLASS);
   var ownProps = acCls.getOwnAxiomsByClass(foam.lang.Property);
   if ( ownProps.length ) {
