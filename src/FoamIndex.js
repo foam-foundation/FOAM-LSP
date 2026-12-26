@@ -154,7 +154,7 @@ foam.CLASS({
       if ( this.classExists(id) || this.getFilePath(id) != null ) return true;
       // Once a save puts a file in the index, the index answers for it.
       var listed = this.pathIndex_ || {}, fs_ = require('fs');
-      var found = this.declarations_().classes[id] || [];
+      var found = this.unlistedClasses_()[id] || [];
       if ( found.some(function(d) { return ! listed[d.file] && fs_.existsSync(d.file); }) ) return true;
       var memo = this.cache_.javaOnly || ( this.cache_.javaOnly = Object.create(null) );
       if ( ! ( id in memo ) ) {
@@ -177,26 +177,10 @@ foam.CLASS({
        */
       if ( this.declIndex_ ) return this.declIndex_;
       if ( ! this.declFiles_ ) {
-        this.srcJava_ = new Set();
-        var fs_ = require('fs'), path_ = require('path'), roots = globalThis.__foamLSPRoots__ || {};
-        if ( ! this.fileIndex_ ) this.buildFileIndex();
+        var files = this.sourceFiles_();
+        this.srcJava_   = files.java;
         this.declFiles_ = Object.create(null);
-        var walk = function(dir) {
-          var entries;
-          try { entries = fs_.readdirSync(dir, { withFileTypes: true }); } catch ( e ) { return; }
-          entries.forEach(function(e) {
-            var file = path_.join(dir, e.name);
-            if ( e.isDirectory() ) {
-              if ( e.name !== 'node_modules' && e.name.charAt(0) !== '.' ) walk(file);
-            } else if ( e.name.endsWith('.js') ) this.readDeclarations_(file);
-            else if ( e.name.endsWith('.java') ) this.srcJava_.add(file);
-          }, this);
-        }.bind(this);
-        [ roots.project, roots.foam3 ].filter(function(r, i, a) { return r && a.indexOf(r) === i; }).
-          forEach(function(r) { walk(path_.join(r, 'src')); });
-        Object.keys(this.pathIndex_ || {}).forEach(function(file) {
-          if ( ! this.declFiles_[file] ) this.readDeclarations_(file);
-        }, this);
+        files.js.forEach(function(f) { this.readDeclarations_(f); }, this);
       }
 
       var classes = Object.create(null), children = Object.create(null), refinements = [];
@@ -231,14 +215,61 @@ foam.CLASS({
       return this.declIndex_;
     },
 
-    function readDeclarations_(file) {
+    function sourceFiles_() {
+      /** { js, java } that declarations_ reads: what is under src/, and what a pom lists. */
+      var fs_ = require('fs'), path_ = require('path'), roots = globalThis.__foamLSPRoots__ || {};
+      if ( ! this.fileIndex_ ) this.buildFileIndex();
+      var js = new Set(), java = new Set();
+      var walk = function(dir) {
+        var entries;
+        try { entries = fs_.readdirSync(dir, { withFileTypes: true }); } catch ( e ) { return; }
+        entries.forEach(function(e) {
+          var file = path_.join(dir, e.name);
+          if ( e.isDirectory() ) {
+            if ( e.name !== 'node_modules' && e.name.charAt(0) !== '.' ) walk(file);
+          } else if ( e.name.endsWith('.js') ) js.add(file);
+          else if ( e.name.endsWith('.java') ) java.add(file);
+        });
+      };
+      [ roots.project, roots.foam3 ].filter(Boolean).
+        forEach(function(r) { walk(path_.join(r, 'src')); });
+      Object.keys(this.pathIndex_ || {}).forEach(function(file) { js.add(file); });
+      return { js: Array.from(js), java: java };
+    },
+
+    function unlistedClasses_() {
+      /**
+       * Class id -> [ { file } ] of the .js files no pom lists, all that classDeclared needs:
+       * the file index answers for the listed ones, and reading those too takes seconds.
+       */
+      if ( this.declFiles_ ) return this.declarations_().classes;
+      if ( ! this.unlisted_ ) {
+        var files = this.sourceFiles_().js, listed = this.pathIndex_ || {}, into = Object.create(null);
+        files.forEach(function(f) { if ( ! listed[f] ) this.readDeclarations_(f, into); }, this);
+        this.unlisted_ = { files: into, classes: null };
+      }
+      var read = this.unlisted_;
+      if ( ! read.classes ) {
+        read.classes = Object.create(null);
+        for ( var file in read.files ) {
+          read.files[file].forEach(function(row) {
+            if ( row.refines || ! row.id || row.k === 'LIB' ) return;
+            ( read.classes[row.id] || ( read.classes[row.id] = [] ) ).push({ file: file });
+          });
+        }
+      }
+      return read.classes;
+    },
+
+    function readDeclarations_(file, into) {
+      var out = into || this.declFiles_;
       var fs_ = require('fs'), tree = require('../lib/read/tree'), decl = require('../lib/read/declarations');
       try {
         var text = fs_.readFileSync(file, 'utf8');
         // Any X: an app declares classes with calls of its own (foam.FSM).
-        this.declFiles_[file] = /foam\.[A-Z]/.test(text) ? decl.declarations(tree.parse(text).tree, text) : [];
+        out[file] = /foam\.[A-Z]/.test(text) ? decl.declarations(tree.parse(text).tree, text) : [];
       } catch ( e ) {
-        delete this.declFiles_[file];
+        delete out[file];
         if ( e.code !== 'ENOENT' ) require('./logError').logLspError('declarations of ' + file, e);
       }
     },
@@ -3690,6 +3721,9 @@ foam.CLASS({
       if ( this.declFiles_ ) {
         this.readDeclarations_(filePath);
         this.declIndex_ = this.symbolIndex_ = null;
+      } else if ( this.unlisted_ ) {
+        this.readDeclarations_(filePath, this.unlisted_.files);
+        this.unlisted_.classes = null;
       }
 
       var owner = this.findOwnerEntry_(filePath);
