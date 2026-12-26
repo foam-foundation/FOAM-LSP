@@ -578,7 +578,7 @@ async function childCases() {
     var stuck = path.join(root, '..', path.basename(root) + '-stuck.js');
     roots.push(stuck);
     fs.writeFileSync(stuck, 'var run = require(' + JSON.stringify(require.resolve('../lib/infer/project')) + ');' +
-      'run.run = function() { setInterval(function() {}, 1000); return new Promise(function() {}); };' +
+      'run.run = function() { for (;;) {} };' +
       'require(' + JSON.stringify(require.resolve('../lib/infer/child')) + ');');
     var after = async function(root) {
       var c = start(root, { child: stuck });
@@ -590,7 +590,9 @@ async function childCases() {
       }
       return c;
     };
-    write(root, 'src/unrelated.js', `foam.CLASS({ package: 't', name: 'U' });`);
+    // Enough rows that the message about them does not fit a pipe.
+    write(root, 'src/unrelated.js', `foam.CLASS({ package: 't', name: 'U', requires: [ 't.B' ], methods: [ function f() { var b = this.B.create();\n` +
+      'b.bName;\n'.repeat(20000) + '} ] });');
     c = await after(root);
     is_(ask(c, root), 't.B', 'a change that reaches nothing leaves the rows sure');
     c.stop();
