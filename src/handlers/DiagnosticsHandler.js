@@ -1220,8 +1220,12 @@ foam.CLASS({
       var imps = modelObj.imports || [];
       for ( var i = 0 ; i < imps.length ; i++ ) {
         var imp = imps[i];
-        var parsed = typeof imp === 'string' ? require('../../lib/importEntry')(imp) : imp;
-        var iname = parsed && parsed.name && parsed.name.replace(/\?$/, '');
+        var iname = typeof imp === 'string' ? imp : (imp && imp.name);
+        if ( ! iname ) continue;
+        // handle aliases `'a as b'` and optional `'x?'`
+        var asIdx = iname.indexOf(' as ');
+        if ( asIdx !== -1 ) iname = iname.substring(asIdx + 4).trim();
+        iname = iname.replace(/\?$/, '').trim();
         if ( iname ) propNames[iname] = true;
       }
 

@@ -178,8 +178,8 @@ foam.CLASS({
         var imports = model.imports || [];
         for ( var i = 0 ; i < imports.length ; i++ ) {
           var imp = imports[i];
-          var name = typeof imp === 'string' ? ( require('../lib/importEntry')(imp) || {} ).name : imp.name;
-          if ( name ) out.push(name.replace(/\?$/, ''));
+          var name = typeof imp === 'string' ? imp : imp.name;
+          out.push(name.replace(/\?$/, ''));
         }
         return out;
       }

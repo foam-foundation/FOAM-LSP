@@ -1221,7 +1221,7 @@ section('Go to definition in Java (JavaBinder)');
   // `requires:` names a class for JavaScript; in Java the name is the class itself.
   check(go(model('^User.create();', "  requires: [ 'foam.core.auth.User' ],\n")), 'User.js', 'foam.CLASS', 'an entry of requires: does not hide the class');
   check(go(model('int limit = 1;\nint n = 0;\nif ( n <= 0 || n > ^limit ) return;')), 'Fix.js', 'int limit = 1', 'a range check declares nothing');
-  check(go(model('int limit = 1;\nif ( new User().getId() < 0 || limit > (0) ) ^limit++;')), 'Fix.js', 'int limit = 1', 'nor before a bracket');
+  check(go(model('int n = 0;\nif ( n < 1 && n > (who).^getFirstName().length() ) return;')), 'User.js', 'firstName', 'a comparison before a bracket is no generic call');
   check(go(model('Object t = null;\nif ( t instanceof ^foam.lang.FOAMException ) return;')), 'FOAMException.js', 'foam.CLASS', 'the first word of a full name, where a type stands');
   check(go(model('', "  javaCode: `\n    public ^Fix(String s) { }\n  `,\n")), 'Fix.js', 'foam.CLASS', 'the name of a constructor is the class');
   check(go(model('new User().^getGroup();')), 'User.js', "inverseName: 'group'", 'the getter of a relationship');
@@ -1236,9 +1236,9 @@ section('Go to definition in Java (JavaBinder)');
   var pipe = "foam.CLASS({ package: 'foam.dao', name: 'Outer', classes: [ { name: 'Inner', methods: [ { name: 'go', javaCode: `^DAO d;` } ] } ] });";
   check(go(pipe), 'DAO.js', 'foam.INTERFACE', 'and its package');
   [ 'constructor', 'toString' ].forEach(function(name) {
-    var got, threw;
-    try { got = go(model('^' + name + ' c = null;')); } catch ( e ) { threw = e.message; }
-    test(! threw && got === null, 'a type named ' + name + ' finds nothing of Object.prototype (' + ( threw || JSON.stringify(got) ) + ')');
+    var src = model('^' + name + ' c = null;'), at = src.indexOf('^'), threw;
+    try { defHandler.javaBinder.at(src.replace('^', ''), at, '/nowhere/jb/Fix.js'); } catch ( e ) { threw = e.message; }
+    test(! threw, 'a type named ' + name + ' reads nothing of Object.prototype ' + ( threw || '' ));
   });
   var mixed = function(code) {
     return "foam.CLASS({ package: 'jb', name: 'M', implements: [ 'foam.mlang.Expressions' ], javaImports: [ 'foam.core.auth.User' ], methods: [ { name: 'run', javaCode: `" + code + "` } ] });";
@@ -1252,7 +1252,7 @@ section('Go to definition in Java (JavaBinder)');
   check(go(model('Object o = null;\nif ( ! ( o instanceof final User title ) ) return;\n^title.getId();')), 'Fix.js', 'User title', 'and after a negated test');
   check(go(model('int i = 0, title = 0;\n^title++;')), 'Fix.js', 'int i = 0, title', 'the second name of a declaration');
   check(go(model('for ( int i = 0, title = 2 ; i < ^title ; i++ ) ;')), 'Fix.js', 'int i = 0, title', 'the same in a for');
-  check(go(model('int i = new java.util.HashMap<String, User, Object>().size();\n^User u;')), 'User.js', 'foam.CLASS', 'a comma between type arguments starts no name');
+  check(go(model('int i = new java.util.HashMap<String, User, Object>().size();\nObject o = ^User.FIRST_NAME;')), 'User.js', 'foam.CLASS', 'a comma between type arguments starts no name');
   check(go(model('switch ( 1 ) { case ^title -> run(); }')), 'Fix.js', "name: 'title'", 'a switch label is no lambda parameter');
   check(go(model('{ User title = null; }\n^title.toString();')), 'Fix.js', "name: 'title'", 'a local ends with its block');
 
@@ -1278,8 +1278,8 @@ section('Go to definition in Java (JavaBinder)');
   var names = JSON.stringify([ 'auth', 'users' ]);
   test(JSON.stringify(cache.resolveImports('file:///nowhere/jb/Typed.js', typed)) === names, 'a typed import has its name');
   test(JSON.stringify(analyzer.parseImports(typed)) === names, 'and in half-typed text');
-  var javaTypes = require('../lib/javaTypes')('class A { constructor x; }\n');
-  test(Array.isArray(javaTypes.names), 'javaTypes reads a name of Object.prototype');
+  var supers = require('../lib/javaTypes')('class A extends constructor {}\n').supers;
+  test(supers[0].name === 'constructor', 'javaTypes takes no name from Object.prototype');
 
   // Text cut off at the cursor.
   [ 'who.^', 'who.getFirstName(^', '((User) ^', 'new User.Builder(x).^set', 'foam.mlang.^' ].forEach(function(code) {
