@@ -1406,3 +1406,9 @@ section('Semantic tokens — the receiver decides');
   is('other.', 'run', '8/0', 'Java: a call on an unknown receiver is a method');
   is('; ', '// note', '5/0', 'Java: a comment');
 })();
+
+(function() {
+  var text = "foam.CLASS({ package: 'x', name: 'Globals', methods: [ function f() { return new Map(); } ] });";
+  test(! defHandler.handle(text, { line: 0, character: text.indexOf('Map()') + 1 }, 'file:///nowhere/Globals.js'),
+    'new Map() is JavaScript\'s, not foam.lang.Map');
+})();

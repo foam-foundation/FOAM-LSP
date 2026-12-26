@@ -135,10 +135,10 @@ foam.CLASS({
         models.forEach(function(d) {
           d.model.members.forEach(function(m) {
             if ( filtered && ! self.written_(m) ) return;
+            // The loaded member says it: a method or constant for JavaScript only, a property with no Java.
             var axiom = cls && cls.getAxiomByName && cls.getAxiomByName(m.name);
-            if ( m.kind === 'properties' ) {
-              if ( ! axiom || self.generated_(axiom) ) add(m.name, id, 'method', { name: m.name });
-            }
+            if ( axiom && ! m.java && m.kind !== 'values' && ! self.generated_(axiom) ) return;
+            if ( m.kind === 'properties' ) add(m.name, id, 'method', { name: m.name });
             else if ( /^(methods|actions|listeners)$/.test(m.kind) ) add(m.name, id, 'method');
             else if ( m.kind === 'constants' || m.kind === 'values' || m.kind === 'messages' ) add(m.name, id, 'field');
           });
@@ -161,6 +161,8 @@ foam.CLASS({
       if ( foam.lang.Property.isInstance(axiom) ) return axiom.generateJava !== false && !! axiom.javaType && !! axiom.javaInfoType;
       if ( foam.lang.Constant.isInstance(axiom) ) return !! axiom.javaType;
       if ( ! foam.lang.Method.isInstance(axiom) ) return true;
+      // A stub writes its javaCode only while it is built.
+      if ( foam.lang.StubMethod.isInstance(axiom) ) return axiom.javaSupport !== false;
       return axiom.javaSupport !== false && ( foam.lang.internal.InterfaceMethod.isInstance(axiom) || !! axiom.javaCode || !! axiom.abstract );
     },
 
@@ -563,12 +565,25 @@ foam.CLASS({
         var m = d.model;
         if ( m.extends ) extended = true;
         if ( ! m.refines ) type = m.type;
-        var listed = ( m.extends ? [ m.extends ] : [] ).concat(m.implements || [], m.mixins || [], m.javaSupers || []);
+        var listed = ( m.extends ? [ m.extends ] : [] ).concat(m.implements || [], m.mixins || []);
         listed.forEach(function(n) {
           var to = self.world.classId(n) || self.world.classId('foam.lang.' + n);
           if ( to && to !== id ) out.push(to);
         });
+        // javaExtends: and javaImplements: are written as Java writes them, short names of javaImports: too.
+        ( m.javaSupers || [] ).forEach(function(n) {
+          var t = self.typeFromString_(self.modelCtx_(id), n);
+          if ( t && t.id && t.id !== id ) out.push(t.id);
+        });
       });
+      // A class made by code has no model in a file: the registry says what it extends.
+      var cls = ! java && ! models.length && this.index.classExists(id) && this.index.getClass(id);
+      if ( cls && cls.model_ && ! foam.lang.InterfaceModel.isInstance(cls.model_) && ! foam.lang.AbstractEnum.isSubClass(cls) ) {
+        [ cls.model_.extends || 'FObject' ].concat(( cls.model_.implements || [] ).map(function(i) { return i.path || i; })).forEach(function(n) {
+          var to = self.world.classId(n) || self.world.classId('foam.lang.' + n);
+          if ( to && to !== id ) out.push(to);
+        });
+      }
       // What FOAM's generated class gets without writing it.
       if ( models.length && ! extended && id !== 'foam.lang.FObject' && type !== 'INTERFACE' ) {
         if ( type === 'ENUM' || type === 'FSM' ) out.push('foam.lang.AbstractEnum', 'foam.lang.FEnum');

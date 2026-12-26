@@ -779,9 +779,10 @@ section('Go to definition in Java (JavaBinder)');
 
   // foam.INTERFACE takes a method as a signature.
   check(go(model('foam.lang.PropertyInfo p = null;\np.^get(this);')), 'PropertyInfo.js', "'Object get(Object obj)'", 'a method written as a signature');
-  check(go(model('foam.lang.PropertyInfo p = null;\np.^compare(this, this);')), 'PropertyInfo.js', "signature: 'int compare(", 'and under signature:');
+  check(go(model('foam.lang.Indexer p = null;\np.^compare(this, this);')), 'PropertyInfo.js', "signature: 'int compare(", 'and under signature:');
   var signed = "foam.INTERFACE({ package: 'jb', name: 'Hands', methods: [ 'foam.core.auth.User owner(int n) throws Exception { return null; }' ] });\n";
   check(go(signed + model('jb.Hands h = null;\nh.owner(1).^getFirstName();')), 'User.js', 'firstName', 'whose type it has');
+  check(go(model('foam.lang.PropertyInfo p = null;\np.^getClassInfo();')), 'ClassInfoAware.java', 'getClassInfo', 'javaExtends: names a class as Java does');
   check(go(model('new foam.core.app.Health().^getId();')), 'Health.js', "ids: ['hostname', 'appName']", 'ids: makes the property id');
 
   // `requires:` names a class for JavaScript; in Java the name is the class itself.

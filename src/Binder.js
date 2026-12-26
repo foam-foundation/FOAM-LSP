@@ -255,7 +255,8 @@ foam.CLASS({
 
     function isGlobal_(name) {
       // Image and its like are globals in a browser and not in node.
-      return Object.hasOwn(globalThis, name) || this.BROWSER_GLOBALS.indexOf(name) !== -1;
+      // FOAM puts a class with no package on globalThis too.
+      return this.world.classId(name) !== name && ( Object.hasOwn(globalThis, name) || this.BROWSER_GLOBALS.indexOf(name) !== -1 );
     },
 
     function string_(path, opt_at) {
