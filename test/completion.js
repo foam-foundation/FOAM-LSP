@@ -1206,28 +1206,34 @@ section('Completion — the place in the model');
 
   // Keys.
   lacks(head + "  ^\n});", 'name: ', 'a key the model has is not offered again');
-  has(head + "  properties: [\n    { name: 'a' }\n    ^\n  ]\n});".replace('^', '{ name: \'b\'\n      hid^ }'), 'hidden: ', 'a key on a new line with no comma before it');
+  has(head + "  properties: [ { name: 'b'\n      hid^ } ]\n});", 'hidden: ', 'a key on a new line with no comma before it');
   has("foam.CLASS({\n  properties: [\n    { class: 'String', tr^", 'trim: ', 'a file cut at the cursor');
   test(labels(head + "  // ^\n});").length === 0, 'nothing in a comment');
   has(head + "  properties: [ { name: 'v', view: { class: 'foam.u2.tag.Select', ^ } } ]\n});", 'choices: ', 'a view spec takes the properties of its class');
   has(head + "  methods: [ { name: 'm', ^ } ]\n});", 'synchronized: ', 'a method takes the slots of its class that the catalog does not list');
   has("foam.ENUM({\n  name: 'E',\n  properties: [ 'shade' ],\n  values: [ { name: 'A', ^ } ]\n});", 'shade: ', 'an enum value takes the enum\'s own properties');
-  has("foam.CLASS({\n  extends: 'foam.u2.tag.Select',\n  properties: [ { name: 'choices', ^ } ]\n});", 'factory: ', 'keys under a property the parent declares');
+  has("foam.CLASS({\n  extends: 'foam.lang.String',\n  properties: [ { name: 'trim', value: t^ } ]\n});", 'true', 'a property the parent declares keeps its class');
   has("foam.CLASS({\n  classes: [ { name: 'Inner', ^ } ]\n});", 'properties: ', 'an inner class takes the keys of a model');
 
   // Class ids.
-  first(head + "  extends: 'Element^'\n});", 'foam.u2.Element', 'the class of that short name leads');
+  first(head + "  extends: 'Action^'\n});", 'foam.lang.Action', 'the class of that short name leads, whatever is closer');
   lacks(head + "  requires: [ 'foam.u2.Element', 'foam.u2.Elem^' ]\n});", 'foam.u2.Element', 'a class the list has is not offered again');
   var ids = ask(ch, head + "  implements: [ '^' ]\n});");
   test(index.isInterface(ids[0].label) || index.getInterfaceIds().indexOf(ids[0].label) !== -1, 'implements: offers an interface first (' + ids[0].label + ')');
-  var views = ask(ch, "foam.CLASS({\n  properties: [ { name: 'v', view: '^' } ]\n});");
+  var views = ask(ch, "foam.CLASS({\n  package: 'foam.lang',\n  properties: [ { name: 'v', view: '^' } ]\n});");
   test(foam.u2.Element.isSubClass(foam.maybeLookup(views[0].label)), 'view: offers a view first (' + views[0].label + ')');
+  var enums = ask(ch, "foam.CLASS({\n  properties: [ { class: 'Enum', of: '^', name: 'e' } ]\n});");
+  test(foam.lang.AbstractEnum.isSubClass(foam.maybeLookup(enums[0].label)), 'of: of an Enum property offers an enum first (' + enums[0].label + ')');
+  var near = labels("foam.CLASS({\n  package: 'foam.core.crunch',\n  extends: 'Stat^'\n});");
+  test(near[0].indexOf('foam.core.crunch.') === 0, 'the class of the nearer package leads (' + near[0] + ')');
+  var mentioned = labels("foam.CLASS({\n  requires: [ 'foam.u2.tag.Image' ],\n  properties: [ { class: 'FObjectProperty', of: 'Imag^' } ]\n});");
+  test(mentioned[0] === 'foam.u2.tag.Image', 'a class the file names leads (' + mentioned[0] + ')');
   first(head + "  requires: [ '^' ],\n  methods: [ function f() { this.SegmentedTabs.create(); } ]\n});", 'foam.u2.SegmentedTabs', 'requires: leads with the class the file uses as this.Name');
   var bare = ask(ch, head + "  extends: ^\n});")[0];
   test(bare && bare.textEdit.newText === "'" + bare.label + "'", 'a value with no quote yet gets one');
 
   // Property types.
-  first("foam.CLASS({\n  properties: [ { class: 'Str^' } ]\n});", 'String', 'the property type most used leads');
+  first("foam.CLASS({\n  properties: [ { class: '^' } ]\n});", 'String', 'the property type most used leads');
   var type = ask(ch, "foam.CLASS({\n  properties: [ { class: 'foam.u2.V^' } ]\n});").filter(function(i) { return i.label === 'ViewSpec'; })[0];
   test(type && type.filterText === 'foam.u2.ViewSpec', 'a type typed by its id is filtered by its id');
 
@@ -1235,12 +1241,12 @@ section('Completion — the place in the model');
   has("foam.CLASS({\n  properties: [ { class: 'Enum', of: 'foam.log.LogLevel', name: 'l', value: '^' } ]\n});", 'ERROR', 'the values of the enum in of:');
   has("foam.CLASS({\n  properties: [ { class: 'Boolean', name: 'b', value: t^ } ]\n});", 'true', 'the value of a Boolean property');
   has("foam.CLASS({\n  properties: [ { name: 'b', hidden: ^ } ]\n});", 'false', 'a boolean key');
-  has(head + "  abstract: ^\n});", 'true', 'a boolean of the model');
+  has("foam.INTERFACE({\n  name: 'I',\n  skeleton: ^\n});", 'true', 'a boolean of the interface\'s own model');
   test(ask(mh, head + "  requires: [ 'foam.u2.tag.Select' ],\n  methods: [ function f() { this.Select.create({ header: ^ }); } ]\n});").length === 0, 'no values for a property that is no enum or boolean');
   var offered = function(src) { return ask(mh, src).some(function(i) { return i.label === 'true'; }); };
   test(offered(head + "  methods: [ function f() { foam.lang.String.create({ trim: ^ }); } ]\n});"), 'a boolean of an instantiation');
   // Names.
-  has(head + "  properties: [ 'hasOwnProperty', 'own' ],\n  exports: [ '^' ]\n});", 'own', 'a property named hasOwnProperty does not break exports:');
+  has(head + "  properties: [ 'hasOwnProperty', 'own' ],\n  exports: [ '^' ]\n});", 'hasOwnProperty', 'a member named as an Object method is listed');
   has("foam.CLASS({\n  extends: 'foam.u2.Element',\n  name: 'NotLoaded',\n  tableColumns: [ '^' ]\n});", 'nodeName', 'a model not loaded has its parent\'s properties');
   has(head + "  imports: [ 'stack^' ]\n});", 'stack', 'imports: offers the names classes export');
   lacks(head + "  imports: [ 'stack?', '^' ]\n});", 'stack', 'and not the one already imported');

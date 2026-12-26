@@ -272,21 +272,10 @@ foam.CLASS({
         var want = slot === 'implements' || place.model.type === 'INTERFACE';
         return function(id) { return interfaces.has(id) === want ? 0 : 1; };
       }
-      if ( slot === 'view' || slot === 'class' ) return function(id) { return self.isView_(id) ? 0 : 1; };
       if ( slot === 'of' && /Enum$/.test(this.written_(place, 'class') || '') ) {
         return function(id) { var m = self.rawModel_(id); return m && m.values ? 0 : 1; };
       }
       return function() { return 0; };
-    },
-
-    function isView_(id) {
-      // Read off the models, so that no class is built to answer.
-      for ( var i = 0 ; id && i < 30 ; i++ ) {
-        if ( id === 'foam.u2.Element' ) return true;
-        var m = this.rawModel_(id);
-        id = m && m.extends;
-      }
-      return false;
     },
 
     function rawModel_(id) {
