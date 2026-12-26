@@ -218,6 +218,8 @@ test(reader.extract('src/a/Open.js', "foam.CLASS({ name: 'B' ").m[0].id === 'B',
 // line after the first is a statement of its own, until the stack overflows.
 var rest = '\n' + '  x();\n'.repeat(50), open = require('../lib/read/tree').parse('var a = 1, t = `' + rest).tree.body;
 test(open.length === 1 && open[0].declarations[1].init.quasis[0].value.raw === rest, 'the rest of a template that never closes is one piece of text: ' + open.length);
+var regexp = reader.extract('src/a/Regexp.js', "foam.CLASS({ name: 'A', methods: [ function half() {\n  var r = /(template/;\n} ] });\nfoam.CLASS({ name: 'B' });");
+test(regexp.m.map(function(r) { return r.id; }).join() === 'A,B', 'an error in a regular expression that says "template" does not hide the models after it: ' + JSON.stringify(regexp.m));
 // acorn counts the lines from the start of the text in its raise, so the calls are the work.
 var counted = 0, proto = require('../lib/read/acorn/acorn').Parser.prototype, raisers = [ proto.raise, proto.raiseRecoverable ];
 proto.raise = proto.raiseRecoverable = function() { counted++; return raisers[0].apply(this, arguments); };
