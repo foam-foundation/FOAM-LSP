@@ -192,7 +192,7 @@ foam.CLASS({
     },
 
     function namedClasses_(path, has) {
-      /** The rows of the classes a string names by short name: \`of: 'X'\`, or a type in \`args: 'X x'\`. */
+      /** The rows of the classes a string names by short name: `of: 'X'`, or a type in `args: 'X x'`. */
       var node = path[path.length - 1], parent = path[path.length - 2];
       var prop = parent && parent.type === 'ArrayExpression' ? path[path.length - 3] : parent;
       if ( ! prop || prop.type !== 'Property' || prop.computed || prop === parent && prop.value !== node ) return [];

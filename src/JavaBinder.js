@@ -192,7 +192,7 @@ foam.CLASS({
     },
 
     function madeJava_(node) {
-      /** The object of a \`foam.java.X.create({ ... })\`, whose body and data are Java, else null. */
+      /** The object of a `foam.java.X.create({ ... })`, whose body and data are Java, else null. */
       var c = node.type === 'CallExpression' && node.callee, of = c && c.type === 'MemberExpression' && c.object;
       var made = of && c.property.name === 'create' && of.type === 'MemberExpression' && of.object.type === 'MemberExpression' &&
         of.object.object.name === 'foam' && of.object.property.name === 'java' && node.arguments[0];

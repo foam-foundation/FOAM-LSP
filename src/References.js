@@ -91,7 +91,7 @@ foam.CLASS({
     },
 
     function withOpen_(open, fn) {
-      /** \`fn\` with the classes read from the editor's text where a file is open. */
+      /** `fn` with the classes read from the editor's text where a file is open. */
       var world = this.binder.world;
       world.openFiles = open;
       try { return fn(); } finally { world.openFiles = null; }
