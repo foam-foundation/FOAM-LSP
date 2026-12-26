@@ -42,12 +42,12 @@ foam.CLASS({
         this.last_.path = path;
       }
       this.world.opened = this.last_;
-      var path = require('../lib/read/tree').at(this.last_.root, offset);
-      var node = path[path.length - 1], parent = path[path.length - 2];
-      if ( node.type === 'Literal' && typeof node.value === 'string' ) return this.string_(path);
+      var nodes = require('../lib/read/tree').at(this.last_.root, offset);
+      var node = nodes[nodes.length - 1], parent = nodes[nodes.length - 2];
+      if ( node.type === 'Literal' && typeof node.value === 'string' ) return this.string_(nodes);
       if ( node.type !== 'Identifier' || ! parent ) return null;
-      if ( parent.type === 'MemberExpression' && parent.property === node && ! parent.computed ) return this.memberAccess_(path);
-      if ( parent.type === 'Property' && parent.key === node ) return this.key_(path);
+      if ( parent.type === 'MemberExpression' && parent.property === node && ! parent.computed ) return this.memberAccess_(nodes);
+      if ( parent.type === 'Property' && parent.key === node ) return this.key_(nodes);
       return null;
     },
 
@@ -76,7 +76,7 @@ foam.CLASS({
       var t = this.typeOf_(expr.object, path.slice(0, -2));
       if ( t ) return this.memberRow_(node, t.inst || t.cls, node.name, 'ref');
       // What else starts with a package's name is a package or a LIB, which is no member.
-      if ( dotted && this.isPackageRoot_(dotted.slice(0, dotted.indexOf('.'))) ) return null;
+      if ( dotted && this.index.isPackageRoot(dotted.slice(0, dotted.indexOf('.'))) ) return null;
       var own = expr.object.type === 'ThisExpression' || expr.object.name === 'self';
       // `view.Foo`: a capitalized name with lower case letters is a short name of requires:.
       var why = own ? 'this unknown' : /^[A-Z].*[a-z]/.test(node.name) ? 'class name' : 'receiver unknown';
@@ -94,14 +94,6 @@ foam.CLASS({
           ( fn.params.some(function(p) { return p.name === name; }) || !! self.declared_(fn, name) );
       });
       return local ? null : [ name ].concat(parts).join('.');
-    },
-
-    function isPackageRoot_(name) {
-      if ( ! this.roots_ ) {
-        this.roots_ = new Set(this.index.getAllClassIds().concat(this.index.getAllLibNames())
-          .map(function(id) { return id.split('.')[0]; }));
-      }
-      return this.roots_.has(name);
     },
 
     function string_(path) {

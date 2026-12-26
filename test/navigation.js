@@ -1276,6 +1276,11 @@ section('DefinitionHandler — what a name means where it stands');
   test(go(unbound, 'o.firstName', 2) === null, "no answer for an unknown receiver, though the class has a member of that name");
   is(go(unbound, 'self.lastName', 5), 'foam/core/auth/User.js', "name: 'lastName'", 'a self that nothing fixes falls back as this does');
 
+  var before = index.isPackageRoot('lspnewroot');
+  foam.CLASS({ package: 'lspnewroot', name: 'X' });
+  index.invalidateSymbolIndex_();
+  test(! before && index.isPackageRoot('lspnewroot'), 'a class saved under a new first package name is a package root');
+
   var expr = "foam.CLASS({\n  package: 'x', name: 'E',\n  implements: [ 'foam.mlang.Expr' ],\n  methods: [ function f() { this.toString(); } ]\n});";
   is(go(expr, 'this.toString', 5), 'foam/lang/FObject.js', 'toString',
     'of two declarations of a method, the one whose text runs');

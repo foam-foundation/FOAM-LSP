@@ -196,11 +196,10 @@ foam.CLASS({
        * Where the name under the cursor is written, as the Binder reads it; null when
        * there is no answer, and undefined when the word-based rules below should try.
        */
-      var lines = text.split('\n'), offset = position.character;
-      for ( var i = 0 ; i < position.line && i < lines.length ; i++ ) offset += lines[i].length + 1;
+      var offset = this.analyzer.positionToOffset(text, position);
       var row;
       try {
-        row = this.binder.at(text, offset, decodeURIComponent(uri.replace(/^file:\/\//, '')));
+        row = this.binder.at(text, offset, require('../uri').uriToPath(uri));
       } catch ( e ) {
         // A file nested too deep for the parser.
         require('../logError').logLspError('definition: cannot bind ' + uri, e);
