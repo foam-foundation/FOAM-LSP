@@ -619,3 +619,23 @@ is(r, '0.js', 'this.clone', 'foam.lang.FObject', 'this in a refinement written s
 r = run({ 'b.js': `foam.CLASS({ name: 'Slot', properties: [ 'own' ] });
 foam.CLASS({ refines: 'Slot', properties: [ 'more' ] });`, 'a.js': `foam.CLASS({ package: 't', name: 'A', requires: [ 'Slot' ], methods: [ function f() { this.Slot.create().more; } ] });` });
 is(r, 'a.js', 'more', 'Slot', 'a short id that a class is declared by stays that class');
+
+section('infer — every class found is listed');
+
+var FAMILY = `foam.CLASS({ package: 't', name: 'P', properties: [ 'p' ], methods: [ function go() {} ] });
+foam.CLASS({ package: 't', name: 'K', extends: 't.P', methods: [ function go() {} ] });
+foam.CLASS({ package: 't', name: 'L', extends: 't.P' });
+foam.CLASS({ package: 't', name: 'M', extends: 't.P' });`;
+
+r = run({ 'b.js': FAMILY, 'a.js': methods(`function f(q) {
+  var v = q ? t.P.create() : t.K.create();
+  v.go();
+  var w = q ? t.L.create() : t.M.create();
+  w.p;
+}`) });
+is(r, 'a.js', 'v.go', 't.K,t.P', 'a subclass that declares the name is listed beside its parent');
+is(r, 'a.js', 'w.p', 't.L,t.M', 'two classes that inherit a name are both listed');
+
+r = run({ 'b.js': FAMILY + [ 1, 2, 3, 4, 5 ].map(function(i) { return `foam.CLASS({ package: 't', name: 'N${i}', extends: 't.P' });`; }).join(''),
+  'a.js': methods('function f(q) { var v = null; switch ( q ) { ' + [ 1, 2, 3, 4, 5 ].map(function(i) { return `case ${i}: v = t.N${i}.create(); break;`; }).join(' ') + ' } v.p; }') });
+is(r, 'a.js', 'v.p', 't.N1,t.N2,t.N3,t.N4,t.N5', 'the limit counts the classes that declare the name, here one');
