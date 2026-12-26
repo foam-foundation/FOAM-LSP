@@ -1683,6 +1683,67 @@ section('FoamIndex — a save that rebuilds, repeated, broken or declared twice'
   }
 })();
 
+// Edits made while the server was starting (catchUp). The boot read the first
+// texts; the file index, built later, may already hold the next ones.
+section('FoamIndex — catchUp: what a fresh process would answer');
+(function() {
+  var os  = require('os');
+  var dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-catch-')));
+  var at  = function(n) { return path.join(dir, n + '.js'); };
+  var write = function(n, text) { fs.writeFileSync(at(n), text); };
+  var model = function(name, rest) { return "foam.CLASS({ package: 'lsp.boot', name: '" + name + "'" + ( rest || '' ) + " });\n"; };
+  var broken = "foam.CLASS({ package: 'lsp.boot', name: 'Broken', properties: [\n";
+  var has = function(id) { return !! foam.maybeLookup('lsp.boot.' + id); };
+  var pom = { path: path.join(dir, 'pom.js'), location: dir, files: [ 'Keep', 'Renamed', 'Dropped', 'Broken' ].
+    map(function(n) { return { name: n, flags: 'js' }; }).concat({ name: 'BrokenTest', flags: 'js&test' }, { name: 'AddedTest', flags: 'js&test' }) };
+  var idx = foam.parse.lsp.FoamIndex.create();
+  try {
+    write('pom', "foam.POM({ name: 'boot', files: [ { name: 'AddedTest', flags: 'js&test' } ] });\n");
+    write('Keep', model('Keep'));
+    write('Renamed', model('OldName'));
+    write('Dropped', model('Dropped'));
+    [ 'Keep', 'Renamed', 'Dropped' ].forEach(function(n) {
+      foam.sourceFile = at(n);
+      eval(fs.readFileSync(at(n), 'utf8'));
+    });
+    foam.sourceFile = undefined;
+    write('Broken', broken);
+    write('BrokenTest', broken.replace('Broken', 'BrokenTest'));
+    // Before the file index was built.
+    write('Renamed', model('NewName'));
+    fs.unlinkSync(at('Dropped'));
+    idx.fileIndex_ = {};
+    idx.indexPomFiles_(pom, path, fs);
+    // After it.
+    write('Broken', model('Broken'));
+    write('BrokenTest', model('BrokenTest'));
+    write('AddedTest', model('KeepRefine', ", refines: 'lsp.boot.Keep', properties: [ 'fromTest' ]"));
+    var changed = [ { abs: at('pom') }, { abs: at('Renamed') }, { abs: at('Dropped'), deleted: true }, { abs: at('Broken') },
+      { abs: at('BrokenTest') }, { abs: at('AddedTest'), added: true } ];
+    idx.catchUp(changed);
+    test(has('NewName') && ! has('OldName'), 'catchUp: a class renamed before the file index was built answers by its new name only');
+    test(! has('Dropped'), 'catchUp: a class whose file was removed before the file index was built is gone');
+    test(has('Broken'), 'catchUp: a pom file that did not parse at the start and was fixed is registered');
+    test(! has('BrokenTest'), 'catchUp: a fixed test file stays out');
+    test(! foam.maybeLookup('lsp.boot.Keep').getAxiomByName('fromTest'), 'catchUp: a test file added during the start stays out');
+
+    idx.jrlUsageIndex_ = {};
+    idx.catchUp([ { abs: path.join(dir, 'rows.jrl') } ]);
+    test(idx.jrlUsageIndex_ === null, 'catchUp: a journal edit drops the journal references');
+
+    // The classes the server runs on: registering a batch of them again breaks them.
+    var lang = path.join(h.roots.foam3, 'src', 'foam', 'lang');
+    var errors = 0, was = console.error;
+    console.error = function(m) { if ( /Class definition error/.test(Array.prototype.join.call(arguments, ' ')) ) errors++; };
+    try { index.catchUp([ 'FObjectArray', 'Slot' ].map(function(n) { return { abs: path.join(lang, n + '.js') }; })); }
+    finally { console.error = was; }
+    test(!! foam.maybeLookup('foam.lang.SimpleSlot') && errors === 0, 'catchUp: a changed foam.lang file leaves its classes as they are (' + errors + ' errors)');
+  } finally {
+    foam.sourceFile = undefined;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+})();
+
 section('FoamIndex — a services.jrl edit reaches symbol search');
 (function() {
   var os     = require('os');
