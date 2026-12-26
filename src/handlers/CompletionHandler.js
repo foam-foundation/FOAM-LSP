@@ -412,7 +412,7 @@ foam.CLASS({
 
       if ( cssCtx.type === 'propertyName' ) {
         return this.cssPropNameItems_(cssCtx.partial, replaceRange,
-          require('../../lib/read/place').colon(text, this.analyzer.positionToOffset(text, position)));
+          require('../../lib/read/place').colon(text, this.analyzer.positionToOffset(text, replaceRange.end)));
       }
 
       if ( cssCtx.type === 'propertyValue' ) {

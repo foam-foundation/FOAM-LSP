@@ -1273,6 +1273,22 @@ section('Completion — the place in the model');
   none(head + "  extends: foam.u2.Vie^\n});", 'nothing in a dotted name with no quote');
   none(head + "  requires: [ 'foam.parse.Suggestion' ],\n  methods: [ function f() { this.Suggestion.create({ text: 'a'^ }); } ]\n});", 'nothing after a quote in an instantiation');
 
+  // Nor after any other value on its line, where the comma is missing.
+  none(head + "  properties: [ 'a' ]^\n});", 'nothing after the ] of a list');
+  none(head + "  properties: [ { name: 'x', required: true ^ } ]\n});", 'nor after a boolean and a space');
+  none(head + "  properties: [ { name: 'x', factory: function() {}^ } ]\n});", 'nor after a function');
+  none(head + "  requires: [ 'foam.parse.Suggestion' ],\n  methods: [ function f() { this.Suggestion.create({ text: a ^ }); } ]\n});", 'nor after a value of an instantiation');
+  has(head + "  properties: [ { name: 'x', /* why */ ^ } ]\n});", 'hidden: ', 'a comment after the comma is no value');
+  written = insert(ch, head + "  css: `\n    & {\n      back^ground-color: red;\n    }\n  `\n});", 'background-color');
+  test(written === 'background-color', 'a retyped CSS property with a hyphen gets no second colon (' + written + ')');
+  written = insert(ch, head + "  properties: [ { name: 'x', hi^ /* why */\n : true } ]\n});", 'hidden');
+  test(written === 'hidden', 'nor a key whose colon follows a comment or a new line (' + written + ')');
+
+  test(require('../lib/read/place').colon('hid (x) {', 1) === '', 'nor a method written as name()');
+  written = insert(ch, head + "  properties: [ { name: 'x', 'hi^' } ]\n});", 'hidden');
+  test(written === 'hidden', 'a key inside its quotes gets no colon (' + written + ')');
+  none(head + "  extends: Vie^'\n});", 'nothing right before a quote');
+
   // An inner class is its own model.
   var inner = function(body, more) {
     return head + "  properties: [ 'outerOne' ],\n" + ( more || '' ) + "  classes: [ { name: 'Inner', " + body + " } ]\n});";
@@ -1283,10 +1299,16 @@ section('Completion — the place in the model');
   has(inner("requires: [ 'foam.u2.tag.Imag^' ]", "  requires: [ 'foam.u2.tag.Image' ],\n"), 'foam.u2.tag.Image', 'an inner class can require what the outer one does');
   has(inner("extends: 'foam.lang.String', properties: [ { name: 'trim', value: t^ } ]"), 'true', 'an inner class\'s parent says what a property is');
 
+  near = labels("foam.CLASS({\n  package: 'foam.core.crunch',\n  classes: [ { name: 'Inner', extends: 'Stat^' } ]\n});");
+  test(near[0].indexOf('foam.core.crunch.') === 0, 'an inner class is in the package of the outer one (' + near[0] + ')');
+  lacks(head + "  classes: [ { name: 'User', extends: 'foam.lang.String', exports: [ '^' ] } ]\n});".replace("'User'", "'foam.core.auth.User'"), 'firstName', 'an inner class is no loaded class of its name');
+
   // A nested object is not the axiom around it.
   var args = head + "  methods: [ { name: 'm', args: [ { ^ } ] } ]\n});";
   lacks(args, 'synchronized: ', 'an argument is no method');
   has(args, 'type: ', 'an argument takes the slots of its class');
+  var argTypes = ask(ch, head + "  methods: [ { name: 'm', args: [ { class: '^' } ] } ]\n});");
+  test(! argTypes.some(function(i) { return i.label === 'foam.lang.String'; }), 'a type offered by its short name is not offered again by its id');
   test(labels(head + "  messages: [ { name: 'M', messageMap: { ^ } } ]\n});").length === 0, 'no keys of a message in messageMap:');
   lacks(head + "  actions: [ { name: 'a', buttonConfig: { ^ } } ]\n});", 'isEnabled: ', 'no keys of an action in buttonConfig:');
   var types = labels(head + "  methods: [ { name: 'm', args: [ { class: '^' } ] } ]\n});");
@@ -1299,6 +1321,12 @@ section('Completion — the place in the model');
   // Auto-require where only a comment says requires:.
   var req = ask(mh, head + "  // requires: none yet\n  methods: [ function f() { this.SegmentedTa^; } ]\n});");
   test(req.some(function(i) { return i.label === 'SegmentedTabs'; }), 'the word requires: in a comment does not stop the offer');
+
+  // In an inner class the require goes in the inner class.
+  var innerReq = head + "  classes: [ { name: 'In', requires: [ 'foam.u2.View' ], methods: [ function f() { this.SegmentedTa^; } ] } ]\n});";
+  req = ask(mh, innerReq).filter(function(i) { return i.label === 'SegmentedTabs'; })[0];
+  test(req && req.additionalTextEdits[0].newText === "'foam.u2.SegmentedTabs', ", 'auto-require in an inner class adds to its own requires: (' + ( req && req.additionalTextEdits[0].newText ) + ')');
+  test(! ask(mh, innerReq.replace('foam.u2.View', 'foam.u2.SegmentedTabs')).some(function(i) { return i.additionalTextEdits; }), 'and offers nothing the inner class requires already');
 
   // A relationship's id is no class.
   var rel = "foam.RELATIONSHIP({\n  package: 'foam.core.auth', sourceModel: 'foam.core.auth.User', targetModel: 'foam.core.auth.User',\n  forwardName: 'friends', inverseName: 'friendOf', cardinality: '*:*',\n  ";

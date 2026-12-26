@@ -127,7 +127,7 @@ foam.CLASS({
         r.cls ? this.getRequiredClassItems(r.id) : this.getClassMemberItems(r.id);
       if ( r.key ) {
         var place = require('../../lib/read/place'), offset = this.analyzer.positionToOffset(text, position);
-        if ( place.runsInto(text, offset) ) list.items = [];
+        if ( place.runsInto(text, offset) || place.afterValue(text, offset) ) list.items = [];
         // A key that is retyped has its colon.
         else if ( ! place.colon(text, offset) ) list.items.forEach(function(i) { i.insertText = i.label; });
       }
@@ -294,7 +294,9 @@ foam.CLASS({
       var ownJavaOnly = this.isJavaOnly_(flags && ( decl.str(flags) || decl.items(flags).map(decl.str) ));
 
       var taken = {};
-      for ( var alias in requiresMap ) {
+      // The map is the outer model's.
+      if ( layout.inner ) decl.aliases(layout.value('requires'), true).forEach(function(a) { taken[a.name] = taken[a.target] = true; });
+      else for ( var alias in requiresMap ) {
         taken[alias] = true;
         taken[requiresMap[alias]] = true;
       }
@@ -391,14 +393,24 @@ foam.CLASS({
         return c.model.start <= offset && offset <= c.model.end;
       })[0];
       if ( ! call ) return null;
-      var keys = decl.keys(call.model);
+      // An inner class has a requires: of its own.
+      var model = call.model;
+      for ( var inner = model ; inner ; ) {
+        model = inner;
+        var classes = decl.keys(model).get('classes');
+        inner = decl.items(classes && classes.value).filter(function(n) {
+          return n.type === 'ObjectExpression' && n.start <= offset && offset <= n.end;
+        })[0];
+      }
+      var keys = decl.keys(model);
       return {
-        node: call.model,
+        node: model,
+        inner: model !== call.model,
         broken: parsed.broken,
         keys: keys,
         value: function(key) { var p = keys.get(key); return p && p.value; },
         requires: keys.get('requires'),
-        callOffset: call.at
+        callOffset: model === call.model ? call.at : model.start
       };
     },
 
