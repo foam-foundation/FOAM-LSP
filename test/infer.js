@@ -673,7 +673,7 @@ async function childCases() {
   delete process.env.FOAM_LSP_NO_CACHE;
   var clients = [], logs = [], roots = [];
   var start = function(root, opt) {
-    var c = client(Object.assign({ root: root, retryMs: 100, log: function(t) { logs.push(t); } }, opt));
+    var c = client(Object.assign({ root: root, retryMs: 100, quietMs: 100, log: function(t) { logs.push(t); } }, opt));
     clients.push(c);
     return c;
   };
@@ -971,6 +971,163 @@ async function childCases() {
     await c.idle();
     test(c.runs() > runs_, 'a commit no editor saved starts a run');
     is_(ask(c, root), 'a guess: t.B', 'and its result is read');
+
+    section('infer — sessions waiting for the machine lock');
+    var sleep = function(ms) { return new Promise(function(done) { setTimeout(done, ms); }); };
+    var upTo = async function(done) {
+      var end = Date.now() + 30000;
+      while ( ! done() && Date.now() < end ) await sleep(50);
+    };
+    var scripts = tmp();
+    roots.push(scripts);
+    var script_ = function(name, body) {
+      var file = path.join(scripts, name);
+      fs.writeFileSync(file, body);
+      return file;
+    };
+    var req = function(module) { return 'require(' + JSON.stringify(require.resolve('../lib/infer/' + module)) + ')'; };
+    // Each child notes whether it was told that the comparison is done.
+    var noted = path.join(scripts, 'spawns');
+    var counting = script_('counting.js', 'require("fs").appendFileSync(' + JSON.stringify(noted) +
+      ', ( process.argv[4] || "compare" ) + "\\n");' + req('child') + ';');
+    var spawns = function() { return fs.readFileSync(noted, 'utf8').trim().split('\n').join(); };
+    var ran = async function(root) {
+      var c = start(root);
+      await c.start();
+      await c.idle();
+      c.stop();
+    };
+
+    root = project_();
+    await ran(root);
+    write(root, 'src/caller.js', caller(''));
+    store.lock(60000);
+    c = start(root, { child: counting });
+    c.start();
+    await upTo(function() { return c.compared() && ! c.running(); });
+    await sleep(1000);
+    test(spawns() === 'compare', 'one child compares, and none is started while the lock is held: ' + spawns());
+    is_(ask(c, root), 'still computing: t.B', 'what the comparison said holds meanwhile');
+    store.unlock();
+    await c.idle();
+    test(spawns() === 'compare,compared', 'then one runs, without comparing again: ' + spawns());
+    is_(ask(c, root), 'a guess: t.B', 'and its result is read');
+
+    write(root, 'src/caller.js', caller(CALL));
+    store.lock(60000, 'compare');
+    c = start(root);
+    c.start();
+    await sleep(2000);
+    test(c.running() && ! c.compared(), 'one process of the machine compares at a time');
+    store.unlock('compare');
+    await upTo(function() { return c.compared(); });
+    test(c.compared(), 'the next one after it');
+    await c.idle();
+
+    section('infer — which saves ask for a run');
+    root = project_();
+    c = start(root, { idleMs: 300 });
+    await c.start();
+    await c.idle();
+    write(root, 'src/n.js', "foam.CLASS({ package: 't', name: 'N', properties: [ 'nName' ] });");
+    await c.changed(path.join(root, 'src/n.js'));
+    await c.idle();
+    test(c.runs() === 1 && c.stale.size === 0, 'none for a save that makes no other file stale');
+    await upTo(function() { return c.helperPid() === null; });
+    var uses = "foam.CLASS({ package: 't', name: 'H', requires: [ 't.N' ], methods: [ function helper() { var q = this.N.create(); q.nName; } ] });";
+    write(root, 'src/helper.js', uses);
+    await c.changed(path.join(root, 'src/helper.js'));
+    await c.idle();
+    var q = c.receiver(path.join(root, 'src/helper.js'), uses, uses.indexOf('q.nName') + 'q.nName'.length);
+    test(said(q) === 't.N', 'a new helper knows the files saved with no run: ' + said(q));
+
+    root = project_();
+    c = start(root, { quietMs: 4000 });
+    await c.start();
+    await c.idle();
+    var at = c.runs();
+    write(root, 'src/caller.js', caller(''));
+    await c.changed(path.join(root, 'src/caller.js'));
+    await sleep(2500);
+    write(root, 'src/caller.js', caller('this.H.create().helper(this.B.create().next);'));
+    await c.changed(path.join(root, 'src/caller.js'));
+    await sleep(2500);
+    test(c.runs() === at, 'no run while such saves go on');
+    await c.idle();
+    test(c.runs() === at + 1, 'one after they stop');
+
+    section('infer — the priority of a run');
+    var seen = path.join(scripts, 'priority');
+    var looks = script_('looks.js', 'var p = ' + req('project') + ', run = p.run; p.run = function(a, b) {' +
+      'require("fs").writeFileSync(' + JSON.stringify(seen) + ', String(require("os").getPriority())); return run(a, b); };' + req('child') + ';');
+    root = project_();
+    c = start(root, { child: looks });
+    await c.start();
+    await c.idle();
+    test(fs.readFileSync(seen, 'utf8') === '10', 'the run is at a low priority');
+    root = project_();
+    logs.length = 0;
+    c = start(root, { child: script_('refused.js', 'require("os").setPriority = function() { throw new Error("not allowed"); };' + req('child') + ';') });
+    await c.start();
+    await c.idle();
+    is_(ask(c, root), 't.B', 'a run that may not lower it goes on');
+    test(/cannot lower the priority[\s\S]*not allowed/.test(logs.join()), 'and says so');
+
+    section('infer — rows between an edit and a run');
+    var twoLines = "foam.CLASS({ package: 't', name: 'H', methods: [\n  function helper(p) {\n    p.bName;\n  }\n] });";
+    root = project_();
+    await ran(root);
+    c = start(root);
+    await c.start();
+    c.opened(path.join(root, 'src/helper.js'), HELPER);
+    is_(ask(c, root, HELPER + '\n// below'), 't.B', 'the text an editor opened is what an edit moves rows from');
+    await c.idle();
+    write(root, 'src/helper.js', twoLines);
+    await c.changed(path.join(root, 'src/helper.js'));
+    ask(c, root, '//\n//\n' + twoLines);
+    await c.idle();
+    is_(ask(c, root, twoLines), 't.B', 'the saved rows are kept beside those of a later unsaved text');
+
+    var marker = path.join(scripts, 'left');
+    var leaving = script_('leaving.js', 'var fs = require("fs"); if ( fs.existsSync(' + JSON.stringify(marker) + ') ) ' + req('helper') +
+      '; else process.on("message", function() { fs.writeFileSync(' + JSON.stringify(marker) + ', ""); process.exit(0); });');
+    c = start(root, { helper: leaving });
+    await c.start();
+    await c.idle();
+    logs.length = 0;
+    ask(c, root, '//\n' + twoLines);
+    await c.idle();
+    test(fs.existsSync(marker) && ! logs.length, 'a helper that left as it was asked is not a failure');
+    is_(ask(c, root, '//\n' + twoLines), 't.B', 'and another answers');
+    c.stop();
+
+    write(root, 'src/helper.js', '// above\n' + HELPER);
+    c = await after(root);
+    is_(ask(c, root, '// above\n' + HELPER), 't.B', 'a start after changes takes the new rows of a differing file');
+    c.stop();
+
+    section('infer — a service that names another class');
+    var service = function(cls) { return 'p({ "name": "bService", "client": """{ "class": "' + cls + '" }""" })\n'; };
+    var IMPORTS = "foam.CLASS({ package: 't', name: 'H', imports: [ 'bService' ], methods: [ function helper() { this.bService.bName; } ] });";
+    root = project_();
+    write(root, 'src/services.jrl', service('t.B'));
+    write(root, 'src/helper.js', IMPORTS);
+    await ran(root);
+    var use = function(c) { return c.receiver(path.join(root, 'src/helper.js'), IMPORTS, IMPORTS.indexOf('.bName') + '.bName'.length); };
+    var compare = async function() {
+      var c = start(root, { child: stuck });
+      c.start();
+      await upTo(function() { return c.compared(); });
+      return c;
+    };
+    write(root, 'src/unrelated.js', "foam.CLASS({ package: 't', name: 'U' });");
+    c = await compare();
+    test(said(use(c)) === 't.B', 'the service gives the class: ' + said(use(c)));
+    c.stop();
+    write(root, 'src/services.jrl', service('t.C'));
+    c = await compare();
+    test(said(use(c)) === 'nothing', 'and a file that says its name follows a change of it: ' + said(use(c)));
+    c.stop();
 
     // A lock whose holder is gone.
     var gone = cp.spawnSync(process.execPath, [ '-e', '' ]).pid;
