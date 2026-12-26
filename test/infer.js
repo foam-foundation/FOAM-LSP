@@ -443,7 +443,7 @@ rules([
   [ 'and what it returns', '[ 1 ].reduce((x, y) => { x && x.both; return this.C.create(); }, null);', 't.C' ],
   [ 'and gives that', '[ 1 ].reduce((x, y) => this.C.create(), null).both;', 't.C' ],
   [ 'a property that holds a function', view('function g() { this.x = function(v) { return v; }; }, function f() { this.x(this.B.create()).both; }'), 't.B' ],
-  [ 'or a method of another object', view('function g() { this.x = this.h.bind(this); }, function h(v) { v.both; }, function f() { this.x(this.B.create()); }'), 't.B' ],
+  [ 'or a method of another object', view('function g() { this.x = this.take.bind(this); }, function take(v) { v.both; }, function f() { this.x(this.B.create()); }'), 't.B' ],
   [ 'the of of a DAO made here', view('foam.dao.ProxyDAO.create({ of: this.B }).find(1).then(x => x.both);'), 't.B' ],
   [ 'or of its delegate', view('foam.dao.ProxyDAO.create({ delegate: this.bs }).find(1).then(x => x.both);'), 't.B' ],
   [ 'put() resolves to what it gets', view('this.x.put(this.C.create()).then(x => x.both); this.x = this.bs;'), 't.B,t.C' ],
