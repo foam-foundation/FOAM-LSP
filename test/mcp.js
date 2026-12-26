@@ -438,6 +438,22 @@ var failedBoot = function(exitCode) {
 };
 var bootDone = stopDone.then(function() { return failedBoot(3); }).then(function() { return failedBoot(0); });
 
+// A daemon whose query never ends would otherwise stay, one more per timed-out call.
+section('resident daemon — a stuck daemon ends itself');
+(function() {
+  var run = function(body) {
+    return require('child_process').spawnSync(process.execPath, [ '-e',
+      "require(" + JSON.stringify(require.resolve('../src/daemon')) + ").endIfStuck(1000);" + body ], { timeout: 20000, encoding: 'utf8' });
+  };
+  var stuck = run('setTimeout(function() { for (;;); }, 100);');
+  test(stuck.signal === 'SIGKILL' && /daemon stuck/.test(stuck.stderr), 'a main thread that never returns ends the process (' + stuck.signal + ')');
+  var busy = run('var n = 0; setInterval(function() { var t = Date.now(); while ( Date.now() - t < 200 ); if ( ++n === 12 ) process.exit(0); }, 50);');
+  test(busy.status === 0, 'work that returns, longer in total than the limit, is left alone (' + busy.status + ' ' + busy.signal + ')');
+  var slept = run("require('child_process').spawn('sh', [ '-c', 'sleep 0.3; kill -STOP ' + process.pid + '; sleep 2.5; kill -CONT ' + process.pid ], { stdio: 'ignore' });" +
+    'setTimeout(function() { process.exit(0); }, 4000);');
+  test(slept.status === 0, 'a process that was stopped for longer than the limit (a machine asleep) goes on (' + slept.status + ' ' + slept.signal + ')');
+})();
+
 // A daemon that closes before it answers (it found a pom changed) loses nothing:
 // the next one gets the same requests.
 section('resident daemon — a daemon that closes before answering');
@@ -878,4 +894,375 @@ foam.CLASS({
   lintSyncDone = Promise.all([ lintSyncDone, noteDone ]);
 }
 
-module.exports = { done: lintSyncDone };
+// getDiagnostics asks the server: a push may arrive late, and a list that has
+// not arrived read as "No diagnostics.".
+{
+  var pullTmp = require('path').join(require('os').tmpdir(), 'FoamPull-' + process.pid + '.js');
+  require('fs').writeFileSync(pullTmp, 'x');
+  var pullUri = 'file://' + pullTmp;
+  var busy = function(answer) {
+    var c = Object.create(mcp.FoamLSPClient.prototype);
+    c.openedUris = new Map();
+    c.diagnosticsByUri = new Map();   // nothing is ever pushed
+    c.whenReady = async function() {};
+    c._notify = function() {};
+    c.request = answer;
+    return c;
+  };
+  var pullDone = busy(async function() { return { kind: 'full', items: [ { message: 'found' } ] }; }).getDiagnostics(pullUri)
+    .then(function(d) { test(d.length === 1 && d[0].message === 'found', 'getDiagnostics: a server that has not pushed yet is asked (got ' + JSON.stringify(d) + ')'); })
+    .then(function() { return busy(async function() { throw new Error('diagnostic failed: boom'); }).getDiagnostics(pullUri); })
+    .then(function(d) { test(false, 'getDiagnostics: a failing request must not read as ' + JSON.stringify(d)); },
+          function(e) { test(/boom/.test(e.message), 'getDiagnostics: a failing request is an error (' + e.message + ')'); })
+    .then(function() { require('fs').unlinkSync(pullTmp); });
+  lintSyncDone = Promise.all([ lintSyncDone, pullDone ]);
+}
+
+// A server that stops answering fails the call, and is left behind.
+{
+  var deadDone = new Promise(function(resolve) {
+    var client = new mcp.FoamLSPClient(ROOT), dropped = false;
+    client.child = { stdin: { write: function() {} }, abandon: function() { dropped = true; } };
+    client.isReady = true;
+    client.whenReady = async function() {};
+    var finish = function(ok, msg) {
+      clearTimeout(giveUp);
+      delete process.env.FOAM_LSP_REQUEST_TIMEOUT_MS;
+      test(ok, msg);
+      resolve();
+    };
+    // Long: the request starts only once the categories loaded after this one let go of the event loop.
+    var giveUp = setTimeout(function() { finish(false, 'request deadline: a server that never answers left the call waiting'); }, 60000);
+    process.env.FOAM_LSP_REQUEST_TIMEOUT_MS = '200';
+    client.request('workspace/symbol', { query: 'x' }).then(
+      function() { finish(false, 'request deadline: the call must fail'); },
+      function(e) {
+        finish(/did not answer workspace\/symbol/.test(e.message) && dropped && client.child === null && ! client.pending.size,
+          'request deadline: the call fails, the server is dropped and the next call starts over (' + e.message + ')');
+      });
+  }).then(function() {
+    // A whole file of translations takes minutes on a server that is not stuck.
+    return new Promise(function(resolve) {
+      var client = new mcp.FoamLSPClient(ROOT);
+      client.child = { stdin: { write: function() {} }, abandon: function() {} };
+      client.whenReady = async function() {};
+      process.env.FOAM_LSP_REQUEST_TIMEOUT_MS = '100';
+      var slow = client.request('foam/i18nTranslate', {}), other = client.request('workspace/symbol', {});
+      client._drop = function() {};
+      other.catch(function() {
+        // Its limit has passed; the translation, sent before it, still waits for its answer.
+        delete process.env.FOAM_LSP_REQUEST_TIMEOUT_MS;
+        client._onMessage({ id: 1, result: 'translated' });
+        return slow;
+      }).then(function(r) { test(r === 'translated', 'request deadline: a translation gets longer than another request'); },
+              function(e) { test(false, 'request deadline: a translation gets longer than another request (' + e.message + ')'); }).then(resolve);
+    });
+  });
+  lintSyncDone = Promise.all([ lintSyncDone, deadDone ]);
+}
+
+// A real resident LSP over a small git project: what a new session and a git
+// command see.
+var freshDone = resendDone.then(async function() {
+  section('resident daemon — edits and git commands between sessions');
+  var os = require('os'), path = require('path'), cp = require('child_process');
+  var root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lsp-fresh-')));
+  var src = path.join(root, 'src');
+  var git = function(args) { cp.execSync('git -c user.name=t -c user.email=t@t ' + args, { cwd: root, stdio: 'pipe' }); };
+  var put = function(n, text) { fs.writeFileSync(path.join(src, n), text); };
+  var sleep = function(ms) { return new Promise(function(r) { setTimeout(r, ms); }); };
+  var until = async function(ok) { for ( var i = 0 ; i < 100 && ! ok() ; i++ ) await sleep(100); };
+  var children = [];
+  var services = function(journal) {
+    return 'p({"class":"foam.core.boot.CSpec","name":"widgetDAO","serviceScript":"""\n' +
+      '    .setJournalName("' + journal + '")\n    .setOf(fresh.Widget.getOwnClassInfo())\n"""})\n';
+  };
+  var ROW = 'p({"id":"a","extra":"y"})\n';
+  var CAPS = { textDocument: { publishDiagnostics: { relatedInformation: false } } };
+
+  var connect = async function() {
+    var child = mcp.connectDaemon(root, mcp.LSP_ENTRY), buf = Buffer.alloc(0), waiting = {}, pushed = {}, nextId = 1;
+    children.push(child);
+    child.stderr.resume();
+    child.on('exit', function() { child.gone = true; });
+    child.stdout.on('data', function(c) {
+      buf = Buffer.concat([ buf, c ]);
+      for ( var h ; ( h = buf.indexOf('\r\n\r\n') ) !== -1 ; ) {
+        var n = Number(/Content-Length: (\d+)/.exec(buf.slice(0, h).toString())[1]);
+        if ( buf.length < h + 4 + n ) return;
+        var m = JSON.parse(buf.slice(h + 4, h + 4 + n).toString());
+        buf = buf.slice(h + 4 + n);
+        if ( m.method === 'textDocument/publishDiagnostics' ) pushed[m.params.uri] = m.params.diagnostics;
+        else if ( waiting[m.id] ) { waiting[m.id](m); delete waiting[m.id]; }
+      }
+    });
+    var send = function(msg) {
+      var body = JSON.stringify(Object.assign({ jsonrpc: '2.0' }, msg));
+      child.stdin.write('Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body);
+    };
+    var c = {
+      child: child, pushed: pushed,
+      save: function(n, text) {
+        var uri = 'file://' + path.join(src, n);
+        put(n, text);
+        send({ method: 'textDocument/didChange', params: { textDocument: { uri: uri, version: 2 }, contentChanges: [ { text: text } ] } });
+        delete pushed['file://' + path.join(src, 'Kid.js')];
+        send({ method: 'textDocument/didSave', params: { textDocument: { uri: uri } } });
+      },
+      request: function(method, params) {
+        return new Promise(function(resolve, reject) {
+          var id = nextId++, t = setTimeout(function() { reject(new Error('no answer to ' + method)); }, 60000);
+          waiting[id] = function(m) { clearTimeout(t); resolve(m); };
+          send({ id: id, method: method, params: params });
+        });
+      },
+      open: async function(n, text) {
+        var uri = 'file://' + path.join(src, n);
+        delete pushed[uri];
+        send({ method: 'textDocument/didOpen', params: { textDocument: { uri: uri, languageId: 'javascript', version: 1, text: text } } });
+        await until(function() { return pushed[uri]; });
+        return { uri: uri, pushed: pushed[uri] };
+      }
+    };
+    await c.request('initialize', { rootUri: 'file://' + root, capabilities: CAPS, initializationOptions: { errorsAsErrors: true } });
+    return c;
+  };
+
+  var idle = process.env.FOAM_LSP_DAEMON_IDLE_MS, poll = process.env.FOAM_LSP_HEAD_POLL_MS;
+  process.env.FOAM_LSP_DAEMON_IDLE_MS = '5000';
+  process.env.FOAM_LSP_HEAD_POLL_MS = '1000';
+  try {
+    fs.mkdirSync(src);
+    fs.symlinkSync(h.roots.foam3, path.join(root, 'foam3'));
+    fs.writeFileSync(path.join(root, 'pom.js'), "foam.POM({ name: 'fresh', projects: [ { name: 'foam3/pom' }, { name: 'src/pom' } ] });\n");
+    put('pom.js', "foam.POM({ name: 'src', files: [ { name: 'Widget', flags: 'js' }, { name: 'Base', flags: 'js' }, { name: 'Kid', flags: 'js' } ] });\n");
+    var base = function(name) { return "foam.CLASS({\n  package: 'fresh',\n  name: '" + name + "',\n  properties: [ 'id' ]\n});\n"; };
+    var kid = "foam.CLASS({\n  package: 'fresh',\n  name: 'Kid',\n  extends: 'fresh.Base'\n});\n";
+    put('Base.js', base('Base'));
+    put('Kid.js', kid);
+    put('Widget.js', "foam.CLASS({\n  package: 'fresh',\n  name: 'Widget',\n  properties: [ 'id' ]\n});\n");
+    put('services.jrl', services('widgets'));
+    put('widgets.jrl', ROW);
+    fs.writeFileSync(path.join(root, '.gitignore'), 'foam3\n');
+    git('init -q'); git('add -A'); git('commit -qm one'); git('branch -q other');
+    git('checkout -q other'); fs.writeFileSync(path.join(root, 'note.txt'), 'x'); git('add note.txt'); git('commit -qm two'); git('checkout -q -');
+
+    var a = await connect();
+    var row = await a.open('widgets.jrl', ROW);
+    test(row.pushed && row.pushed.length === 1, 'a journal row is checked against its class (got ' + JSON.stringify(row.pushed) + ')');
+    var pulled = await a.request('textDocument/diagnostic', { textDocument: { uri: row.uri } });
+    test(JSON.stringify(pulled.result.items) === JSON.stringify(row.pushed), 'journal diagnostics: asked for equals pushed');
+    var bad = "foam.CLASS({\n  package: 'fresh',\n  name: 'Bad',\n  extends: 'fresh.Nothing'\n});\n";
+    var cls = await a.open('Bad.js', bad);
+    pulled = await a.request('textDocument/diagnostic', { textDocument: { uri: cls.uri } });
+    test(cls.pushed && cls.pushed.length > 0 && JSON.stringify(pulled.result.items) === JSON.stringify(cls.pushed),
+      'class diagnostics: asked for equals pushed');
+    var broken = await a.request('textDocument/hover', { textDocument: { uri: cls.uri } });   // no position: the handler throws
+    test(!! broken.error && /hover failed/.test(broken.error.message), 'a handler that throws answers an error, not an empty result (got ' + JSON.stringify(broken) + ')');
+
+    var at = function(uri) { return { textDocument: { uri: uri } }; }, silent = [];
+    var noId = { item: { data: { classId: { toString: 5, valueOf: 5 }, memberName: 'x' } } };   // no key, so a lookup by it throws
+    var bads = [ [ 'textDocument/hover', at(row.uri) ], [ 'textDocument/definition', at(row.uri) ], [ 'textDocument/definition', at(cls.uri) ],
+      [ 'textDocument/references', at(cls.uri) ], [ 'textDocument/diagnostic', at(5) ], [ 'foam/byName', { name: 5, op: 'hover' } ], [ 'workspace/symbol', { query: 5 } ],
+      [ 'typeHierarchy/subtypes', noId ], [ 'callHierarchy/incomingCalls', noId ] ];
+    for ( var bi = 0 ; bi < bads.length ; bi++ ) {
+      var said = await a.request(bads[bi][0], bads[bi][1]);
+      if ( ! said.error || ! / failed: /.test(said.error.message) ) silent.push(bads[bi][0] + ' ' + JSON.stringify(said.result || said.error));
+    }
+    test(! silent.length, 'a request whose handler throws answers an error (not: ' + silent.join('; ') + ')');
+
+    // An open subclass is checked again when a save takes its parent away.
+    var kidUri = ( await a.open('Kid.js', kid) ).uri;
+    test(a.pushed[kidUri].length === 0, 'a subclass of a class that exists has no finding (got ' + JSON.stringify(a.pushed[kidUri]) + ')');
+    await a.open('Base.js', base('Base'));
+    var kidAfter = async function(text) { a.save('Base.js', text); await until(function() { return a.pushed[kidUri]; }); return ( a.pushed[kidUri] || [ 'no push' ] ).length; };
+    var finds = [ await kidAfter(base('OtherBase')), await kidAfter(base('Base')), await kidAfter('// ' + base('Base').replace(/\n/g, ' ')), await kidAfter(base('Base')) ];
+    test(finds.join() === '1,0,1,0', 'its parent renamed, back, commented out, back: a finding, none, a finding, none (got ' + finds + ')');
+
+    var kids = async function() {
+      var res = await a.request('typeHierarchy/subtypes', { item: { data: { classId: 'fresh.Base' } } });
+      return ( res.result || [] ).map(function(i) { return i.name; }).join();
+    };
+    var before = await kids();
+    a.save('Kid.js', '// ' + kid.replace(/\n/g, ' '));
+    var after = await kids();
+    a.save('Kid.js', kid);
+    test(/Kid/.test(before) && ! /Kid/.test(after), 'a saved file with its class commented out: no longer listed as a subclass (' + before + ' / ' + after + ')');
+
+    // The journal is renamed outside the editor; the next server was built before that.
+    await sleep(1500);
+    put('services.jrl', services('gadgets'));
+    put('gadgets.jrl', ROW);
+    var b = await connect();
+    var gadget = await b.open('gadgets.jrl', ROW);
+    test(gadget.pushed && gadget.pushed.length === 1, 'the next session reads the renamed journal (got ' + JSON.stringify(gadget.pushed) + ')');
+
+    git('add -A'); git('commit -qm three');
+    await sleep(2500);
+    var alive = await b.request('workspace/symbol', { query: 'Widget' });
+    test(! b.child.gone && Array.isArray(alive.result), 'a plain commit keeps the resident LSP');
+    git('merge -q --no-edit other');
+    await until(function() { return b.child.gone; });
+    test(!! b.child.gone, 'a merge on the same branch ends it, though HEAD still names that branch');
+  } catch ( e ) {
+    test(false, 'resident daemon freshness: ' + ( e && e.stack || e ));
+  } finally {
+    if ( idle === undefined ) delete process.env.FOAM_LSP_DAEMON_IDLE_MS; else process.env.FOAM_LSP_DAEMON_IDLE_MS = idle;
+    if ( poll === undefined ) delete process.env.FOAM_LSP_HEAD_POLL_MS; else process.env.FOAM_LSP_HEAD_POLL_MS = poll;
+    children.forEach(function(c) { c.kill(); });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+section('resident daemon — what listen and the server start');
+(function() {
+  var path = require('path'), os = require('os'), cp = require('child_process');
+  var dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lsp-listen-')));
+  // listen with the worker and the server stubbed: the worker's tick is a tenth of the limit.
+  var script = "var w = require('worker_threads'), every;" +
+    "w.Worker = function(code, o) { every = o.workerData.every; return { unref: function() {} }; };" +
+    "var p = require.resolve(" + JSON.stringify(path.join(__dirname, '..', 'src', 'server.js')) + ");" +
+    "require.cache[p] = { id: p, filename: p, loaded: true, exports: { start: function() { return { stop: function() {} }; } } };" +
+    "globalThis.__foamLSPIndex__ = { snapshotRegistered: function() {} };" +
+    "require(" + JSON.stringify(require.resolve('../src/daemon')) + ").listen(process.argv[1]);" +
+    "process.stdout.write(String(every), function() { process.exit(0); });";
+  var limit = function(wait) {
+    var env = Object.assign({}, process.env, { FOAM_LSP_REQUEST_TIMEOUT_MS: wait });
+    return cp.spawnSync(process.execPath, [ '-e', script, path.join(dir, 's.sock') ], { env: env, timeout: 20000, encoding: 'utf8' }).stdout;
+  };
+  try {
+    var plain = limit(''), longer = limit('600000');
+    test(plain === '60000' && longer === '120000', 'listen ends a stuck daemon after 10 minutes, or twice a longer request limit (' + plain + ', ' + longer + ')');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+
+  var gitPath = require.resolve('../src/gitWatch'), was = require.cache[gitPath], watched = null;
+  var exitOn = process.env.FOAM_LSP_EXIT_ON_HEAD_CHANGE, rootsWere = globalThis.__foamLSPRoots__;
+  require.cache[gitPath] = { id: gitPath, filename: gitPath, loaded: true,
+    exports: function(roots) { watched = roots; return function() { return null; }; } };
+  try {
+    process.env.FOAM_LSP_EXIT_ON_HEAD_CHANGE = '1';
+    globalThis.__foamLSPRoots__ = { project: '/a', foam3: '/b' };
+    var PassThrough = require('stream').PassThrough;
+    require('../src/server').start({ input: new PassThrough(), output: new PassThrough(), quit: function() {} }).stop();
+    test(String(watched) === '/a,/b', 'the server watches the project\'s repository and foam3\'s (got ' + watched + ')');
+  } finally {
+    if ( was ) require.cache[gitPath] = was; else delete require.cache[gitPath];
+    if ( exitOn === undefined ) delete process.env.FOAM_LSP_EXIT_ON_HEAD_CHANGE; else process.env.FOAM_LSP_EXIT_ON_HEAD_CHANGE = exitOn;
+    globalThis.__foamLSPRoots__ = rootsWere;
+  }
+})();
+
+// The bridge reads a failed request as an error only if it asks the server to answer one.
+{
+  var bridge = Object.create(mcp.FoamLSPClient.prototype), asked = null;
+  var noDaemon = process.env.FOAM_LSP_NO_DAEMON;
+  process.env.FOAM_LSP_NO_DAEMON = '1';
+  bridge.projectRoot = require('os').tmpdir();   // the folder must exist: a failed spawn has no child to kill
+  bridge._rejectReady = function() {};
+  bridge._onExit = function() {};
+  bridge._rawRequest = function(method, params) { if ( method === 'initialize' ) asked = params; return new Promise(function() {}); };
+  bridge.start();
+  if ( bridge.child ) bridge.child.kill();
+  if ( noDaemon === undefined ) delete process.env.FOAM_LSP_NO_DAEMON; else process.env.FOAM_LSP_NO_DAEMON = noDaemon;
+  test(!! ( asked && asked.initializationOptions && asked.initializationOptions.errorsAsErrors ), 'the MCP bridge asks for errors as errors');
+}
+
+// A server that was given up on may still write, and exit, after the next one started.
+{
+  var dropped = new mcp.FoamLSPClient(require('os').tmpdir()), read = 0;
+  var env = process.env.FOAM_LSP_NO_DAEMON;
+  process.env.FOAM_LSP_NO_DAEMON = '1';
+  dropped._rawRequest = function() { return new Promise(function() {}); };
+  dropped._onStdout = function() { read++; };
+  dropped.start();
+  if ( env === undefined ) delete process.env.FOAM_LSP_NO_DAEMON; else process.env.FOAM_LSP_NO_DAEMON = env;
+  var old = dropped.child, next = {};
+  old.kill();
+  dropped.child = next;
+  old.stdout.emit('data', Buffer.from('late'));
+  test(read === 0, 'the MCP bridge ignores what a dropped server writes');
+  old.emit('exit', 1, null);
+  test(dropped.child === next, 'and its exit leaves the next server running');
+}
+
+section('gitWatch — which git commands move files');
+(function() {
+  var os = require('os'), path = require('path'), cp = require('child_process');
+  var root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lsp-gitwatch-')));
+  var wt = root + '-wt';
+  var git = function(args, cwd) { cp.execSync('git -c user.name=t -c user.email=t@t ' + args, { cwd: cwd || root, stdio: 'pipe' }); };
+  var write = function(n, dir) { fs.writeFileSync(path.join(dir || root, n), n); git('add -A', dir); git('commit -qm ' + n, dir); };
+  try {
+    var watch = require('../src/gitWatch');
+    git('init -q'); write('a'); write('b');
+    git('worktree add -q -b side ' + wt);
+    var main = watch([ root ]), side = watch([ wt ]);
+    write('c'); git('checkout -q -b same');
+    test(! main(), 'a commit and a new branch move no files');
+    git('reset -q --hard HEAD~1');
+    test(!! main(), 'reset moves files');
+    test(! main() && ! side(), 'and is reported once, to its own worktree only');
+    write('d', wt); git('reset -q --hard HEAD~1', wt);
+    test(!! side(), 'a reset in a linked worktree is seen through its own reflog');
+
+    var fails = function(args) { try { git(args); return false; } catch ( e ) { return true; } };
+    var edit = function(text, branch) {
+      if ( branch ) git('checkout -q -b ' + branch);
+      fs.writeFileSync(path.join(root, 'a'), text); git('commit -qam ' + text);
+    };
+    git('checkout -q -b mine'); git('checkout -q -b clash'); edit('theirs'); git('checkout -q mine'); edit('ours');
+    var stops = function(args, head, undo) {
+      var w = watch([ root ]);
+      var stopped = fails(args), first = w(), second = w(), booted = watch([ root ])();
+      test(stopped && first && path.basename(first) === head && ! second && ! booted,
+        args + ' stopped on a conflict is seen once, and not by a watch started during it (got ' + [ first, second, booted ] + ')');
+      git(undo);
+      w();
+    };
+    stops('merge -q clash', 'MERGE_HEAD', 'merge --abort');
+    stops('cherry-pick clash', 'CHERRY_PICK_HEAD', 'cherry-pick --abort');
+    edit('later');   // so that undoing the commit before it conflicts
+    stops('revert --no-edit HEAD~1', 'REVERT_HEAD', 'revert --abort');
+    // The rebase checks its base out first, which the reflog shows: the watch starts after that stop.
+    git('checkout -q -b picks clash'); edit('third'); git('checkout -q mine');
+    var during = watch([ root ]);
+    fails('rebase clash');
+    test(!! during(), 'a rebase that stops is seen');
+    var stoppedAt = path.join(root, '.git', 'REBASE_HEAD'), at = fs.readFileSync(stoppedAt, 'utf8');
+    fs.rmSync(stoppedAt);
+    during();
+    fs.writeFileSync(stoppedAt, at);
+    test(path.basename(during() || '') === 'REBASE_HEAD', 'and so is its next stop, which only writes REBASE_HEAD');
+    git('rebase --abort');
+    git('checkout -q same');
+    // Lines written here as git writes them: a reset to HEAD, then an amended commit.
+    var reflog = function(from, to, action) { fs.appendFileSync(path.join(root, '.git', 'logs', 'HEAD'), from + ' ' + to + ' t <t@t> 1 +0000\t' + action + '\n'); };
+    var sha = cp.execSync('git rev-parse HEAD', { cwd: root }).toString().trim();
+    main();
+    reflog(sha, sha, 'reset: moving to HEAD');
+    test(!! main(), 'a reset to HEAD, which logs the same sha twice, moves files');
+    reflog(sha, sha.replace(/./g, 'a'), 'commit (amend): again');
+    test(! main(), 'an amended commit moves no files');
+    var logFile = path.join(root, '.git', 'logs', 'HEAD'), headFile = path.join(root, '.git', 'HEAD');
+    var headWas = fs.readFileSync(headFile, 'utf8'), expired = watch([ root ]);
+    fs.writeFileSync(logFile, sha + ' ' + sha.replace(/./g, 'b') + ' t <t@t> 1 +0000\tcommit: x\n');
+    fs.writeFileSync(headFile, 'ref: refs/heads/side\n');
+    test(expired() === headFile, 'with the last line gone from the reflog, a changed HEAD counts');
+    fs.writeFileSync(headFile, headWas);
+    var both = watch([ root, wt ]);
+    write('e', wt); git('reset -q --hard HEAD~1', wt);
+    test(!! both(), 'a move in the second of two repositories is seen');
+    git('config core.logAllRefUpdates false');
+    fs.renameSync(path.join(root, '.git', 'logs'), path.join(root, '.git', 'logs-off'));
+    var bare = watch([ root ]);
+    git('checkout -q side~0');
+    test(!! bare(), 'with no reflog a changed HEAD still counts');
+  } catch ( e ) {
+    test(false, 'gitWatch: ' + e.message);
+  } finally {
+    fs.rmSync(wt, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+})();
+
+module.exports = { done: Promise.all([ lintSyncDone, freshDone ]) };
