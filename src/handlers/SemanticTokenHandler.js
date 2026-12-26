@@ -141,8 +141,8 @@ foam.CLASS({
         var kind  = m.state === 'yes' ? m.kind :
           axiom && ( foam.lang.Property.isInstance(axiom) ? 'properties' : foam.lang.Method.isInstance(axiom) && 'methods' );
         if ( ! kind ) continue;
-        // FOO_BAR is the action object, not a call of it.
-        var method = /^(methods|actions|listeners)$/.test(kind) && ! /^[A-Z][A-Z0-9_]*$/.test(s.member);
+        // FOO_BAR is the action object, not a call of it; GROUP_BY is a method of that name.
+        var method = /^(methods|listeners)$/.test(kind) || kind === 'actions' && ! /^[A-Z][A-Z0-9_]*$/.test(s.member);
         var locked = markLocked && kind === 'properties' && axiom && this.index.isPermissioned(axiom);
         add(row.start, row.end - row.start,
           method ? 8 : kind === 'requires' || kind === 'classes' ? 0 : 2,
