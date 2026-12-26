@@ -1562,6 +1562,7 @@ section('Diagnostics: no warning for what cannot be known');
   foam.CLASS({ package: 'test.css', name: 'Base', css: '<<sub-only { }' });
   foam.CLASS({ package: 'test.css', name: 'Sub', extends: 'test.css.Base',
     methods: [ function render() { return this.myClass('sub-only'); } ] });
+  index.invalidateAll();
   test(diagHandler.handle("foam.CLASS({\n  package: 'test.css', name: 'Base',\n  css: `<<sub-only { }`\n});")
     .filter(function(d) { return /Unused CSS class/.test(d.message); }).length === 0,
     'CSS: a subclass applies the name');
@@ -1577,6 +1578,7 @@ section('Diagnostics: no warning for what cannot be known');
   foam.CLASS({ package: 'test.css', name: 'Shared', css: '<<mixed { }' });
   foam.CLASS({ package: 'test.css', name: 'Mixes', extends: 'foam.u2.Element', mixins: [ 'test.css.Shared' ],
     methods: [ function render() { return this.myClass('mixed'); } ] });
+  index.invalidateAll();
   function names(head, css) {
     return diagHandler.handle("foam.CLASS({\n  package: 'test.css', " + head + ",\n  css: `" + css + "`\n});")
       .filter(function(d) { return /Unused CSS class/.test(d.message); })
