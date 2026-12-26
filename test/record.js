@@ -49,8 +49,17 @@ foam.CLASS({ package: 'test.record', name: 'Parent', extends: 'test.record.Base'
 foam.CLASS({ package: 'test.record', name: 'Child', extends: 'test.record.Parent' });
 
 var list = record.ancestors([ 'test.record.Child' ])['test.record.Child'];
-test(list.join(' ') === 'test.record.Child test.record.Parent test.record.Pings foam.lang.AbstractInterface test.record.Base foam.lang.FObject',
+test(list.join(' ') === 'test.record.Child test.record.Parent test.record.Pings test.record.Base foam.lang.FObject',
   'the parent comes before its interface, FObject last: ' + list.join(' '));
+
+// A mixin gives its own members only, so its parent is not on the list; the last one wins.
+foam.CLASS({ package: 'test.record', name: 'Other' });
+foam.CLASS({ package: 'test.record', name: 'First', extends: 'test.record.Other' });
+foam.CLASS({ package: 'test.record', name: 'Last', extends: 'test.record.Other' });
+foam.CLASS({ package: 'test.record', name: 'Mixed', extends: 'test.record.Base', mixins: [ 'test.record.First', 'test.record.Last' ] });
+list = record.ancestors([ 'test.record.Mixed' ])['test.record.Mixed'];
+test(list.join(' ') === 'test.record.Mixed test.record.Last test.record.First test.record.Base foam.lang.FObject',
+  'the last mixin is the nearest, without its parent: ' + list.join(' '));
 
 section('record: a step over its time ends the step only');
 
@@ -69,6 +78,12 @@ SlowObject.create();
 SlowObject.getOwnAxioms = slow;
 Object.defineProperty(foam.maybeLookup('test.record.SlowTest').prototype, 'runTest', { get: slow, configurable: true });
 
+// Stand for foam.u2.Element, a slow view and the view after it.
+foam.CLASS({ package: 'test.record', name: 'BaseElement' });
+foam.CLASS({ package: 'test.record', name: 'SlowThing', extends: 'test.record.BaseElement' });
+foam.CLASS({ package: 'test.record', name: 'NextThing', extends: 'test.record.BaseElement', methods: [ function write() { ran.push('view'); } ] });
+foam.maybeLookup('test.record.SlowThing').getAxiomByName = slow;
+
 var late = function() { return false; };
 var drive = function(phase, ids, want) {
   return record.drivers[phase](ids, foam.__context__, late).then(function() {
@@ -83,6 +98,11 @@ module.exports = {
   done: drive('objects', [ 'test.record.SlowObject', 'test.record.NextObject' ], 'object').then(function() {
     foam.maybeLookup = function(id) { return lookup.call(this, id === 'foam.core.test.Test' ? 'test.record.BaseTest' : id); };
     var done = drive('tests', [ 'test.record.SlowTest', 'test.record.NextTest' ], 'test');
+    foam.maybeLookup = lookup;
+    return done;
+  }).then(function() {
+    foam.maybeLookup = function(id) { return lookup.call(this, id === 'foam.u2.Element' ? 'test.record.BaseElement' : id); };
+    var done = drive('views', [ 'test.record.SlowThing', 'test.record.NextThing' ], 'view');
     foam.maybeLookup = lookup;
     return done;
   })

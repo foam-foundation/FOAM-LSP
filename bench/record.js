@@ -339,21 +339,17 @@ function ancestors(ids) {
   const out = {};
   ids.forEach(function(id) {
     const list = new Set();
-    const up = function(c) {
+    // An interface or a mixin gives the class its own members, not its parent's.
+    const up = function(c, own) {
       if ( ! c || list.has(c.id) ) return;
       list.add(c.id);
-      // Own ones only: an inherited one would be listed before the parent that implements it.
-      try { c.getOwnAxiomsByClass(foam.lang.Implements).forEach(function(i) { up(lookup(i.path)); }); } catch ( e ) {}
-      try { ( c.model_.mixins || [] ).forEach(function(m) { up(lookup(typeof m === 'string' ? m : m.path)); }); } catch ( e ) {}
+      // The one installed last is the nearest.
+      const given = c.getOwnAxiomsByClass(foam.lang.Mixin).reverse().concat(c.getOwnAxiomsByClass(foam.lang.Implements).reverse());
+      given.forEach(function(a) { up(lookup(a.path), true); });
       const parent = c.model_ && c.model_.extends;
-      if ( c.id !== 'foam.lang.FObject' ) up(lookup(parent || 'foam.lang.FObject') || lookup('foam.lang.' + parent));
+      if ( ! own && c.id !== 'foam.lang.FObject' ) up(lookup(parent || 'foam.lang.FObject') || lookup('foam.lang.' + parent));
     };
-    try {
-      up(lookup(id));
-      // An interface's own walk reaches FObject before the class's parent does.
-      if ( list.delete('foam.lang.FObject') ) list.add('foam.lang.FObject');
-      out[id] = Array.from(list);
-    } catch ( e ) {}
+    try { up(lookup(id)); out[id] = Array.from(list); } catch ( e ) {}
   });
   return out;
 }
@@ -462,7 +458,7 @@ async function fire(late) {
     const event = { type: type, target: new Node(), currentTarget: new Node(), preventDefault: nothing, stopPropagation: nothing,
       stopImmediatePropagation: nothing, key: 'Enter', keyCode: 13, clientX: 1, clientY: 1, pageX: 1, pageY: 1, offsetX: 1, offsetY: 1,
       deltaY: 1, dataTransfer: { files: [], items: [], getData: () => '' }, touches: [], composedPath: () => [] };
-    step('event', 200);
+    step('event ' + type, 200);
     try {
       if ( typeof f === 'function' ) f.call(el, event);
       else if ( f.handleEvent ) f.handleEvent(event);
