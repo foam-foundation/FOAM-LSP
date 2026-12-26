@@ -159,12 +159,8 @@ function worker(paramsFile) {
       // stopped early returns fewer models than it has calls, and is left to
       // the LSP to eval itself.
       models: function(file, text) {
-        var calls = foam.parse.lsp.FileClassifier.create().significantCalls(text).filter(function(c) {
-          return c.name !== 'POM' && c.name !== 'SCRIPT';
-        });
         var rows = index.modelRows_(text);
-        if ( rows.length !== calls.length ) return null;
-        return rows;
+        return index.isWhole_(text, rows) ? rows : null;
       }
     };
     var handle = handlers[params.mode];

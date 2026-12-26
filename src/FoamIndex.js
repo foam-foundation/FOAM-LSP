@@ -1358,18 +1358,35 @@ foam.CLASS({
       /**
        * The fields buildFileIndex reads from a file's models, one row per model:
        * { type_, name, package, refines, sourceLine_, methods, constants } (the last two
-       * for a LIB). Taken from the on-disk cache when the file's mtime and size match,
+       * for a LIB). Taken from the on-disk cache when it holds the file as it is now,
        * else from an eval of the file (FileModelCache.parseFileModels), which then
-       * refreshes the cache.
+       * refreshes the cache. fileChanges_ counts the files read for the first time or
+       * with another mtime or size than the last time, cached or not.
        */
-      var disk = this.diskCache_('file-models');
-      var st   = fs_.statSync(filePath);
+      var disk   = this.diskCache_('file-models');
+      var st     = fs_.statSync(filePath);
+      var stamps = this.fileStamps_ || ( this.fileStamps_ = {} ), stamp = st.mtimeMs + ':' + st.size;
+      if ( stamps[filePath] !== stamp ) {
+        stamps[filePath]  = stamp;
+        this.fileChanges_ = ( this.fileChanges_ || 0 ) + 1;
+      }
       var hit  = disk && disk.get(filePath, st);
       if ( hit ) return hit;
       this.fileModelEvals_ = ( this.fileModelEvals_ || 0 ) + 1;
-      var rows = this.modelRows_(disk ? disk.read(filePath) : fs_.readFileSync(filePath, 'utf8'));
-      if ( disk ) disk.put(filePath, st, rows);
+      var text = disk ? disk.read(filePath) : fs_.readFileSync(filePath, 'utf8');
+      var rows = this.modelRows_(text);
+      if ( disk ) disk.put(filePath, st, rows, this.isWhole_(text, rows));
       return rows;
+    },
+
+    function isWhole_(text, rows) {
+      /**
+       * Whether modelRows_ got a row for every model of the text. An eval that stops
+       * early may do so for want of a class or function that another process has loaded.
+       */
+      return rows.length === foam.parse.lsp.FileClassifier.create().significantCalls(text).filter(function(c) {
+        return c.name !== 'POM' && c.name !== 'SCRIPT';
+      }).length;
     },
 
     function modelRows_(text) {
@@ -1399,9 +1416,10 @@ foam.CLASS({
        * adds rows a harvest worker wrote; saveDiskCaches_ writes the changed
        * ones. Null when FOAM_LSP_NO_CACHE is set or the cache can't be set up.
        *
-       * file-models rows depend on the file's text alone, so in a git checkout
-       * (__foamLSPRepo__, bin/lsp-start.js) they are keyed by blob sha in
-       * models-<repo>-<key>.json, one for all worktrees. The other caches depend
+       * file-models rows depend on the file's text alone when the eval reached every
+       * model (isWhole_), so in a git checkout (__foamLSPRepo__, bin/lsp-start.js) they
+       * are keyed by blob sha in models-<repo>-<key>.json, one for all worktrees; the
+       * key of an eval that stopped early ends in the project. The other caches depend
        * on the registry or are keyed by path, and stay per project.
        */
       var caches = this.diskCaches_ || ( this.diskCaches_ = {} );
@@ -1422,26 +1440,34 @@ foam.CLASS({
         var repo  = name === 'file-models' && globalThis.__foamLSPRepo__;
         // The key is in a shared file's name, so worktrees on different sources do not overwrite each other.
         var file  = path_.join(dir, repo ?
-          'models-' + sha12(repo) + '-' + key.slice(0, 12) + '.json' :
+          'models-' + sha12(repo.id) + '-' + key.slice(0, 12) + '.json' :
           name + '-' + sha12(String(roots.project)) + '.json');
-        // The file get() hashed last: read() and put() go by these bytes, not by a second read.
-        var last;
+        var own   = ':' + sha12(String(roots.project));
+        // What get() or read() read of the file asked for last: put() goes by these bytes, not by a second read.
+        var last, shas = {};
         var blob = function(f) {
           var buf = fs_.readFileSync(f);
-          return last = { f: f, buf: buf, sha: require('../lib/manifest').blobSha(buf) };
+          return last = { buf: buf, sha: require('../lib/manifest').blobSha(buf) };
         };
         var cache = {
           files: {}, dirty: true, loaded: false,
           get: function(f, st) {
-            if ( repo ) return this.files[blob(f).sha];
+            if ( repo ) {
+              last = null;
+              // A daemon asks for every file at each connect: one untouched since is not read again.
+              // During the boot the text store knows the sha without a read.
+              var stamp = st.mtimeMs + ':' + st.ctimeMs + ':' + st.size, seen = shas[f];
+              if ( ! seen || seen.stamp !== stamp ) seen = shas[f] = { stamp: stamp, sha: repo.sha && repo.sha(f) || blob(f).sha };
+              return this.files[seen.sha] || this.files[seen.sha + own];
+            }
             var hit = this.files[f];
             return hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size ? hit.value : undefined;
           },
           read: function(f) {
-            return repo && last && last.f === f ? last.buf.toString('utf8') : fs_.readFileSync(f, 'utf8');
+            return repo ? ( last || blob(f) ).buf.toString('utf8') : fs_.readFileSync(f, 'utf8');
           },
-          put: function(f, st, value) {
-            if ( repo ) this.files[( last && last.f === f ? last : blob(f) ).sha] = value;
+          put: function(f, st, value, opt_whole) {
+            if ( repo ) this.files[last.sha + ( opt_whole ? '' : own )] = value;
             else this.files[f] = { mtimeMs: st.mtimeMs, size: st.size, value: value };
             this.dirty = true;
           },

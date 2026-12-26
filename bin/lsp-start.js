@@ -80,7 +80,7 @@ var makerDir = path_.relative(path_.join(roots.foam3, 'tools'), path_.join(__dir
 // disk is read as usual once it is over.
 function boot(store) {
   // Caches that depend on a file's text alone are shared by the repository's worktrees.
-  if ( store ) globalThis.__foamLSPRepo__ = store.repo;
+  if ( store ) globalThis.__foamLSPRepo__ = { id: store.repo, sha: store.sha };
   var undo = store && store.serve();
   try {
     pmake.bind(buildlib, "-makers=LSP -path='" + makerDir + "' -pom='" + pomPath + "'")();
