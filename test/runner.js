@@ -44,10 +44,23 @@ section('runner - the watchdog');
     armed = { fire: f, ms: ms };
     return { unref: function() { return this; }, refresh: function() { restarts++; } };
   };
-  try { h.watchdog(1000, function() { fired++; }); }
+  try { require('./_watchdog').start(1000, function() { fired++; }); }
   finally { global.setTimeout = real; }
   test(armed && armed.ms === 1000 && restarts === 0, 'it is armed with its limit');
   test(restarts === 1, 'a finished test restarts it');
   armed.fire();
   test(fired === 1, '... and at the limit it ends the run');
+})();
+(function() {
+  // A run whose texts never arrive, with the limit cut from 240 s: it hangs before the harness.
+  var probe = path.join(os.tmpdir(), 'hang.js');
+  fs.writeFileSync(probe, "if ( /run\\.js$/.test(process.argv[1]) ) {" +
+    " var real = setTimeout; global.setTimeout = function(f, ms) { return real(f, ms === 240000 ? 200 : ms); };" +
+    " require(" + JSON.stringify(path.join(__dirname, '..', 'lib', 'textStore.js')) + ").open = function() {" +
+    " setInterval(function() {}, 1000); return new Promise(function() {}); }; }");
+  var env = Object.assign({}, process.env, { NODE_OPTIONS: '--require=' + JSON.stringify(probe) });
+  delete env.FOAM_LSP_NO_CACHE;
+  var run = cp.spawnSync(process.execPath, [ path.join(__dirname, 'run.js'), 'roots' ], { env: env, encoding: 'utf8', timeout: 60000 });
+  fs.rmSync(probe);
+  test(run.status === 2 && /WATCHDOG/.test(run.stderr), 'run.js starts it before anything that can hang (' + run.status + ')');
 })();

@@ -85,15 +85,6 @@ function serveTexts() {
 function runCategories() {
   var h = require('./_harness');
 
-  // Under require.main only: FileModelCache evaluates .js files an editor opens, and an
-  // unguarded timer here once killed the LSP.
-  if ( require.main === module ) {
-    h.watchdog(240000, function() {
-      console.error('\n\x1b[31m✘ WATCHDOG: no test finished for 240s — possible infinite loop. Aborting.\x1b[0m');
-      process.exit(2);
-    });
-  }
-
   // Each require() runs its category's tests against the shared harness.
   // Categories are synchronous by default; a category that needs async work
   // (e.g. mock-http-server tests) exports { done: <promise> } — collected
@@ -132,6 +123,15 @@ function runCategories() {
     h.test(false, 'an async test category rejected — ' +
       ( err && err.stack ? err.stack : err ));
     printSummaryAndExit();
+  });
+}
+
+// Under require.main only: FileModelCache evaluates .js files an editor opens, and an
+// unguarded timer here once killed the LSP.
+if ( require.main === module ) {
+  require('./_watchdog').start(240000, function() {
+    console.error('\n\x1b[31m✘ WATCHDOG: no test finished for 240s — possible infinite loop. Aborting.\x1b[0m');
+    process.exit(2);
   });
 }
 
