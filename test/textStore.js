@@ -84,6 +84,21 @@ async function run() {
   test(fs.existsSync(file) && fs.readdirSync(path.dirname(file)).length === 1, 'one store file, no leftover');
   test(isPrivate(file), 'only its owner may read the store');
 
+  s = await open(r);
+  var shared = path.join(tmp(), 'texts.bin');
+  s.share(shared);
+  await s.close();
+  var child = textStore.attach(shared), got = child.text(at('src/a.js'));
+  test(got !== null && got.toString() === FILES['src/a.js'], 'a shared snapshot serves a child process the same texts');
+  var fnName = cp.execFileSync(process.execPath, [ '--require', path.join(__dirname, 'servedTexts.js'), '-e', 'process.stdout.write(require("fs").readFileSync.name)' ],
+    { env: Object.assign({}, process.env, { FOAM_LSP_TEST_TEXTS: shared }) }).toString();
+  test(fnName === 'served', '... and the preload puts it in front of fs.readFileSync (' + fnName + ')');
+  sneak(at('src/a.js'), 'var a = 9;\n');
+  test(child.text(at('src/a.js')) === null, '... and not a file edited since, same size and mtime');
+  await settle();
+  test(textStore.attach(shared).text(at('src/a.js')) === null, '... nor to a process started later');
+  fs.writeFileSync(at('src/a.js'), FILES['src/a.js']);
+
   section('text store - never a text the file does not hold');
   var wt = path.join(tmp(), 'wt');
   git(r, [ 'worktree', 'add', '-q', '-b', 'w', wt ]);
