@@ -86,7 +86,7 @@ function boot(store) {
     if ( store ) {
       undo();
       if ( process.env.FOAM_LSP_TIMING ) console.error('[LSP] [timing] textStore ' + JSON.stringify(store.stats()));
-      store.save();
+      store.close();
     }
   }
 }

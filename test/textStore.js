@@ -78,7 +78,7 @@ async function run() {
   test(u === FILES['src/a.js'] && o === u && b.toString() === u && s.stats().hits === before + 3 && missing === 'ENOENT',
     'fs.readFileSync is answered from the store, with or without an encoding');
   test(fs.readFileSync === read, '... and is as it was afterwards');
-  await s.save();
+  await s.close();
   var file = textStore.storeFile(path.join((await manifest.owner(r)).common, ''));
   test(fs.existsSync(file) && fs.readdirSync(path.dirname(file)).length === 1, 'one store file, no leftover');
 
@@ -149,10 +149,41 @@ async function run() {
   test(fs.readFileSync(path.join(f, 'src/a.js'), 'utf8') === 'VAR A = 1;\n' && truth(s, path.join(f, 'src/a.js')) && s.text(path.join(f, 'src/b.js')) !== null,
     'a filter that keeps the length');
 
+  var e = makeRepo(FILES);
+  write(e, '.gitattributes', 'src/a.js text eol=crlf\nsrc/b.js ident\nsrc/c.js working-tree-encoding=latin1\n');
+  write(e, 'src/b.js', '// $Id$\n');
+  commit(e);
+  [ 'a', 'b' ].forEach(function(n) { fs.unlinkSync(path.join(e, 'src/' + n + '.js')); git(e, [ 'checkout', '--', 'src/' + n + '.js' ]); });
+  s = await open(e);
+  test([ 'a', 'b', 'c' ].every(function(n) { return truth(s, path.join(e, 'src/' + n + '.js')); }) && s.text(path.join(e, 'src/c.js')) === null,
+    'eol=crlf, ident and working-tree-encoding attributes');
+
+  var k = makeRepo(FILES), gone = git(k, [ 'rev-parse', 'HEAD:src/b.js' ]).trim();
+  fs.unlinkSync(path.join(k, '.git/objects', gone.slice(0, 2), gone.slice(2)));
+  s = await open(k);
+  test(s.stats().texts === Object.keys(FILES).length, '... a missing object leaves no text of its own');
+  test(s && [ 'a', 'c', 'd' ].every(function(n) { var x = s.text(path.join(k, 'src/' + n + '.js')); return x && x.equals(fs.readFileSync(path.join(k, 'src/' + n + '.js'))); }) &&
+    truth(s, path.join(k, 'src/b.js')), 'a missing git object does not shift the texts after it');
+
+  var other = makeRepo({ 'src/z.js': 'z;\n' });
+  process.env.GIT_DIR = path.join(other, '.git');
+  process.env.GIT_WORK_TREE = other;
+  try { s = await open(k); } finally { delete process.env.GIT_DIR; delete process.env.GIT_WORK_TREE; }
+  test(s.text(path.join(k, 'src/a.js')) !== null, 'GIT_DIR in the environment, as a hook sets it');
+
+  var kept = fs.readFileSync;
+  s = await open(k);
+  var off = s.serve(), held = fs.readFileSync;
+  off();
+  var hits = s.stats().hits;
+  held(path.join(k, 'src/a.js'));
+  await s.close();
+  test(s.stats().hits === hits && s.stats().texts === 0 && fs.readFileSync === kept, 'after the boot the texts are let go and a kept reference reads the disk');
+
   section('text store - a damaged or contested store');
   var d = makeRepo(FILES), dfile = textStore.storeFile(path.join((await manifest.owner(d)).common, ''));
   var two = await Promise.all([ open(d), open(d) ]);
-  await Promise.all(two.map(function(x) { return x.save(); }));
+  await Promise.all(two.map(function(x) { return x.close(); }));
   s = await open(d);
   test(s.stats().fetched === 0, 'two writers at once leave a whole store');
   var whole = fs.readFileSync(dfile);
@@ -169,7 +200,7 @@ async function run() {
   test(served(s), 'a store that is not one is fetched again');
 
   section('text store - prune, no git, no cache');
-  await s.save();
+  await s.close();
   var size = fs.statSync(dfile).size;
   textStore.prune(dfile, new Set([ git(d, [ 'rev-parse', 'HEAD:src/a.js' ]).trim() ]));
   test(fs.statSync(dfile).size < size, 'prune drops the texts no worktree holds');
@@ -182,8 +213,9 @@ async function run() {
   process.env.FOAM_LSP_NO_CACHE = '1';
   fs.unlinkSync(dfile);
   s = await textStore.open(roots(d));
-  await s.save();
-  test(served(s) && ! fs.existsSync(dfile), 'FOAM_LSP_NO_CACHE: nothing is written');
+  var all = served(s);
+  await s.close();
+  test(all && ! fs.existsSync(dfile), 'FOAM_LSP_NO_CACHE: nothing is written');
   delete process.env.FOAM_LSP_NO_CACHE;
 
   var PATH = process.env.PATH;
