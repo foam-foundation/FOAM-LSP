@@ -443,19 +443,18 @@ function start(opts) {
      *
      * Steps:
      *   1. Invalidate the per-URI FileModelCache entry.
-     *   2. Eval the file text in a context that calls the real foam.CLASS /
+     *   2. Run the file text in a context that calls the real foam.CLASS /
      *      foam.ENUM / foam.INTERFACE, which re-registers (or refines) the
      *      classes in the global foam.__context__.__cache__ registry.
-     *   3. Invalidate any FoamIndex caches keyed on classes defined in the
+     *   2. Invalidate any FoamIndex caches keyed on classes defined in the
      *      file so subsequent queries rebuild from the fresh axioms.
-     *   4. Re-push diagnostics for this file AND every open JRL — JRL
+     *   3. Re-push diagnostics for this file AND every open JRL — JRL
      *      validates property/class names against the live registry, so a
      *      newly-added property here should immediately clear matching
      *      "Unknown property" warnings in any open .jrl file.
      */
     var doc = documents[uri];
     if ( ! doc ) return;
-    fileModelCache.invalidate(uri);
 
     // POM saves don't go through the foam.CLASS reindex path. Drop the cached
     // entry positions for this pom so class→pom navigation reflects the edit
@@ -485,7 +484,7 @@ function start(opts) {
 
     var changedClassIds = [];
     if ( savedKind === 'class' ) {
-      var models = fileModelCache.getModels(uri, doc.text);
+      var models = index.runModels_(doc.text);
 
       // Re-register the classes via real foam.CLASS; foam.CLASS records
       // foam.sourceFile as the class's source file.
@@ -525,7 +524,6 @@ function start(opts) {
       var otext = documents[ouri].text;
       var rkind = fileClassifier.classify(ouri, otext);
       if ( ouri === uri ) {
-        fileModelCache.invalidate(ouri);
         if ( rkind === 'jrl' ) pushJrlDiagnostics(ouri, otext);
         else if ( rkind === 'class' || rkind === 'pom' ) pushDiagnostics(ouri, otext);
         continue;
@@ -544,7 +542,6 @@ function start(opts) {
         // Only re-diagnose if this file's path is in the affected set.
         var opath = uriToPath_(ouri);
         if ( opath && affectedPathsSet[opath] ) {
-          fileModelCache.invalidate(ouri);
           pushDiagnostics(ouri, otext);
         }
       }
@@ -579,7 +576,6 @@ function start(opts) {
       // reindexFile pushed the disk text's diagnostics for this uri: push the
       // editor's own again, or they sit on the disk text's lines.
       if ( doc && doc.text !== text ) {
-        fileModelCache.invalidate(uri);
         var kind = fileClassifier.classify(uri, doc.text);
         if ( kind === 'jrl' ) pushJrlDiagnostics(uri, doc.text);
         else if ( kind === 'class' || kind === 'pom' ) pushDiagnostics(uri, doc.text);
@@ -1037,7 +1033,6 @@ function start(opts) {
         var uri = params.textDocument.uri;
         if ( params.contentChanges.length > 0 ) {
           documents[uri] = { text: params.contentChanges[0].text, version: params.textDocument.version || 0 };
-          fileModelCache.invalidate(uri);
           var ckind = fileClassifier.classify(uri, documents[uri].text);
           if ( ckind === 'class' || ckind === 'pom' ) pushDiagnostics(uri, documents[uri].text);
           if ( ckind === 'jrl' ) pushJrlDiagnostics(uri, documents[uri].text);

@@ -192,10 +192,8 @@ foam.CLASS({
       };
       for ( var i = 0 ; i < models.length ; i++ ) {
         var model = models[i];
-        var from  = model.sourceOffset_;
-        // Made in a loop: it has no call of its own to edit.
-        if ( from === undefined ) continue;
-        var to    = models[i + 1] && models[i + 1].sourceOffset_ || content.length;
+        var from  = model.call_.start;
+        var to    = models[i + 1] ? models[i + 1].call_.start : content.length;
         var code  = content.substring(from, to);
         var inJs  = new RegExp('\\b(?:this|self)\\.' + oldShort + '(?![\\w$])', 'g');
         var uses  = inJs.test(code);

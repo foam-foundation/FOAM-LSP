@@ -156,14 +156,7 @@ function worker(paramsFile) {
         return names;
       },
       // FoamIndex.fileModelSummary_'s rows.
-      // The eval needs the classes a file builds on, which a worker does not
-      // load (those 6000 models are the LSP's own boot); a file whose eval
-      // stopped early returns fewer models than it has calls, and is left to
-      // the LSP to eval itself.
-      models: function(file, text) {
-        var rows = index.modelRows_(text);
-        return index.isWhole_(text, rows) ? rows : null;
-      }
+      models: function(file, text) { return index.modelRows_(text); }
     };
     var handle = handlers[params.mode];
 

@@ -832,16 +832,14 @@ try {
   index.saveDiskCaches_();
 
   index.diskCaches_ = {};
-  var evals = 0, origParse = foam.parse.lsp.FileModelCache.prototype.parseFileModels;
-  foam.parse.lsp.FileModelCache.prototype.parseFileModels = function() { evals++; return origParse.apply(this, arguments); };
+  var reads = index.fileModelReads_ || 0;
   var rows2 = index.fileModelSummary_(viewFile2, fs2);
-  test(evals === 0, 'a second boot answers from the saved cache with no eval (evals: ' + evals + ')');
-  test(JSON.stringify(rows2) === JSON.stringify(rows), 'cached rows equal the evaluated rows');
+  test(index.fileModelReads_ === reads, 'a second boot answers from the saved cache with no parse');
+  test(JSON.stringify(rows2) === JSON.stringify(rows), 'cached rows equal the parsed rows');
 
   index.diskCaches_['file-models'].files[viewFile2].mtimeMs = 1;
   index.fileModelSummary_(viewFile2, fs2);
-  test(evals === 1, 'a file whose mtime changed is evaluated again (evals: ' + evals + ')');
-  foam.parse.lsp.FileModelCache.prototype.parseFileModels = origParse;
+  test(index.fileModelReads_ === reads + 1, 'a file whose mtime changed is parsed again');
   index.diskCaches_ = {};
   delete process.env.FOAM_LSP_CACHE_DIR;
 } catch (err) {
@@ -984,6 +982,7 @@ try {
   // The cache key moves when either harvest worker file changes: their rows are cached too.
   var keyRoot = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-key-'));
   fsH.cpSync(pathH.join(__dirname, '..', 'src'), pathH.join(keyRoot, 'src'), { recursive: true });
+  fsH.cpSync(pathH.join(__dirname, '..', 'lib', 'read'), pathH.join(keyRoot, 'lib', 'read'), { recursive: true });
   fsH.mkdirSync(pathH.join(keyRoot, 'bin'));
   fsH.copyFileSync(pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(keyRoot, 'bin', 'harvest.js'));
   fsH.copyFileSync(pathH.join(__dirname, '..', 'HarvestMaker.js'), pathH.join(keyRoot, 'HarvestMaker.js'));
@@ -997,14 +996,11 @@ try {
   test(key0 === require('../src/sourceHash')(globalThis.__foamLSPRoots__.foam3) && key1 !== key0 && key2 !== key1,
     'the source key covers bin/harvest.js and HarvestMaker.js');
 
-  var grid = index.getFilePath('foam.demos.grid.Controller');
-  if ( grid ) test(! ( grid in runHarvest('models', [ grid ], {}) ),
-    'a file whose eval needs classes the worker lacks is left for the LSP (Grid.js)');
-
-  // A file whose eval never returns stalls its worker; the coordinator must still finish.
+  // A read of a pipe nobody writes to stalls its worker; the coordinator must still finish.
+  var stall = function(file) { require('child_process').execFileSync('mkfifo', [ file ]); };
   var stallDir  = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-stall-'));
   var stallFile = pathH.join(stallDir, 'Stall.js');
-  fsH.writeFileSync(stallFile, "foam.CLASS({ package: 'test.stall', name: 'Stall' });\nwhile ( true ) {}\n");
+  stall(stallFile);
   var t0H     = Date.now();
   var stalled = runHarvestFull('models', [ stallFile ], { workers: 1, deadlineMs: 1000 });
   test(Date.now() - t0H < 60000, 'a stalled worker does not hold the coordinator past its deadline');
@@ -1041,7 +1037,7 @@ try {
   // The LSP that started a job exits mid-run: the job stops and removes its folder (startJob_'s ipc channel).
   var goneDir = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-gone-'));
   var goneStall = pathH.join(goneDir, 'Stall.js');
-  fsH.writeFileSync(goneStall, "foam.CLASS({ package: 'test.stall', name: 'Stall' });\nwhile ( true ) {}\n");
+  stall(goneStall);
   fsH.writeFileSync(pathH.join(goneDir, 'params.json'), JSON.stringify({
     mode: 'models', roots: globalThis.__foamLSPRoots__, files: [ goneStall ], out: pathH.join(goneDir, 'out.json'), workers: 1, deadlineMs: 60000 }));
   require('child_process').spawnSync(process.execPath, [ '-e',
@@ -1059,7 +1055,7 @@ try {
   // A job past its time is killed and writes what it has done (nothing here): waitJob_ still cleans up.
   var lateDir = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-late-'));
   var lateStall = pathH.join(lateDir, 'Stall.js'), lateFiles = [];
-  fsH.writeFileSync(lateStall, "foam.CLASS({ package: 'test.stall', name: 'Stall' });\nwhile ( true ) {}\n");
+  stall(lateStall);
   for ( var lf = 0 ; lf < 200 ; lf++ ) lateFiles.push(lateStall);
   var noWorkersL = process.env.FOAM_LSP_NO_WORKERS, errLate = console.error;
   delete process.env.FOAM_LSP_NO_WORKERS;

@@ -679,7 +679,7 @@ foam.CLASS({
       });
       var hit = hits.length === 1 ? hits[0] : null;
       for ( var i = 0 ; ! hit && i < hits.length ; i++ ) {
-        if ( hits[i].startPos === model.sourceOffset_ ) hit = hits[i];
+        if ( model.call_ && hits[i].startPos === model.call_.start ) hit = hits[i];
       }
       if ( ! hit || ! hit.trailingCode ) return hit;
       return this.pastEndCheck_(text, hit, model);
