@@ -176,6 +176,8 @@ test(JSON.stringify(args) === '[["select",5],["where",6],["limit",7]]', 'the nam
 var pOf = function(lines) { return JSON.stringify(facts.extract('src/a/P.js', lines.join('\n')).m[0].p); };
 var off = pOf([ "/* foam.CLASS({ */ var s = 'foam.CLASS({'; foam.CLASS( /* c */ { name: 'P', properties: // these", "  [", "    // { name: 'x' },", "    { name: 'x' }, 'y' ] });" ]);
 test(off === '[["x",4],["y",4]]', 'a comment before the model or its list, a commented-out entry, and a call in a comment or a string: ' + off);
+var section = pOf([ "foam.CLASS({ name: 'P',", "  sections: [ { name: 's', properties: [ 'x', { name: 'y' } ] } ],", "  methods: [ function m() { return { properties: [ 'x' ] }; } ],", "  properties: [", "    'x',", "    { name: 'y' } ] });" ]);
+test(section === '[["x",5],["y",6]]', 'a list named properties: in a section or a method is not the model\'s: ' + section);
 var tpl = pOf([ "foam.CLASS({ name: 'P', properties: [", "  { name: 'a', value: x => `${ x ? `it's [` : { b: \"}`\" }.b } \\` [` },", "  'b',", "  [ 'c', 1 ] ] });" ]);
 test(tpl === '[["a",2],["b",3],["c",4]]', 'a quote or a bracket in a template inside a template hides no later member: ' + tpl);
 var spread = pOf([ "var M = [ 'q', 'bar' ]; foam.CLASS({ name: 'P', properties: [", "  ...M,", "  'r',", "  { name: 'ab', value: 'bar' },", "  [ 'x', 'xy' ] ] });" ]);
