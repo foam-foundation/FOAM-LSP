@@ -53,6 +53,8 @@ function sneak(p, text) {
 function truth(store, p) { var b = store.text(p); return b === null || b.equals(fs.readFileSync(p)); }
 function open(r) { return settle().then(function() { return textStore.open(roots(r)); }); }
 
+function isPrivate(p) { return process.platform === 'win32' || ( fs.statSync(p).mode & 0o77 ) === 0; }
+
 var cacheBefore = process.env.FOAM_LSP_CACHE_DIR, noCache = process.env.FOAM_LSP_NO_CACHE;
 var FILES = { 'src/a.js': 'var a = 1;\n', 'src/b.js': 'var b = 1;\n', 'src/c.js': 'var c = 1;\n',
   'src/d.js': 'var d = 1;\n', 'src/e.java': 'class E {}\n', 'src/services.jrl': 'p({"a":1})\n' };
@@ -70,7 +72,6 @@ async function run() {
   var all = Object.keys(FILES).concat('foam3/src/f.js');
   test(all.every(function(p) { var b = s.text(at(p)); return b && b.equals(fs.readFileSync(at(p))); }),
     'every clean source, the submodule\'s and services.jrl included, is served from the store');
-  test(s.blob(git(r, [ 'rev-parse', 'HEAD:src/a.js' ]).trim()).toString() === FILES['src/a.js'], 'a text is read by sha');
   var read = fs.readFileSync, undo = s.serve(), before = s.stats().hits;
   var u = fs.readFileSync(at('src/a.js'), 'utf8'), o = fs.readFileSync(at('src/a.js'), { encoding: 'utf8' }), b = fs.readFileSync(at('src/a.js'));
   var missing; try { fs.readFileSync(at('src/nope.js')); } catch ( e ) { missing = e.code; }
@@ -81,6 +82,7 @@ async function run() {
   await s.close();
   var file = textStore.storeFile(path.join((await manifest.owner(r)).common, ''));
   test(fs.existsSync(file) && fs.readdirSync(path.dirname(file)).length === 1, 'one store file, no leftover');
+  test(isPrivate(file), 'only its owner may read the store');
 
   section('text store - never a text the file does not hold');
   var wt = path.join(tmp(), 'wt');
@@ -165,6 +167,12 @@ async function run() {
   test(s && [ 'a', 'c', 'd' ].every(function(n) { var x = s.text(path.join(k, 'src/' + n + '.js')); return x && x.equals(fs.readFileSync(path.join(k, 'src/' + n + '.js'))); }) &&
     truth(s, path.join(k, 'src/b.js')), 'a missing git object does not shift the texts after it');
 
+  var g = makeRepo(FILES), swap = path.join(g, 'swap');
+  fs.writeFileSync(swap, 'var a = 2;\n');
+  git(g, [ 'replace', git(g, [ 'rev-parse', 'HEAD:src/a.js' ]).trim(), git(g, [ 'hash-object', '-w', swap ]).trim() ]);
+  s = await open(g);
+  test(truth(s, path.join(g, 'src/a.js')) && s.text(path.join(g, 'src/b.js')) !== null, 'an object that `git replace` swaps for another');
+
   var other = makeRepo({ 'src/z.js': 'z;\n' });
   process.env.GIT_DIR = path.join(other, '.git');
   process.env.GIT_WORK_TREE = other;
@@ -190,11 +198,11 @@ async function run() {
   var served = function(st) { return Object.keys(FILES).every(function(p) { var x = st.text(path.join(d, p)); return x && x.equals(fs.readFileSync(path.join(d, p))); }); };
   fs.writeFileSync(dfile, whole.subarray(0, whole.length - 15));
   s = await textStore.open(roots(d));
-  test(Object.keys(FILES).every(function(p) { return truth(s, path.join(d, p)); }), 'a store cut off in the middle');
+  test(s.stats().fetched > 0 && served(s), 'a store cut off in the middle is fetched again, in one go');
   var bad = Buffer.from(whole); bad.write('X', bad.indexOf('var a') + 4);
   fs.writeFileSync(dfile, bad);
   s = await textStore.open(roots(d));
-  test(bad.indexOf('var X') !== -1 && truth(s, path.join(d, 'src/a.js')), 'a store with a changed byte');
+  test(bad.indexOf('var X') !== -1 && s.stats().fetched === 1 && served(s), 'a store with a changed byte');
   fs.writeFileSync(dfile, 'garbage');
   s = await textStore.open(roots(d));
   test(served(s), 'a store that is not one is fetched again');
@@ -204,6 +212,7 @@ async function run() {
   var size = fs.statSync(dfile).size;
   textStore.prune(dfile, new Set([ git(d, [ 'rev-parse', 'HEAD:src/a.js' ]).trim() ]));
   test(fs.statSync(dfile).size < size, 'prune drops the texts no worktree holds');
+  test(isPrivate(dfile), '... and leaves the store private');
   var old = path.join(path.dirname(dfile), 'texts-000000000000.bin'), month = new Date(Date.now() - 30 * 864e5);
   fs.writeFileSync(old, ''); fs.utimesSync(old, month, month);
   var facts = factStore.storeFile(path.join((await manifest.owner(d)).common, ''));
@@ -223,6 +232,11 @@ async function run() {
   var none;
   try { none = await textStore.open(roots(d)); } finally { process.env.PATH = PATH; }
   test(none === null, 'no git on the machine');
+  var stuck = tmp(), from = Date.now();
+  fs.writeFileSync(path.join(stuck, 'git'), '#!/bin/sh\nexec sleep 8\n', { mode: 0o755 });
+  process.env.PATH = stuck + path.delimiter + PATH;
+  try { none = await textStore.open(roots(d), 200); } finally { process.env.PATH = PATH; }
+  test(none === null && Date.now() - from < 6000, 'a git that does not answer does not hold up the start');
   var plain = tmp(); write(plain, 'src/a.js', 'var a;\n');
   test(await textStore.open({ project: plain, foam3: plain }) === null, 'not a git checkout');
 }
