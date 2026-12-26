@@ -924,7 +924,7 @@ try {
       mode: mode, roots: globalThis.__foamLSPRoots__, files: files, out: out, workers: 2
     }, extra)));
     require('child_process').spawnSync(process.execPath,
-      [ pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(dir, 'params.json') ], { stdio: 'ignore', timeout: 60000 });
+      [ pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(dir, 'params.json') ], { stdio: 'ignore', timeout: h.WAIT_MS });
     var got = JSON.parse(fsH.readFileSync(out, 'utf8'));
     fsH.rmSync(dir, { recursive: true, force: true });
     return got;
@@ -1005,9 +1005,10 @@ try {
   var stallDir  = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-stall-'));
   var stallFile = pathH.join(stallDir, 'Stall.js');
   fsH.writeFileSync(stallFile, "foam.CLASS({ package: 'test.stall', name: 'Stall' });\nwhile ( true ) {}\n");
+  // The short limit is for the batch only: a loaded machine can take long to boot the worker.
   var t0H     = Date.now();
-  var stalled = runHarvestFull('models', [ stallFile ], { workers: 1, deadlineMs: 1000 });
-  test(Date.now() - t0H < 60000, 'a stalled worker does not hold the coordinator past its deadline');
+  var stalled = runHarvestFull('models', [ stallFile ], { workers: 1, deadlineMs: 1000, bootDeadlineMs: h.WAIT_MS });
+  test(Date.now() - t0H < h.WAIT_MS, 'a stalled worker does not hold the coordinator past its deadline');
   test(! ( stallFile in stalled.results ), 'the stalled file is left for the LSP');
   test(stalled.failed.length === 1 && /over 1000 ms and was killed with 1 files/.test(stalled.failed[0]),
     'the result says the worker was killed holding the stalled file: ' + JSON.stringify(stalled.failed));
