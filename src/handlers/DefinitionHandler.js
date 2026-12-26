@@ -79,7 +79,10 @@ foam.CLASS({
         if ( result ) return result;
         // Another object's member is never looked up on this class below.
         var receiver = this.analyzer.javaReceiver(text, position, blockCtx);
-        if ( receiver && receiver !== 'this' ) return this.resolveLibReference_(text, position, word);
+        // Nor is a name left of a '.': `sub.getKey()` has a variable, not this class's `sub`.
+        if ( ( receiver && receiver !== 'this' ) || ( ! receiver && this.isReceiver_(text, position) ) ) {
+          return this.resolveLibReference_(text, position, word);
+        }
       }
 
       // Try as full class ID
@@ -598,6 +601,7 @@ foam.CLASS({
 
       // 3. Standalone method name (e.g., getProperty on current model)
       //    Only reached for non-chained clicks or `this.method` clicks.
+      if ( ! receiver && this.isReceiver_(text, position) ) return null;
       var currentClassId = this.cache.getClassId(model);
       if ( currentClassId ) {
         var javaLoc = this.findJavaMethodLocation_(currentClassId, segment);
@@ -605,6 +609,12 @@ foam.CLASS({
       }
 
       return null;
+    },
+
+    function isReceiver_(text, position) {
+      /** Whether the name under the cursor is followed by a '.'. */
+      var line = text.split('\n')[position.line] || '';
+      return /^[\w$]*\s*\./.test(line.substring(position.character));
     },
 
     function findJavaMethodLocation_(classId, methodName) {

@@ -2082,6 +2082,12 @@ foam.CLASS({
       }
     },
 
+    function getIndexedFiles() {
+      /** Every model file the poms name, loaded in this process or not. */
+      if ( ! this.fileIndex_ ) this.buildFileIndex();
+      return Object.keys(Object.assign({}, this.pathIndex_, this.refinedBy_));
+    },
+
     function getRefinements(classId) {
       /**
        * Every refinement of `classId` the file index knows of, as

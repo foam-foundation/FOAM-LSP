@@ -953,4 +953,45 @@ section('RenameHandler — the class\'s own declaration');
   test(Object.keys(all).some(function(u) {
     return all[u].some(function(e) { return e.newText === 'ListSink' && e.range.end.character - e.range.start.character === 'ArraySink'.length; }) && u !== file;
   }), 'rename edits this.ArraySink in a file that requires it');
+
+  // Files on disk behind a stub index: what each kind of use becomes.
+  var dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'lsp-rename-'));
+  var put = function(name, lines) { var p = path.join(dir, name); fs.writeFileSync(p, lines.join('\n')); return p; };
+  var files = [
+    put('Old.js',   [ "foam.CLASS({", "  package: 'rn.a',", "  name: 'Old'", "});" ]),
+    put('User.js',  [ "foam.CLASS({", "  package: 'rn.b', name: 'User',", "  javaImports: [ 'rn.a.Old' ],", "  methods: [ { name: 'f', javaCode: `",
+      "    Old o = new Old(); // Old", "    String s = \"Old\"; other.Old();", "  ` } ]", "});" ]),
+    put('Near.js',  [ "foam.CLASS({", "  package: 'rn.a', name: 'Near',", "  methods: [ { name: 'f', javaCode: 'new Old();' } ]", "});",
+      "foam.CLASS({", "  package: 'rn.a', name: 'Other', javaImports: [ 'rn.c.Old' ],", "  methods: [ { name: 'f', javaCode: 'new Old();' } ]", "});" ]),
+    put('Two.js',   [ "foam.CLASS({", "  package: 'rn.b', name: 'One', requires: [ 'rn.a.Old' ],", "  methods: [ function f() { this.Old.create(); rn.a.Old.create(); } ]", "});",
+      "foam.CLASS({", "  package: 'rn.b', name: 'Two', requires: [ 'rn.c.Old' ],", "  methods: [ function f() { this.Old.create(); } ]", "});",
+      "foam.CLASS({", "  package: 'rn.b', name: 'Three', requires: [ 'rn.a.Old as Old' ],", "  methods: [ function f() { this.Old.create(); } ]", "});" ])
+  ];
+  var stub = Object.assign(Object.create(index), {
+    classExists: function(id) { return id === 'rn.a.Old'; }, getFilePath: function() { return files[0]; },
+    getIndexedFiles: function() { return files; }, getClass: function() { return null; }
+  });
+  var renamed = function(newName) {
+    var we = foam.parse.lsp.handlers.RenameHandler.create({ index: stub }).handle("x: 'rn.a.Old'", { line: 0, character: 6 }, newName);
+    return we && files.map(function(p) {
+      var lines = fs.readFileSync(p, 'utf8').split('\n');
+      ( we.changes['file://' + p] || [] ).sort(function(a, b) { return b.range.start.line - a.range.start.line || b.range.start.character - a.range.start.character; })
+        .forEach(function(e) {
+          var l = e.range.start.line;
+          lines[l] = lines[l].substring(0, e.range.start.character) + e.newText + lines[l].substring(e.range.end.character);
+        });
+      return lines.join('\n');
+    });
+  };
+  var out = renamed('rn.z.New') || [ '', '', '', '' ];
+  test(/package: 'rn\.z',\n  name: 'New'/.test(out[0]), 'rename: package: and name: of the class (got ' + out[0] + ')');
+  test(/javaImports: \[ 'rn\.z\.New' \]/.test(out[1]), 'rename: a class that only imports it in Java');
+  test(/New o = new New\(\); \/\/ Old\n    String s = "Old"; other\.Old\(\);/.test(out[1]), 'rename: its short name in Java code, not in a comment, a string or after a dot (got ' + out[1] + ')');
+  test(/new New\(\);[^]*'rn\.c\.Old' \],\n.*new Old\(\);/.test(out[2]), 'rename: Java in its own package, unless another class of that name is imported (got ' + out[2] + ')');
+  test(/this\.New\.create\(\); rn\.z\.New\.create\(\)/.test(out[3]), 'rename: this.Old and the id before a dot');
+  test(/requires: \[ 'rn\.c\.Old' \],\n.*this\.Old\.create/.test(out[3]), 'rename: another class of the same short name is left');
+  test(/'rn\.z\.New as Old' \],\n.*this\.Old\.create/.test(out[3]), 'rename: a use through an alias is left');
+  fs.writeFileSync(files[0], "makeClasses('rn.a', 'Old');");
+  test(renamed('rn.z.New') === null, 'rename: refused when the declaration is not found');
+  fs.rmSync(dir, { recursive: true });
 })();

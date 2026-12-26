@@ -56,8 +56,17 @@ foam.CLASS({
       var at = {};
       this.collectThenParams_(text, position, classId, model, requiresMap, index, types, at);
 
-      // The nearest declaration of a name settles it, even with no type.
-      var seen = {};
+      // The nearest declaration in scope settles a name, even with no type. One
+      // in a block already closed at the cursor is only a guess until then.
+      var seen   = {}, guessed = {};
+      var code   = this.analyzer.blankCode(text).split('\n');
+      var closed = 0;
+      var scan   = function(s) {
+        for ( var j = s.length - 1 ; j >= 0 ; j-- ) {
+          if ( s[j] === '}' ) closed++;
+          else if ( s[j] === '{' && closed ) closed--;
+        }
+      };
 
       // Scan backward from cursor, stop at function boundary
       for ( var i = position.line ; i >= 0 ; i-- ) {
@@ -69,10 +78,14 @@ foam.CLASS({
         if ( i < position.line && /^\s*\w+\s*:\s*function\s*\(/.test(line) ) break;
         if ( i < position.line && /^\s*async\s+function\s+\w+\s*\(/.test(line) ) break;
 
-        var decl = line.match(/(?:var|let|const)\s+(\w+)/);
-        if ( ! decl || seen[decl[1]] ) continue;
-        seen[decl[1]] = true;
-        if ( at[decl[1]] > i ) continue;
+        var upTo = i === position.line ? code[i].substring(0, position.character) : code[i];
+        var decl = code[i].match(/\b(?:var|let|const)\s+(\w+)/);
+        scan(upTo.substring(decl ? decl.index : 0));
+        var inScope = ! closed;
+        if ( decl ) scan(upTo.substring(0, decl.index));
+        if ( ! decl || seen[decl[1]] || ( ! inScope && guessed[decl[1]] ) ) continue;
+        ( inScope ? seen : guessed )[decl[1]] = true;
+        if ( at[decl[1]] > i || ( ! inScope && types[decl[1]] ) ) continue;
         delete types[decl[1]];
 
         // var x = this.ShortName.create( or var x = ClassName.create(

@@ -478,6 +478,18 @@ foam.CLASS({
       var i = offset - 1;
       var skipSpace = function() { while ( i >= 0 && /\s/.test(code[i]) ) i--; };
       var skipName  = function() { while ( i >= 0 && /[\w$]/.test(code[i]) ) i--; };
+      var keyword   = /^(return|throw|case|else|in|of|typeof|await|if|for|while|switch|catch)$/;
+      var openerOf  = function(close) {
+        for ( var j = close, depth = 0 ; j >= 0 ; j-- ) {
+          if ( code[j] === ')' || code[j] === ']' ) depth++;
+          else if ( ( code[j] === '(' || code[j] === '[' ) && --depth === 0 ) return j;
+        }
+        return 0;
+      };
+      var isCall = function(open) {
+        var name = code.substring(Math.max(0, open - 100), open).match(/([\w$]+)\s*$/);
+        return !! name && ! keyword.test(name[1]);
+      };
       skipSpace();
       if ( code[i] !== '.' ) return '';
       var end = i;
@@ -485,17 +497,19 @@ foam.CLASS({
       while ( code[i] === '.' ) {
         i--;
         skipSpace();
+        var open = -1;
         while ( code[i] === ')' || code[i] === ']' ) {
-          for ( var depth = 0 ; i >= 0 ; i-- ) {
-            if ( code[i] === ')' || code[i] === ']' ) depth++;
-            else if ( code[i] === '(' || code[i] === '[' ) depth--;
-            if ( depth === 0 ) break;
-          }
-          i--;
+          var opener = openerOf(i);
+          // `(T) (expr)`: a cast on the left is no part of the receiver.
+          if ( code[open] === '(' && code[i] === ')' && ! isCall(opener) ) break;
+          open = opener;
+          i = open - 1;
           skipSpace();
         }
+        var nameEnd = i + 1;
         skipName();
         start = i + 1;
+        if ( open !== -1 && keyword.test(code.substring(start, nameEnd)) ) { start = open; break; }
         skipSpace();
       }
       if ( code.substring(i - 2, i + 1) === 'new' ) start = i - 2;
@@ -512,9 +526,18 @@ foam.CLASS({
     function resolveJavaExpressionType(text, position, expr, model, index) {
       /** Class id of a Java receiver expression, or null. */
       var self = this;
-      var typeOf = function(t) { return t && self.resolveJavaTypeName(t, model, index); };
+      // Java's String is not the property class foam.lang.String.
+      var typeOf = function(t) {
+        var id  = t && self.resolveJavaTypeName(t, model, index);
+        var cls = id && index.getClass(id);
+        return cls && ! foam.lang.Property.isSubClass(cls) ? id : null;
+      };
       expr = expr.trim();
       if ( /(^|\.)this$/.test(expr) ) return this.classIdOf(model);
+      if ( expr === 'super' ) {
+        var own = index.getClass(this.classIdOf(model));
+        return typeOf(own ? own.model_.extends : model && model.extends);
+      }
       if ( index.classExists(expr) ) return expr;
 
       // The last '.' outside brackets parts the base from the last step.
@@ -544,23 +567,26 @@ foam.CLASS({
         var got  = call[1].match(/^get([A-Z])(\w*)$/);
         var cls  = got && index.getClass(recv);
         var prop = cls && cls.getAxiomByName(got[1].toLowerCase() + got[2]);
-        if ( prop && prop.javaType && index.classExists(prop.javaType) ) return prop.javaType;
-        var type = this.resolveMethodReturnType(recv, call[1], index);
-        return type ? ( index.classExists(type) ? type : typeOf(type) ) : null;
+        return typeOf(prop && prop.javaType) || typeOf(this.resolveMethodReturnType(recv, call[1], index));
       }
 
       if ( ! /^[\w$]+$/.test(last) ) return null;
-      return this.resolveJavaVariableType(text, position, last, model, index) || typeOf(last);
+      return typeOf(this.resolveJavaVariableType(text, position, last, model, index) || last);
     },
 
     function javaTypeAt(text, position, model, index) {
       /** The class a type name under the cursor stands for: written in full
-       *  ('foam.dao.DAO') it is that class, else the short name is looked up. */
+       *  ('foam.dao.DAO', the cursor on any part) it is that class, else the
+       *  short name is looked up. */
       var line = text.split('\n')[position.line] || '';
       var end = position.character;
       while ( end < line.length && /[\w$]/.test(line[end]) ) end++;
       var written = line.substring(0, end).match(/[\w$.]*$/)[0];
-      if ( written.indexOf('.') !== -1 && index.classExists(written) ) return written;
+      var rest = line.substring(end).match(/^(?:\.[\w$]+)*/)[0].split('.').slice(1);
+      do {
+        if ( written.indexOf('.') !== -1 && index.classExists(written) ) return written;
+        if ( rest.length ) written += '.' + rest[0];
+      } while ( rest.shift() );
       var segment = this.getSegmentAtPosition(text, position);
       return segment ? this.resolveJavaTypeName(segment, model, index) : null;
     },
