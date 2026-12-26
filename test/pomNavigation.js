@@ -7,7 +7,7 @@
 // POM ↔ class bidirectional navigation. Go-to-definition on a class's
 // own `name:` axiom value jumps to its pom.js entry. Go-to-definition
 // on a pom.js file entry jumps to the class file. Both directions are
-// driven by FoamIndex's pomFile / pomEntryName metadata + FoamClassGrammar.
+// driven by FoamIndex's pomFile / pomEntryName metadata.
 
 var h = require('./_harness');
 var test = h.test, section = h.section;

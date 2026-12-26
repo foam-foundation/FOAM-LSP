@@ -11,7 +11,7 @@
 
 var h = require('./_harness');
 var test = h.test, section = h.section;
-var index = h.index, grammar = h.grammar;
+var index = h.index;
 var cache = h.cache, analyzer = h.analyzer;
 var completionHandler = h.completionHandler, memberHandler = h.memberHandler;
 var hoverHandler = h.hoverHandler, diagHandler = h.diagHandler;
@@ -476,19 +476,6 @@ refsAsked(async function() {
     'references: every emitted non-zero range word-bounds an exact match (checked ' +
     boundCheckedNonZero + (firstBadInfo ? '; first bad: ' + firstBadInfo : '') + ')');
 
-  // Grammar-driven classRef positions: a synthetic file mentioning both
-  // `foam.lang.FObject` and `foam.lang.FObjectArray` should yield one
-  // classRef hit for FObject (extends slot) and none on the longer id.
-  var probe = "foam.CLASS({\n  package: 'demo',\n  name: 'X',\n  extends: 'foam.lang.FObject',\n  properties: [\n    { class: 'FObjectArray', of: 'foam.lang.FObject' }\n  ]\n});";
-  var pmap = index.getGrammar().collectAxiomPositions(probe);
-  var fobjPositions = (pmap.classRef && pmap.classRef['foam.lang.FObject']) || [];
-  test(fobjPositions.length >= 1,
-    'grammar classRef: emits position(s) for foam.lang.FObject in extends/of slots (' + fobjPositions.length + ')');
-  test(fobjPositions.every(function(p) {
-    var slice = probe.substring(p.startPos, p.endPos);
-    return slice === 'foam.lang.FObject';
-  }), 'grammar classRef: every captured span equals the target id, not a prefix');
-
   // References on a property name should find the prop in the own class +
   // inheriting subclasses that reference it.
   var propRefSrc = [
@@ -596,8 +583,8 @@ try {
 // === buildLocationAtMethod unconstrained grammar fallback ===
 // When the grammar's axiom map for a specific classId yields no match
 // (e.g., the supplied classId doesn't appear in the file), the handler
-// must still try the unconstrained grammar map. This relies purely on
-// FoamClassGrammar.methodNameValue emissions — no regex.
+// must still try any model of the file. This relies purely on
+// where the tree says the member is written — no regex.
 var tmpFile3 = tmpPath2.join(tmpOs.tmpdir(), 'lsp-method-unconstrained.js');
 tmpFs.writeFileSync(tmpFile3,
   "foam.CLASS({\n" +

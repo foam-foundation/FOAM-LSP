@@ -11,7 +11,7 @@
 
 var h = require('./_harness');
 var test = h.test, section = h.section;
-var index = h.index, grammar = h.grammar;
+var index = h.index;
 var cache = h.cache, analyzer = h.analyzer;
 var completionHandler = h.completionHandler, memberHandler = h.memberHandler;
 var hoverHandler = h.hoverHandler, diagHandler = h.diagHandler;
@@ -25,7 +25,7 @@ var SFV = h.SFV;
 // === COMPLETION TESTS ===
 
 section('CompletionHandler — property types');
-var completionHandler = foam.parse.lsp.handlers.CompletionHandler.create({ index: index, grammar: grammar });
+var completionHandler = foam.parse.lsp.handlers.CompletionHandler.create({ index: index });
 
 // Test completion when user is TYPING (empty class value) — the real use case
 var Q = String.fromCharCode(39); // single quote
@@ -414,8 +414,8 @@ test(partialLabels.every(function(l) { return l.toLowerCase().indexOf('tab') !==
 // === RAW COLOR MESSAGE + REPLACEMENT LOGIC ===
 
 
-// === POM completion: grammar-driven key + value suggestions ===
-section('POM completion — grammar drives every position');
+// === POM completion ===
+section('POM completion');
 
 var pomCh = foam.parse.lsp.handlers.CompletionHandler.create({
   index: index, analyzer: analyzer, cssTokenResolver: cssTokenResolver
@@ -438,31 +438,37 @@ function pomLabels(pos) {
 
 // Top-level POM body: keys like files, javaFiles, projects, name, journalFiles
 var topLabels = pomLabels({ line: 0, character: 10 });
-test(topLabels.indexOf('files: ') !== -1,
-  'POM top-level: suggests files: after foam.POM({');
+test(topLabels.indexOf('javaFiles: ') !== -1,
+  'POM top-level: suggests javaFiles: after foam.POM({');
+test(topLabels.indexOf('files: ') === -1,
+  'POM top-level: a key that is written is not offered again');
 test(topLabels.indexOf('projects: ') !== -1,
   'POM top-level: suggests projects:');
 
-// Empty file object `{ ▊ }` — grammar must emit pomKey sugs for name/flags
+// Empty file object `{ ▊ }` — the keys of a file entry
 var emptyObjLabels = pomLabels({ line: 3, character: 6 });
 test(emptyObjLabels.indexOf('name: ') !== -1,
   'POM empty file object: suggests name:');
 test(emptyObjLabels.indexOf('flags: ') !== -1,
   'POM empty file object: suggests flags:');
 
-// Inside name: '▊' — grammar context marker triggers file-name suggestions
+// Inside name: '▊' — file-name suggestions
 var nameValLabels = pomLabels({ line: 4, character: 13 });
 test(nameValLabels.length > 0,
   'POM name value: at least one file-name suggestion');
 test(nameValLabels.some(function(l) { return /^[A-Z]\w+$/.test(l); }),
   'POM name value: suggestions look like file names (PascalCase)');
 
-// Inside flags: '▊' — grammar context marker triggers flag values
+// Inside flags: '▊' — flag values
 var flagsLabels = pomLabels({ line: 4, character: 24 });
 test(flagsLabels.indexOf('js') !== -1,
   'POM flags value: suggests js');
 test(flagsLabels.indexOf('java') !== -1,
   'POM flags value: suggests java');
+var entries = pomCh.handle("foam.POM({\n  files: [\n    \n  ]\n});", { line: 2, character: 4 }).items.map(function(i) { return i.label; });
+test(entries.join() === "{ name: '', flags: 'js' }", 'POM: an empty line of files: offers a new entry');
+var javaNames = pomCh.handle("foam.POM({ javaFiles: [ { name: '' } ] });", { line: 0, character: 33 }).items;
+test(javaNames.every(function(i) { return i.kind === 17; }), 'POM: javaFiles: names are files');
 
 // === Migration coverage: grammar emits 'property' and 'method' positions ===
 
@@ -619,28 +625,6 @@ var enumValueKeys = _suggestKeys(enumValuesSrc, 5, 6);
   test(enumValueKeys.indexOf(k) !== -1,
     'foam.ENUM values: { } suggests "' + k + '"');
 });
-
-// === Inner-object grammar parses without breaking outer parse ===
-// Inner-object rules must not stop classEntries from completing. A method
-// with extra keys like `args:` and `javaCode:` should still parse fully
-// and emit position info for properties/methods after it.
-var innerHeavySrc =
-  "foam.CLASS({\n" +
-  "  package: 'x',\n" +
-  "  name: 'Y',\n" +
-  "  methods: [\n" +
-  "    { name: 'm1', args: 'X x', javaCode: `return;`, documentation: 'doc' },\n" +
-  "    function m2() {}\n" +
-  "  ],\n" +
-  "  properties: [{ name: 'tail' }]\n" +
-  "});";
-var innerPositions = grammar.collectAxiomPositions(innerHeavySrc);
-test(innerPositions.method && innerPositions.method.m1,
-  'method m1 (with args/javaCode/documentation) emits position');
-test(innerPositions.method && innerPositions.method.m2,
-  'method m2 (bare function form) emits position');
-test(innerPositions.property && innerPositions.property.tail,
-  'property "tail" after a methods block with rich inner objects still emits');
 
 // === COMPLETION — ENUM VALUE IN INSTANTIATION (F3) ===
 section('Completion — enum value in instantiation (F3)');
@@ -983,11 +967,11 @@ test(arIt && arIt.labelDetails && arIt.labelDetails.description === 'foam.comics
 // CompletionHandler: property-type list (`class: '▊'`).
 var ldTypeSrc = "foam.CLASS({\n  name: 'LdType',\n  properties: [ { class: '', name: 'x' } ]\n})";
 var ldTypePos = { line: 2, character: ldTypeSrc.split('\n')[2].indexOf("''") + 1 };
-var ldTypePlain = foam.parse.lsp.handlers.CompletionHandler.create({ index: index, grammar: grammar }).handle(ldTypeSrc, ldTypePos);
+var ldTypePlain = foam.parse.lsp.handlers.CompletionHandler.create({ index: index }).handle(ldTypeSrc, ldTypePos);
 test(ldTypePlain.items.length > 0 && ! ldTypePlain.items.some(function(i) { return i.labelDetails; }),
   'CompletionHandler, no capability: property types carry no labelDetails');
 var ldTypeRich = foam.parse.lsp.handlers.CompletionHandler.create({
-  index: index, grammar: grammar, completionItemSupport: { labelDetailsSupport: true }
+  index: index, completionItemSupport: { labelDetailsSupport: true }
 }).handle(ldTypeSrc, ldTypePos);
 var ldStr = ldTypeRich.items.filter(function(i) { return i.label === 'String'; })[0];
 test(ldStr && ldStr.labelDetails && ldStr.labelDetails.description === 'foam.lang',
@@ -1103,7 +1087,7 @@ section('CompletionHandler — after a closed requires');
 section('Member completion — the receiver decides');
 (function() {
   var mh = foam.parse.lsp.handlers.MemberCompletionHandler.create({ index: index });
-  var ch = foam.parse.lsp.handlers.CompletionHandler.create({ index: index, grammar: grammar });
+  var ch = foam.parse.lsp.handlers.CompletionHandler.create({ index: index });
   // `^` marks the cursor. As server.js: members first, else the grammar's completion.
   var items = function(src) {
     var off = src.indexOf('^'), text = src.slice(0, off) + src.slice(off + 1);
@@ -1187,7 +1171,7 @@ section('Member completion — the receiver decides');
 // === Completion in a model: the syntax tree says where the cursor is ===
 section('Completion — the place in the model');
 (function() {
-  var ch = foam.parse.lsp.handlers.CompletionHandler.create({ index: index, grammar: grammar });
+  var ch = foam.parse.lsp.handlers.CompletionHandler.create({ index: index });
   var mh = foam.parse.lsp.handlers.MemberCompletionHandler.create({ index: index });
   // `^` marks the cursor. The items as an editor sorts them.
   var ask = function(handler, src) {

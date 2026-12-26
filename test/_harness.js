@@ -142,7 +142,7 @@ function withServerLane(fn) {
   return run;
 }
 
-// Shared sample files used by several categories (grammar parse, real-file
+// Shared sample files used by several categories (real-file
 // coverage, workspace analyzer).
 var TEST_FILES = [
   'foam3/src/foam/lang/types.js',
@@ -159,10 +159,9 @@ var TEST_FILES = [
 // shared instance must be instantiated once here and pulled from each
 // category file.
 var index             = foam.parse.lsp.FoamIndex.create();
-var grammar           = foam.parse.lsp.FoamClassGrammar.create({ index: index });
 var cache             = foam.parse.lsp.FileModelCache.create();
 var analyzer          = foam.parse.lsp.CursorAnalyzer.create();
-var completionHandler = foam.parse.lsp.handlers.CompletionHandler.create({ index: index, grammar: grammar });
+var completionHandler = foam.parse.lsp.handlers.CompletionHandler.create({ index: index });
 var memberHandler     = foam.parse.lsp.handlers.MemberCompletionHandler.create({ index: index });
 var cssTokenResolver  = foam.parse.lsp.CSSTokenResolver.create();
 cssTokenResolver.loadFromRegistry();
@@ -184,7 +183,6 @@ module.exports = {
   Q:                 String.fromCharCode(39),
   TEST_FILES:        TEST_FILES,
   index:             index,
-  grammar:           grammar,
   cache:             cache,
   analyzer:          analyzer,
   completionHandler: completionHandler,

@@ -40,7 +40,7 @@ if ( require.main === module ) {
 //   node <FOAM-LSP>/test/run.js hover,completion # comma- or space-separated
 var CATEGORIES = [
   'config', 'roots',
-  'foamIndex', 'grammar', 'utilities', 'completion', 'hover', 'diagnostics',
+  'foamIndex', 'utilities', 'completion', 'hover', 'diagnostics',
   'i18n', 'codelens', 'scaffold', 'pom',
   'navigation', 'java', 'jrl', 'lint', 'lintCli', 'vscodeLint', 'bareCatch', 'editorFeatures', 'typeHierarchy', 'usageIndex',
   'callHierarchy', 'pomValidation', 'pomNavigation', 'mcp', 'dispatch', 'classify', 'typing', 'ftypechecks', 'cli', 'textStore', 'infer', 'inferServer', 'foamTests'

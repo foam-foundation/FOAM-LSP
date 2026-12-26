@@ -11,7 +11,7 @@
 
 var h = require('./_harness');
 var test = h.test, section = h.section;
-var index = h.index, grammar = h.grammar;
+var index = h.index;
 var cache = h.cache, analyzer = h.analyzer;
 var completionHandler = h.completionHandler, memberHandler = h.memberHandler;
 var hoverHandler = h.hoverHandler, diagHandler = h.diagHandler;
@@ -553,38 +553,6 @@ section('FoamIndex — swallowed catches leave a trace');
   test(captured.some(function(m) {
     return typeof m === 'string' && m.indexOf('[foam-lsp]') === 0 && m.indexOf('Broken.js') !== -1;
   }), 'indexFileClasses_ failure leaves a [foam-lsp] trace naming the file, got: ' + JSON.stringify(captured));
-})();
-
-section('FoamIndex — failed grammar parse must not be cached against mtime');
-
-// --- a transient parse fault is retried, not pinned to the file's mtime ---
-(function() {
-  var os = require('os'), fs = require('fs'), path = require('path');
-  var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'foamindex-poscache-'));
-  var f = path.join(dir, 'X.js');
-  fs.writeFileSync(f, "foam.CLASS({ package: 'x', name: 'X', properties: [ 'a' ] });");
-
-  var grammar = index.getGrammar();
-  var origCollect = grammar.collectAxiomPositions;
-  var calls = 0;
-  grammar.collectAxiomPositions = function(content) {
-    calls++;
-    if ( calls === 1 ) throw new Error('transient parse fault');
-    return origCollect.call(grammar, content);
-  };
-  var origErr = console.error;
-  var first, second;
-  try {
-    console.error = function() {};
-    first  = index.getFilePosMap_(f);   // parse throws -> null, NOT cached
-    second = index.getFilePosMap_(f);   // must RETRY (mtime unchanged)
-  } finally {
-    console.error = origErr;
-    grammar.collectAxiomPositions = origCollect;
-  }
-  test(first === null, 'failed parse returns null');
-  test(calls === 2, 'failed parse retried on next request, calls=' + calls);
-  test(second && typeof second === 'object', 'retry succeeds and returns a posMap');
 })();
 
 // --- getOfUsers matches adapted (object-form) `of` values ---

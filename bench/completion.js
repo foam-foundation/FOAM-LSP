@@ -62,7 +62,7 @@ function answers(root, checkout, corpus, positions, out, per) {
   const typeTracker = lsp.TypeTracker && lsp.TypeTracker.create({ cache: cache });
   const shared = { index: index, cache: cache, fileClassifier: classifier, resolver: resolver, typeTracker: typeTracker };
   const member = handlers.MemberCompletionHandler.create(shared);
-  const completion = handlers.CompletionHandler.create(Object.assign({ grammar: index.getGrammar() }, shared));
+  const completion = handlers.CompletionHandler.create(shared);
   const tokens = handlers.SemanticTokenHandler.create(shared);
 
   // The classes a list is taken from: whose members the request read.

@@ -159,7 +159,7 @@ function run(root, checkout, out, n, part) {
   const lsp = foam.parse.lsp, handlers = lsp.handlers;
   const cache = lsp.FileModelCache.create(), classifier = lsp.FileClassifier.create();
   const resolver = lsp.NameResolver.create({ index: index, cache: cache });
-  const completion = handlers.CompletionHandler.create({ fileClassifier: classifier, index: index, grammar: index.getGrammar(), cache: cache, resolver: resolver });
+  const completion = handlers.CompletionHandler.create({ fileClassifier: classifier, index: index, cache: cache, resolver: resolver });
   const member = handlers.MemberCompletionHandler.create({ fileClassifier: classifier, index: index, cache: cache, resolver: resolver });
   // As server.js asks.
   const ask = function(text, position, uri) {

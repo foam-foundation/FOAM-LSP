@@ -16,8 +16,7 @@ foam.CLASS({
 
     Classification is BY PARSE, not by pattern: the first significant
     foam.UPPERCASE( call decides, where "significant" means outside
-    comments and string literals — parser combinators for those are
-    mirrored from FoamClassGrammar, so a "// foam.POM(" comment or a
+    comments and string literals — parser combinators skip those, so a "// foam.POM(" comment or a
     'foam.CLASS(' inside a string can never misroute a file.
 
     The single non-parser shortcut is a substring fast-reject:
@@ -38,8 +37,7 @@ foam.CLASS({
       name: 'parsers_',
       documentation: `Raw combinator parsers, built once: skip parsers for
         the three token shapes a call must not be found inside (block
-        comment, line comment, string literal — quote/escape shape
-        mirrored from FoamClassGrammar), and callName, which matches
+        comment, line comment, string literal), and callName, which matches
         foam.NAME( at the cursor and yields NAME.`,
       factory: function() {
         var P = foam.parse.Parsers.create();

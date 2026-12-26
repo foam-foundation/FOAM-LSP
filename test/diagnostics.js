@@ -11,7 +11,7 @@
 
 var h = require('./_harness');
 var test = h.test, section = h.section;
-var index = h.index, grammar = h.grammar;
+var index = h.index;
 var cache = h.cache, analyzer = h.analyzer;
 var completionHandler = h.completionHandler, memberHandler = h.memberHandler;
 var hoverHandler = h.hoverHandler, diagHandler = h.diagHandler;

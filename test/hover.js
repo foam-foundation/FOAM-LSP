@@ -11,7 +11,7 @@
 
 var h = require('./_harness');
 var test = h.test, section = h.section;
-var index = h.index, grammar = h.grammar;
+var index = h.index;
 var cache = h.cache, analyzer = h.analyzer;
 var completionHandler = h.completionHandler, memberHandler = h.memberHandler;
 var hoverHandler = h.hoverHandler, diagHandler = h.diagHandler;
@@ -243,7 +243,7 @@ if ( index.classExists(SFV) ) {
 
 // === Axiom-key hover from AxiomCatalog ===
 // Single source of truth: HoverHandler reads from AxiomCatalog, the
-// same place FoamClassGrammar pulls suggestion hints from. So hovering
+// same place completion takes its hints from. So hovering
 // an axiom key (`requires:`, `sections:`, `messages:`, `searchColumns:`,
 // `properties:`, etc.) shows the same text the completion popup would.
 section('HoverHandler — axiom-key hover from AxiomCatalog');

@@ -245,23 +245,9 @@ var u2Text = [
   "});"
 ].join('\n');
 
-var u2Calls = h.index.getGrammar().collectU2Calls(u2Text).map(function(c) {
-  return c.line + ':' + c.col + ' ' + c.name + ' ' + c.intent;
-});
-test(JSON.stringify(u2Calls) === JSON.stringify([
-  '5:11 addClass u2Styling', '5:22 start u2Pair', '6:9 enableClass u2Styling',
-  '7:9 style u2Styling', '7:33 attrs u2Styling', '8:9 add u2Content',
-  '8:18 dynamic u2Reactive', '8:45 tag u2Content', '10:9 add u2Content',
-  '11:9 start u2Pair', '11:24 end u2Pair', '12:7 end u2Pair'
-]), 'collectU2Calls: every builder call, on this/self/a chain, with its intent; ' +
-  'none in comments or strings, none for startFoo/addClassName or an uncalled this.start (got ' +
-  JSON.stringify(u2Calls) + ')');
-test(Object.keys(h.index.getGrammar().collectAxiomPositions(u2Text).memberRef).indexOf('this.start') !== -1,
-  'collectU2Calls: this.start is still a memberRef record for references');
-
 var MODS = semanticHandler.TOKEN_MODIFIERS, METHOD = semanticHandler.TOKEN_TYPES.indexOf('method');
-test(Object.keys(foam.parse.lsp.FoamClassGrammar.U2_BUILDER_CALLS).every(function(n) {
-  return MODS.indexOf(foam.parse.lsp.FoamClassGrammar.U2_BUILDER_CALLS[n]) !== -1;
+test(Object.keys(semanticHandler.U2_BUILDER_CALLS).every(function(n) {
+  return MODS.indexOf(semanticHandler.U2_BUILDER_CALLS[n]) !== -1;
 }), 'Semantic tokens: every U2_BUILDER_CALLS intent is a declared token modifier');
 
 function tokensAt(data) {
@@ -290,6 +276,9 @@ test(oneU2('5:11', 8, 'u2Styling') && oneU2('6:9', 11, 'u2Styling') &&
   'Semantic tokens: addClass/enableClass/style/attrs carry u2Styling');
 test(oneU2('8:18', 7, 'u2Reactive'), 'Semantic tokens: dynamic() carries u2Reactive');
 test(! u2Tok['9:12'] && ! u2Tok['10:14'], 'Semantic tokens: no u2 token in a comment or a string');
+test(Object.keys(u2Tok).filter(function(k) { return k.indexOf('13:') === 0; }).every(function(k) {
+  return u2Tok[k].every(function(t) { return t.modifiers < u2Mod('u2Pair'); });
+}), 'Semantic tokens: startFoo, addClassName and an uncalled this.start are no u2 calls');
 
 var u2Off = foam.parse.lsp.handlers.SemanticTokenHandler.create({
   index: h.index, cache: h.cache,

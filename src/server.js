@@ -43,7 +43,6 @@ function start(opts) {
 
   var index = globalThis.__foamLSPIndex__ || foam.parse.lsp.FoamIndex.create();
   if ( ! globalThis.__foamLSPIndex__ ) index.buildFileIndex();
-  var grammar = index.getGrammar();
   var fileModelCache = foam.parse.lsp.FileModelCache.create();
 
   var cssTokenResolver = foam.parse.lsp.CSSTokenResolver.create();
@@ -60,7 +59,7 @@ function start(opts) {
   // One binder of each kind for every handler that asks what a name is.
   var nameResolver = foam.parse.lsp.NameResolver.create({ index: index, cache: fileModelCache });
 
-  var completionHandler  = foam.parse.lsp.handlers.CompletionHandler.create({ fileClassifier: fileClassifier, index: index, grammar: grammar, cache: fileModelCache, cssTokenResolver: cssTokenResolver, resolver: nameResolver });
+  var completionHandler  = foam.parse.lsp.handlers.CompletionHandler.create({ fileClassifier: fileClassifier, index: index, cache: fileModelCache, cssTokenResolver: cssTokenResolver, resolver: nameResolver });
   var hoverHandler       = foam.parse.lsp.handlers.HoverHandler.create({ fileClassifier: fileClassifier, index: index, cache: fileModelCache, resolver: nameResolver, cssTokenResolver: cssTokenResolver });
   // Created before definitionHandler because that handler takes it: a `var`
   // declared further down is hoisted but still undefined here.

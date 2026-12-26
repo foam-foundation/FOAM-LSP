@@ -57,14 +57,6 @@ foam.CLASS({
       documentation: 'Flat workspace symbol array — lazy, built on first searchSymbols call. Entries: { name, kind, classId, filePath, containerName }.'
     },
     {
-      name: 'grammar_',
-      documentation: 'Cached FoamClassGrammar instance. Building one walks every class id and builds N parser alternatives — share it across handlers.'
-    },
-    {
-      name: 'filePosCache_',
-      documentation: 'filePath → grammar.collectAxiomPositions(content) map. Lazy, per-file; lets getSymbolPosition resolve a member line with one parse per file. Dropped on reindex via invalidateSymbolIndex_.'
-    },
-    {
       name: 'javaTypesCache_',
       documentation: 'Hand-written .java path → { mtimeMs, size, parsed }: what lib/javaTypes.js reads from it, behind getJavaOnlyClasses and getJavaOnlySupertypeRefs. Kept across invalidateSymbolIndex_; a file is read again only when its mtime or size changes.',
       factory: function() { return {}; }
@@ -121,16 +113,6 @@ foam.CLASS({
         require('./logError').logLspError('getClass ' + id, e);
         return null;
       }
-    },
-
-    function getGrammar() {
-      /** Returns a cached FoamClassGrammar bound to this index. Handlers
-       *  that parse source text should reuse this rather than build their
-       *  own — construction walks every class id and builds N parser alts. */
-      if ( ! this.grammar_ ) {
-        this.grammar_ = foam.parse.lsp.FoamClassGrammar.create({ index: this });
-      }
-      return this.grammar_;
     },
 
     function classExists(id) {
@@ -365,8 +347,7 @@ foam.CLASS({
 
     function getClassTypedPropertyNames() {
       /**
-       * Names of axiom slots whose string value is a class id. Used by
-       * FoamClassGrammar's classTypedSlotEntry rule.
+       * Names of axiom slots whose string value is a class id.
        *
        * Returns the canonical eight slots that the FOAM JSON serializer
        * (foam/lang/JSON.js) treats as class-id-typed:
@@ -1888,49 +1869,6 @@ foam.CLASS({
       return found ? found.row.ln - 1 : 0;
     },
 
-    function getFilePosMap_(filePath) {
-      /**
-       * filePath → grammar.collectAxiomPositions(content), cached per file.
-       * One grammar parse yields accurate positions for every axiom (property,
-       * method, value, classRef, ...). Reused by getSymbolPosition so resolving
-       * many members of one class costs a single parse.
-       *
-       * Cache entries carry the file's mtime: an entry is reused only while the
-       * file is unchanged on disk. invalidateSymbolIndex_ drops the cache on
-       * save/reindex, but the mtime guard also catches external edits (git
-       * checkout, other tools) that never trigger a reindex — important when an
-       * agent traces a repo changing underneath it.
-       */
-      if ( ! filePath ) return null;
-      if ( ! this.filePosCache_ ) this.filePosCache_ = {};
-
-      var fs_ = require('fs');
-      var mtime;
-      try { mtime = fs_.statSync(filePath).mtimeMs; }
-      catch ( e ) { return null; }
-
-      var entry = this.filePosCache_[filePath];
-      if ( entry && entry.mtimeMs === mtime ) return entry.posMap;
-
-      var map = null;
-      var failed = false;
-      try {
-        var content = fs_.readFileSync(filePath, 'utf8');
-        if ( content.length <= 2 * 1024 * 1024 ) {
-          map = this.getGrammar().collectAxiomPositions(content);
-        }
-      } catch ( e ) {
-        failed = true;
-        require('./logError').logLspError('grammar position parse ' + filePath, e);
-      }
-      // A failed parse is transient state, not a fact about the file: caching
-      // null against mtime would pin every member of this file to line 0
-      // until the next edit. Oversized files DO cache null — that skip is
-      // deliberate and permanent for the mtime.
-      if ( ! failed ) this.filePosCache_[filePath] = { mtimeMs: mtime, posMap: map };
-      return map;
-    },
-
     function jobEnded_(job) {
       /** Whether a startJob_ job's process has exited or run past two minutes. */
       return job.child.exitCode !== null || job.child.signalCode !== null || Date.now() - job.startedAt >= 120000;
@@ -3098,15 +3036,6 @@ foam.CLASS({
       this.services_           = null;
       this.jrlUsageIndex_      = null;
       this.javaOnlyRefIndex_   = null;
-      // filePosCache_ is deliberately NOT dropped here: collectAxiomPositions
-      // output is a pure function of file text, and each entry carries the
-      // file's mtime, so the guard in getFilePosMap_ re-parses only files that
-      // actually changed. Dropping it would force a full-workspace reparse on
-      // the next symbol query after every save.
-      // FoamClassGrammar bakes class ids into its parser at build time —
-      // adding or removing a class invalidates the alt() list, so drop the
-      // cached instance too.
-      this.grammar_          = null;
     },
 
     function reindexPath(filePath, kind) {

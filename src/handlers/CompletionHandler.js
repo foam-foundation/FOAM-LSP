@@ -11,13 +11,11 @@ foam.CLASS({
   requires: [
     'foam.parse.lsp.FoamIndex',
     'foam.parse.lsp.FileModelCache',
-    'foam.parse.lsp.FoamClassGrammar',
     'foam.parse.lsp.CursorAnalyzer',
-    'foam.parse.lsp.CursorSentinel',
+    'foam.parse.lsp.AxiomCatalog',
     'foam.parse.lsp.CompletionItem',
     'foam.parse.lsp.ModelCompletion',
-    'foam.parse.lsp.NameResolver',
-    'foam.parse.StringPStream'
+    'foam.parse.lsp.NameResolver'
   ],
 
   constants: {
@@ -95,12 +93,6 @@ foam.CLASS({
     },
     {
       class: 'FObjectProperty',
-      of: 'foam.parse.lsp.FoamClassGrammar',
-      name: 'grammar',
-      factory: function() { return this.FoamClassGrammar.create({ index: this.index }); }
-    },
-    {
-      class: 'FObjectProperty',
       of: 'foam.parse.lsp.CursorAnalyzer',
       name: 'analyzer',
       factory: function() { return this.CursorAnalyzer.create(); }
@@ -160,83 +152,42 @@ foam.CLASS({
         return { isIncomplete: found.isIncomplete, items: this.toLSPItems_(found.items) };
       }
 
-      var items = this.pomCompletion_(text, position, lines, prefix);
+      var items = this.pomCompletion_(text, position);
       return { isIncomplete: items.length > 200, items: this.toLSPItems_(items) };
     },
 
-    function pomCompletion_(text, position, lines, prefix) {
-      /** A value inside quotes from pom.js's own lists, else the keys the grammar offers here. */
-      var replaceRange = { start: { line: position.line, character: this.findQuoteStart_(prefix) }, end: position };
-      var quoted = /['"][^'"]*$/.test(prefix);
-      if ( quoted ) {
-        var values = this.pomContextCompletion_(text, position, lines, prefix, replaceRange);
-        if ( values && values.length ) return values;
+    function pomCompletion_(text, position) {
+      /** Keys where a key of the pom.js goes; names, flags and dependencies where their value does. */
+      var offset = this.analyzer.positionToOffset(text, position);
+      var place = require('../../lib/read/place').at(text, offset);
+      if ( ! place ) return [];
+      var path = place.path, list = path[0];
+      var files = list === 'files' || list === 'javaFiles' || list === 'projects';
+      var range = { start: this.analyzer.offsetToPosition(text, place.from), end: position };
+
+      if ( place.role === 'key' ) {
+        var keys = ! path.length ? this.AxiomCatalog.create().byScope('pomKey') :
+          files && path.length === 2 ? [ { name: 'name' }, { name: 'flags' } ] : [];
+        return keys.filter(function(k) { return ! place.object.has(k.name); }).map(function(k) {
+          return this.pomItem_(k.name + ': ', 14, k.hint);
+        }, this);
       }
-      var suggestions = this.collectSuggestions(text, this.analyzer.positionToOffset(text, position));
-      var items = [];
-      var keys = Object.keys(suggestions);
-      for ( var i = 0 ; i < keys.length ; i++ ) {
-        var s = suggestions[keys[i]];
-        // Skip internal context-marker sugs (used by detectContext_)
-        if ( s.text && s.text.indexOf('__ctx_') === 0 ) continue;
-        items.push(this.toCompletionItem(s));
+
+      if ( path.length === 2 && files && ! place.quote ) {
+        return [ this.pomItem_(list === 'files' ? "{ name: '', flags: 'js' }" : "{ name: '' }", 1, 'new entry') ];
       }
-      return items.length || quoted ? items : this.pomContextCompletion_(text, position, lines, prefix, replaceRange) || [];
+      if ( files && path[2] === 'flags' ) return this.pomFlagItems_(place.partial, range);
+      if ( files && path[2] === 'name' ) {
+        return list === 'projects' ? this.pomProjectSuggestions_(text, place.partial, range) :
+          this.pomFileNameSuggestions_(text, place.partial, range, list === 'javaFiles');
+      }
+      return list === 'javaDependencies' ? this.pomJavaDependencySuggestions_(place.partial, range) : [];
     },
 
-    function detectContext_(text, position) {
-      /**
-       * Which pom.js value the cursor is in, from the sug() categories the grammar
-       * collects at a CursorSentinel: { pomKey, pomFileName, pomJavaFileName,
-       * pomProjectPath, pomFlagValue, pomJavaDep }.
-       */
-      var ins = this.CursorSentinel.create().insertAt(text, position);
-      var ctx = { pomKey: false, pomFileName: false, pomJavaFileName: false, pomProjectPath: false,
-        pomFlagValue: false, pomJavaDep: false };
-      this.grammar.collectSuggestionsAt(ins.text, ins.offset).forEach(function(s) {
-        if ( s.category in ctx ) ctx[s.category] = true;
-      });
-      return ctx;
-    },
-
-    function pomContextCompletion_(text, position, lines, prefix, replaceRange) {
-      /**
-       * Grammar-driven POM completions. detectContext_ tells us which POM
-       * position the cursor is in (file name, Java file name, project path,
-       * flag value, Java dep). The helpers below produce the actual items.
-       *
-       * Regex fallbacks remain only where the grammar may fail (mid-edit
-       * files); once the grammar-driven extractor lands, those go away.
-       */
-      var partial = this.extractPartial_(prefix);
-      var ctx = this.detectContext_(text, position);
-      var lineContext = this.getLineContext_(lines, position.line);
-
-      if ( ctx.pomFlagValue || /flags\s*:\s*['"][^'"]*$/.test(prefix) ) {
-        return this.pomFlagItems_(partial, replaceRange);
-      }
-
-      if ( ctx.pomFileName ||
-           (/name\s*:\s*['"][^'"]*$/.test(prefix) && /files\s*:\s*\[/.test(lineContext)
-            && ! /javaFiles\s*:\s*\[/.test(lineContext)) ) {
-        return this.pomFileNameSuggestions_(text, partial, replaceRange, false);
-      }
-
-      if ( ctx.pomJavaFileName ||
-           (/name\s*:\s*['"][^'"]*$/.test(prefix) && /javaFiles\s*:\s*\[/.test(lineContext)) ) {
-        return this.pomFileNameSuggestions_(text, partial, replaceRange, true);
-      }
-
-      if ( ctx.pomProjectPath ||
-           (/name\s*:\s*['"][^'"]*$/.test(prefix) && /projects\s*:\s*\[/.test(lineContext)) ) {
-        return this.pomProjectSuggestions_(text, partial, replaceRange);
-      }
-
-      if ( ctx.pomJavaDep || /javaDependencies\s*:\s*\[/.test(lineContext) ) {
-        return this.pomJavaDependencySuggestions_(partial, replaceRange);
-      }
-
-      return null;
+    function pomItem_(label, kind, detail) {
+      // '!' sorts our items above the editor's own JS suggestions.
+      return this.CompletionItem.create({ label: label, kind: kind, detail: detail || '', insertText: label,
+        sortText: '!' + label.toLowerCase(), preselect: kind === 14 });
     },
 
     function pomFlagItems_(partial, replaceRange) {
@@ -606,105 +557,6 @@ foam.CLASS({
         }
       }
       return items;
-    },
-
-    function getLineContext_(lines, lineNum) {
-      var ctx = '';
-      for ( var i = Math.max(0, lineNum - 10) ; i <= lineNum ; i++ ) {
-        ctx += (lines[i] || '') + '\n';
-      }
-      return ctx;
-    },
-
-    function extractPartial_(prefix) {
-      var match = prefix.match(/['"]([^'"]*?)$/);
-      return match ? match[1] : '';
-    },
-
-    function findQuoteStart_(prefix) {
-      /** Find the character position right after the opening quote. */
-      for ( var i = prefix.length - 1 ; i >= 0 ; i-- ) {
-        if ( prefix[i] === "'" || prefix[i] === '"' ) return i + 1;
-      }
-      return prefix.length;
-    },
-
-    function collectSuggestions(text, cursorOffset) {
-      /**
-       * SmartView pattern: track maxPos and collect suggestions from parsers
-       * tried near the cursor.
-       *
-       * Cursor-window: the strict ±2 char window misses suggestions when the
-       * cursor sits inside whitespace (the parser's `wsc` eats the whitespace
-       * before any sug fires, so sugs end up at the next non-whitespace char).
-       * We accept a sug whose start position is within ±2 OR is within ±2 of
-       * the cursor with only whitespace between — "cursor-effective" window.
-       */
-      var suggestions = {};
-      var maxPos = 0;
-
-      // Precompute: for each offset, the nearest non-whitespace positions on
-      // either side of the cursor, so we can accept sugs that fire after wsc.
-      var leftEdge  = cursorOffset;
-      while ( leftEdge > 0 && /\s/.test(text.charAt(leftEdge - 1)) ) leftEdge--;
-      var rightEdge = cursorOffset;
-      while ( rightEdge < text.length && /\s/.test(text.charAt(rightEdge)) ) rightEdge++;
-
-      function nearCursor(pos) {
-        // Exact window around the cursor (original ±2).
-        if ( pos >= cursorOffset - 2 && pos <= cursorOffset + 2 ) return true;
-        // Whitespace-aware window: accept sugs fired inside the whitespace
-        // gap and at the first non-whitespace char on either side.
-        if ( pos >= leftEdge && pos <= rightEdge ) return true;
-        return false;
-      }
-
-      var apply = function(p, grammar) {
-        var result = p.parse(this, grammar);
-
-        if ( result && p.suggest ) {
-          var s = p.suggest();
-          if ( s ) {
-            var startPos = this.pos;
-            if ( nearCursor(startPos) ) {
-              suggestions[s.text || s.label] = s;
-            }
-          }
-        }
-
-        if ( this.pos > maxPos ) maxPos = this.pos;
-        if ( ! result && p.suggest && this.pos === maxPos && nearCursor(this.pos) ) {
-          var s = p.suggest();
-          if ( s ) suggestions[s.text || s.label] = s;
-        }
-
-        return result;
-      };
-
-      var str = text + String.fromCharCode(26);
-      var ps = this.StringPStream.create({ str: str, apply: apply });
-
-      try {
-        this.grammar.parse(ps);
-      } catch (e) {}
-
-      return suggestions;
-    },
-
-    function toCompletionItem(suggestion) {
-      // '!' sorts our items above the editor's own JS suggestions.
-      var label = suggestion.text || suggestion.label;
-      return this.CompletionItem.create({
-        label: label,
-        // What the grammar offers in a pom.js is a key or a new entry's snippet.
-        kind: suggestion.category === 'pomKey' || suggestion.category === 'key' ? 14 : 1,
-        detail: suggestion.hint || '',
-        documentation: suggestion.tooltip || '',
-        insertText: suggestion.text,
-        sortText: '!' + (label || '').toLowerCase(),
-        // Preselect the first axiom-key match in editors that honor it.
-        preselect: suggestion.category && suggestion.category.indexOf('Key') !== -1
-      });
     },
 
     function toLSPItems_(items) {

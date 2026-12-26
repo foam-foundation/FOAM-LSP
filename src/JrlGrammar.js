@@ -24,8 +24,7 @@ foam.CLASS({
                      quotes excluded. JrlHandler places a key diagnostic
                      (a deprecated property) on it.
     A second symbol, CLASS_VALUE, answers openClassValue(): the class id
-    being typed when a line ends inside an unfinished "class" value.
-    Same harvest pattern as FoamClassGrammar.collectAxiomPositions.`,
+    being typed when a line ends inside an unfinished "class" value.`,
 
   properties: [
     {
