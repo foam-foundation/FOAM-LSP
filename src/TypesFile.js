@@ -384,15 +384,19 @@ function generate_(opts, log) {
       .sort().map(k => `${ind}const ${k}: any;`);
   }
 
+  // Not push(...lines): an app's namespace is more lines than one call takes arguments.
+  function append(out, lines) {
+    for ( const line of lines ) out.push(line);
+  }
+
   function emit(node, ind, obj) {
     const out = extras(node, obj, ind);
     for ( const key of Object.keys(node).sort() ) {
       const v = node[key];
-      if ( v.__cls ) { out.push(...emitClass(key, v.__cls, ind)); continue; }
+      if ( v.__cls ) { append(out, emitClass(key, v.__cls, ind)); continue; }
       if ( v.__any ) { out.push(`${ind}const ${seg(key)}: any;`); continue; }
       out.push(`${ind}namespace ${seg(key)} {`);
-      // One at a time: a package of a large app has more lines than a call can take as arguments.
-      for ( const line of emit(v, ind + '  ', obj && Object.getOwnPropertyDescriptor(obj, key) && Object.getOwnPropertyDescriptor(obj, key).value) ) out.push(line);
+      append(out, emit(v, ind + '  ', obj && Object.getOwnPropertyDescriptor(obj, key) && Object.getOwnPropertyDescriptor(obj, key).value));
       out.push(`${ind}}`);
     }
     return out;

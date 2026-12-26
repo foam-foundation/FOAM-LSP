@@ -413,4 +413,14 @@ var laneDone = h.withServerLane(async function() {
   }
 });
 
+// An app's namespace can hold more lines than one push(...) takes arguments.
+(function() {
+  var ids = [];
+  for ( var i = 0 ; i < 200000 ; i++ ) ids.push('ftc.big.C' + i);
+  var out = path.join(work, 'big.d.ts'), error = null;
+  try { require('../src/TypesFile').generate({ out: out, level: 'strict', 'package': 'ftc.test', declared: ids }); }
+  catch ( e ) { error = e.message; }
+  test(! error, 'ftypechecks: 200000 names in one namespace are written (got ' + error + ')');
+})();
+
 module.exports = { done: Promise.all([ laneDone, watchDone ]) };
