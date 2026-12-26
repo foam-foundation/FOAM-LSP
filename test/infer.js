@@ -651,3 +651,21 @@ is(r, 'a.js', 'this.b.go', 't.B', 'typeof compared with such a name');
 r = run({ 'b.js': B, 'services.jrl': 'p({ name: "constructor", of: "t.B" })',
   'a.js': a("imports: [ 'constructor as held' ], methods: [ function f() { this.held.find(1).then(x => x.bName); } ]") });
 is(r, 'a.js', 'x.bName', 't.B', 'a service of such a name');
+
+section('infer — what a refinement and a wide value keep');
+
+r = run({ 'b.js': B + `
+foam.CLASS({ refines: 't.B', properties: [ { name: 'next', documentation: 'more' } ] });`, 'a.js': methods(`function f() { this.B.create().next.cName; }`) });
+is(r, 'a.js', 'next.cName', 't.C', 'a refinement keeps the parts of a member it does not write');
+
+var sinks = [ 1, 2, 3, 4, 5, 6, 7, 8, 9 ];
+r = run({ 'b.js': sinks.map(function(i) { return `foam.CLASS({ package: 't', name: 'S${i}', implements: [ 'foam.dao.DAO' ] });`; }).join(''),
+  'a.js': `foam.CLASS({ package: 't', name: 'A', methods: [ ${sinks.map(function(i) { return `function m${i}() { this.f(t.S${i}.create()); }`; }).join(',')}, function f(k) { k.where; } ] });` });
+is(r, 'a.js', 'k.where', 'guess foam.dao.DAO', 'too many classes with only an interface in common become it');
+
+var store = require('../lib/infer/facts')(T);
+store.unit = 'reads.js';
+store.keysOf('lit');
+store.unit = 'writes.js';
+store.shape('lit', [ 'k' ]);
+test(store.dirty.has('reads.js'), 'who read the keys of a literal is evaluated again when they change');
