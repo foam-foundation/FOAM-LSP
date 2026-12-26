@@ -95,7 +95,8 @@ foam.CLASS({
 
     function resolveClassId_(text, position, word, opt_uri) {
       // Already a full classId
-      if ( this.index.classExists(word) || this.index.declaredClass(word) ) return word;
+      // A bare word is a short name: some demo file declares a class of it with no package.
+      if ( this.index.classExists(word) || word.indexOf('.') !== -1 && this.index.declaredClass(word) ) return word;
       // Short-name resolution via the cached model
       if ( this.cache ) {
         var resolved = this.cache.resolveShortName(opt_uri, text, word.split('.').pop(), position.line);
