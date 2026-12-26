@@ -1177,6 +1177,22 @@ section('Go to definition in Java (JavaBinder)');
   check(go(model('User.FIRST_NAME.^getName();')), 'Axiom.js', 'getName', 'and its value in Java is the PropertyInfo');
   check(go(model('new User.Builder(x).setNothing(1).^setFirstName("");')), 'User.js', 'firstName', 'a setter no file writes keeps the builder');
 
+  var hook = "foam.CLASS({ package: 'jb', name: 'H', javaImports: [ 'foam.core.auth.User', 'foam.dao.DAO' ],\n  properties: [ { class: 'String', name: 'dao' },\n    { class: 'FObjectProperty', of: 'foam.core.auth.User', name: 'boss', javaPostSet: `CODE` } ] });";
+  var postSet = function(code) { return hook.replace('CODE', code); };
+  check(go(postSet('val.^getFirstName();')), 'User.js', 'firstName', 'javaPostSet: val is of the property type');
+  check(go(postSet('oldVal.^getFirstName();')), 'User.js', 'firstName', 'javaPostSet: oldVal too');
+  check(go(postSet('^DAO d = null;')), 'DAO.js', 'foam.', 'where only a type stands, the constant DAO is not meant');
+  check(go(model('new User().getTickets(x).^inX(x);')), 'DAO.js', 'inX', 'a relationship getter the files do not write is a DAO');
+  check(go(model('foam.core.crunch.^UserCapabilityJunction j;')), 'UserCapabilityJunctionRefine.js', 'foam.',
+    'a class written only as refinements is found there');
+  check(go(model('java.util.List<User> list; String s = ^SafetyUtil.class.getName();')), 'SafetyUtil.java', 'class SafetyUtil', 'a class literal');
+  none(model('foam.lang.^Foo x;'), 'a class nothing declares');
+  var inLang = "package foam.lang;\npublic class Hand { ^String s; }";
+  none(inLang, 'in package foam.lang, String is still the JDK', javaPath);
+  check(go("package jb;\nimport static foam.mlang.MLang.*;\nclass Hand { void f() { ^EQ(null, null); } }", javaPath), 'MLang.java', 'EQ(', '.java: a wildcard static import');
+  check(go(model('new User.Builder(x).build().^getFirstName();\nlog("\\\\"("); who.getLastName();'.replace('who.getLastName', 'who.^getLastName').replace('new User.Builder(x).build().^getFirstName', 'new User.Builder(x).build().getFirstName'))), 'User.js', 'lastName',
+    'an escaped quote in a template string is one quote of the Java');
+
   // Text cut off at the cursor.
   [ 'who.^', 'who.getFirstName(^', '((User) ^', 'new User.Builder(x).^set', 'foam.mlang.^' ].forEach(function(code) {
     var src = model(code), end = src.indexOf('^') + 4;
