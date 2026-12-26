@@ -44,11 +44,12 @@ section('record: a rewritten program does what it did');
 section('record: parent lists are in lookup order');
 
 foam.INTERFACE({ package: 'test.record', name: 'Pings', methods: [ { name: 'ping' } ] });
-foam.CLASS({ package: 'test.record', name: 'Parent', implements: [ 'test.record.Pings' ], methods: [ function ping() {} ] });
+foam.CLASS({ package: 'test.record', name: 'Base' });
+foam.CLASS({ package: 'test.record', name: 'Parent', extends: 'test.record.Base', implements: [ 'test.record.Pings' ], methods: [ function ping() {} ] });
 foam.CLASS({ package: 'test.record', name: 'Child', extends: 'test.record.Parent' });
 
 var list = record.ancestors([ 'test.record.Child' ])['test.record.Child'];
-test(list.join(' ') === 'test.record.Child test.record.Parent test.record.Pings foam.lang.AbstractInterface foam.lang.FObject',
+test(list.join(' ') === 'test.record.Child test.record.Parent test.record.Pings foam.lang.AbstractInterface test.record.Base foam.lang.FObject',
   'the parent comes before its interface, FObject last: ' + list.join(' '));
 
 section('record: a step over its time ends the step only');
