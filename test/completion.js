@@ -210,8 +210,8 @@ var stringPropResult = completionHandler.handle(stringPropText,
 var stringPropLabels = (stringPropResult.items || []).map(function(it) { return it.label; });
 test(stringPropLabels.indexOf('trim: ') !== -1,
   'Prop key (class: String): suggests String axiom `trim`');
-test(stringPropLabels.indexOf('class: ') !== -1,
-  'Prop key (class: String): still suggests universal `class`');
+test(stringPropLabels.indexOf('class: ') === -1 && stringPropLabels.indexOf('name: ') === -1,
+  'Prop key (class: String): a key the object has is not offered again');
 test(stringPropLabels.indexOf('factory: ') !== -1,
   'Prop key (class: String): still suggests universal `factory`');
 
@@ -284,21 +284,15 @@ test( ! pomFlagsItems.some(function(it) { return it.label && it.label.indexOf('f
 
 
 // === COMPLETION (GRAMMAR-DRIVEN CONTEXT) ===
-section('Completion — grammar-driven context detection');
+section('Completion — class ids by the place');
 
 var grammarHandler = foam.parse.lsp.handlers.CompletionHandler.create({ index: index });
 
 var extSrc = "foam.CLASS({\n  package: 'test',\n  name: 'X',\n  extends: ''\n});";
-test(grammarHandler.detectContext_(extSrc, { line: 3, character: 12 }).classRef,
-  'Grammar detects extends: empty string context');
-
 var ofSrcCtx = "foam.CLASS({\n  name: 'X',\n  properties: [\n    { class: 'FObjectProperty', of: '' }\n  ]\n});";
-test(grammarHandler.detectContext_(ofSrcCtx, { line: 3, character: 38 }).classRef,
-  'Grammar detects of: context deep inside property object');
-
 var nonCtxSrc = "foam.CLASS({\n  name: 'X',\n  documentation: ''\n});";
-test( ! grammarHandler.detectContext_(nonCtxSrc, { line: 2, character: 18 }).classRef,
-  'Grammar correctly rejects documentation: as class-ref context');
+test(grammarHandler.handle(nonCtxSrc, { line: 2, character: 18 }).items.length === 0,
+  'documentation: takes no completion');
 
 var extRes = grammarHandler.handle(extSrc, { line: 3, character: 12 });
 test(extRes.items.length > 50, 'extends: completion returns many items (' + extRes.items.length + ')');
@@ -506,30 +500,6 @@ var viewSpecPartial = findItem(classPartialRes.items, function(i) { return i.lab
 test(viewSpecPartial && insertedText(viewSpecPartial) === 'foam.u2.ViewSpec',
   'Partial foam.u2.V: ViewSpec still replaces with full path (got ' + insertedText(viewSpecPartial) + ')');
 
-// Grammar-level check: the propType sug carries the correct insert text so
-// sug-driven paths stay consistent with the contextFallback path.
-var sentinelForProp = foam.parse.lsp.CursorSentinel.create();
-var propSentinelSrc = 'foam.CLASS({ properties: [ { class: ' + Q + Q + ' } ] })';
-var propSentinelPos = { line: 0, character: propSentinelSrc.indexOf(Q) + 1 };
-var propIns = sentinelForProp.insertAt(propSentinelSrc, propSentinelPos);
-var propTypeSugs = grammar.collectSuggestionsAt(propIns.text, propIns.offset);
-// Scan every sug's text so we don't depend on which specific prop types the
-// grammar's cursor-window happens to return at this offset.
-var langShorts = {};
-index.getPropertyTypes().forEach(function(t) {
-  if ( t.id && t.id.indexOf('foam.lang.') === 0 ) langShorts[t.name] = true;
-});
-var shortLeaks = propTypeSugs.filter(function(s) {
-  return s.category === 'property' && s.text.indexOf('.') === -1 && ! langShorts[s.text];
-});
-test(shortLeaks.length === 0,
-  'Grammar sug: no non-lang property types emit short-name insert text (leaks=' + shortLeaks.length + ')');
-var fullPathSugs = propTypeSugs.filter(function(s) {
-  return s.category === 'property' && s.text.indexOf('.') !== -1;
-});
-test(fullPathSugs.length > 0,
-  'Grammar sug: at least one non-lang property type emits a full-path insert text (' + fullPathSugs.length + ')');
-
 // === LSP #4999 Fix 2: view: '...' offers view-class suggestions ===
 
 
@@ -612,11 +582,6 @@ test(exportRes.items.some(function(i) { return i.label === 'reload'; }),
   'exports: own action "reload" is suggested');
 test(exportRes.items.some(function(i) { return i.label === 'onUpdate'; }),
   'exports: own listener "onUpdate" is suggested');
-
-// Grammar-level: the exportName context marker fires at an empty-string slot.
-var exportCtx = completionHandler.detectContext_(exportText, exportPos);
-test(exportCtx.exportName === true, 'detectContext_: exportName flag set inside exports array');
-test(exportCtx.classRef === false, 'detectContext_: classRef flag NOT set inside exports array');
 
 // === Inner-object axiom-key completion (catalog-driven) ===
 // Inside `methods: [ { | } ]`, `actions: [ { | } ]`, `sections: [ { | } ]`,
@@ -891,17 +856,14 @@ var arOffRes = arComplete(arSorted, arOff);
 test(! arOffRes.items.some(function(i) { return i.additionalTextEdits; }), 'flag off: no auto-require items');
 test(arOffRes.isIncomplete === false, 'flag off: list is complete, as before');
 
-// 13. requires: after an entry the grammar cannot parse. The harvest stops
-// at the call inside `axioms:`, so the existing requires: has no span —
-// writing a second requires: key would lose the new require (the later
-// duplicate key wins). Nothing may be offered.
+// 13. requires: after a call in axioms:. The edit goes into that array: a second
+// requires: key would win over the first and drop it.
 var arAxioms = "foam.CLASS({\n  package: 'test',\n  name: 'ArAxioms',\n" +
   "  axioms: [ foam.pattern.Faceted.create() ],\n  requires: [\n    'foam.u2.View'\n  ],\n" + arMethod('  ') + "});";
-var arAxiomsRes = arComplete(arAxioms);
-test(! arItem(arAxiomsRes), 'requires: after an unparseable axioms: entry — nothing offered');
-test(! arAxiomsRes.items.some(function(i) {
-    return ( i.additionalTextEdits || [] ).some(function(e) { return e.newText.indexOf('requires:') !== -1; }); }),
-  'requires: after an unparseable axioms: entry — no second requires: key is written');
+var arAxiomsItem = arItem(arComplete(arAxioms));
+test(arAxiomsItem && arAxiomsItem.additionalTextEdits[0].range.start.line === 5 &&
+     arAxiomsItem.additionalTextEdits[0].newText.indexOf('requires:') === -1,
+  'requires: after a call in axioms: — the class goes into that array');
 
 // 14. Java-only classes: not offered to a JS model, offered to a Java-only one.
 var JO_ID = 'foam.dao.F3FileJournal';
@@ -1059,7 +1021,7 @@ function relLabels(src, pos) {
     .map(function(i) { return i.label; });
 }
 var relTarget1 = relLabels(relSrc('1:*'), { line: 8, character: 4 });
-test(relTarget1.indexOf('label: ') !== -1 && relTarget1.indexOf('tableCellFormatter: ') !== -1,
+test(relTarget1.indexOf('documentation: ') !== -1 && relTarget1.indexOf('tableCellFormatter: ') !== -1,
   'targetProperty: offers the universal property keys');
 test(relTarget1.indexOf('targetDAOKey: ') !== -1 && relTarget1.indexOf('menuKeys: ') !== -1,
   'targetProperty (1:*): offers Reference axioms targetDAOKey and menuKeys');
@@ -1133,8 +1095,8 @@ section('CompletionHandler — after a closed requires');
   });
 
   var src = "foam.CLASS({\n  properties: [\n    {\n      class: 'String',\n      // don't\n      ";
-  test(completionHandler.findEnclosingBracePos_(src, src.length) === src.indexOf('{\n      class'),
-    'the enclosing brace is found past a comment with a quote');
+  var keys = labels(src.split('\n'));
+  test(keys.indexOf('trim: ') !== -1, 'the property object is read past a comment with a quote');
 })();
 
 // === Whose members: the binders say (NameResolver.membersAt) ===
@@ -1220,4 +1182,72 @@ section('Member completion — the receiver decides');
   has("foam.CLASS({\n  package: 'mc', name: 'Child', extends: 'foam.core.auth.User',\n  methods: [\n    { name: 'run', javaCode: `this.^` }\n  ]\n});",
     'getEmail', 'Java: a class FOAM did not load has what it extends');
   has(java('get^', "  properties: [ 'title' ],\n"), 'getTitle', 'Java: a bare get lists the class\'s own');
+})();
+
+// === Completion in a model: the syntax tree says where the cursor is ===
+section('Completion — the place in the model');
+(function() {
+  var ch = foam.parse.lsp.handlers.CompletionHandler.create({ index: index, grammar: grammar });
+  var mh = foam.parse.lsp.handlers.MemberCompletionHandler.create({ index: index });
+  // `^` marks the cursor. The items as an editor sorts them.
+  var ask = function(handler, src) {
+    var off = src.indexOf('^'), text = src.slice(0, off) + src.slice(off + 1);
+    var before = text.slice(0, off).split('\n');
+    var at = { line: before.length - 1, character: before[before.length - 1].length };
+    return handler.handle(text, at, 'file:///nowhere/place/Fix.js').items.slice().sort(function(a, b) {
+      return a.sortText < b.sortText ? -1 : a.sortText > b.sortText ? 1 : 0;
+    });
+  };
+  var labels = function(src) { return ask(ch, src).map(function(i) { return i.label; }); };
+  var has = function(src, label, why) { var got = labels(src); test(got.indexOf(label) !== -1, why + ' (got ' + got.length + ': ' + got.slice(0, 3) + ')'); };
+  var lacks = function(src, label, why) { test(labels(src).indexOf(label) === -1, why); };
+  var first = function(src, label, why) { var got = labels(src); test(got[0] === label, why + ' (first: ' + got[0] + ')'); };
+  var head = "foam.CLASS({\n  package: 'foam.u2',\n  name: 'PlaceFix',\n";
+
+  // Keys.
+  lacks(head + "  ^\n});", 'name: ', 'a key the model has is not offered again');
+  has(head + "  properties: [ { name: 'b'\n      hid^ } ]\n});", 'hidden: ', 'a key on a new line with no comma before it');
+  has("foam.CLASS({\n  properties: [\n    { class: 'String', tr^", 'trim: ', 'a file cut at the cursor');
+  test(labels(head + "  // ^\n});").length === 0, 'nothing in a comment');
+  has(head + "  properties: [ { name: 'v', view: { class: 'foam.u2.tag.Select', ^ } } ]\n});", 'choices: ', 'a view spec takes the properties of its class');
+  has(head + "  methods: [ { name: 'm', ^ } ]\n});", 'synchronized: ', 'a method takes the slots of its class that the catalog does not list');
+  has("foam.ENUM({\n  name: 'E',\n  properties: [ 'shade' ],\n  values: [ { name: 'A', ^ } ]\n});", 'shade: ', 'an enum value takes the enum\'s own properties');
+  has("foam.CLASS({\n  extends: 'foam.lang.String',\n  properties: [ { name: 'trim', value: t^ } ]\n});", 'true', 'a property the parent declares keeps its class');
+  has("foam.CLASS({\n  classes: [ { name: 'Inner', ^ } ]\n});", 'properties: ', 'an inner class takes the keys of a model');
+
+  // Class ids.
+  first(head + "  extends: 'Action^'\n});", 'foam.lang.Action', 'the class of that short name leads, whatever is closer');
+  lacks(head + "  requires: [ 'foam.u2.Element', 'foam.u2.Elem^' ]\n});", 'foam.u2.Element', 'a class the list has is not offered again');
+  var ids = ask(ch, head + "  implements: [ '^' ]\n});");
+  test(index.isInterface(ids[0].label) || index.getInterfaceIds().indexOf(ids[0].label) !== -1, 'implements: offers an interface first (' + ids[0].label + ')');
+  var views = ask(ch, "foam.CLASS({\n  package: 'foam.lang',\n  properties: [ { name: 'v', view: '^' } ]\n});");
+  test(foam.u2.Element.isSubClass(foam.maybeLookup(views[0].label)), 'view: offers a view first (' + views[0].label + ')');
+  var enums = ask(ch, "foam.CLASS({\n  properties: [ { class: 'Enum', of: '^', name: 'e' } ]\n});");
+  test(foam.lang.AbstractEnum.isSubClass(foam.maybeLookup(enums[0].label)), 'of: of an Enum property offers an enum first (' + enums[0].label + ')');
+  var near = labels("foam.CLASS({\n  package: 'foam.core.crunch',\n  extends: 'Stat^'\n});");
+  test(near[0].indexOf('foam.core.crunch.') === 0, 'the class of the nearer package leads (' + near[0] + ')');
+  var mentioned = labels("foam.CLASS({\n  requires: [ 'foam.u2.tag.Image' ],\n  properties: [ { class: 'FObjectProperty', of: 'Imag^' } ]\n});");
+  test(mentioned[0] === 'foam.u2.tag.Image', 'a class the file names leads (' + mentioned[0] + ')');
+  first(head + "  requires: [ '^' ],\n  methods: [ function f() { this.SegmentedTabs.create(); } ]\n});", 'foam.u2.SegmentedTabs', 'requires: leads with the class the file uses as this.Name');
+  var bare = ask(ch, head + "  extends: ^\n});")[0];
+  test(bare && bare.textEdit.newText === "'" + bare.label + "'", 'a value with no quote yet gets one');
+
+  // Property types.
+  first("foam.CLASS({\n  properties: [ { class: '^' } ]\n});", 'String', 'the property type most used leads');
+  var type = ask(ch, "foam.CLASS({\n  properties: [ { class: 'foam.u2.V^' } ]\n});").filter(function(i) { return i.label === 'ViewSpec'; })[0];
+  test(type && type.filterText === 'foam.u2.ViewSpec', 'a type typed by its id is filtered by its id');
+
+  // Enum and boolean values.
+  has("foam.CLASS({\n  properties: [ { class: 'Enum', of: 'foam.log.LogLevel', name: 'l', value: '^' } ]\n});", 'ERROR', 'the values of the enum in of:');
+  has("foam.CLASS({\n  properties: [ { class: 'Boolean', name: 'b', value: t^ } ]\n});", 'true', 'the value of a Boolean property');
+  has("foam.CLASS({\n  properties: [ { name: 'b', hidden: ^ } ]\n});", 'false', 'a boolean key');
+  has("foam.INTERFACE({\n  name: 'I',\n  skeleton: ^\n});", 'true', 'a boolean of the interface\'s own model');
+  test(ask(mh, head + "  requires: [ 'foam.u2.tag.Select' ],\n  methods: [ function f() { this.Select.create({ header: ^ }); } ]\n});").length === 0, 'no values for a property that is no enum or boolean');
+  var offered = function(src) { return ask(mh, src).some(function(i) { return i.label === 'true'; }); };
+  test(offered(head + "  methods: [ function f() { foam.lang.String.create({ trim: ^ }); } ]\n});"), 'a boolean of an instantiation');
+  // Names.
+  has(head + "  properties: [ 'hasOwnProperty', 'own' ],\n  exports: [ '^' ]\n});", 'hasOwnProperty', 'a member named as an Object method is listed');
+  has("foam.CLASS({\n  extends: 'foam.u2.Element',\n  name: 'NotLoaded',\n  tableColumns: [ '^' ]\n});", 'nodeName', 'a model not loaded has its parent\'s properties');
+  has(head + "  imports: [ 'stack^' ]\n});", 'stack', 'imports: offers the names classes export');
+  lacks(head + "  imports: [ 'stack?', '^' ]\n});", 'stack', 'and not the one already imported');
 })();

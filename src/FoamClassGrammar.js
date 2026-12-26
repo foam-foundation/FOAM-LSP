@@ -9,7 +9,7 @@ foam.CLASS({
   name: 'FoamClassGrammar',
   extends: 'foam.parse.Grammar',
 
-  documentation: 'Grammar that parses foam.CLASS/ENUM/INTERFACE definitions with dynamic suggestions.',
+  documentation: 'Grammar that parses foam.CLASS/ENUM/INTERFACE definitions; in a pom.js it also suggests keys and entries.',
 
   requires: [
     'foam.parse.lsp.AxiomCatalog',
@@ -53,11 +53,11 @@ foam.CLASS({
     },
     {
       name: 'classRefParser_',
-      documentation: 'Cached alt() parser of all class ID suggestions.'
+      documentation: 'Cached alt() parser of all class ids.'
     },
     {
       name: 'propTypeParser_',
-      documentation: 'Cached alt() parser of all property type suggestions.'
+      documentation: 'Cached alt() parser of all property type names.'
     },
     {
       name: 'classTypedKeyParser_',
@@ -118,7 +118,6 @@ foam.CLASS({
         classRef: bucket(), comment:  bucket(), documentation: bucket(), cssBlock: bucket(),
         instCall: bucket(), instCreateReceiver: bucket(), instTagClass: bucket(), instClassRef: bucket(),
         instKey: bucket(), instValue: bucket(), instValueRest: bucket(), memberRef: bucket(), u2Call: bucket(),
-        headEntry: bucket(), requiresEntry: bucket(),
         modelCall: [], modelName: [], modelPackage: [], modelRefines: [],
         propertyDef: [], methodDef: [], relationshipSource: [], relationshipTarget: [],
         callClose: [], bodyClose: [], propClose: [], methodClose: [], close: []
@@ -148,11 +147,7 @@ foam.CLASS({
         instClassRef: true, instKey: true, instValue: true, instValueRest: true, memberRef: true, u2Call: true,
         // pom scalar values repeat across entries ('js' in ten files:
         // rows), so unlike pomFileName these keep every span.
-        pomFlagValue: true, pomJavaFileName: true,
-        // One per model, but a file holds several models, and the record
-        // key is the entry's whole text: two models both saying
-        // `requires: [ 'foam.u2.View' ]` must keep both spans.
-        headEntry: true, requiresEntry: true };
+        pomFlagValue: true, pomJavaFileName: true };
 
       // Line-start offsets, computed once (O(n)), so each msg match resolves
       // line/col by binary search (O(log n)). Scanning text from offset 0 per
@@ -826,15 +821,7 @@ foam.CLASS({
       var propTypes = this.index.getPropertyTypes().slice().sort(function(a, b) {
         return b.name.length - a.name.length;
       });
-      var propTypeParsers = propTypes.map(function(t) {
-        var isLang = t.id && t.id.indexOf('foam.lang.') === 0;
-        var insertText = isLang ? t.name : t.id;
-        return P.sug(P.literalIC(t.name), foam.parse.Suggestion.create({
-          text: insertText,
-          category: 'property',
-          hint: t.doc || t.id
-        }));
-      });
+      var propTypeParsers = propTypes.map(function(t) { return P.literalIC(t.name); });
       this.propTypeParser_ = propTypeParsers.length > 0 ?
         P.alt.apply(P, propTypeParsers) : P.literalIC('String');
 
@@ -847,15 +834,7 @@ foam.CLASS({
       var ids = this.index.getAllClassIds().slice().sort(function(a, b) {
         return b.length - a.length;
       });
-      var classRefParsers = ids.map(function(id) {
-        var cls = self.index.getClass(id);
-        var doc = cls && cls.model_ ? ( cls.model_.documentation || '' ) : '';
-        return P.sug(P.literal(id), foam.parse.Suggestion.create({
-          text: id,
-          category: 'class',
-          hint: doc.substring(0, 80)
-        }));
-      });
+      var classRefParsers = ids.map(function(id) { return P.literal(id); });
       // Wrap with P.msg so collectAxiomPositions records every class
       // reference's position. Each msg carries `kind: 'classRef'`; the apply
       // hook routes those into `map.classRef[classId] = [positions...]` so
@@ -983,19 +962,11 @@ foam.CLASS({
         return P.msg(P.str(P.repeat(identChars, null, 1)), { kind: kind });
       }
 
-      // Suggestion-shaped key helpers. All four (key/topKey/propKey/
-      // pomKey) emit a sug() with a label, category, and optional hint
-      // — only the category differs. Generate the four flavors from one
-      // factory so the suggestion shape stays in sync. LSP handler
-      // maps all four categories to Keyword kind (14). The hint is
-      // shown as the suggestion description in IDEs that render it
-      // (e.g., VS Code shows it under the label).
-      function makeKeyHelper(category) {
-        return function(name, hint) {
-          return P.sug(P.literal(name), foam.parse.Suggestion.create({
-            text: name + ': ', category: category, hint: hint || ''
-          }));
-        };
+      // A pom.js key, offered by completion with its hint.
+      function pomKeyHelper(name, hint) {
+        return P.sug(P.literal(name), foam.parse.Suggestion.create({
+          text: name + ': ', category: 'pomKey', hint: hint || ''
+        }));
       }
 
       // String-value rule helper — the canonical shape for any axiom
@@ -1028,30 +999,9 @@ foam.CLASS({
           capture
         );
       }
-      var key           = makeKeyHelper('key');
-      var topKey        = makeKeyHelper('topKey');
-      var propKey       = makeKeyHelper('propKey');
-      var pomKeyHelper  = makeKeyHelper('pomKey');
-
-      // Build an alt() of all key suggestions for a given scope, sourced
-      // from AxiomCatalog. Single source of truth: adding a new axiom
-      // slot in AxiomCatalog automatically grows the grammar's hint
-      // and the editor's hover.
       var catalog = this.catalog;
-      function catalogAlt(scope) {
-        var helper = makeKeyHelper(scope);
-        var entries = catalog.byScope(scope);
-        var alts = entries.map(function(e) { return helper(e.name, e.hint); });
-        return alts.length > 0 ? P.alt.apply(P, alts) : P.literal('');
-      }
-
-      // Convenience: pull a hint by scope+name. Used in explicit entry
-      // declarations (extendsEntry, refinesEntry, etc.) so their key()
-      // suggestion uses the same hint text as catalogAlt's auto-generated
-      // sug() arms.
-      function topHint(name)  { return catalog.getHint('topKey',  name); }
-      function propHint(name) { return catalog.getHint('propKey', name); }
-      function pomHint(name)  { return catalog.getHint('pomKey',  name); }
+      function pomHint(name) { return catalog.getHint('pomKey', name); }
+      function key(name) { return P.literal(name); }
 
       // Accept either 'value' or "value" — defensive against mismatched/
       // mixed quote styles in hand-edited files. The closing quote is
@@ -1329,40 +1279,31 @@ foam.CLASS({
           P.sym('sourcePropertyEntry'),
           P.sym('targetPropertyEntry'),
           P.sym('classTypedSlotEntry'),
-          P.sym('topLevelKey'),
           P.sym('genericEntry')
         ),
 
         // === SPECIFIC ENTRIES ===
-        // Hints are sourced from AxiomCatalog via topHint() — keeps the
-        // descriptions in one place and reachable from HoverHandler too.
-        //
-        // The identity entries (package/name/extends/refines/implements) and
-        // requires are msg-tagged so completion can write a `requires:` edit
-        // at the right spot — see MemberCompletionHandler.requiresLayout_.
-        // Inside them, the model's `package:` and `refines:` strings are
-        // spans too, so an extent can be paired with its model by identity
-        // rather than by position (see modelEntryFor).
-        packageEntry: P.msg(P.seq(key('package',  topHint('package')),  wsc, P.literal(':'), wsc,
-          P.msg(stringLiteral, { kind: 'modelPackage' })), { kind: 'headEntry' }),
+        // The model's `package:` and `refines:` strings are spans, so an extent
+        // can be paired with its model by identity (see modelEntryFor).
+        packageEntry: P.seq(key('package'),  wsc, P.literal(':'), wsc,
+          P.msg(stringLiteral, { kind: 'modelPackage' })),
         // The model's own `name:` string (quotes included) is a 'modelName'
         // span: the outline selects it, and inlay hints sit right after it.
-        nameEntry:    P.msg(P.seq(key('name',     topHint('name')),     wsc, P.literal(':'), wsc,
-          P.msg(stringLiteral, { kind: 'modelName' })), { kind: 'headEntry' }),
-        extendsEntry: P.msg(P.seq(key('extends',  topHint('extends')),  wsc, P.literal(':'), wsc,
-          quoted(P.sym('classRef'))), { kind: 'headEntry' }),
+        nameEntry:    P.seq(key('name'),     wsc, P.literal(':'), wsc,
+          P.msg(stringLiteral, { kind: 'modelName' })),
+        extendsEntry: P.seq(key('extends'),  wsc, P.literal(':'), wsc,
+          quoted(P.sym('classRef'))),
 
-        // refines: 'foam.x.Y' — classRef-typed top-level slot. Promoted from
-        // suggestion-only topLevelKey to first-class entry so go-to-def,
+        // refines: 'foam.x.Y' — classRef-typed top-level slot. A first-class entry so go-to-def,
         // hover, and unknown-class diagnostics work the same as `extends:`.
-        refinesEntry: P.msg(P.seq(key('refines', topHint('refines')), wsc, P.literal(':'), wsc,
-          P.msg(quoted(P.sym('classRef')), { kind: 'modelRefines' })), { kind: 'headEntry' }),
+        refinesEntry: P.seq(key('refines'), wsc, P.literal(':'), wsc,
+          P.msg(quoted(P.sym('classRef')), { kind: 'modelRefines' })),
 
         // sourceModel/targetModel: classRef-typed slots used by
         // foam.RELATIONSHIP({...}). Same treatment as extends/refines.
-        sourceModelEntry: P.seq(key('sourceModel', topHint('sourceModel')), wsc, P.literal(':'), wsc,
+        sourceModelEntry: P.seq(key('sourceModel'), wsc, P.literal(':'), wsc,
           quoted(P.sym('classRef'))),
-        targetModelEntry: P.seq(key('targetModel', topHint('targetModel')), wsc, P.literal(':'), wsc,
+        targetModelEntry: P.seq(key('targetModel'), wsc, P.literal(':'), wsc,
           quoted(P.sym('classRef'))),
 
         // sourceProperty/targetProperty: foam.RELATIONSHIP installs each
@@ -1372,9 +1313,9 @@ foam.CLASS({
         // handler can tell which model the property lands on — see
         // collectRelationshipProperties. Not a 'propertyDef': it is no member
         // of the relationship itself.
-        sourcePropertyEntry: P.seq(key('sourceProperty', topHint('sourceProperty')), wsc, P.literal(':'), wsc,
+        sourcePropertyEntry: P.seq(key('sourceProperty'), wsc, P.literal(':'), wsc,
           P.msg(P.sym('propertyObject'), { kind: 'relationshipSource' })),
-        targetPropertyEntry: P.seq(key('targetProperty', topHint('targetProperty')), wsc, P.literal(':'), wsc,
+        targetPropertyEntry: P.seq(key('targetProperty'), wsc, P.literal(':'), wsc,
           P.msg(P.sym('propertyObject'), { kind: 'relationshipTarget' })),
 
         // Generic axiom-class-typed slot: `<key>: 'foo.X'` where <key> is
@@ -1387,20 +1328,17 @@ foam.CLASS({
           wsc, P.literal(':'), wsc,
           quoted(P.sym('classRef'))
         ),
-        documentationEntry: P.seq(key('documentation', topHint('documentation')), wsc, P.literal(':'), wsc,
+        documentationEntry: P.seq(key('documentation'), wsc, P.literal(':'), wsc,
           P.msg(stringLiteral, { kind: 'documentation' })),
-        abstractEntry: P.seq(key('abstract', topHint('abstract')), wsc, P.literal(':'), wsc, booleanLiteral),
-        flagsEntry: P.seq(key('flags', topHint('flags')), wsc, P.literal(':'), wsc, P.sym('array')),
-        // actions/listeners/sections — array-of-object axioms. Each gets a
-        // dedicated inner-object rule so completion suggests the right keys
-        // for THAT scope (actionKey/listenerKey/sectionKey from
-        // AxiomCatalog). Falls back to `array` of unstructured values
-        // when the inner-object form isn't used.
-        actionsEntry: P.seq(key('actions', topHint('actions')), wsc, P.literal(':'), wsc,
+        abstractEntry: P.seq(key('abstract'), wsc, P.literal(':'), wsc, booleanLiteral),
+        flagsEntry: P.seq(key('flags'), wsc, P.literal(':'), wsc, P.sym('array')),
+        // actions/listeners/sections — array-of-object axioms. Falls back to `array`
+        // of unstructured values when the inner-object form isn't used.
+        actionsEntry: P.seq(key('actions'), wsc, P.literal(':'), wsc,
           P.alt(P.sym('actionsArray'), P.sym('array'))),
-        listenersEntry: P.seq(key('listeners', topHint('listeners')), wsc, P.literal(':'), wsc,
+        listenersEntry: P.seq(key('listeners'), wsc, P.literal(':'), wsc,
           P.alt(P.sym('listenersArray'), P.sym('array'))),
-        sectionsEntry: P.seq(key('sections', topHint('sections')), wsc, P.literal(':'), wsc,
+        sectionsEntry: P.seq(key('sections'), wsc, P.literal(':'), wsc,
           P.alt(P.sym('sectionsArray'), P.sym('array'))),
 
         actionsArray: P.seq(P.literal('['), wsc,
@@ -1409,10 +1347,7 @@ foam.CLASS({
         actionObject: P.seq(P.literal('{'), wsc,
           repeatList(P.sym('actionObjEntry')),
           wsc, P.optional(P.literal('}'))),
-        actionObjEntry: P.alt(
-          P.seq(catalogAlt('actionKey'), wsc, P.literal(':'), wsc, anyValue),
-          P.sym('genericEntry')
-        ),
+        actionObjEntry: P.sym('genericEntry'),
 
         listenersArray: P.seq(P.literal('['), wsc,
           repeatList(P.seq(wsc, P.sym('listenerDef'), wsc)),
@@ -1432,10 +1367,7 @@ foam.CLASS({
         listenerObject: P.seq(P.literal('{'), wsc,
           repeatList(P.sym('listenerObjEntry')),
           wsc, P.optional(P.literal('}'))),
-        listenerObjEntry: P.alt(
-          P.seq(catalogAlt('listenerKey'), wsc, P.literal(':'), wsc, anyValue),
-          P.sym('genericEntry')
-        ),
+        listenerObjEntry: P.sym('genericEntry'),
 
         sectionsArray: P.seq(P.literal('['), wsc,
           repeatList(P.seq(wsc, P.sym('sectionObject'), wsc)),
@@ -1443,10 +1375,7 @@ foam.CLASS({
         sectionObject: P.seq(P.literal('{'), wsc,
           repeatList(P.sym('sectionObjEntry')),
           wsc, P.optional(P.literal('}'))),
-        sectionObjEntry: P.alt(
-          P.seq(catalogAlt('sectionKey'), wsc, P.literal(':'), wsc, anyValue),
-          P.sym('genericEntry')
-        ),
+        sectionObjEntry: P.sym('genericEntry'),
         // The css: value is msg-tagged so a handler that works inside the
         // block (DocumentColorHandler's swatches) gets its exact span from
         // this parse. The alternative, text.indexOf(model.css), finds the
@@ -1454,16 +1383,16 @@ foam.CLASS({
         // one file share a css body. The span includes both quote marks; any of
         // the three string forms counts, since css: '^ { ... }' is as valid as
         // a template literal.
-        cssEntry: P.seq(key('css', topHint('css')), wsc, P.literal(':'), wsc,
+        cssEntry: P.seq(key('css'), wsc, P.literal(':'), wsc,
           P.msg(stringLiteral, { kind: 'cssBlock' })),
 
         // implements: ['foam.x.Y'] — same classRef parsing as extends.
         // FOAM allows implements to reference any class id, not just
         // foam.INTERFACE-declared ones (e.g., StringFilterView implements
         // foam.mlang.Expressions, which is a class).
-        implementsEntry: P.msg(P.seq(key('implements', topHint('implements')), wsc, P.literal(':'), wsc, P.literal('['), wsc,
+        implementsEntry: P.seq(key('implements'), wsc, P.literal(':'), wsc, P.literal('['), wsc,
           repeatList(P.seq(wsc, quoted(P.sym('classRef')), wsc)),
-          wsc, P.optional(P.literal(']'))), { kind: 'headEntry' }),
+          wsc, P.optional(P.literal(']'))),
 
         // A require is a class-id string, optionally aliased
         // ('foam.mlang.expr.ABS as Absolute'), or a `{ path, name?, flags? }`
@@ -1471,18 +1400,18 @@ foam.CLASS({
         // first one ended the class body — src/foam/dao/EasyDAO.js lost all
         // 104 members to an object require, src/foam/mlang/Expressions.js
         // everything after its first alias.
-        requiresEntry: P.msg(P.seq(key('requires', topHint('requires')), wsc, P.literal(':'), wsc, P.literal('['), wsc,
+        requiresEntry: P.seq(key('requires'), wsc, P.literal(':'), wsc, P.literal('['), wsc,
           repeatList(P.seq(wsc, P.alt(
             quoted(P.seq(P.sym('classRef'),
               P.optional(P.seq(P.repeat(wsChar, null, 1), P.literal('as'), P.repeat(wsChar, null, 1), identifier)))),
             P.sym('object')), wsc)),
-          wsc, P.optional(P.literal(']'))), { kind: 'requiresEntry' }),
+          wsc, P.optional(P.literal(']'))),
 
         // messages: [ { name: 'LABEL_X', message: '…' } ]
         // Each name's string content is msg-tagged so collectAxiomPositions
         // can harvest source positions in one parse pass — replacing the
         // per-axiom regex scanners we used to need.
-        messagesEntry: P.seq(topKey('messages'), wsc, P.literal(':'), wsc,
+        messagesEntry: P.seq(key('messages'), wsc, P.literal(':'), wsc,
           P.literal('['), wsc,
           repeatList(P.seq(wsc, P.sym('messageObject'), wsc)),
           wsc, P.optional(P.literal(']'))),
@@ -1491,20 +1420,18 @@ foam.CLASS({
           repeatList(P.sym('messageObjEntry')),
           wsc, P.optional(P.literal('}'))),
 
-        // First arm emits the 'message' axiom position; catalogAlt covers
-        // every other message-object slot (name/message/documentation).
+        // The first arm emits the 'message' axiom position.
         messageObjEntry: P.alt(
-          P.seq(propKey('name', catalog.getHint('messageKey', 'name')),
+          P.seq(key('name'),
             wsc, P.literal(':'), wsc,
             quotedAny(P.sym('messageNameValue'))),
-          P.seq(catalogAlt('messageKey'), wsc, P.literal(':'), wsc, anyValue),
           P.sym('genericEntry')
         ),
 
         messageNameValue: identMsg('message'),
 
         // values: [ { name: 'X', ... } ] — foam.ENUM value declarations.
-        valuesEntry: P.seq(topKey('values'), wsc, P.literal(':'), wsc,
+        valuesEntry: P.seq(key('values'), wsc, P.literal(':'), wsc,
           P.literal('['), wsc,
           repeatList(P.seq(wsc, P.sym('valueObject'), wsc)),
           wsc, P.optional(P.literal(']'))),
@@ -1513,13 +1440,11 @@ foam.CLASS({
           repeatList(P.sym('valueObjEntry')),
           wsc, P.optional(P.literal('}'))),
 
-        // First arm emits the 'value' axiom position for enum values;
-        // catalogAlt covers everything else (label/ordinal/documentation).
+        // The first arm emits the 'value' axiom position for enum values.
         valueObjEntry: P.alt(
-          P.seq(propKey('name', catalog.getHint('valueKey', 'name')),
+          P.seq(key('name'),
             wsc, P.literal(':'), wsc,
             quotedAny(P.sym('enumValueName'))),
-          P.seq(catalogAlt('valueKey'), wsc, P.literal(':'), wsc, anyValue),
           P.sym('genericEntry')
         ),
 
@@ -1530,122 +1455,60 @@ foam.CLASS({
         // the declaration without text-scan regex.
         propertyNameValue: identMsg('property'),
 
-        // tableColumns/searchColumns: emit a 'columnName' category at each value
-        // position so the LSP handler can detect context without regex scanning.
-        // Real suggestions come from the model (this class's properties).
-        tableColumnsEntry: P.seq(topKey('tableColumns'), wsc, P.literal(':'), wsc,
+        tableColumnsEntry: P.seq(key('tableColumns'), wsc, P.literal(':'), wsc,
           P.literal('['), wsc,
           repeatList(P.seq(wsc, P.literal("'"), P.sym('tableColumnName'),
             P.optional(P.literal("'")), wsc)),
           wsc, P.optional(P.literal(']'))),
-        searchColumnsEntry: P.seq(topKey('searchColumns'), wsc, P.literal(':'), wsc,
+        searchColumnsEntry: P.seq(key('searchColumns'), wsc, P.literal(':'), wsc,
           P.literal('['), wsc,
           repeatList(P.seq(wsc, P.literal("'"), P.sym('searchColumnName'),
             P.optional(P.literal("'")), wsc)),
           wsc, P.optional(P.literal(']'))),
 
-        // Context marker: the sug here always fails (matches \u0002 which
-        // doesn't appear in source) so it fires during suggestion collection.
-        // The id-shaped fallback is msg-wrapped so validation can flag
-        // unknown column names. tableColumns and searchColumns emit distinct
-        // msg types because tableColumns also accepts action names (rendered
-        // as row buttons — see foam.u2.table.UnstyledTableView) while
-        // searchColumns filters on properties only.
-        columnNameMarker: P.sug(P.literal('\u0002'), foam.parse.Suggestion.create({
-          text: '__ctx_columnName__', category: 'columnName', hint: 'property name'
-        })),
-        tableColumnName: P.alt(
-          P.sym('columnNameMarker'),
-          P.msg(
-            P.sym('columnNameIdent'),
-            { type: 'tableColumnName' }
-          )
-        ),
-        searchColumnName: P.alt(
-          P.sym('columnNameMarker'),
-          P.msg(
-            P.sym('columnNameIdent'),
-            { type: 'searchColumnName' }
-          )
-        ),
+        // tableColumns also accepts action names (rendered as row buttons — see
+        // foam.u2.table.UnstyledTableView), searchColumns only properties, so
+        // their msg types differ.
+        tableColumnName:  P.msg(P.sym('columnNameIdent'), { type: 'tableColumnName' }),
+        searchColumnName: P.msg(P.sym('columnNameIdent'), { type: 'searchColumnName' }),
         columnNameIdent: P.str(P.repeat(P.alt(alphaNum, P.chars('_.')), null, 1)),
 
-        importsEntry: P.seq(key('imports', topHint('imports')), wsc, P.literal(':'), wsc, P.sym('array')),
+        importsEntry: P.seq(key('imports'), wsc, P.literal(':'), wsc, P.sym('array')),
 
-        // exports: [ 'axiomName', 'axiomName as alias' ] — emit an 'exportName'
-        // context marker per value so the LSP handler can suggest axiom names
-        // (properties, methods, actions, listeners) from the enclosing model
-        // instead of the class-ref fallback list.
-        exportsEntry: P.seq(key('exports', topHint('exports')), wsc, P.literal(':'), wsc,
+        // exports: [ 'axiomName', 'axiomName as alias' ]
+        exportsEntry: P.seq(key('exports'), wsc, P.literal(':'), wsc,
           P.literal('['), wsc,
           repeatList(P.seq(wsc, P.literal("'"), P.sym('exportName'),
             P.optional(P.literal("'")), wsc)),
           wsc, P.optional(P.literal(']'))),
 
-        exportName: P.alt(
-          P.sug(P.literal(''), foam.parse.Suggestion.create({
-            text: '__ctx_exportName__', category: 'exportName', hint: 'axiom name'
-          })),
-          P.msg(
-            P.str(P.repeat(P.alt(alphaNum, P.chars('_ $')), null, 1)),
-            { type: 'exportName' }
-          )
+        exportName: P.msg(
+          P.str(P.repeat(P.alt(alphaNum, P.chars('_ $')), null, 1)),
+          { type: 'exportName' }
         ),
 
-        javaImportsEntry: P.seq(key('javaImports', topHint('javaImports')), wsc, P.literal(':'), wsc,
+        javaImportsEntry: P.seq(key('javaImports'), wsc, P.literal(':'), wsc,
           P.literal('['), wsc,
           repeatList(P.seq(wsc, P.sym('javaImport'), wsc)),
           wsc, P.optional(P.literal(']'))),
 
         javaImport: P.seq1(1, P.literal("'"), P.sym('javaImportRef'), P.optional(P.literal("'"))),
-        // Full Java FQ-name first — must consume the entire qualified name
-        // including any wildcard `.*` suffix and the optional `static `
-        // prefix used for static-method imports
-        // (`'static foo.MLang.AND'`). The sug() arms below match common
-        // prefixes (foam.lang., java.util., …) and emit completion
-        // suggestions; they're ordered AFTER the full-id regex so they
-        // only fire when collectSuggestionsAt() runs against a sentinel
-        // — never during a real parse where they'd otherwise greedily
-        // consume just the prefix and leave the rest un-parsed (which
-        // silently bailed the whole class body downstream).
-        javaImportRef: P.alt(
-          P.seq(
-            P.optional(P.seq(P.literal('static'), P.repeat(P.chars(' \t')))),
-            P.str(P.repeat(P.alt(alphaNum, P.chars('._*')), null, 1))
-          ),
-          P.sug(P.literal('foam.lang.'), foam.parse.Suggestion.create({
-            text: 'foam.lang.', category: 'class',
-            hint: 'FOAM lang package (FObject, X, PropertyInfo)'
-          })),
-          P.sug(P.literal('foam.core.'), foam.parse.Suggestion.create({
-            text: 'foam.core.', category: 'class',
-            hint: 'FOAM core package (auth, logger, ruler)'
-          })),
-          P.sug(P.literal('java.util.'), foam.parse.Suggestion.create({
-            text: 'java.util.', category: 'class',
-            hint: 'Java util (List, ArrayList, Map, Set)'
-          })),
-          P.sug(P.literal('java.io.'), foam.parse.Suggestion.create({
-            text: 'java.io.', category: 'class', hint: 'Java IO'
-          }))
+        // A full Java name, with any `.*` wildcard and the `static ` of a
+        // static-method import (`'static foo.MLang.AND'`).
+        javaImportRef: P.seq(
+          P.optional(P.seq(P.literal('static'), P.repeat(P.chars(' \t')))),
+          P.str(P.repeat(P.alt(alphaNum, P.chars('._*')), null, 1))
         ),
 
-        propertiesEntry: P.seq(key('properties', topHint('properties')), wsc, P.literal(':'), wsc,
+        propertiesEntry: P.seq(key('properties'), wsc, P.literal(':'), wsc,
           P.literal('['), wsc,
           repeatList(P.sym('propertyDef')),
           wsc, P.optional(P.literal(']'))),
 
-        methodsEntry: P.seq(key('methods', topHint('methods')), wsc, P.literal(':'), wsc,
+        methodsEntry: P.seq(key('methods'), wsc, P.literal(':'), wsc,
           P.literal('['), wsc,
           repeatList(P.sym('methodDef')),
           wsc, P.optional(P.literal(']'))),
-
-        // topLevelKey is a FULL entry: suggests known top-level keys AND
-        // consumes their `: <value>` so the outer classEntries repeat keeps
-        // progressing. The list of slots + descriptions comes from
-        // AxiomCatalog so grammar hints and HoverHandler hover text share
-        // the same source.
-        topLevelKey: P.seq(catalogAlt('topKey'), wsc, P.literal(':'), wsc, anyValue),
 
         // === CLASS REFERENCES (dynamic) ===
         // The permissive fallback is wrapped in msg() so diagnostic collection
@@ -1681,42 +1544,25 @@ foam.CLASS({
           // Order matters: propType is `literalIC` of short names, so it
           // declines on dotted input and we fall through to classRef.
           // quoted() accepts " too, with a style hint diagnostic.
-          P.seq(P.sug(P.literal('class'), foam.parse.Suggestion.create({
-            text: 'class', category: 'key' })),
+          P.seq(key('class'),
             wsc, P.literal(':'), wsc,
             quoted(P.alt(P.sym('propType'), P.sym('classRef')))),
-          P.seq(P.sug(P.literal('name'), foam.parse.Suggestion.create({
-            text: 'name', category: 'key' })),
+          P.seq(key('name'),
             wsc, P.literal(':'), wsc,
             quotedAny(P.sym('propertyNameValue'))),
-          P.seq(P.sug(P.literal('of'), foam.parse.Suggestion.create({
-            text: 'of', category: 'key' })),
+          P.seq(key('of'),
             wsc, P.literal(':'), wsc, quoted(P.sym('classRef'))),
           // view: 'com.acme.MyView' — treat the string form exactly like `of:`
-          // so class suggestions (including view classes) surface in viewSpec
+          // so a view class is a class reference in viewSpec
           // positions. The `view: { class: '...' }` object form routes through
           // viewSpecObject so the class id emits a classRef position too.
-          P.seq(P.sug(P.literal('view'), foam.parse.Suggestion.create({
-            text: 'view', category: 'key' })),
+          P.seq(key('view'),
             wsc, P.literal(':'), wsc,
             P.alt(quoted(P.sym('classRef')), P.sym('viewSpecObject'))),
-          P.seq(P.sug(P.literal('documentation'), foam.parse.Suggestion.create({
-            text: 'documentation', category: 'key' })),
+          P.seq(key('documentation'),
             wsc, P.literal(':'), wsc, P.msg(stringLiteral, { kind: 'documentation' })),
-          P.seq(P.sug(P.literal('hidden'), foam.parse.Suggestion.create({
-            text: 'hidden', category: 'key' })),
-            wsc, P.literal(':'), wsc, booleanLiteral),
-          P.seq(P.sug(P.literal('transient'), foam.parse.Suggestion.create({
-            text: 'transient', category: 'key' })),
-            wsc, P.literal(':'), wsc, booleanLiteral),
-          P.sym('propKey'),
           P.sym('genericEntry')
         ),
-
-        // propKey is a full entry — suggests the prop slot AND consumes
-        // its `: <value>`. List + hints come from AxiomCatalog (shared
-        // with HoverHandler).
-        propKey: P.seq(catalogAlt('propKey'), wsc, P.literal(':'), wsc, anyValue),
 
         propType: P.alt(
           self.propTypeParser_,
@@ -1753,18 +1599,12 @@ foam.CLASS({
           repeatList(P.sym('methodObjEntry')),
           wsc, P.optional(closer('}', 'methodClose'))),
 
-        // The first two arms emit a 'method' axiom position from the
-        // string value (used by buildLocationAtMethod). Catalog-driven
-        // entry handles every other method-object slot AND consumes its
-        // `: <value>` so the loop keeps progressing across mixed forms
-        // (`{ name: 'm', args: 'X x', javaCode: ` ... `, documentation: '...' }`).
-        // The trailing genericEntry remains as a safety net for keys we
-        // haven't catalogued.
+        // The first two arms emit a 'method' axiom position from the string value
+        // (used by buildLocationAtMethod).
         methodObjEntry: P.alt(
-          P.seq(propKey('name', catalog.getHint('methodKey', 'name')),
+          P.seq(key('name'),
             wsc, P.literal(':'), wsc,
             quotedAny(P.sym('methodNameValue'))),
-          P.seq(catalogAlt('methodKey'), wsc, P.literal(':'), wsc, anyValue),
           P.sym('genericEntry')
         ),
 

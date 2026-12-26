@@ -15,6 +15,7 @@ foam.CLASS({
     'foam.parse.lsp.CursorAnalyzer',
     'foam.parse.lsp.CursorSentinel',
     'foam.parse.lsp.CompletionItem',
+    'foam.parse.lsp.ModelCompletion',
     'foam.parse.lsp.NameResolver',
     'foam.parse.StringPStream'
   ],
@@ -116,6 +117,10 @@ foam.CLASS({
       factory: function() { return this.NameResolver.create({ index: this.index, cache: this.cache }); }
     },
     {
+      name: 'modelCompletion',
+      factory: function() { return this.ModelCompletion.create({ index: this.index, analyzer: this.analyzer }); }
+    },
+    {
       name: 'completionItemSupport',
       documentation: `The client's textDocument.completion.completionItem
         capability, as sent in initialize (server.js wires it). Plain object,
@@ -150,20 +155,24 @@ foam.CLASS({
         return { isIncomplete: false, items: this.toLSPItems_(javaItems) };
       }
 
-      // Try context-based completion first when cursor is inside a quoted value.
-      // The grammar sees complete text including closing quote, but contextFallback
-      // correctly extracts the partial value between opening quote and cursor.
-      if ( /['"][^'"]*$/.test(prefix) ) {
-        var contextItems = this.contextFallback(text, position, uri);
-        if ( contextItems.length > 0 ) {
-          return { isIncomplete: contextItems.length > 200, items: this.toLSPItems_(contextItems) };
-        }
+      if ( ckind_ === 'class' ) {
+        var found = this.modelCompletion.complete(text, position);
+        return { isIncomplete: found.isIncomplete, items: this.toLSPItems_(found.items) };
       }
 
-      // Fall back to grammar-based suggestions
-      var offset = this.analyzer.positionToOffset(text, position);
-      var suggestions = this.collectSuggestions(text, offset);
+      var items = this.pomCompletion_(text, position, lines, prefix);
+      return { isIncomplete: items.length > 200, items: this.toLSPItems_(items) };
+    },
 
+    function pomCompletion_(text, position, lines, prefix) {
+      /** A value inside quotes from pom.js's own lists, else the keys the grammar offers here. */
+      var replaceRange = { start: { line: position.line, character: this.findQuoteStart_(prefix) }, end: position };
+      var quoted = /['"][^'"]*$/.test(prefix);
+      if ( quoted ) {
+        var values = this.pomContextCompletion_(text, position, lines, prefix, replaceRange);
+        if ( values && values.length ) return values;
+      }
+      var suggestions = this.collectSuggestions(text, this.analyzer.positionToOffset(text, position));
       var items = [];
       var keys = Object.keys(suggestions);
       for ( var i = 0 ; i < keys.length ; i++ ) {
@@ -172,468 +181,22 @@ foam.CLASS({
         if ( s.text && s.text.indexOf('__ctx_') === 0 ) continue;
         items.push(this.toCompletionItem(s));
       }
-
-      // Class-aware augmentation: when the cursor is inside a property
-      // object whose `class:` is known (e.g., `{ class: 'String', ▊ }`),
-      // surface that subclass's own Property axioms (issue #5032 — `trim`,
-      // `regex`, `pattern`, ... for String). The grammar's catalog only
-      // covers the universal Property keys; the class-specific extras come
-      // from the registry per call so adding a new Property type instantly
-      // gains its slots without grammar changes.
-      this.augmentWithClassAxioms_(items, text, position, uri);
-
-      // Fallback: if grammar found no suggestions, detect context from line text
-      if ( items.length === 0 ) {
-        items = this.contextFallback(text, position, uri);
-      }
-
-      return { isIncomplete: items.length > 200, items: this.toLSPItems_(items) };
-    },
-
-    function augmentWithClassAxioms_(items, text, position, opt_uri) {
-      /**
-       * Append class-specific Property axiom keys when the cursor sits inside
-       * a property object that already declares `class: 'X'`. The list is
-       * deduped against the items the grammar already returned (matching by
-       * `<name>` or `<name>: ` label), so this is purely additive — never
-       * duplicates an existing entry.
-       */
-      if ( ! this.isInsidePropertyObject_(text, position) ) return;
-      var classId = this.findCurrentPropertyClassId_(text, position, opt_uri);
-      if ( ! classId ) return;
-
-      // Build a lookup of names already suggested.
-      var seen = {};
-      for ( var i = 0 ; i < items.length ; i++ ) {
-        var label = items[i].label || '';
-        var name = label.replace(/:\s*$/, '');
-        seen[name] = true;
-      }
-
-      var props   = this.index.getProperties(classId);
-      var clsName = classId.replace(/^.*\./, '');
-      for ( var i = 0 ; i < props.length ; i++ ) {
-        var name = props[i].name;
-        if ( seen[name] ) continue;
-        seen[name] = true;
-        var axiomType = props[i].cls_ && props[i].cls_.model_ ? props[i].cls_.model_.name : '';
-        items.push(this.CompletionItem.create({
-          label: name + ': ',
-          kind: 14,
-          detail: clsName + ' Property axiom',
-          labelDetails: axiomType ? { detail: axiomType } : undefined,
-          insertText: name + ': ',
-          sortText: '"' + name.toLowerCase()  // sort below grammar's `!`-prefixed keys
-        }));
-      }
-    },
-
-    function contextFallback(text, position, opt_uri) {
-      /** Detect cursor context from surrounding text and provide suggestions. */
-      var lines = text.split('\n');
-      var line = lines[position.line] || '';
-      var prefix = line.substring(0, position.character);
-
-      // Find where the partial value starts (after the opening quote)
-      var partialStart = this.findQuoteStart_(prefix);
-      var replaceRange = {
-        start: { line: position.line, character: partialStart },
-        end: position
-      };
-
-      // POM file completions — file names, flags, projects
-      if ( /foam\.POM\s*\(/.test(text) && /['"][^'"]*$/.test(prefix) ) {
-        var pomItems = this.pomContextCompletion_(text, position, lines, prefix, replaceRange);
-        if ( pomItems ) return pomItems;
-      }
-
-      // Inside class: '...' → property types.
-      // Only foam.lang.* types insert by short name; all others must use the
-      // full class id so the generated completion doesn't silently strip
-      // the package (e.g. `class: 'foam.u2.ViewSpec'` must stay qualified).
-      if ( /class\s*:\s*['"][^'"]*$/.test(prefix) ) {
-        var self = this;
-        return this.index.getPropertyTypes().map(function(t) {
-          var isLang = t.id && t.id.indexOf('foam.lang.') === 0;
-          var insertText = isLang ? t.name : t.id;
-          return {
-            label: t.name, kind: 7, detail: t.id,
-            labelDetails: { description: t.id.substring(0, t.id.lastIndexOf('.')) },
-            textEdit: { range: replaceRange, newText: insertText },
-            filterText: t.name,
-            sortText: '!' + t.name.toLowerCase()
-          };
-        });
-      }
-
-      // Inside tableColumns: ['...' or searchColumns: ['...' → property names
-      // Grammar-driven detection via 'columnName' context marker; fall back
-      // to regex for robustness on mid-edit files where the grammar may fail.
-      var lineContext = this.getLineContext_(lines, position.line);
-      var ctx = this.detectContext_(text, position);
-      if ( (ctx.columnName ||
-            /tableColumns\s*:\s*\[/.test(lineContext) ||
-            /searchColumns\s*:\s*\[/.test(lineContext)) &&
-           /['"][^'"]*$/.test(prefix) ) {
-        var partial = this.extractPartial_(prefix).toLowerCase();
-        var model = this.cache.getModelAt(opt_uri || '', text, position.line);
-        if ( model ) {
-          var classId = this.cache.getClassId(model);
-          var props = this.index.getProperties(classId);
-          var items = [];
-
-          // Also add own model properties not yet in registry
-          var propNames = {};
-          for ( var pi = 0 ; pi < props.length ; pi++ ) propNames[props[pi].name] = props[pi];
-          (model.properties || []).forEach(function(p) {
-            var name = typeof p === 'string' ? p : p.name;
-            if ( name && ! propNames[name] ) propNames[name] = { name: name, cls_: null };
-          });
-
-          for ( var name in propNames ) {
-            if ( ! propNames.hasOwnProperty(name) ) continue;
-            if ( partial && name.toLowerCase().indexOf(partial) === -1 ) continue;
-            var p = propNames[name];
-            var typeName = p.cls_ && p.cls_.model_ ? p.cls_.model_.name : 'Property';
-            items.push({
-              label: name, kind: 10,
-              detail: typeName + ' Property',
-              // A property the registry does not know yet has no type to show.
-              labelDetails: p.cls_ ? { detail: ': ' + typeName } : undefined,
-              textEdit: { range: replaceRange, newText: name },
-              sortText: '!' + name.toLowerCase()
-            });
-          }
-
-          // tableColumns also accepts action names — rendered as row buttons
-          // (foam.u2.table.UnstyledTableView filters actions against
-          // tableColumns). Not offered for searchColumns (properties only).
-          if ( lineContext.lastIndexOf('tableColumns') >
-               lineContext.lastIndexOf('searchColumns') ) {
-            var actionNames = {};
-            var actions = this.index.getActions(classId);
-            for ( var ai = 0 ; ai < actions.length ; ai++ ) actionNames[actions[ai].name] = true;
-            (model.actions || []).forEach(function(a) {
-              var name = typeof a === 'function' ? a.name : a && a.name;
-              if ( name ) actionNames[name] = true;
-            });
-            for ( var name in actionNames ) {
-              if ( propNames[name] ) continue;
-              if ( partial && name.toLowerCase().indexOf(partial) === -1 ) continue;
-              items.push({
-                label: name, kind: 3,
-                detail: 'Action',
-                textEdit: { range: replaceRange, newText: name },
-                sortText: '!' + name.toLowerCase()
-              });
-            }
-          }
-          return items;
-        }
-      }
-
-      // Inside exports: ['...' → axiom names from the current model.
-      // Grammar-driven via the exportName context marker. Must run before the
-      // class-ref branch below — otherwise the 10-line `requires: [` lookback
-      // hijacks the cursor and proposes class ids (the bogus suggestions
-      // reported in issue #4999).
-      if ( ctx.exportName && /['"][^'"]*$/.test(prefix) ) {
-        return this.getExportNameItems_(text, position, opt_uri, replaceRange, prefix);
-      }
-
-      // Inside extends: '...' / requires: [...] / implements: [...] / of: '...' →
-      // detect context via grammar (sentinel-based), fall back to regex checks.
-      // Suggestions come from the index, not sug() — class IDs are too numerous
-      // and the grammar's fallback classRef rule silently matches partials,
-      // suppressing sug() collection. Interfaces are sorted ahead of other
-      // class ids when the cursor is inside implements: so the typical
-      // "I want to pick an interface" path is one keystroke away — but the
-      // full class list still surfaces because FOAM allows implements to
-      // reference any class id (e.g., StringFilterView implements
-      // foam.mlang.Expressions, which is a class).
-      // Only an array still open at the cursor counts.
-      var before = this.analyzer.blankCode(text.substring(0, this.analyzer.positionToOffset(text, position)))
-        .split('\n').slice(-11).join('\n');
-      var inImplementsContext = ( /implements\s*:\s*\[[^\]]*$/.test(before)
-                                  && /['"][^'"]*$/.test(prefix) );
-      var inClassRefContext =
-        ctx.classRef ||
-        /(?:extends|of|view)\s*:\s*['"][^'"]*$/.test(prefix) ||
-        (/requires\s*:\s*\[[^\]]*$/.test(before) && /['"][^'"]*$/.test(prefix)) ||
-        inImplementsContext;
-      if ( inClassRefContext ) {
-        var partial = this.extractPartial_(prefix).toLowerCase();
-        var ids = this.index.getAllClassIds();
-        var items = [];
-        for ( var i = 0 ; i < ids.length ; i++ ) {
-          if ( partial && ids[i].toLowerCase().indexOf(partial) === -1 ) continue;
-          items.push({
-            label: ids[i], kind: 7,
-            textEdit: { range: replaceRange, newText: ids[i] },
-            filterText: ids[i],
-            sortText: '!' + ids[i].toLowerCase()
-          });
-          if ( items.length > 200 ) break;
-        }
-        return items;
-      }
-
-      // Inside javaImports: ['...' → Java packages (dynamic from registry)
-      if ( /javaImports\s*:\s*\[/.test(lineContext) && /['"][^'"]*$/.test(prefix) ) {
-        return this.getJavaImportSuggestions_(replaceRange, this.extractPartial_(prefix));
-      }
-
-      // Inside a property object { ... } within properties: [...] → suggest
-      // property keys. When the property object already declares a `class:`
-      // (e.g., `class: 'String'`), the suggested keys come from that class's
-      // own Property axioms (e.g., String exposes `aliases`, `regex`,
-      // `pattern`, ...) — not the static fallback list. This matches the
-      // behavior of FOAM's Property subclasses, where each subclass adds
-      // class-specific slots on top of the inherited ones.
-      if ( this.isInsidePropertyObject_(text, position) ) {
-        var partial = prefix.trim().toLowerCase();
-        var classId = this.findCurrentPropertyClassId_(text, position, opt_uri);
-        var keys    = this.propertyAxiomKeys_(classId);
-        var items = [];
-        for ( var i = 0 ; i < keys.length ; i++ ) {
-          var entry = keys[i];
-          if ( partial && entry.name.toLowerCase().indexOf(partial) === -1 ) continue;
-          items.push({
-            label: entry.name + ': ',
-            kind: 14,
-            detail: entry.detail || '',
-            insertText: entry.name + ': ',
-            sortText: '!' + entry.name.toLowerCase()
-          });
-        }
-        return items;
-      }
-
-      return [];
-    },
-
-    function findCurrentPropertyClassId_(text, position, opt_uri) {
-      /**
-       * Walk back from the cursor to the opening `{` of the enclosing
-       * property object, then scan that object for a `class:` slot. Returns
-       * the FOAM class id of the property type (e.g., 'foam.lang.String')
-       * or null if no `class:` is present (FOAM's default is String).
-       *
-       * A foam.RELATIONSHIP's `targetProperty: { ... }` has no `class:`: the
-       * relationship picks it (a Reference on a 1:* target side), and that
-       * class is answered instead — see FoamIndex.getRelationshipProperty.
-       *
-       * Brace/string-aware scanning, no regex.
-       */
-      var lines = text.split('\n');
-      var cursorOffset = this.analyzer.positionToOffset(text, position);
-      var openBracePos = this.findEnclosingBracePos_(text, cursorOffset);
-      if ( openBracePos < 0 ) return null;
-
-      var rel = this.grammar.relationshipPropertyAt(text, openBracePos);
-      if ( rel && rel.startPos === openBracePos ) {
-        var spec = this.index.getRelationshipProperty(
-          this.cache.getModelAt(opt_uri || '', text, position.line), rel.side);
-        return spec ? spec.propertyClassId : null;
-      }
-
-      // Slice the property object's source up to the cursor — that's all the
-      // user has typed so far. The property's `class:` may appear before the
-      // cursor; if not (the cursor sits before any `class:`), there's no hint.
-      var slice = text.substring(openBracePos + 1, cursorOffset);
-      var classToken = this.extractObjectStringValue_(slice, 'class');
-      if ( ! classToken ) return null;
-
-      // Short property type names resolve through foam.lang.<Name>; dotted
-      // ids resolve directly.
-      if ( classToken.indexOf('.') === -1 ) {
-        var langId = 'foam.lang.' + classToken;
-        if ( this.index.classExists(langId) ) return langId;
-      }
-      return this.index.classExists(classToken) ? classToken : null;
-    },
-
-    function findEnclosingBracePos_(text, cursorOffset) {
-      /**
-       * Walk back from cursorOffset until we hit the unmatched `{` whose
-       * matching `}` would be after the cursor — that's the enclosing
-       * object's opening brace. Skips over strings (', ", `) and over
-       * line/block comments so quoted braces don't fool us.
-       */
-      text = this.analyzer.blankCode(text);
-      var depth = 0;
-      for ( var i = cursorOffset - 1 ; i >= 0 ; i-- ) {
-        var c = text.charAt(i);
-        if ( c === '}' ) { depth++; continue; }
-        if ( c === '{' ) {
-          if ( depth === 0 ) return i;
-          depth--;
-          continue;
-        }
-        // Skip strings — walk back to the matching opening quote.
-        if ( c === "'" || c === '"' || c === '`' ) {
-          for ( i-- ; i >= 0 ; i-- ) {
-            if ( text.charAt(i) === c && text.charAt(i - 1) !== '\\' ) break;
-          }
-        }
-      }
-      return -1;
-    },
-
-    function extractObjectStringValue_(slice, key) {
-      /**
-       * Parse a small object-fragment for `<key>: '<value>'` (or "..." or
-       * `...`). Returns the value string or null. Tolerant of nested objects,
-       * commas inside strings, and partial input — designed for cursor-time
-       * use where the object isn't necessarily closed yet.
-       */
-      var depth = 0;
-      var i = 0;
-      var n = slice.length;
-      while ( i < n ) {
-        var c = slice.charAt(i);
-        if ( c === '{' ) { depth++; i++; continue; }
-        if ( c === '}' ) { depth--; i++; continue; }
-        // Skip strings entirely.
-        if ( c === "'" || c === '"' || c === '`' ) {
-          var end = i + 1;
-          while ( end < n && ( slice.charAt(end) !== c || slice.charAt(end - 1) === '\\' ) ) end++;
-          i = end + 1;
-          continue;
-        }
-        // Match `<key>` only at top level (depth === 0) so nested objects
-        // (e.g. view: { class: ... }) don't shadow the outer key.
-        if ( depth === 0 && this.matchesIdentifierAt_(slice, i, key) ) {
-          var keyEnd = i + key.length;
-          // Skip whitespace + colon + whitespace.
-          var j = keyEnd;
-          while ( j < n && /\s/.test(slice.charAt(j)) ) j++;
-          if ( slice.charAt(j) !== ':' ) { i = keyEnd; continue; }
-          j++;
-          while ( j < n && /\s/.test(slice.charAt(j)) ) j++;
-          var quote = slice.charAt(j);
-          if ( quote !== "'" && quote !== '"' ) { i = keyEnd; continue; }
-          var valStart = j + 1;
-          var valEnd = valStart;
-          while ( valEnd < n && slice.charAt(valEnd) !== quote ) valEnd++;
-          return slice.substring(valStart, valEnd);
-        }
-        i++;
-      }
-      return null;
-    },
-
-    function matchesIdentifierAt_(s, i, name) {
-      /** True iff the slice starting at i matches `name` as a whole identifier. */
-      if ( s.substring(i, i + name.length) !== name ) return false;
-      var prev = i > 0 ? s.charAt(i - 1) : '';
-      var next = s.charAt(i + name.length);
-      var wordChar = function(ch) { return ( /[a-zA-Z0-9_$]/ ).test(ch); };
-      if ( prev && wordChar(prev) ) return false;
-      if ( next && wordChar(next) ) return false;
-      return true;
-    },
-
-    function propertyAxiomKeys_(classId) {
-      /**
-       * Build the list of suggestable property-axiom keys for a Property
-       * subclass. Includes the universally-applicable keys plus any
-       * own/inherited String/Long/etc.-specific Property axioms.
-       *
-       * Each entry: { name, detail }.
-       */
-      // Universal keys — common across every Property subclass.
-      var staticKeys = [
-        'class', 'name', 'of', 'documentation', 'hidden', 'transient',
-        'value', 'factory', 'expression', 'javaCode', 'javaGetter',
-        'javaPostSet', 'javaPreSet', 'javaFactory', 'javaSetter',
-        'aliases', 'label', 'section', 'visibility', 'view',
-        'adapt', 'preSet', 'postSet', 'required', 'width',
-        'placeholder', 'help', 'gridColumns', 'tableCellFormatter',
-        'labelFormatter', 'shortName', 'readPermissionRequired',
-        'writePermissionRequired', 'validateObj', 'tableWidth',
-        'storageTransient', 'networkTransient', 'readOnly',
-        'permissionRequired', 'cloneProperty', 'javaInfoType'
-      ];
-
-      var seen = {};
-      var keys = [];
-      for ( var i = 0 ; i < staticKeys.length ; i++ ) {
-        seen[staticKeys[i]] = true;
-        keys.push({ name: staticKeys[i], detail: 'Property axiom' });
-      }
-
-      if ( ! classId ) return keys;
-
-      // Class-specific axioms — the slots THIS Property subclass declares
-      // (e.g., String adds `regex`, `pattern`, `minLength`, `maxLength`).
-      var props = this.index.getProperties(classId);
-      var clsName = classId.replace(/^.*\./, '');
-      for ( var i = 0 ; i < props.length ; i++ ) {
-        var name = props[i].name;
-        if ( seen[name] ) continue;
-        seen[name] = true;
-        keys.push({ name: name, detail: clsName + ' axiom' });
-      }
-      return keys;
+      return items.length || quoted ? items : this.pomContextCompletion_(text, position, lines, prefix, replaceRange) || [];
     },
 
     function detectContext_(text, position) {
       /**
-       * Grammar-driven context probe. Returns an object describing which
-       * rule(s) the cursor is inside, determined by inspecting the
-       * sug()-categories collected via CursorSentinel + collectSuggestionsAt.
-       *
-       * Returned flags (each boolean):
-       *   - classRef:    cursor inside extends/requires/of/implements value
-       *   - propertyType: cursor inside a `class: 'X'` value (property type)
-       *   - topKey:      cursor at a top-level class-body key position
-       *   - propKey:     cursor at a key position inside properties: [{ ... }]
-       *   - pomKey:      cursor at a POM-body key position
-       *
-       * Handles empty values deterministically. Partial values are subject
-       * to the grammar's permissive classRef fallback — callers should
-       * combine with regex checks where needed (tactical compromise; a
-       * grammar-driven extractor will remove the permissive fallback).
+       * Which pom.js value the cursor is in, from the sug() categories the grammar
+       * collects at a CursorSentinel: { pomKey, pomFileName, pomJavaFileName,
+       * pomProjectPath, pomFlagValue, pomJavaDep }.
        */
-      var sentinel = this.CursorSentinel.create();
-      var ins = sentinel.insertAt(text, position);
-      var suggestions = this.grammar.collectSuggestionsAt(ins.text, ins.offset);
-
-      var ctx = {
-        classRef: false, interfaceRef: false,
-        propertyType: false, columnName: false,
-        exportName: false,
-        topKey: false, propKey: false, pomKey: false,
-        pomFileName: false, pomJavaFileName: false, pomProjectPath: false,
-        pomFlagValue: false, pomJavaDep: false
-      };
-      for ( var i = 0 ; i < suggestions.length ; i++ ) {
-        var c = suggestions[i].category;
-        if ( c === 'class' ) ctx.classRef = true;
-        else if ( c === 'interfaceRef' ) ctx.interfaceRef = true;
-        else if ( c === 'property' ) ctx.propertyType = true;
-        else if ( c === 'columnName' ) ctx.columnName = true;
-        else if ( c === 'exportName' ) ctx.exportName = true;
-        else if ( c === 'topKey' ) ctx.topKey = true;
-        else if ( c === 'propKey' ) ctx.propKey = true;
-        else if ( c === 'pomKey' ) ctx.pomKey = true;
-        else if ( c === 'pomFileName' ) ctx.pomFileName = true;
-        else if ( c === 'pomJavaFileName' ) ctx.pomJavaFileName = true;
-        else if ( c === 'pomProjectPath' ) ctx.pomProjectPath = true;
-        else if ( c === 'pomFlagValue' ) ctx.pomFlagValue = true;
-        else if ( c === 'pomJavaDep' ) ctx.pomJavaDep = true;
-      }
+      var ins = this.CursorSentinel.create().insertAt(text, position);
+      var ctx = { pomKey: false, pomFileName: false, pomJavaFileName: false, pomProjectPath: false,
+        pomFlagValue: false, pomJavaDep: false };
+      this.grammar.collectSuggestionsAt(ins.text, ins.offset).forEach(function(s) {
+        if ( s.category in ctx ) ctx[s.category] = true;
+      });
       return ctx;
-    },
-
-    function isInsidePropertyObject_(text, position) {
-      /**
-       * Grammar-driven detection: cursor is inside a property object when
-       * the grammar offers property-object keys (class, name, of, value, …)
-       * at the cursor position. Replaces the brace-depth + regex walk.
-       */
-      return this.detectContext_(text, position).propKey;
     },
 
     function pomContextCompletion_(text, position, lines, prefix, replaceRange) {
@@ -1045,73 +608,6 @@ foam.CLASS({
       return items;
     },
 
-    function getExportNameItems_(text, position, opt_uri, replaceRange, prefix) {
-      /**
-       * Build completion items for an `exports:` array value. Suggests axiom
-       * names declared on the model being edited — properties, methods,
-       * actions, listeners — plus any already-registered inherited ones.
-       * Strings like 'name as alias' are valid exports; we only complete the
-       * leading axiom name, so we filter by the substring before any ' as '.
-       */
-      var model = this.cache.getModelAt(opt_uri || '', text, position.line);
-      var partial = this.extractPartial_(prefix);
-      var asIdx = partial.indexOf(' as ');
-      if ( asIdx !== -1 ) partial = partial.substring(0, asIdx);
-      var lower = partial.toLowerCase();
-
-      var names = {};
-
-      // Inherited axioms from the registry (if the class is already built).
-      var classId = model ? this.cache.getClassId(model) : null;
-      if ( classId ) {
-        var props = this.index.getProperties(classId) || [];
-        for ( var i = 0 ; i < props.length ; i++ )
-          names[props[i].name] = { name: props[i].name, detail: 'Property' };
-
-        var methods = this.index.getMethods(classId) || [];
-        for ( var i = 0 ; i < methods.length ; i++ )
-          names[methods[i].name] = { name: methods[i].name, detail: 'Method' };
-
-        var actions = this.index.getActions(classId) || [];
-        for ( var i = 0 ; i < actions.length ; i++ )
-          names[actions[i].name] = { name: actions[i].name, detail: 'Action' };
-      }
-
-      // Own axioms from the live model text — covers names the user is
-      // declaring right now that aren't in the registry yet.
-      if ( model ) {
-        var own = [
-          { field: 'properties', label: 'Property' },
-          { field: 'methods',    label: 'Method'   },
-          { field: 'actions',    label: 'Action'   },
-          { field: 'listeners',  label: 'Listener' }
-        ];
-        for ( var i = 0 ; i < own.length ; i++ ) {
-          var arr = model[own[i].field] || [];
-          for ( var j = 0 ; j < arr.length ; j++ ) {
-            var a = arr[j];
-            var name = typeof a === 'string' ? a : a.name;
-            if ( name && ! names[name] ) names[name] = { name: name, detail: own[i].label };
-          }
-        }
-      }
-
-      var items = [];
-      for ( var n in names ) {
-        if ( ! names.hasOwnProperty(n) ) continue;
-        if ( lower && n.toLowerCase().indexOf(lower) === -1 ) continue;
-        items.push({
-          label: n,
-          kind: 10,
-          detail: names[n].detail,
-          textEdit: { range: replaceRange, newText: n },
-          filterText: n,
-          sortText: '!' + n.toLowerCase()
-        });
-      }
-      return items;
-    },
-
     function getLineContext_(lines, lineNum) {
       var ctx = '';
       for ( var i = Math.max(0, lineNum - 10) ; i <= lineNum ; i++ ) {
@@ -1123,47 +619,6 @@ foam.CLASS({
     function extractPartial_(prefix) {
       var match = prefix.match(/['"]([^'"]*?)$/);
       return match ? match[1] : '';
-    },
-
-    function getJavaImportSuggestions_(replaceRange, partial) {
-      /**
-       * Build Java import suggestions dynamically from the FOAM registry.
-       * Extract unique package prefixes from all class IDs that look like
-       * Java-compatible packages (foam.*, com.*, java.*, etc.)
-       */
-      var ids = this.index.getAllClassIds();
-      var packages = {};
-      var lower = partial.toLowerCase();
-
-      for ( var i = 0 ; i < ids.length ; i++ ) {
-        var id = ids[i];
-        var lastDot = id.lastIndexOf('.');
-        if ( lastDot <= 0 ) continue;
-        var pkg = id.substring(0, lastDot);
-
-        // Skip if doesn't match partial
-        if ( lower && id.toLowerCase().indexOf(lower) === -1 &&
-             pkg.toLowerCase().indexOf(lower) === -1 ) continue;
-
-        // Add both the full class import and the package prefix
-        if ( ! packages[id] ) {
-          packages[id] = true;
-        }
-      }
-
-      var items = [];
-      var keys = Object.keys(packages);
-      for ( var i = 0 ; i < keys.length ; i++ ) {
-        if ( items.length > 200 ) break;
-        items.push({
-          label: keys[i],
-          kind: 7,
-          textEdit: { range: replaceRange, newText: keys[i] },
-          filterText: keys[i],
-          sortText: keys[i].toLowerCase()
-        });
-      }
-      return items;
     },
 
     function findQuoteStart_(prefix) {
@@ -1237,23 +692,16 @@ foam.CLASS({
     },
 
     function toCompletionItem(suggestion) {
-      // sortText prefix decides ordering relative to VS Code's built-in
-      // JS/TS suggestions:
-      //   '!' = top of the list (FOAM-axiom keys, class refs, prop types)
-      //   '"' = just below '!'
-      //   '~' = bottom (rarely useful catch-alls)
-      // Without sortText, VS Code's default JS suggestions outrank ours
-      // because they include kind=Keyword/Variable matches that the
-      // editor weights more heavily than our Keyword=14 emissions.
-      var prefix = suggestion.category === 'class' ? '!' : '!';
+      // '!' sorts our items above the editor's own JS suggestions.
       var label = suggestion.text || suggestion.label;
       return this.CompletionItem.create({
         label: label,
-        kind: this.categoryToKind(suggestion.category),
+        // What the grammar offers in a pom.js is a key or a new entry's snippet.
+        kind: suggestion.category === 'pomKey' || suggestion.category === 'key' ? 14 : 1,
         detail: suggestion.hint || '',
         documentation: suggestion.tooltip || '',
         insertText: suggestion.text,
-        sortText: prefix + (label || '').toLowerCase(),
+        sortText: '!' + (label || '').toLowerCase(),
         // Preselect the first axiom-key match in editors that honor it.
         preselect: suggestion.category && suggestion.category.indexOf('Key') !== -1
       });
@@ -1265,32 +713,6 @@ foam.CLASS({
        * Lets handlers mix typed and raw items during the migration.
        */
       return this.CompletionItem.toLSPItems(items, this.completionItemSupport);
-    },
-
-    function categoryToKind(category) {
-      switch ( category ) {
-        case 'class':    return 7;
-        case 'property': return 10;
-        case 'method':   return 2;
-        // All key categories — top-level, property, POM, and inner-object
-        // scopes (methodKey/actionKey/sectionKey/messageKey/valueKey/
-        // listenerKey) — render as Keyword (14). Keep them in one branch
-        // so adding a new scope auto-routes here.
-        case 'key':
-        case 'topKey':
-        case 'propKey':
-        case 'pomKey':
-        case 'methodKey':
-        case 'actionKey':
-        case 'sectionKey':
-        case 'messageKey':
-        case 'valueKey':
-        case 'listenerKey':
-                         return 14;
-        case 'enum':     return 13;
-        case 'operator': return 24;
-        default:         return 1;
-      }
     }
   ]
 });
