@@ -79,7 +79,7 @@ foam.CLASS({
     },
     {
       name: 'pomFiles_',
-      documentation: 'File path → true for every .js file the poms name that is on disk. See getIndexedFiles.'
+      documentation: 'File path → the flags and pom it was indexed under, for every .js file the poms name that is on disk, one that does not parse included. See getIndexedFiles.'
     },
     {
       name: 'rawModelFiles_',
@@ -1366,6 +1366,11 @@ foam.CLASS({
       }).reduce(function(a, b) { return a.concat(b); }, []);
     },
 
+    function checkRawFlags_(raw) {
+      /** foam.checkFlags for flags as a pom declares them. */
+      return ! raw || foam.checkFlags(foam.adaptFlags(raw));
+    },
+
     function indexEntry_(filePath, line, flags, pomFile, pomEntryName) {
       /** One file-index row, and the path→row entry that answers
        *  findOwnerEntry_ — written together so a row can never exist
@@ -1390,7 +1395,10 @@ foam.CLASS({
        *  none, the build's default. */
       var flags   = file.flags ? this.splitFlags_(file.flags) : ['js'];
       var project = this.pomProjectFlags_ && this.pomProjectFlags_[pomFile];
-      return project && project.length ? flags.concat(project) : flags;
+      var all = project && project.length ? flags.concat(project) : flags;
+      // Whether the boot takes the file: the split list no longer says that 'js&test' needs both.
+      all.loads = this.checkRawFlags_(file.flags) && ( ! project || project.loads !== false );
+      return all;
     },
 
     function indexFileClasses_(filePath, fileFlags, pomFile, pomEntryName, fs_) {
@@ -1409,7 +1417,7 @@ foam.CLASS({
         if ( ! fs_.existsSync(filePath) ) return;
         if ( this.collectedFiles_ ) { this.collectedFiles_.push(filePath); return; }
         if ( ! this.pomFiles_ ) this.pomFiles_ = {};
-        this.pomFiles_[filePath] = true;
+        this.pomFiles_[filePath] = { flags: fileFlags, pomFile: pomFile, pomEntryName: pomEntryName };
         if ( ! this.libIndex_ ) this.libIndex_ = {};
         var models = this.fileModelSummary_(filePath, fs_);
         if ( ! this.refinementIndex_ ) this.refinementIndex_ = {};
@@ -1792,7 +1800,8 @@ foam.CLASS({
           // is handed the sub-pom alone — remember them here, keyed by the
           // sub-pom's path, so a save of it rebuilds the same flag set.
           if ( ! this.pomProjectFlags_ ) this.pomProjectFlags_ = {};
-          this.pomProjectFlags_[projPomPath] = this.splitFlags_(projFlags);
+          var split = this.pomProjectFlags_[projPomPath] = this.splitFlags_(projFlags);
+          split.loads = this.checkRawFlags_(projFlags);
           var alreadyLoaded = foam.poms.some(function(p) { return p.path === projPomPath; });
           if ( alreadyLoaded ) continue;
           if ( ! fs_.existsSync(projPomPath) ) continue;
@@ -3445,19 +3454,101 @@ foam.CLASS({
         snap[p] = stamp;
         this.registeredIds_[p] = Object.keys(this.fileIndex_).filter(function(id) { return self.fileIndex_[id].path === p; });
         try {
-          var models = foam.parse.lsp.FileModelCache.create().parseFileModels(fs_.readFileSync(p, 'utf8'));
-          // A renamed class is known by its old id only.
-          var loaded = this.registeredIds_[p].some(function(id) { return self.latestModel_(id); }) || models.some(function(m) {
-            var id = m.name && ( m.package ? m.package + '.' : '' ) + m.name;
-            return id && self.latestModel_(id);
-          });
-          if ( ! loaded ) continue;
-          saves.push({ models: models, filePath: p });
+          var save = this.diskSave_(p, this.registeredIds_[p]);
+          if ( save ) saves.push(save);
         } catch ( e ) { require('./logError').logLspError('re-register ' + p, e); }
       }
       // One rebuild for all of them: a pass per file costs seconds after a checkout.
-      if ( saves.length ) this.reregisterFiles(saves);
+      if ( saves.length ) this.reregisterFiles(this.leaveRunning_(saves));
       return saves.length;
+    },
+
+    function diskSave_(p, ids, added) {
+      /**
+       * What reregisterFiles takes for a file as it is on disk now; null when no class
+       * of an edited file is registered (flagged out of this boot), as it stays in a
+       * fresh process. A file that is gone declares nothing.
+       */
+      var fs_ = require('fs'), self = this, text = '';
+      try { text = fs_.readFileSync(p, 'utf8'); }
+      catch ( e ) {
+        if ( e.code !== 'ENOENT' ) throw e;
+        return { models: [], filePath: p };
+      }
+      var models = foam.parse.lsp.FileModelCache.create().parseFileModels(text);
+      // A renamed class is known by its old id only.
+      var loaded = added || ids.some(function(id) { return self.latestModel_(id); }) || models.some(function(m) {
+        var id = m.name && ( m.package ? m.package + '.' : '' ) + m.name;
+        return id && self.latestModel_(id);
+      });
+      return loaded ? { models: models, filePath: p } : null;
+    },
+
+    function leaveRunning_(saves) {
+      /**
+       * Takes out of these saves the registered classes the LSP runs on (lspRuns_):
+       * registering many of them again breaks them, so they wait for a new process.
+       */
+      var keeps = this.lspRuns_(), self = this;
+      saves.forEach(function(save) {
+        var partial = save.models.partial;
+        save.models = save.models.filter(function(m) {
+          var id = ( m.package ? m.package + '.' : '' ) + m.name;
+          return m.refines || ! keeps(id) || ! self.classExists(id);
+        });
+        save.models.partial = partial;
+      });
+      return saves;
+    },
+
+    function catchUp(changes) {
+      /**
+       * Register the files that changed between the boot's read of them and now
+       * (lib/manifest.js changes), as a save would. The LSP's own files are left
+       * out, as in snapshotRegistered. Returns the .js files registered.
+       */
+      var path_ = require('path'), self = this, saves = [];
+      var own = path_.dirname(__dirname) + path_.sep;
+      // What the boot took from each file: it may have read it before an edit that
+      // buildFileIndex did not, which then has no row for a class since removed.
+      var booted = {}, latest = this.latestModels_();
+      for ( var id in latest ) {
+        var source = latest[id].source;
+        if ( source ) ( booted[source] || ( booted[source] = [] ) ).push(id);
+      }
+      // Poms first: a file added with its pom entry is owned by that pom.
+      var isPom = function(c) { return path_.basename(c.abs) === 'pom.js'; };
+      changes.filter(isPom).concat(changes.filter(function(c) { return ! isPom(c); })).forEach(function(c) {
+        var p = c.abs;
+        if ( p.indexOf(own) === 0 ) return;
+        try {
+          // A journal needs only the indexes dropped below.
+          if ( ! /\.js$/.test(p) ) return;
+          if ( isPom(c) ) {
+            self.invalidatePomCache(p);
+            if ( ! c.deleted ) self.reindexPath(p, 'pom');
+            return;
+          }
+          var had = booted[p] || [];
+          var ids = Object.keys(self.fileIndex_).filter(function(id) { return self.fileIndex_[id].path === p; }).concat(had);
+          // A script or a relationship makes classes that are not in its text.
+          if ( c.deleted || ! /foam\.(SCRIPT|RELATIONSHIP)\b/.test(require('fs').readFileSync(p, 'utf8')) ) {
+            var declared = self.declaredIn_ || ( self.declaredIn_ = {} );
+            had.forEach(function(id) { ( declared[id] || ( declared[id] = {} ) )[p] = true; });
+          }
+          var listed = ( self.pomFiles_ || {} )[p];
+          if ( ! c.deleted ) self.reindexPath(p, 'class');
+          var row = ( self.pomFiles_ || {} )[p], loads = ! row || row.flags.loads !== false;
+          // A test file added during the start stays out, as in a fresh process. One a
+          // pom lists may have had no class at the boot only because it did not parse.
+          if ( c.added && ! loads ) return;
+          var save = self.diskSave_(p, ids, c.added || ( listed && loads ));
+          if ( save ) saves.push(save);
+        } catch ( e ) { require('./logError').logLspError('catch up ' + p, e); }
+      });
+      if ( saves.length ) this.reregisterFiles(this.leaveRunning_(saves));
+      if ( changes.length ) this.invalidateSymbolIndex_();
+      return saves.map(function(s) { return s.filePath; });
     },
 
     function isPackageRoot(name) {
@@ -3534,7 +3625,8 @@ foam.CLASS({
         return;
       }
 
-      var owner = this.findOwnerEntry_(filePath);
+      // A file that did not parse has no row: its pom entry still says its flags.
+      var owner = this.findOwnerEntry_(filePath) || ( this.pomFiles_ || {} )[filePath];
       if ( ! owner ) {
         var pomFile = this.findNearestPom_(path_.dirname(filePath), path_, fs_);
         if ( ! pomFile ) return;
