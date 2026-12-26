@@ -391,9 +391,11 @@ node <FOAM-LSP>/test/run.js i18n
 node <FOAM-LSP>/test/run.js foamTests
 ```
 The `i18n` category is async (mock HTTP providers, timeouts, TTL waits) —
-`test/run.js` awaits its exported `done` promise before tallying, and the
-watchdog is 240s (up from a sync-only 80s baseline) to cover it
-(`test/run.js:16-31`).
+`test/run.js` awaits its exported `done` promise before tallying.
+
+Each run has its own temp folder (`TMPDIR`, removed at the end), so two runs at
+once do not share files. The watchdog stops a run only when no test has finished
+for 240s, and one wait in a test may take `h.WAIT_MS` (150s).
 
 ## Common Patterns for Modifications
 
