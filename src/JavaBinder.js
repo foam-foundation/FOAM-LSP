@@ -46,6 +46,11 @@ foam.CLASS({
     },
     { name: 'lines_', documentation: 'The line starts of the last text a place was made in.' },
     {
+      name: 'texts_',
+      documentation: "World's file entry → its text.",
+      factory: function() { return new Map(); }
+    },
+    {
       name: 'poms_',
       documentation: 'What readPoms_ made of the loaded poms, read again when their count changes.'
     }
@@ -649,8 +654,15 @@ foam.CLASS({
 
     function textOf_(file) {
       if ( file.text !== undefined ) return file.text;
-      try { return require('fs').readFileSync(file.path, 'utf8'); }
+      // The World makes a new entry for a changed file, so an entry's text holds.
+      var text = this.texts_.get(file);
+      if ( text !== undefined ) return text;
+      try { text = require('fs').readFileSync(file.path, 'utf8'); }
       catch ( e ) { require('./logError').logLspError('Java definition: ' + file.path, e); return null; }
+      // A few hundred classes are asked for again and again.
+      if ( this.texts_.size >= 200 ) this.texts_.delete(this.texts_.keys().next().value);
+      this.texts_.set(file, text);
+      return text;
     },
 
     function classCode_(id, d) {
