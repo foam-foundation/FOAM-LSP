@@ -194,9 +194,9 @@ foam.CLASS({
     },
 
     function missingIn_(map, langs) {
-      /** The languages a read messageMap has no text for. A value only code can
-       *  tell reads as undefined, and counts as text. */
-      return langs.filter(function(l) { return ! map[l] && ! ( l in map && map[l] === undefined ); });
+      /** The languages a read messageMap does not write. A written key counts,
+       *  whatever its value: the translate action adds keys and changes none. */
+      return langs.filter(function(l) { return ! ( l in map ); });
     },
 
     function missingLanguagesFor_(uri, text, messageName, languages) {

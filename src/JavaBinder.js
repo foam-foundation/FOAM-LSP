@@ -1004,7 +1004,9 @@ foam.CLASS({
         var self = this, unread = this.enclosing_(ctx, i).some(function(t) {
           return t.supers.some(function(r) { var up = self.typeFromTokens_(ctx, r[0], r[1]); return ! up || ! up.id; });
         });
-        return this.row_(ctx, i, { id: this.thisId_(ctx, i), member: name }, null, unread ? 'class not found' : 'no such member');
+        var none = this.row_(ctx, i, { id: this.thisId_(ctx, i), member: name }, null, 'no such member');
+        none.unread = unread;
+        return none;
       }
       var variable = this.variable_(ctx, i, name);
       if ( variable ) return this.answer_(ctx, i, variable, name);

@@ -1833,7 +1833,7 @@ section('Diagnostics from the tree: what only code can tell');
   test(found(J + "requires: [ 'foam.net.web.HTTPRequestScript' ] });", /Unknown class/).length === 1, 'class: requires: may not name a script');
   var i18n = foam.parse.lsp.handlers.I18nHandler.create({ index: index });
   i18n.targetLanguages = [ 'fr' ];
-  var ways = { 'fr: HI': 0, '...COMMON': 0, "fr: 'Salut'": 0, "fr: ''": 1, 'fr: null': 1, "de: 'Hallo'": 1 };
+  var ways = { 'fr: HI': 0, '...COMMON': 0, "fr: 'Salut'": 0, "fr: ''": 0, 'fr: null': 0, "de: 'Hallo'": 1 };
   var wrong = Object.keys(ways).filter(function(w) {
     var text = "foam.CLASS({ name: 'M', messages: [ { name: 'A', message: 'a', messageMap: { " + w + " } } ] });";
     return i18n.scanMissingLanguages_('file:///tree/M.js', text).length !== ways[w] ||

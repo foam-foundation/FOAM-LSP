@@ -122,7 +122,7 @@ foam.CLASS({
           var name = m[1].charAt(0).toLowerCase() + m[1].slice(1);
           if ( this.NO_PROPERTY[name] || propNames[name.toLowerCase()] || other.names[t.v] || other.names[name.toLowerCase()] ) continue;
           var row = this.binder.at(fullText, base + t.s, opt_path);
-          if ( ! row || row.why !== 'no such member' ) continue;
+          if ( ! row || row.why !== 'no such member' || row.unread ) continue;
           // A static import of a class nothing declares may bring in any name.
           if ( ! other.statics.every(function(id) { return this.binder.knows(id); }, this) ) continue;
           this.add_(diagnostics, fullText, base + t.s, t.v.length, this.Diagnostic.INFORMATION,
