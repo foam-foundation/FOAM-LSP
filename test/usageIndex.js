@@ -1480,3 +1480,18 @@ section('java-only classes by name');
   }
   test(index.resolveSymbol('OnlyJavaProbe') === null, 'gone with its pom entry');
 })();
+
+// === A package name is not a member read ===
+section('member references — package names');
+(function() {
+  var rh = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: cache, analyzer: analyzer });
+  var fs = require('fs');
+  var file = require('path').join(require('os').tmpdir(), 'lsp-pkg-' + process.pid + '.js');
+  fs.writeFileSync(file, "requires: 'x';\nfoam.core.auth.email.EmailService;\nimport foam.core.auth.email.*;\nuser.email;\nthis.user.email.toString();\n");
+  var sink = rh.locationSink_();
+  var real = index.getFilePath;
+  index.getFilePath = function() { return file; };
+  try { rh.scanPropertyRefs_('x', 'email', sink); } finally { index.getFilePath = real; fs.unlinkSync(file); }
+  var lines = sink.locations.map(function(l) { return l.range.start.line; }).sort().join();
+  test(lines === '3,4', 'member references leave package names out (got lines ' + lines + ')');
+})();

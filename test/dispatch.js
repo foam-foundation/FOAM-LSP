@@ -299,6 +299,17 @@ module.exports.done = (async function() {
   test(Array.isArray(syms.result) && syms.result.length > 0,
     'documentSymbol returns real symbols, so its row passes text and uri');
 
+  // An unsaved line above the class: rename answers for the buffer, not the disk.
+  var DEF = h.index.getFilePath('foam.dao.ResetListener'), DEF_URI = 'file://' + DEF;
+  var onDisk = fs.readFileSync(DEF, 'utf8');
+  send('textDocument/didOpen', { textDocument: { uri: DEF_URI, languageId: 'javascript', version: 1,
+    text: "// 'foam.dao.ResetListener'\n" + onDisk } });
+  var ren = await request('textDocument/rename', { textDocument: { uri: DEF_URI },
+    position: { line: 0, character: 6 }, newName: 'Renamed' });
+  var nameLine = onDisk.split('\n').findIndex(function(l) { return /name: 'ResetListener'/.test(l); }) + 1;
+  test(ren.result && ren.result.changes[DEF_URI].some(function(e) { return e.newText === 'Renamed' && e.range.start.line === nameLine; }),
+    'rename reads the open buffer, not the file on disk');
+
   var folds = await request('textDocument/foldingRange', routeParams(CLASS_URI));
   test(Array.isArray(folds.result) && folds.result.length > 0,
     'foldingRange returns real ranges for the multi-line properties array');

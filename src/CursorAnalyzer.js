@@ -247,7 +247,11 @@ foam.CLASS({
       var lines = text.split('\n');
       var cursorOffset = this.positionToOffset(text, { line: lineNum, character: (lines[lineNum] || '').length });
 
-      // Walk backward from cursor, tracking brace depth and skipping strings/comments.
+      // Strings are blanked from here on, comments included; `source` is as typed.
+      var source = text;
+      text = this.blankCode(text);
+
+      // Walk backward from cursor, tracking brace depth.
       var depth = 0;
       var i = cursorOffset - 1;
       while ( i >= 0 ) {
@@ -260,19 +264,6 @@ foam.CLASS({
             if ( text[i] === q && text[i - 1] !== '\\' ) { i--; break; }
           }
           continue;
-        }
-
-        // Skip block comments: */ ... /*
-        if ( ch === '/' && i > 0 && text[i - 1] === '*' ) {
-          i -= 2;
-          while ( i >= 1 && ! ( text[i - 1] === '/' && text[i] === '*' ) ) i--;
-          i -= 2;
-          continue;
-        }
-
-        // Skip line comments — find start-of-line, check for //
-        if ( ch === '\n' ) {
-          // could be end of a line comment; no-op, just fall through
         }
 
         if ( ch === '}' ) depth++;
@@ -296,7 +287,7 @@ foam.CLASS({
                   while ( nameStart > 0 && /[\w$]/.test(text[nameStart - 1]) ) nameStart--;
                   var shortName = text.substring(nameStart, nameEnd);
                   if ( shortName ) {
-                    var resolved = cache ? cache.resolveShortName(opt_uri, text, shortName, lineNum) : null;
+                    var resolved = cache ? cache.resolveShortName(opt_uri, source, shortName, lineNum) : null;
                     if ( resolved ) return resolved;
                     if ( index.classExists(shortName) ) return shortName;
                   }
@@ -443,6 +434,193 @@ foam.CLASS({
       var argType = this.resolveMethodParamType_(text, position, varName, model, index);
       if ( argType ) return argType;
       return null;
+    },
+
+    function blankCode(text) {
+      /** `text` with comments and the insides of strings and regex literals
+       *  as spaces, so a bracket or a dot in them is not read as code. The
+       *  code of a template's `${ }` stays. */
+      if ( ! this.classifier_ ) this.classifier_ = foam.parse.lsp.FileClassifier.create();
+      var out = text.split('');
+      var blank = function(from, to) {
+        for ( var j = from ; j < to ; j++ ) if ( out[j] !== '\n' ) out[j] = ' ';
+      };
+      // For each `${` still open, the '{' open inside it.
+      var open = [];
+      var template = function(from) {
+        for ( var j = from ; j < text.length && text[j] !== '`' ; j++ ) {
+          if ( text[j] === '\\' ) j++;
+          else if ( text[j] === '$' && text[j + 1] === '{' ) {
+            blank(from, j);
+            open.push(0);
+            return j + 2;
+          }
+        }
+        blank(from, Math.min(j, text.length));
+        return j + 1;
+      };
+      for ( var i = 0 ; i < text.length ; i++ ) {
+        var c = text[i], next = text[i + 1], end;
+        if ( open.length && c === '{' ) {
+          open[open.length - 1]++;
+          continue;
+        } else if ( open.length && c === '}' ) {
+          if ( open[open.length - 1]-- ) continue;
+          open.pop();
+          end = template(i + 1);
+        } else if ( c === '`' ) {
+          end = template(i + 1);
+        } else if ( c === '/' && next === '/' ) {
+          end = text.indexOf('\n', i);
+          blank(i, end = end === -1 ? text.length : end);
+        } else if ( c === '/' && next === '*' ) {
+          end = text.indexOf('*/', i + 2);
+          blank(i, end = end === -1 ? text.length : end + 2);
+        } else if ( c === '"' || c === "'" ) {
+          for ( end = i + 1 ; end < text.length && text[end] !== c && text[end] !== '\n' ; end++ ) {
+            if ( text[end] === '\\' ) end++;
+          }
+          blank(i + 1, Math.min(end, text.length));
+          end++;
+        } else if ( c === '/' && this.classifier_.regexCanStart_(text, i) &&
+            ( end = this.classifier_.regexEnd_(text, i) ) !== -1 ) {
+          blank(i + 1, end - 1);
+        } else {
+          continue;
+        }
+        i = end - 1;
+      }
+      return out.join('');
+    },
+
+    function blankJava(source) {
+      /** blankCode() of the Java in a JS string, given as the file has it: a
+       *  quote inside a Java string is written `\\"` there. */
+      return this.blankCode(source.replace(/\\{4}|\\([^])/g, function(m, c) {
+        return ! c ? '    ' : /[nrt]/.test(c) ? ' \n' : ' ' + c;
+      }));
+    },
+
+    function receiverBefore(code, offset) {
+      /**
+       * The expression left of the `.` before the name starting at `offset` of
+       * blankCode() output: 'this', 'a.b', 'getX()', '((T) y)', 'new T()'.
+       * '' when no `.` is there.
+       */
+      var i = offset - 1;
+      var skipSpace = function() { while ( i >= 0 && /\s/.test(code[i]) ) i--; };
+      var skipName  = function() { while ( i >= 0 && /[\w$]/.test(code[i]) ) i--; };
+      var keyword   = /^(return|throw|assert|case|else|in|of|typeof|await|if|for|while|switch|catch)$/;
+      var openerOf  = function(close) {
+        for ( var j = close, depth = 0 ; j >= 0 ; j-- ) {
+          if ( code[j] === ')' || code[j] === ']' ) depth++;
+          else if ( ( code[j] === '(' || code[j] === '[' ) && --depth === 0 ) return j;
+        }
+        return 0;
+      };
+      var isCall = function(open) {
+        var name = code.substring(Math.max(0, open - 100), open).match(/([\w$]+)\s*$/);
+        return !! name && ! keyword.test(name[1]);
+      };
+      skipSpace();
+      if ( code[i] !== '.' ) return '';
+      var end = i;
+      var start = i;
+      while ( code[i] === '.' ) {
+        i--;
+        skipSpace();
+        var open = -1;
+        while ( code[i] === ')' || code[i] === ']' ) {
+          var opener = openerOf(i);
+          // `(T) (expr)`: a cast on the left is no part of the receiver.
+          if ( code[open] === '(' && code[i] === ')' && ! isCall(opener) ) break;
+          open = opener;
+          i = open - 1;
+          skipSpace();
+        }
+        var nameEnd = i + 1;
+        skipName();
+        start = i + 1;
+        if ( open !== -1 && keyword.test(code.substring(start, nameEnd)) ) { start = open; break; }
+        skipSpace();
+      }
+      if ( code.substring(i - 2, i + 1) === 'new' ) start = i - 2;
+      return code.substring(start, end).replace(/\s*\.\s*/g, '.').trim();
+    },
+
+    function javaReceiver(text, position, blockCtx) {
+      /** receiverBefore() for the name under the cursor, inside a Java block. */
+      var at = this.positionToOffset(text, position) - blockCtx.blockOffset;
+      while ( at > 0 && /[\w$]/.test(blockCtx.blockContent[at - 1]) ) at--;
+      return this.receiverBefore(this.blankJava(blockCtx.blockContent), at);
+    },
+
+    function resolveJavaExpressionType(text, position, expr, model, index) {
+      /** Class id of a Java receiver expression, or null. */
+      var self = this;
+      // Java's String is not the property class foam.lang.String.
+      var typeOf = function(t) {
+        var id  = t && self.resolveJavaTypeName(t, model, index);
+        var cls = id && index.getClass(id);
+        return cls && ! foam.lang.Property.isSubClass(cls) ? id : null;
+      };
+      expr = expr.trim();
+      if ( /(^|\.)this$/.test(expr) ) return this.classIdOf(model);
+      if ( expr === 'super' ) {
+        var own = index.getClass(this.classIdOf(model));
+        return typeOf(own ? own.model_.extends : model && model.extends);
+      }
+      if ( index.classExists(expr) ) return expr;
+
+      // The last '.' outside brackets parts the base from the last step.
+      var dot = -1;
+      for ( var i = 0, depth = 0 ; i < expr.length ; i++ ) {
+        if ( expr[i] === '(' || expr[i] === '[' ) depth++;
+        else if ( expr[i] === ')' || expr[i] === ']' ) depth--;
+        else if ( expr[i] === '.' && depth === 0 ) dot = i;
+      }
+      var base = dot === -1 ? '' : expr.substring(0, dot);
+      var last = expr.substring(dot + 1).trim();
+
+      var made = expr.match(/^new\s+([\w.$]+)\s*(?:<[^()]*>)?\s*\(/);
+      if ( made && ( dot === -1 || base.indexOf('(') === -1 ) ) return typeOf(made[1]);
+
+      if ( last[0] === '(' ) {
+        var inner = last.substring(1, last.lastIndexOf(')'));
+        var cast = inner.match(/^\s*\(\s*([\w.$]+)\s*(?:<[^()]*>)?\s*\)/);
+        return cast ? typeOf(cast[1]) : this.resolveJavaExpressionType(text, position, inner, model, index);
+      }
+
+      var call = last.match(/^([\w$]+)\s*\(/);
+      if ( call ) {
+        var recv = base ? this.resolveJavaExpressionType(text, position, base, model, index) : this.classIdOf(model);
+        if ( ! recv ) return null;
+        // A getter returns its property's Java type: `getDelegate()` is a DAO.
+        var got  = call[1].match(/^get([A-Z])(\w*)$/);
+        var cls  = got && index.getClass(recv);
+        var prop = cls && cls.getAxiomByName(got[1].toLowerCase() + got[2]);
+        return typeOf(prop && prop.javaType) || typeOf(this.resolveMethodReturnType(recv, call[1], index));
+      }
+
+      if ( ! /^[\w$]+$/.test(last) ) return null;
+      return typeOf(this.resolveJavaVariableType(text, position, last, model, index) || last);
+    },
+
+    function javaTypeAt(text, position, model, index) {
+      /** The class a type name under the cursor stands for: written in full
+       *  ('foam.dao.DAO', the cursor on any part) it is that class, else the
+       *  short name is looked up. */
+      var line = text.split('\n')[position.line] || '';
+      var end = position.character;
+      while ( end < line.length && /[\w$]/.test(line[end]) ) end++;
+      var written = line.substring(0, end).match(/[\w$.]*$/)[0];
+      var rest = line.substring(end).match(/^(?:\.[\w$]+)*/)[0].split('.').slice(1);
+      do {
+        if ( written.indexOf('.') !== -1 && index.classExists(written) ) return written;
+        if ( rest.length ) written += '.' + rest[0];
+      } while ( rest.shift() );
+      var segment = this.getSegmentAtPosition(text, position);
+      return segment ? this.resolveJavaTypeName(segment, model, index) : null;
     },
 
     function resolveMethodParamType_(text, position, varName, model, index) {
