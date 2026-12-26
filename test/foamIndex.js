@@ -560,7 +560,8 @@ section('FoamIndex — failed grammar parse must not be cached against mtime');
     package: 'lsptest.of', name: 'Holder',
     properties: [ { class: 'FObjectProperty', of: 'lsptest.of.Target', name: 'target' } ]
   });
-  delete index.cache_['of_lsptest.of.Target'];
+  // Registered here, past reregisterModels, so the reverse maps have to be told.
+  index.invalidate('lsptest.of.Holder');
   var users = index.getOfUsers('lsptest.of.Target');
   test(users.indexOf('lsptest.of.Holder') !== -1,
     'of-user found regardless of adapted of shape, got ' + JSON.stringify(users));
@@ -948,16 +949,188 @@ section('FoamIndex — a changed entry stays changed');
   }
 })();
 
-// === getImplementors cache is dropped by invalidate (#14) ===
-
+// === reverse maps follow a re-registration (#14) ===
+section('FoamIndex — reverse maps follow a re-registration');
 (function() {
   var idx = foam.parse.lsp.FoamIndex.create();
-  idx.cache_['impl_lsp.stale.Iface'] = ['lsp.stale.Old'];
-  idx.cache_['req_lsp.stale.Iface']  = ['lsp.stale.Old'];
-  idx.cache_['of_lsp.stale.Iface']   = ['lsp.stale.Old'];
-  idx.invalidate('lsp.stale.Other');
-  test(idx.getImplementors('lsp.stale.Iface').length === 0,
-    'invalidate drops a cached getImplementors result');
-  test(! idx.cache_['req_lsp.stale.Iface'] && ! idx.cache_['of_lsp.stale.Iface'],
-    'invalidate drops cached getRequirers and getOfUsers results');
+  var P   = 'lsptest.rev.';
+  foam.CLASS({ package: 'lsptest.rev', name: 'BaseA' });
+  foam.CLASS({ package: 'lsptest.rev', name: 'BaseB' });
+  foam.INTERFACE({ package: 'lsptest.rev', name: 'IfaceA' });
+  foam.INTERFACE({ package: 'lsptest.rev', name: 'IfaceB' });
+
+  var user = function(t) {
+    return {
+      package: 'lsptest.rev', name: 'User',
+      extends: P + 'Base' + t,
+      implements: [ P + 'Iface' + t ],
+      requires: [ P + 'Base' + t + ' as Dep' ],
+      properties: [ { class: 'FObjectProperty', of: P + 'Base' + t, name: 'item' } ]
+    };
+  };
+  var found = function(t) {
+    return [
+      idx.getSubclasses(P + 'Base' + t),
+      idx.getImplementors(P + 'Iface' + t),
+      idx.getRequirers(P + 'Base' + t),
+      idx.getOfUsers(P + 'Base' + t)
+    ].map(function(ids) { return ids.indexOf(P + 'User') !== -1; }).join();
+  };
+
+  var file = path.join(require('os').tmpdir(), 'lsptest-rev-User.js');
+  idx.reregisterModels([ user('A') ], file);
+  test(found('A') === 'true,true,true,true' && found('B') === 'false,false,false,false',
+    'subclass, implementor, requirer and of-user found, got ' + found('A') + ' / ' + found('B'));
+
+  idx.getSubclasses(P + 'BaseA').push('x');
+  idx.getImplementors(P + 'IfaceA').push('x');
+  idx.getRequirers(P + 'BaseA').push('x');
+  idx.getOfUsers(P + 'BaseA').push('x');
+  test([ idx.getSubclasses(P + 'BaseA'), idx.getImplementors(P + 'IfaceA'),
+         idx.getRequirers(P + 'BaseA'), idx.getOfUsers(P + 'BaseA') ].
+       every(function(ids) { return ids.indexOf('x') === -1; }),
+    'changing a returned array does not change the map');
+
+  idx.reregisterModels([ user('B') ], file);
+  test(found('A') === 'false,false,false,false' && found('B') === 'true,true,true,true',
+    'the maps follow a changed extends, implements, requires and of, got ' + found('A') + ' / ' + found('B'));
+
+  var withInner = user('B');
+  withInner.classes = [ { name: 'Inner', implements: [ P + 'IfaceA' ] } ];
+  idx.reregisterModels([ withInner ], file);
+  test(idx.getImplementors(P + 'IfaceA').join() === P + 'User.Inner',
+    'an inner class added in a save is found, got ' + idx.getImplementors(P + 'IfaceA').join());
+})();
+
+// === a .java edit shows without a restart ===
+section('FoamIndex — Java-only methods follow the .java file');
+(function() {
+  var fsx    = require('fs');
+  var tmpDir = fsx.mkdtempSync(path.join(require('os').tmpdir(), 'foam-lsp-java-'));
+  try {
+    foam.CLASS({ package: 'lsptest.javaedit', name: 'Thing' });
+    var idx  = foam.parse.lsp.FoamIndex.create();
+    var id   = 'lsptest.javaedit.Thing';
+    var java = path.join(tmpDir, 'Thing.java');
+    idx.fileIndex_ = {};
+    idx.fileIndex_[id] = { path: path.join(tmpDir, 'Thing.js') };
+    var write = function(name) {
+      fsx.writeFileSync(java, 'public class Thing {\n  public void ' + name + '() {}\n}\n');
+    };
+    var names = function() { return idx.getJavaMethods(id).map(function(m) { return m.name; }); };
+
+    write('before');
+    test(names().indexOf('before') !== -1, 'Java-only method read from the .java file');
+    write('afterTheEdit');
+    test(names().indexOf('afterTheEdit') !== -1 && names().indexOf('before') === -1,
+      'a changed .java file gives the new methods, got ' + names().join());
+  } finally {
+    fsx.rmSync(tmpDir, { recursive: true, force: true });
+  }
+})();
+
+// === a class FOAM cannot build keeps what it declares ===
+section('FoamIndex — a class that cannot build is still listed under its parent');
+(function() {
+  var fsx    = require('fs');
+  var tmpDir = fsx.mkdtempSync(path.join(require('os').tmpdir(), 'foam-lsp-unbuilt-'));
+  var at     = function(name) { return path.join(tmpDir, name + '.js'); };
+  var P      = 'lsptest.unbuilt.';
+  var text   = function(name, rest) {
+    return "foam.CLASS({ package: 'lsptest.unbuilt', name: '" + name + "'" + ( rest || '' ) + " });\n";
+  };
+  var ext    = function(parent) { return ", extends: '" + P + parent + "'"; };
+  var broken = ", properties: [ { class: 'Strin', name: 's' } ]";
+  var idx    = foam.parse.lsp.FoamIndex.create();
+  var write  = function(name, content) { fsx.writeFileSync(at(name), content); };
+  var subs   = function(parent) {
+    return idx.getSubclasses(P + parent).map(function(id) { return id.slice(P.length); }).join();
+  };
+  var save   = function(name, content) {
+    idx.reregisterModels(cache.parseFileModels(content), at(name));
+  };
+  var load   = function(name, content) {
+    write(name, content);
+    foam.sourceFile = at(name);
+    eval(content);
+    foam.sourceFile = undefined;
+  };
+  var pom = { path: path.join(tmpDir, 'pom.js'), location: tmpDir,
+    files: [ 'Base', 'Alone', 'Target', 'Mix' ].map(function(n) { return { name: n }; }) };
+  try {
+    var bases = text('Base') + text('OtherBase');
+    load('Base', bases);
+    load('Alone', text('Alone', ext('OtherBase') + broken));
+    load('Target', text('Target'));
+    load('Mix', text('Mixed', ext('Target') + broken) +
+      "foam.CLASS({ package: 'lsptest.unbuilt', name: 'Refiner', refines: '" + P + "Target' });\n");
+    write('pom', "foam.POM({ name: 'unbuilt' });\n");
+    idx.fileIndex_ = {};
+    idx.indexPomFiles_(pom, path, fsx);
+    idx.fileIndex_[P + 'Base'] = idx.fileIndex_[P + 'OtherBase'] = { path: at('Base') };
+    idx.fileIndex_[P + 'Mixed'] = { path: at('Mix') };
+    idx.refinementIndex_ = {};
+    idx.refinementIndex_[P + 'Target'] = [ { path: at('Mix') } ];
+    idx.snapshotRegistered();
+
+    write('Base', bases + text('Kid', ext('Base') + broken));
+    idx.fileIndex_[P + 'Kid'] = { path: at('Base') };
+    idx.reregisterChanged();
+    test(subs('Base') === 'Kid', 'added with an unknown property class: listed, got ' + subs('Base'));
+    idx.invalidateAll();
+    test(subs('Base') === 'Kid', 'still listed once FOAM has failed to build it, got ' + subs('Base'));
+
+    save('Base', bases + text('Kid', ext('OtherBase') + broken));
+    test(subs('Base') === '' && subs('OtherBase').split().sort().join() === 'Alone,Kid',
+      'still broken under another parent: moved, got ' + subs('Base') + ' / ' + subs('OtherBase'));
+
+    save('Base', bases + text('Kid', ext('Base')));
+    test(subs('Base') === 'Kid' && subs('OtherBase') === 'Alone',
+      'fixed: the new declaration answers, got ' + subs('Base') + ' / ' + subs('OtherBase'));
+
+    save('Base', bases + text('Kid', ext('OtherBase') + broken));
+    test(subs('Base') === '' && subs('OtherBase').split(',').sort().join() === 'Alone,Kid',
+      'broken again under another parent: moved, got ' + subs('Base') + ' / ' + subs('OtherBase'));
+    save('Base', bases + text('Kid', ext('Base')));
+    test(subs('Base') === 'Kid' && subs('OtherBase') === 'Alone',
+      'fixed again: moved back, got ' + subs('Base') + ' / ' + subs('OtherBase'));
+
+    save('Base', bases + text('Kid', ext('Base')) + text('Early', ext('Base') + broken));
+    idx.getPropertyTypes();
+    test(subs('Base') === 'Kid,Early', 'listed when another lookup built it first, got ' + subs('Base'));
+
+    save('Base', bases + text('Gone', ext('Base') + broken));
+    test(subs('Base') === 'Kid,Gone', 'a second broken class is listed, got ' + subs('Base'));
+    save('Base', bases + text('Renamed', ext('Base') + broken));
+    test(subs('Base') === 'Kid,Renamed', 'renamed: the old name of a broken class goes, got ' + subs('Base'));
+    save('Base', bases);
+    test(subs('Base') === 'Kid', 'deleted: a broken class goes, got ' + subs('Base'));
+
+    write('Vanish', '');
+    idx.reregisterModels(cache.parseFileModels(text('Vanish', ext('Base') + broken)), at('Vanish'));
+    subs('Base');
+    fsx.unlinkSync(at('Vanish'));
+    idx.invalidateAll();
+    test(subs('Base') === 'Kid', 'file deleted: its broken class goes, got ' + subs('Base'));
+
+    write('Target', text('Target', ", properties: [ 'added' ]"));
+    idx.reregisterChanged();
+    test(subs('Target') === 'Mixed', 're-applying a refinement keeps the broken class beside it, got ' + subs('Target'));
+
+    write('Alone', text('Alone', ext('OtherBase')));
+    test(idx.reregisterChanged() === 1 && foam.maybeLookup(P + 'Alone') !== null,
+      'a fix to a file whose only class never built is registered');
+
+    load('Lost', text('Lost', ext('OtherBase') + broken));
+    idx.fileIndex_[P + 'Lost'] = { path: at('Lost') };
+    idx.pathIndex_[at('Lost')] = idx.pathIndex_[at('Alone')];
+    idx.snapshotRegistered();
+    idx.invalidateAll();
+    subs('OtherBase');
+    fsx.unlinkSync(at('Lost'));
+    var why = idx.registryStaleReason();
+    test(/file gone: .*Lost\.js/.test(why || ''), 'a deleted file with a broken class is stale, got ' + why);
+  } finally {
+    fsx.rmSync(tmpDir, { recursive: true, force: true });
+  }
 })();
