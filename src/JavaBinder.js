@@ -788,7 +788,7 @@ foam.CLASS({
       var axiom = null;
       for ( var i = 0 ; i < names.length && ! axiom ; i++ ) axiom = cls.getAxiomByName(names[i]);
       var kind = axiom && ( foam.lang.Property.isInstance(axiom) ? 'properties' : foam.lang.Method.isInstance(axiom) && 'methods' );
-      if ( ! kind || kind === 'methods' && ! this.generated_(axiom) && this.madeFromModels_(id) ) return null;
+      if ( ! kind ) return null;
       var place = kind === 'properties' ? this.relationshipPlace_(cls, axiom) : null;
       var verb = kind === 'properties' && accessor ? accessor[1] : 'get';
       if ( verb !== 'get' && ! place ) return null;
