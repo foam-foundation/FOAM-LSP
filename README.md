@@ -128,8 +128,6 @@ File text ──► FileModelCache.parseFileModels()
                   ▼
               model objects ──► handlers read fields directly
                   │
-                  ├── DiagnosticsHandler: model.extends, model.requires, model.properties[].class
-                  ├── JavaBlockValidator: model.javaImports, model.javaCode, model.properties[].javaPostSet
                   ├── HoverHandler: model.package + model.name → classId → FoamIndex
                   ├── MemberCompletionHandler: model.requires, model.imports
                   ├── SymbolHandler: model.properties, model.methods → document outline
@@ -175,7 +173,7 @@ File text ──► FileModelCache.parseFileModels()
 - 4310 files indexed from POM tree
 
 ### Diagnostics
-- Unknown class in `extends:` / `requires:` (checks runtime, file index and every `.js` / `.java` under `src/`)
+- Unknown class in `extends:` / `requires:` / `implements:` / `of:` / `class:` (checks runtime, file index and every `.js` / `.java` under `src/`)
 - Unknown property type (both short and full names)
 - Wrong Java imports (`foam.nanos.*` → suggests correct package)
 - Invalid getter/setter in `javaCode` (bare calls on `this`)

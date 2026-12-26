@@ -201,7 +201,7 @@ foam.CLASS({
        *  scanMissingLanguages_ (the model objects, not a regex). */
       var langs = languages || [];
       if ( ! langs.length ) return [];
-      var models = this.cache.getModels(uri || '', text);
+      var models = require('../../lib/read/models').read(text).models;
       if ( ! models ) return [];
       for ( var m = 0 ; m < models.length ; m++ ) {
         var msgs = models[m].messages || [];
@@ -379,7 +379,7 @@ foam.CLASS({
        *  from a regex. Returns null when the file no longer defines that
        *  entry, or when its message isn't a plain string — either way the
        *  caller reports a re-anchor failure rather than translating a guess. */
-      var models = this.cache.getModels(uri || '', text);
+      var models = require('../../lib/read/models').read(text).models;
       if ( ! models ) return null;
       for ( var m = 0 ; m < models.length ; m++ ) {
         var msgs = models[m].messages || [];
@@ -426,7 +426,7 @@ foam.CLASS({
        *  FILE_NAME constant for a 'fileName' property) plus existing message /
        *  constant names (already constant-cased). */
       var taken = {};
-      var models = this.cache.getModels(uri || '', text);
+      var models = require('../../lib/read/models').read(text).models;
       if ( ! models || ! models.length ) return taken;
       var model = models[0];
       var nameOf   = function(x) { return typeof x === 'string' ? x : ( x && x.name ); };
@@ -590,36 +590,27 @@ foam.CLASS({
       var langs = this.targetLanguages || [];
       if ( ! langs.length ) return [];
       var out = [];
-      var models = this.cache.getModels(uri || '', text);
+      var models = require('../../lib/read/models').read(text).models;
       if ( ! models ) return out;
-      // Position search is scoped to start at the `messages: [` array's own
-      // `[` (never the whole file) — a same-named `name:` key elsewhere in
-      // the file (e.g. a property sharing a message's name) would otherwise
-      // be matched first and misplace the HINT squiggle at the wrong spot
-      // (foam3#5283 review finding F). isMultiModelFile_ above already
-      // guarantees at most one `messages: [` array exists.
-      var arrM = /messages\s*:\s*\[/.exec(text);
-      var searchFrom = arrM ? arrM.index : 0;
       for ( var m = 0 ; m < models.length ; m++ ) {
         var msgs = models[m].messages || [];
         for ( var i = 0 ; i < msgs.length ; i++ ) {
           var msg = msgs[i];
           if ( ! msg || ! msg.name ) continue;
+          // A map only code can tell proves no language missing.
+          if ( 'messageMap' in msg && ! msg.messageMap ) continue;
           var map = msg.messageMap || {};
           var missing = langs.filter(function(l) { return ! map[l]; });
           if ( ! missing.length ) continue;
           if ( ! this.messageMapEditable_(text, msg.name) ) continue;
-          // Position: the name literal of this entry in source text.
-          var re = new RegExp("name\\s*:\\s*['\"]" + this.escapeRegex_(msg.name) + "['\"]");
-          var pm = re.exec(text.slice(searchFrom));
-          if ( ! pm ) continue;
-          var absIndex = searchFrom + pm.index;
+          // The `name: '...'` of this entry.
+          var named = require('../../lib/read/declarations').keys(msg.node_).get('name');
           out.push({
             name:    msg.name,
             missing: missing,
             range: {
-              start: this.analyzer.offsetToPosition(text, absIndex),
-              end:   this.analyzer.offsetToPosition(text, absIndex + pm[0].length)
+              start: this.analyzer.offsetToPosition(text, named.start),
+              end:   this.analyzer.offsetToPosition(text, named.end)
             }
           });
         }

@@ -709,47 +709,6 @@ foam.CLASS({
       return Object.assign({}, entry, { closed: true });
     },
 
-    function collectDiagnostics(text) {
-      /**
-       * Parse `text` and collect diagnostic records from P.msg()-wrapped
-       * parsers that succeeded. Each record is { startPos, endPos, msg }.
-       * Callers interpret `msg` to produce a Diagnostic — e.g., the
-       * 'unknownClassRef' msg is converted to an "Unknown class: X" warning
-       * only if the matched text isn't in the class registry.
-       *
-       * No framework additions — uses the existing foam.parse.Msg decorator
-       * which already carries an arbitrary message payload.
-       */
-      var records = [];
-
-      var apply = function(p, grammar) {
-        var startPos = this.pos;
-        var result = p.parse(this, grammar);
-        if ( result && typeof p.msg === 'function' ) {
-          var m = p.msg();
-          if ( m ) {
-            // FOAM parsers are immutable — the new position is on `result`,
-            // not on `this` (which still points to startPos).
-            records.push({ startPos: startPos, endPos: result.pos, msg: m });
-          }
-        }
-        return result;
-      };
-
-      var ps = foam.parse.StringPStream.create({
-        str: text + String.fromCharCode(26),
-        apply: apply
-      });
-
-      try {
-        this.parse(ps);
-      } catch ( e ) {
-        // Partial results are fine.
-      }
-
-      return records;
-    },
-
     function collectSuggestionsAt(text, cursorOffset) {
       /**
        * Parse `text` and collect suggestions from sug() parsers whose
@@ -1064,17 +1023,11 @@ foam.CLASS({
         );
       }
 
-      // Like quotedAny but tags the double-quote arm with a style hint
-      // (FOAM convention is single quotes for class refs). The
-      // DiagnosticsHandler converts the msg to a hint-level diagnostic
-      // and the server.js CodeAction provides a one-click fix.
+      // As quotedAny, the closing quote of the same kind.
       function quoted(inner) {
         return P.alt(
           P.seq(P.literal("'"), inner, P.optional(P.literal("'"))),
-          P.msg(
-            P.seq(P.literal('"'), inner, P.optional(P.literal('"'))),
-            { type: 'doubleQuotedClassRef' }
-          )
+          P.seq(P.literal('"'), inner, P.optional(P.literal('"')))
         );
       }
 
@@ -1554,20 +1507,8 @@ foam.CLASS({
         columnNameMarker: P.sug(P.literal('\u0002'), foam.parse.Suggestion.create({
           text: '__ctx_columnName__', category: 'columnName', hint: 'property name'
         })),
-        tableColumnName: P.alt(
-          P.sym('columnNameMarker'),
-          P.msg(
-            P.sym('columnNameIdent'),
-            { type: 'tableColumnName' }
-          )
-        ),
-        searchColumnName: P.alt(
-          P.sym('columnNameMarker'),
-          P.msg(
-            P.sym('columnNameIdent'),
-            { type: 'searchColumnName' }
-          )
-        ),
+        tableColumnName: P.alt(P.sym('columnNameMarker'), P.sym('columnNameIdent')),
+        searchColumnName: P.alt(P.sym('columnNameMarker'), P.sym('columnNameIdent')),
         columnNameIdent: P.str(P.repeat(P.alt(alphaNum, P.chars('_.')), null, 1)),
 
         importsEntry: P.seq(key('imports', topHint('imports')), wsc, P.literal(':'), wsc, P.sym('array')),
@@ -1648,15 +1589,10 @@ foam.CLASS({
         topLevelKey: P.seq(catalogAlt('topKey'), wsc, P.literal(':'), wsc, anyValue),
 
         // === CLASS REFERENCES (dynamic) ===
-        // The permissive fallback is wrapped in msg() so diagnostic collection
-        // can flag it as an unknown class — the msg is only consumed by
-        // collectDiagnostics(), not by completion.
+        // The second arm reads an id that is not registered.
         classRef: P.alt(
           self.classRefParser_,
-          P.msg(
-            P.str(P.repeat(P.alt(alphaNum, P.chars('._')), null, 1)),
-            { type: 'unknownClassRef' }
-          )
+          P.str(P.repeat(P.alt(alphaNum, P.chars('._')), null, 1))
         ),
 
         // === PROPERTY DEFINITIONS ===
@@ -1720,10 +1656,7 @@ foam.CLASS({
 
         propType: P.alt(
           self.propTypeParser_,
-          P.msg(
-            P.str(P.repeat(P.alt(alphaNum, P.chars('._')), null, 1)),
-            { type: 'unknownPropType' }
-          )
+          P.str(P.repeat(P.alt(alphaNum, P.chars('._')), null, 1))
         ),
 
         // === METHOD DEFINITIONS ===

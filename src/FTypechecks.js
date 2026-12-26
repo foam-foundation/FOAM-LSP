@@ -183,11 +183,11 @@ function create(opts) {
   // The typing rules over the package's classes this process loaded, as the
   // plugin reports them (a class FOAM did not load, a test class, it never sees).
   function styleOf(pkg) {
-    if ( ! opts.typingChecker || ! opts.cache ) return [];
+    if ( ! opts.typingChecker ) return [];
     return sourceFiles().reduce(function(all, f) {
       return all.concat(perFile('style', f, function(text) {
         var out = [];
-        opts.cache.getModels('file://' + f, text).forEach(function(m) {
+        require('../lib/read/models').read(text).models.forEach(function(m) {
           var id = m.refines || ( m['package'] ? m['package'] + '.' : '' ) + m.name;
           if ( ! id || id.indexOf(pkg) !== 0 || ! foam.maybeLookup(id) ) return;
           opts.typingChecker.check(m, text).forEach(function(x) {

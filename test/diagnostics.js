@@ -1638,3 +1638,82 @@ test(diagHandler.handle("foam.CLASS({\n  package: 'test.css', name: 'Tags',\n  c
   "  methods: [ function render() { this.start('tr').addClass('label').end(); } ]\n});")
   .filter(function(d) { return /Unused CSS class/.test(d.message); }).length === 2,
   'CSS: a tag name or a plain addClass() is not a use');
+
+// === The checks read the syntax tree and the Java binder ===
+section('Diagnostics from the tree');
+
+(function() {
+  function messages(text, uri) {
+    return diagHandler.handle(text, uri || 'file:///tree/C.js').map(function(d) { return d.message; });
+  }
+  function has(text, part) { return messages(text).some(function(m) { return m.indexOf(part) !== -1; }); }
+
+  var computed = "foam.CLASS({\n  package: 'test.tree', name: 'Computed',\n" +
+    "  properties: [ foam.u2.view.ChoiceView.CHOICES ],\n  requires: [ 'test.tree.Nope' ],\n" +
+    "  tableColumns: [ 'fromElsewhere' ],\n" +
+    "  methods: [ function f() { foam.core.ruler.Rule.create({ priority: 'high' }); } ]\n});";
+  test(has(computed, "Unknown class: 'test.tree.Nope'") && has(computed, 'expects a numeric value'),
+    'tree: a member written as a reference does not end the checks');
+  test(! has(computed, 'fromElsewhere'), 'tree: a list only code can tell proves no name missing');
+
+  var inner = "foam.CLASS({\n  package: 'test.tree', name: 'Outer',\n" +
+    "  classes: [ { name: 'Inner', properties: [ { class: 'FObjectProperty', of: 'test.tree.Nope', name: 'a' } ] } ]\n});";
+  test(has(inner, "Unknown class: 'test.tree.Nope'"), 'tree: an inner class is checked');
+
+  var own = "foam.CLASS({ package: 'test.own', name: 'A', classes: [ { name: 'In' } ] });\n" +
+    "foam.CLASS({ package: 'foam.lang', name: 'TreeOwnShort', extends: 'foam.lang.Int' });\n" +
+    "foam.CLASS({ package: 'test.own', name: 'B', requires: [ 'test.own.A', 'test.own.A.In' ],\n" +
+    "  properties: [ { class: 'TreeOwnShort', name: 'r' } ] });";
+  test(! messages(own).some(function(m) { return /^Unknown/.test(m); }),
+    'tree: a file names its own classes, their inner ones, and a short foam.lang one');
+
+  test(has("foam.CLASS({ package: 'test.tree', name: 'Dq', tableColumns: [ \"nope\" ] });", "Property or action 'nope'"),
+    'tree: a double-quoted column is checked');
+
+  var add = "foam.CLASS({ package: 'test.tree', name: 'Add',\n" +
+    "  methods: [ function render() { this.add(this.mode === 'done' ? this.DONE : 'Still Working'); } ] });";
+  var added = messages(add).filter(function(m) { return /Hardcoded/.test(m); });
+  test(added.length === 1 && added[0].indexOf('Still Working') !== -1, 'tree: a compared string is not shown text');
+
+  var colors = "foam.ENUM({ package: 'test.tree', name: 'Colors', values: [\n" +
+    "  { name: 'A', color: '#123456' },\n  { name: 'B', color: '#123456' }\n] });";
+  var lines = diagHandler.handle(colors).filter(function(d) { return /#123456/.test(d.message); })
+    .map(function(d) { return d.range.start.line; });
+  test(lines.join() === '1,2', 'tree: each enum colour is reported on its own line (got ' + lines + ')');
+
+  var css = "foam.CLASS({ package: 'test.tree', name: 'Css',\n  css: `\n    ^ { width: ${W}px; color: #123456; }\n  ` });";
+  var at = diagHandler.handle(css).filter(function(d) { return /#123456/.test(d.message); })[0];
+  test(!! at && css.split('\n')[at.range.start.line].substr(at.range.start.character, 7) === '#123456',
+    'tree: css: with ${} is read as written');
+
+  var java = "foam.CLASS({ package: 'test.tree', name: 'Java',\n" +
+    "  imports: [ 'DAO treeDAO' ],\n" +
+    "  javaImports: [ 'static foam.util.DateUtil.*', 'static test.tree.Helpers.getShared' ],\n" +
+    "  javaCode: 'int getHelper() { return 1; }',\n" +
+    "  methods: [ { name: 'f', javaCode: `\n" +
+    "    // getCommented()\n" +
+    "    getTreeDAO(); getHelper(); getShared(); getTimeZoneId(x, \"getQuoted()\");\n" +
+    "    getMissing();\n  ` } ]\n});";
+  var missing = messages(java).filter(function(m) { return /not found on/.test(m); });
+  test(missing.join() === "Property 'missing' not found on test.tree.Java",
+    'tree: in a method\'s Java only a getter nothing makes is reported (got ' + missing + ')');
+
+  var thrown = "foam.CLASS({ package: 'test.tree', name: 'Err', extends: 'foam.lang.FOAMException',\n" +
+    "  methods: [ { name: 'f', javaCode: 'getSuppressed();' } ] });";
+  test(! has(thrown, 'not found on'), 'tree: a class above with javaExtends has methods no model says');
+
+  var wrapped = "foam.CLASS({ package: 'test.tree', name: 'Wrapped', methods: [\n" +
+    "  { name: 'memo', code: foam.Function.memoize1(function(v) { return v; }) } ] });";
+  var typed = foam.parse.lsp.handlers.TypingChecker.create({ index: index });
+  var read = require('../lib/read/models').read;
+  test(typed.check(read(wrapped).models[0], wrapped).some(function(f) { return f.code === 'typing-untyped-args' && f.name === 'memo'; }),
+    'tree: code wrapped in a call still has its arguments');
+
+  var half = "foam.CLASS({ package: 'test.tree', name: 'Half', extends: 'test.tree.Nope',\n" +
+    "  methods: [ function f() { this.x( } ] });";
+  test(has(half, "Unknown class: 'test.tree.Nope'"), 'tree: a file with a syntax error is still checked');
+
+  var odd = "foam.CLASS({ name: 'M', messages: [ { name: 'A', message: 'a', messageMap: MAP } ] });";
+  test(i18nHandler.scanMissingLanguages_('file:///tree/M.js', odd).length === 0,
+    'tree: a messageMap only code can tell proves no language missing');
+})();
