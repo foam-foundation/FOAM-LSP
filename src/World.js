@@ -136,6 +136,8 @@ foam.CLASS({
           add(list === 'messages' ? decl.constantize(e.name) : e.name, list, e.at);
         });
       });
+      // ids: makes the property id.
+      if ( keys.get('ids') ) add('id', 'properties', keys.get('ids').start);
 
       // What a member writes about its type, which Java needs for a class FOAM did not load.
       var world = this;
@@ -143,6 +145,8 @@ foam.CLASS({
         var p = keys.get(list);
         if ( p ) decl.items(p.value).forEach(function(el) {
           var k = el.type === 'ObjectExpression' && decl.keys(el);
+          var signed = list === 'methods' && ( ! k || ! k.get('name') ) && decl.signature(k && k.get('signature') ? k.get('signature').value : el);
+          if ( signed ) m.members.get(signed.name).typeName = signed.type;
           if ( ! k || ! k.get('name') ) return;
           var member = m.members.get(decl.str(k.get('name').value));
           if ( ! member ) return;
