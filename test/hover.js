@@ -844,7 +844,7 @@ section('HoverHandler — members FOAM fills by name');
     has(hover(props + "} ],\n  actions: [ { name: 'go', " + key + ": function(la|bel) {} } ]"), '**label**', 'filled: ' + key);
   });
   has(hover("  methods: [ function f() { this.dele|gate; } ]"), '**delegate**', 'this.x of a member the class inherits');
-  has(hover("  mixins: [ 'foam.parse.lsp.test.Gone' ],\n  methods: [ function f() { this.dele|gate; } ]"), '**delegate**', 'this.x where a mixin is not loaded');
+  has(hover("  mixins: [ 'foam.parse.lsp.test.Mixed', 'foam.parse.lsp.test.Gone' ],\n  methods: [ function f() { this.mixed|In; } ]"), 'mixedIn', 'this.x where another mixin is not loaded');
   has(hover("  methods: [ function getTitle$() {}, function f() { this.getTi|tle$(); } ]"), 'getTitle$(', 'a method whose name ends in $');
   has(hover(props + "} ],\n  methods: [ function f() { this.la|bel$.sub(null); } ]"), '**label**', 'x$ is the property x');
   test(hover("  requires: [ 'foam.core.auth.User' ],\n  methods: [ function f() { this.User.i|d; } ]") === null, 'a property of instances is no member of the class');
