@@ -287,7 +287,8 @@ function report(results, outDir, held) {
 // ----
 
 const argv = process.argv.slice(2);
-if ( argv[0] === '--answers' ) answers(argv[1], argv[2], argv[3], argv[4], argv[5], +argv[6], +argv[7]);
+if ( require.main !== module ) module.exports = { serve: serve, load: load, positionAt: positionAt };
+else if ( argv[0] === '--answers' ) answers(argv[1], argv[2], argv[3], argv[4], argv[5], +argv[6], +argv[7]);
 else if ( argv[0] === '--report' ) report([ 'js', 'java' ].flatMap(function(c) { return JSON.parse(fs.readFileSync(path.join(argv[1], c + '.judged.json'))); }), argv[1], argv.indexOf('--held') !== -1);
 else if ( argv[0] === '--judge' ) judge_(argv[1], argv[2], argv[3], argv[4], argv[5], argv[6]);
 else (function() {

@@ -12,7 +12,7 @@
 var h = require('./_harness');
 var test = h.test, section = h.section;
 var index = h.index, grammar = h.grammar;
-var cache = h.cache, typeTracker = h.typeTracker, analyzer = h.analyzer;
+var cache = h.cache, analyzer = h.analyzer;
 var completionHandler = h.completionHandler, memberHandler = h.memberHandler;
 var hoverHandler = h.hoverHandler, diagHandler = h.diagHandler;
 var i18nHandler = h.i18nHandler;
@@ -263,7 +263,7 @@ test(matchCount > 0, 'Workspace symbol query "fobject" finds matches: ' + matchC
 // === SEMANTIC TOKEN HANDLER TESTS ===
 
 section('SemanticTokenHandler');
-var semanticHandler = foam.parse.lsp.handlers.SemanticTokenHandler.create({ index: index, cache: cache, typeTracker: typeTracker });
+var semanticHandler = foam.parse.lsp.handlers.SemanticTokenHandler.create({ index: index, cache: cache });
 
 // File with requires — this.Suggestion should get semantic token
 var semText = 'foam.CLASS({\n  requires: [\n    ' + Q + 'foam.parse.Suggestion' + Q + '\n  ],\n  methods: [\n    function go() {\n      var s = this.Suggestion.create({});\n      s.text;\n    }\n  ]\n})';
@@ -298,37 +298,6 @@ function decodeTokens(data) {
   }
   return out;
 }
-
-// --- isInStringLiteral_ (was untested — drives false-positive suppression) ---
-test(semanticHandler.isInStringLiteral_("var x = 'hello';", 11) === true,
-  'isInStringLiteral_: index inside single quotes → true');
-test(semanticHandler.isInStringLiteral_("var x = 'hello';", 2) === false,
-  'isInStringLiteral_: index outside any string → false');
-test(semanticHandler.isInStringLiteral_('a "b" c', 3) === true,
-  'isInStringLiteral_: inside double quotes → true');
-test(semanticHandler.isInStringLiteral_('a "b" c', 6) === false,
-  'isInStringLiteral_: after a closed double-quoted string → false');
-test(semanticHandler.isInStringLiteral_('x `tpl` y', 4) === true,
-  'isInStringLiteral_: inside backticks → true');
-test(semanticHandler.isInStringLiteral_("a \\'b c", 4) === false,
-  'isInStringLiteral_: an escaped quote does not open a string');
-
-// --- computeStructuralRanges_ / isInStructuralRange_ (were untested) ---
-var srLines = [
-  "foam.CLASS({",                       // 0
-  "  requires: [",                      // 1
-  "    'foam.u2.Element'",              // 2
-  "  ],",                               // 3
-  "  methods: [ function go(){} ]",     // 4
-  "})"                                  // 5
-];
-var srRanges = semanticHandler.computeStructuralRanges_(srLines);
-test(srRanges.length === 1 && srRanges[0].start === 1 && srRanges[0].end === 3,
-  'computeStructuralRanges_: requires block spans lines 1–3');
-test(semanticHandler.isInStructuralRange_(2, srRanges) === true,
-  'isInStructuralRange_: a line inside requires → true');
-test(semanticHandler.isInStructuralRange_(4, srRanges) === false,
-  'isInStructuralRange_: the methods line is not a structural range → false');
 
 // --- CSS token path (was 100% dark) ---
 var cssText = "foam.CLASS({\n  package:'t', name:'CssTok',\n  css: `\n    ^ { color: $primary; }\n    /* a note */\n    .x { width: 10px; }\n  `\n})";

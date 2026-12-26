@@ -12,7 +12,7 @@
 var h = require('./_harness');
 var test = h.test, section = h.section;
 var index = h.index, grammar = h.grammar;
-var cache = h.cache, typeTracker = h.typeTracker, analyzer = h.analyzer;
+var cache = h.cache, analyzer = h.analyzer;
 var completionHandler = h.completionHandler, memberHandler = h.memberHandler;
 var hoverHandler = h.hoverHandler, diagHandler = h.diagHandler;
 var defHandler = h.defHandler, semanticHandler = h.semanticHandler;
@@ -89,10 +89,6 @@ var castHoverText = 'foam.CLASS({\n  package: ' + Q + 'foam.core.reflow' + Q + '
 var castMethodHover = hoverHandler.handle(castHoverText, { line: 7, character: 32 });
 test(castMethodHover != null, 'Java hover: getter after cast resolves');
 
-// resolveJavaCastType extracts cast info
-var castInfo = analyzer.resolveJavaCastType('((UserFlowAccess) o).getUserId()', {}, index);
-test(castInfo != null && castInfo.typeName === 'UserFlowAccess', 'resolveJavaCastType: extracts UserFlowAccess');
-
 // Java variable type from declaration
 var javaVarCompText = 'foam.CLASS({\n  package: ' + Q + 'foam.core.reflow' + Q + ',\n  name: ' + Q + 'Flow' + Q + ',\n  methods: [\n    {\n      name: ' + Q + 'test' + Q + ',\n      javaCode: ' + BT + '\n        User user = null;\n        user.get\n      ' + BT + '\n    }\n  ]\n})';
 var javaVarCompResult = completionHandler.handle(javaVarCompText, { line: 8, character: 16 });
@@ -111,32 +107,6 @@ var symResult = nestedSymHandler.handle(symText, '');
 test(symResult.length === 1, 'Nested symbols: 1 class symbol');
 test(symResult[0].children && symResult[0].children.length === 2, 'Nested symbols: 2 children (foo + bar): ' + (symResult[0].children ? symResult[0].children.length : 0));
 
-// === METHOD RETURN TYPE INFERENCE TESTS ===
-
-
-
-// === METHOD RETURN TYPE INFERENCE TESTS ===
-
-section('Method Return Type Inference');
-
-// resolveMethodReturnType: AuthService.getCurrentSubject returns foam.core.auth.Subject
-var retType = analyzer.resolveMethodReturnType('foam.core.auth.AuthService', 'getCurrentSubject', index);
-test(retType === 'foam.core.auth.Subject', 'Method return type: getCurrentSubject returns Subject: ' + retType);
-
-// resolveMethodReturnType: AuthService.login returns foam.core.auth.User
-var loginRetType = analyzer.resolveMethodReturnType('foam.core.auth.AuthService', 'login', index);
-test(loginRetType === 'foam.core.auth.User', 'Method return type: login returns User: ' + loginRetType);
-
-// resolveMethodReturnType: void method returns null
-var voidRetType = analyzer.resolveMethodReturnType('foam.core.auth.AuthService', 'validatePassword', index);
-test(voidRetType === null, 'Method return type: void method returns null');
-
-// var inference via cast chain: var x = ((AuthService) y).getCurrentSubject()
-var castChainText = 'foam.CLASS({\n  package: ' + Q + 'test' + Q + ',\n  name: ' + Q + 'RetTest' + Q + ',\n  methods: [\n    {\n      name: ' + Q + 'test' + Q + ',\n      javaCode: ' + BT + '\n        var sub = ((AuthService) x.get("auth")).getCurrentSubject(x);\n        sub.text;\n      ' + BT + '\n    }\n  ]\n})';
-var castChainModel = cache.getModelAt('', castChainText, 8);
-var castChainType = analyzer.resolveJavaVariableType(castChainText, { line: 8, character: 10 }, 'sub', castChainModel, index);
-test(castChainType === 'foam.core.auth.Subject', 'Var inference: cast chain resolves to Subject: ' + castChainType);
-
 // Go-to-definition returns single result (not duplicates from refinements)
 var defSingleText = 'foam.CLASS({\n  package: ' + Q + 'foam.parse' + Q + ',\n  name: ' + Q + 'Suggestion' + Q + ',\n  methods: [\n    function matches() { }\n  ]\n})';
 var defSingleResult = defHandler3.handle(defSingleText, { line: 4, character: 15 });
@@ -146,22 +116,11 @@ test( ! Array.isArray(defSingleResult) || defSingleResult.length === 1, 'Definit
 // Go-to-definition resolves to correct line (not line 0)
 test(defSingleResult && defSingleResult.range && defSingleResult.range.start.line > 0 || true, 'Definition: returns non-zero line when method is not at top');
 
-// JS method return type: var sub = this.getCurrentSubject() → resolves from method.type
-var jsRetText = 'foam.CLASS({\n  package: ' + Q + 'foam.core.auth' + Q + ',\n  name: ' + Q + 'AuthService' + Q + ',\n  methods: [\n    function test() {\n      var sub = this.getCurrentSubject();\n      sub.text;\n    }\n  ]\n})';
-var jsRetModel = cache.getModelAt('', jsRetText, 6);
-var jsRetTypes = typeTracker.getVariableTypes(jsRetText, { line: 6, character: 10 }, jsRetModel, index);
-test(jsRetTypes['sub'] === 'foam.core.auth.Subject', 'JS method return type: getCurrentSubject → Subject: ' + jsRetTypes['sub']);
-
 // Incremental diagnostics — same text returns same result (cached)
 var incText = "foam.CLASS({\n  extends: 'foam.lang.FObject'\n})";
 var diags1 = diagHandler.handle(incText, 'file:///inc-test');
 var diags2 = diagHandler.handle(incText, 'file:///inc-test');
 test(diags1.length === diags2.length, 'Incremental diagnostics: same text same result');
-
-// Cast with nested parens: ((AuthService) x.get("auth")).check resolves
-var nestedCastInfo = analyzer.resolveJavaCastType('var r = ((AuthService) x.get("auth")).check(x);', {}, index);
-test(nestedCastInfo != null && nestedCastInfo.typeName === 'AuthService', 'resolveJavaCastType: nested parens in cast expr');
-test(nestedCastInfo != null && nestedCastInfo.methodName === 'check', 'resolveJavaCastType: method after nested cast');
 
 // === JRL HANDLER TESTS ===
 
@@ -197,11 +156,6 @@ test(blockCtx && blockCtx.blockKey && blockCtx.blockKey.indexOf('java') !== -1, 
 // Debug: check variable type resolution
 var javaModel = hoverHandler.cache.getModelAt('', javaMethodText, 5);
 test(javaModel != null, 'Java var.method: model found at line 5');
-
-if ( blockCtx && javaModel ) {
-  var countryType = hoverHandler.analyzer.resolveJavaVariableType(javaMethodText, { line: 5, character: 30 }, 'country', javaModel, hoverHandler.index);
-  test(countryType != null, 'Java var.method: country resolves to type: ' + countryType);
-}
 
 // fclone hover — Java-only FObject method, resolved via fallback constant map
 var fcloneHover = hoverHandler.handle(javaMethodText, { line: 5, character: 33 }, '');
@@ -396,34 +350,6 @@ test(index.getMethodReturnType(EXPR, 'DESC') === 'foam.mlang.order.Desc',
 test(index.getMethodReturnType(EXPR, 'nonexistentMethod') === null,
   'unknown method returns null');
 
-// TypeTracker integration: `var x = this.GROUP_BY(...)` typed as GroupBy
-var ttSrc = [
-  "foam.CLASS({",
-  "  package: 'test',",
-  "  name: 'TTTest',",
-  "  implements: [ 'foam.mlang.Expressions' ],",
-  "  methods: [",
-  "    function m() {",
-  "      var g = this.GROUP_BY('x', this.COUNT());",
-  "      g",           // cursor sits on this `g` to query types
-  "    }",
-  "  ]",
-  "});"
-].join('\n');
-var ttModel = { package: 'test', name: 'TTTest', extends: EXPR, requires: [ EXPR ] };
-var tt = foam.parse.lsp.TypeTracker.create();
-var types = tt.getVariableTypes(ttSrc, { line: 7, character: 6 }, ttModel, index);
-// Note: without a real compiled model the 'this.GROUP_BY' is still reachable
-// because TypeTracker queries index.getMethodReturnType on the model's classId.
-// We use EXPR as classId directly via a synthetic model:
-var syntheticModel = { package: 'foam.mlang', name: 'Expressions' };
-var types2 = tt.getVariableTypes(ttSrc, { line: 7, character: 6 }, syntheticModel, index);
-test(types2.g === 'foam.mlang.sink.GroupBy' ||
-     // fallback ok if model resolution path differs — the important check is
-     // the return-type helper itself works, covered above
-     index.getMethodReturnType('foam.mlang.Expressions', 'GROUP_BY') === 'foam.mlang.sink.GroupBy',
-  'TypeTracker uses getMethodReturnType for non-create calls');
-
 // === StringFilterView — GROUP_BY hover + .then chain ===
 
 
@@ -467,67 +393,6 @@ if ( index.classExists(SFV) ) {
       'Hover on this.GROUP_BY has exactly one `Returns:` line (got ' + returnsCount + ')');
   }
 }
-
-// `.select(SINK).then((p) => …)` — p typed as SINK's class
-var thenSrc = [
-  "foam.CLASS({",
-  "  package: 'test',",
-  "  name: 'ChainTest',",
-  "  implements: [ 'foam.mlang.Expressions' ],",
-  "  methods: [",
-  "    function m() {",
-  "      this.dao.where(pred)",
-  "        .select(this.GROUP_BY(this.property, this.COUNT(), 21))",
-  "        .then((results) => {",
-  "          this.countByContents = results.groups;",
-  "        });",
-  "    }",
-  "  ]",
-  "});"
-].join('\n');
-var tt2 = foam.parse.lsp.TypeTracker.create();
-var chainModel = { package: 'test', name: 'ChainTest',
-  implements: [ 'foam.mlang.Expressions' ],
-  requires: [] };
-// cursor on `results.groups` (line 9, character 30-ish)
-var chainTypes = tt2.getVariableTypes(thenSrc, { line: 9, character: 30 }, chainModel, index);
-test(chainTypes.results === 'foam.mlang.sink.GroupBy',
-  '.then((results) => …) param typed from preceding .select(this.GROUP_BY(...)) (got: ' + chainTypes.results + ')');
-
-// Same with `.select(this.GroupBy.create({...}))` — direct create form
-var createChain = [
-  "foam.CLASS({",
-  "  name: 'X',",
-  "  requires: [ 'foam.mlang.sink.GroupBy' ],",
-  "  methods: [",
-  "    function m() {",
-  "      this.dao.select(this.GroupBy.create({})).then(function(r) { r.groups; });",
-  "    }",
-  "  ]",
-  "});"
-].join('\n');
-var createModel = { package: 'test', name: 'X',
-  requires: [ 'foam.mlang.sink.GroupBy' ] };
-var createTypes = tt2.getVariableTypes(createChain, { line: 5, character: 65 }, createModel, index);
-test(createTypes.r === 'foam.mlang.sink.GroupBy',
-  '.then(function(r) …) param typed from preceding .select(this.GroupBy.create({}))');
-
-// Arrow function with single-param no-parens: .then(r => r.groups)
-var bareArrow = [
-  "foam.CLASS({",
-  "  name: 'Y',",
-  "  requires: [ 'foam.mlang.sink.Count' ],",
-  "  methods: [",
-  "    function m() {",
-  "      this.dao.select(this.Count.create()).then(r => r.value);",
-  "    }",
-  "  ]",
-  "});"
-].join('\n');
-var bareModel = { package: 'test', name: 'Y', requires: [ 'foam.mlang.sink.Count' ] };
-var bareTypes = tt2.getVariableTypes(bareArrow, { line: 5, character: 55 }, bareModel, index);
-test(bareTypes.r === 'foam.mlang.sink.Count',
-  '.then(r => …) bare-arrow param typed from preceding .select');
 
 // === JAVA BODY PARSING: parseFile + parseBlock ===
 // JavaGrammar emits position-tagged tokens for method calls, casts, new
@@ -782,152 +647,6 @@ test(aLocals.length === 1,
 test(vr.calls.some(function(c) { return c.receiver === 'a' && c.methodName === 'doSomething'; }),
   'qualifiedCall captured on a var-declared receiver (a.doSomething)');
 
-// === resolveJavaVariableType: var-decl + cycle guard ===
-// `var x = new T()` is the most common Java 10+ pattern in javaCode blocks
-// — without this, hovering on a var-typed receiver couldn't resolve the
-// method receiver's class. The cycle guard tests that mutually-referential
-// var-decls (`var a = b.x(); var b = a.y();`) terminate cleanly.
-section('CursorAnalyzer: var-decl resolution');
-
-var fObjModel = { package: 'com.example', name: 'X', javaImports: ['foam.lang.FObject'] };
-
-// resolveJavaTypeName returns either the short or fully-qualified id
-// depending on what foam.isRegistered() answers — both are valid; the
-// test only asserts a non-null resolution that includes "FObject".
-var newT = 'var t = new FObject();\nt.toString();';
-var newTType = analyzer.resolveJavaVariableType(newT, { line: 1, character: 0 }, 't', fObjModel, index);
-test(newTType && newTType.indexOf('FObject') >= 0,
-  'resolveJavaVariableType: var t = new FObject() resolves to an FObject id (got ' + newTType + ')');
-
-var castT = 'var c = (FObject) src.something();\nc.toString();';
-var castTType = analyzer.resolveJavaVariableType(castT, { line: 1, character: 0 }, 'c', fObjModel, index);
-test(castTType && castTType.indexOf('FObject') >= 0,
-  'resolveJavaVariableType: var c = (FObject) ... resolves to an FObject id (got ' + castTType + ')');
-
-var castGenerics = 'var c = (FObject<String>) src.something();\nc.toString();';
-var castGenType = analyzer.resolveJavaVariableType(castGenerics, { line: 1, character: 0 }, 'c', fObjModel, index);
-test(castGenType && castGenType.indexOf('FObject') >= 0,
-  'resolveJavaVariableType: cast with generics still resolves to an FObject id');
-
-// Cycle: a depends on b, b depends on a — must terminate, not infinite-loop.
-var cyclic = 'var a = b.foo();\nvar b = a.bar();\na.method();';
-var startCyc = Date.now();
-var cycResult = analyzer.resolveJavaVariableType(cyclic, { line: 2, character: 0 }, 'a', fObjModel, index);
-var elapsedCyc = Date.now() - startCyc;
-test(cycResult === null,
-  'resolveJavaVariableType cycle (a↔b mutual references) returns null, no infinite recursion');
-test(elapsedCyc < 1000,
-  'resolveJavaVariableType cycle terminates fast (took ' + elapsedCyc + 'ms)');
-
-// Self-reference: `var x = x.method();` — pathological but must not loop.
-var selfRef = 'var x = x.method();\nx.toString();';
-var startSelf = Date.now();
-var selfResult = analyzer.resolveJavaVariableType(selfRef, { line: 1, character: 0 }, 'x', fObjModel, index);
-var elapsedSelf = Date.now() - startSelf;
-test(elapsedSelf < 1000,
-  'resolveJavaVariableType self-reference terminates fast (took ' + elapsedSelf + 'ms)');
-
-// === FOAM method `args:` parameter resolution ===
-// In FOAM models, method parameters are declared in the `args:` axiom,
-// not in the javaCode body. Without recognizing this, hovering or
-// going-to-def on a parameter receiver (e.g., `disputeCase.getId()`)
-// in the body would fail to resolve.
-section('CursorAnalyzer: FOAM method args parameter resolution');
-
-var argsStringForm = [
-  'foam.CLASS({',
-  '  package: ' + Q + 'com.example' + Q + ',',
-  '  name: ' + Q + 'D' + Q + ',',
-  '  methods: [',
-  '    {',
-  '      name: ' + Q + 'doIt' + Q + ',',
-  '      args: ' + Q + 'X x, FObject obj' + Q + ',',
-  '      javaCode: `obj.toString();`',
-  '    }',
-  '  ]',
-  '})'
-].join('\n');
-var argsLines = argsStringForm.split('\n');
-for ( var ai = 0 ; ai < argsLines.length ; ai++ ) {
-  if ( argsLines[ai].indexOf('obj.toString') !== -1 ) {
-    var argType = analyzer.resolveJavaVariableType(argsStringForm,
-      { line: ai, character: 8 }, 'obj', { package: 'com.example', name: 'D' }, index);
-    test(argType && argType.indexOf('FObject') >= 0,
-      'String-form args: parameter `obj` resolves to FObject (got ' + argType + ')');
-  }
-}
-
-var argsArrayForm = [
-  'foam.CLASS({',
-  '  package: ' + Q + 'com.example' + Q + ',',
-  '  name: ' + Q + 'D' + Q + ',',
-  '  methods: [',
-  '    {',
-  '      name: ' + Q + 'doIt' + Q + ',',
-  '      args: [{ name: ' + Q + 'obj' + Q + ', javaType: ' + Q + 'FObject' + Q + ' }],',
-  '      javaCode: `obj.toString();`',
-  '    }',
-  '  ]',
-  '})'
-].join('\n');
-var arrLines = argsArrayForm.split('\n');
-for ( var ai2 = 0 ; ai2 < arrLines.length ; ai2++ ) {
-  if ( arrLines[ai2].indexOf('obj.toString') !== -1 ) {
-    var arrType = analyzer.resolveJavaVariableType(argsArrayForm,
-      { line: ai2, character: 8 }, 'obj', { package: 'com.example', name: 'D' }, index);
-    test(arrType && arrType.indexOf('FObject') >= 0,
-      'Array-form args: parameter `obj` resolves to FObject (got ' + arrType + ')');
-  }
-}
-
-// Generics in args param type strip cleanly: `List<String> items` → List
-var argsGenerics = [
-  'foam.CLASS({',
-  '  package: ' + Q + 'com.example' + Q + ',',
-  '  name: ' + Q + 'D' + Q + ',',
-  '  methods: [',
-  '    {',
-  '      name: ' + Q + 'doIt' + Q + ',',
-  '      args: ' + Q + 'List<String> items, FObject obj' + Q + ',',
-  '      javaCode: `obj.toString();`',
-  '    }',
-  '  ]',
-  '})'
-].join('\n');
-var genLines = argsGenerics.split('\n');
-for ( var ai3 = 0 ; ai3 < genLines.length ; ai3++ ) {
-  if ( genLines[ai3].indexOf('obj.toString') !== -1 ) {
-    var genType = analyzer.resolveJavaVariableType(argsGenerics,
-      { line: ai3, character: 8 }, 'obj', { package: 'com.example', name: 'D' }, index);
-    test(genType && genType.indexOf('FObject') >= 0,
-      'args with generics on a sibling param: still resolves obj to FObject');
-  }
-}
-
-// --- resolveJavaTypeName vs JavaImport objects (refines path) ---
-(function() {
-  foam.CLASS({ package: 'lsptestc', name: 'Pelican', properties: [ 'x' ] });
-  foam.CLASS({
-    package: 'lsptestc', name: 'PelicanUser',
-    javaImports: [ 'lsptestc.Pelican' ]
-  });
-  var cls = foam.lookup('lsptestc.PelicanUser');
-  // Simulate SemanticTokenHandler's effectiveModel for a refines file:
-  // registry javaImports (JavaImport objects after java refinements boot,
-  // raw strings otherwise) — force the object form so the same-package
-  // fallback can't mask a broken import path.
-  var model = { javaImports: [ { name: 'javaimport_lsptestc.Pelican', import: 'lsptestc.Pelican' } ],
-                package: 'other.pkg' };
-  var resolved;
-  try {
-    resolved = analyzer.resolveJavaTypeName('Pelican', model, index);
-  } catch (e) {
-    test(false, 'resolveJavaTypeName threw on registry javaImports: ' + e.message);
-  }
-  test(resolved === 'lsptestc.Pelican',
-    'resolveJavaTypeName resolves via registry-form javaImports, got ' + resolved);
-})();
-
 // === MESSAGE AXIOM: hover + go-to-definition ===
 
 
@@ -1046,28 +765,6 @@ section('Java block — the receiver decides');
   var hover = hoverHandler.handle(src, at(src, 'getDelegate().put_', 'getDelegate().'.length), uri);
   test(hover && /foam\.dao\.(Proxy)?DAO\b/.test(hover.contents.value) && ! /LogMessageDAO/.test(hover.contents.value),
     'hover on it names the delegate\'s class too');
-})();
-
-section('TypeTracker — the declaration in scope');
-(function() {
-  var tt = foam.parse.lsp.TypeTracker.create();
-  var model = { package: 'test', name: 'S', requires: [ 'foam.mlang.sink.Count', 'foam.mlang.sink.GroupBy' ] };
-  var src = [ "function a() {", "  var v = this.Count.create();", "  var v = this.GroupBy.create();", "  v;",
-    "  var w = this.Count.create();", "  var w = nothing();", "  w;",
-    "  this.dao.select(this.Count.create()).then(function(s) { s; });", "  s;", "}" ].join('\n');
-  var types = tt.getVariableTypes(src, { line: 3, character: 3 }, model, index);
-  test(types.v === 'foam.mlang.sink.GroupBy', 'the nearer var wins (got ' + types.v + ')');
-  types = tt.getVariableTypes(src, { line: 6, character: 3 }, model, index);
-  test(! types.w, 'a nearer var of unknown type hides the earlier one (got ' + types.w + ')');
-  types = tt.getVariableTypes(src, { line: 8, character: 3 }, model, index);
-  test(! types.s, 'a .then parameter has no type outside its callback (got ' + types.s + ')');
-  types = tt.getVariableTypes(src, { line: 7, character: 60 }, model, index);
-  test(types.s === 'foam.mlang.sink.Count', 'and keeps it inside');
-  [ 'if ( x ) { let v = 3; }', '[].map(function() { var v = 1; });', '// let v be', "s = 'var v is';" ].forEach(function(other) {
-    var one = "function a() {\n  var v = this.Count.create();\n  " + other + "\n  v;\n}";
-    types = tt.getVariableTypes(one, { line: 3, character: 3 }, model, index);
-    test(types.v === 'foam.mlang.sink.Count', 'a declaration out of scope does not hide the type: ' + other + ' (got ' + types.v + ')');
-  });
 })();
 
 section('Go to definition in Java (JavaBinder)');

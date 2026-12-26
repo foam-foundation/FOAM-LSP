@@ -160,16 +160,6 @@ foam.CLASS({
       return map[name] || null;
     },
 
-    function resolveClassIdFromText(text) {
-      /**
-       * Mid-edit fallback: extract the file's class id (`package.name`) by
-       * regex when no model is available. Used by handlers that need to
-       * stay useful while the user types broken code. Routes through the
-       * analyzer so the single tactical surface lives in CursorAnalyzer.
-       */
-      return this.analyzer_.resolveClassId(text);
-    },
-
     function resolveImports(uri, text, opt_line) {
       /** Imports as a flat name array. Mid-edit fallback via analyzer when no model. */
       var model = this.getModelAt(uri || '', text, opt_line == null ? 0 : opt_line);

@@ -60,6 +60,54 @@ foam.CLASS({
       }
     },
 
+    function membersAt(text, position, opt_uri) {
+      /**
+       * Whose members can be written at the position: { id, cls, key, own, model, guess }
+       * in JavaScript, { java, dot, type, model } in Java, else null.
+       */
+      var uri    = opt_uri || '';
+      var path   = require('./uri').uriToPath(uri);
+      var offset = this.analyzer.positionToOffset(text, position);
+      var start  = offset, end = offset;
+      while ( /[\w$]/.test(text.charAt(start - 1)) ) start--;
+      while ( /[\w$]/.test(text.charAt(end)) ) end++;
+      // A name stands in for the one being typed, so that the text before it reads as a whole.
+      var probe = text.slice(0, start) + '__c' + text.slice(end);
+      try {
+        var java = this.javaBinder.receiverAt(this.ended_(probe, start + 3), start + 1, path);
+        if ( java ) return { java: true, dot: java.dot, type: java.type };
+        if ( /\.java$/.test(uri) ) return null;
+        var found = this.binder.receiverAt(probe, start + 1, path);
+        return found && this.receiver_(found, text, start, position, uri);
+      } catch ( e ) {
+        require('./logError').logLspError('cannot bind ' + uri, e);
+        return null;
+      }
+    },
+
+    function ended_(text, at) {
+      /** A Java statement ends where nothing else is on its line. */
+      var rest = text.slice(at, at + 200).split('\n')[0];
+      return rest.trim() ? text : text.slice(0, at) + ';' + text.slice(at);
+    },
+
+    function receiver_(found, text, start, position, uri) {
+      var t = found.type;
+      if ( t ) return { id: t.inst || t.cls, cls: ! t.inst, key: found.key, own: found.own, model: found.model };
+      var required = found.short && this.cache.resolveRequiresMap(uri, text, position.line)[found.short];
+      if ( required ) return { id: required, cls: true, key: found.key, model: found.model, guess: 'this is what requires: names' };
+      if ( found.key ) return null;
+      // As definition: only here is the current class right more often than wrong.
+      if ( found.own ) return found.model ? { id: found.model, own: true, model: found.model, guess: '`this` is not fixed here' } : null;
+      return this.element_(text, start) ? { id: 'foam.u2.Element', model: found.model, guess: 'the chain is taken to build an Element' } : null;
+    },
+
+    function element_(text, start) {
+      /** A view builder chain (\`this.start().addClass(\`) stays an Element. */
+      var chain = this.analyzer.receiverBefore(this.analyzer.blankCode(text.substring(0, start)), start);
+      return /(^|\.)(start|startContext|end|tag|add|addClass|enableClass|style|attrs|E)\(/.test(chain || '');
+    },
+
     function java_(row) {
       var s = row.symbol;
       var type = function() {
@@ -85,10 +133,7 @@ foam.CLASS({
       if ( required ) return { id: required, guess: 'the receiver is not known; this is what requires: names' };
       // As definition: only here is the current class right more often than wrong.
       if ( row.why === 'this unknown' ) return this.current_(text, position, uri, '`this` is not fixed here');
-      // A view builder chain (`this.start().addClass(`) stays an Element.
-      var chain = row.why === 'receiver unknown' &&
-        this.analyzer.receiverBefore(this.analyzer.blankCode(text.substring(0, row.start)), row.start);
-      return /(^|\.)(start|startContext|end|tag|add|addClass|enableClass|style|attrs|E)\(/.test(chain || '') ?
+      return row.why === 'receiver unknown' && this.element_(text, row.start) ?
         { id: 'foam.u2.Element', member: s.member, guess: 'the chain is taken to build an Element' } : null;
     },
 

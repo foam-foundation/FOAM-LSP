@@ -28,6 +28,11 @@ foam.CLASS({
       value: null
     },
     {
+      name: 'memo',
+      documentation: "Set for the length of one request that asks the same members many times.",
+      value: null
+    },
+    {
       name: 'files_',
       factory: function() { return new Map(); }
     }
@@ -245,6 +250,13 @@ foam.CLASS({
     },
 
     function member(id, name) {
+      if ( ! this.memo ) return this.member_(id, name);
+      var key = id + ' ' + name, hit = this.memo.get(key);
+      if ( ! hit ) this.memo.set(key, hit = this.member_(id, name));
+      return hit;
+    },
+
+    function member_(id, name) {
       /**
        * The member `name` of a class: { state: 'yes', owner, kind, target, file, name, line, column },
        * or state 'no' (no file writes it) or 'not loaded' (a class it extends is

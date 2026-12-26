@@ -281,7 +281,7 @@ test(oneU2('8:18', 7, 'u2Reactive'), 'Semantic tokens: dynamic() carries u2React
 test(! u2Tok['9:12'] && ! u2Tok['10:14'], 'Semantic tokens: no u2 token in a comment or a string');
 
 var u2Off = foam.parse.lsp.handlers.SemanticTokenHandler.create({
-  index: h.index, cache: h.cache, typeTracker: h.typeTracker,
+  index: h.index, cache: h.cache,
   featureConfig: require('../src/FeatureConfig').load({ initOptions: { features: { 'semanticTokens.u2': false } } })
 });
 var offTok = tokensAt(u2Off.handle(u2Text, 'file:///tmp/lsptest-u2-intents.js').data);
@@ -312,7 +312,7 @@ test(lockTok['5:18'] && lockTok['5:18'][0].type === VARIABLE && lockTok['5:18'][
 test(lockTok['5:33'] && lockTok['5:33'][0].type === VARIABLE && lockTok['5:33'][0].modifiers === 0,
   'Semantic tokens: this.firstName carries no modifier: ' + JSON.stringify(lockTok['5:33']));
 var lockOff = foam.parse.lsp.handlers.SemanticTokenHandler.create({
-  index: h.index, cache: h.cache, typeTracker: h.typeTracker,
+  index: h.index, cache: h.cache,
   featureConfig: require('../src/FeatureConfig').load({ initOptions: { features: { 'semanticTokens.permissions': false } } })
 });
 var lockOffTok = tokensAt(lockOff.handle(lockText, 'file:///tmp/lsptest-permissioned.js').data);

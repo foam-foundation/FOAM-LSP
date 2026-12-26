@@ -13,7 +13,7 @@ foam.CLASS({
     'foam.parse.lsp.FileModelCache',
     'foam.parse.lsp.CursorAnalyzer',
     'foam.parse.lsp.CompletionItem',
-    'foam.parse.lsp.TypeTracker'
+    'foam.parse.lsp.NameResolver'
   ],
 
   constants: {
@@ -52,8 +52,9 @@ foam.CLASS({
     },
     {
       class: 'FObjectProperty',
-      of: 'foam.parse.lsp.TypeTracker',
-      name: 'typeTracker'
+      of: 'foam.parse.lsp.NameResolver',
+      name: 'resolver',
+      factory: function() { return this.NameResolver.create({ index: this.index, cache: this.cache }); }
     },
     {
       name: 'featureConfig',
@@ -119,68 +120,24 @@ foam.CLASS({
         if ( libItems ) return libItems;
       }
 
-      // Detect context: this.X.create({ ▊ }) — on the same line
-      var createMatch = prefix.match(/this\.(\w+)\.create\(\s*\{\s*\w*$/);
-      if ( createMatch ) {
-        return this.handleCreateCompletion(text, createMatch[1], position, opt_uri);
-      }
-
-      // Detect context: ClassName.create({ ▊ }) — full class name, same line
-      var fullCreateMatch = prefix.match(/([\w.]+)\.create\(\s*\{\s*\w*$/);
-      if ( fullCreateMatch ) {
-        var classId = fullCreateMatch[1];
-        var resolved = this.cache.resolveShortName(opt_uri, text, classId, position.line) || classId;
-        if ( this.index.classExists(resolved) ) {
-          return this.getClassPropertyItems(resolved);
-        }
-      }
-
-      // Detect context: cursor INSIDE a .create({ ... }) block on a separate line
-      var createCtx = this.analyzer.findCreateContext(text, position.line, this.cache, this.index, opt_uri);
-      if ( createCtx ) {
-        return this.getClassPropertyItems(createCtx);
-      }
-
-      // Detect context: x. ▊ where x is a typed variable from .create()
-      var varMatch = prefix.match(/(\w+)\.\w*$/);
-      if ( varMatch && varMatch[1] !== 'this' && varMatch[1] !== 'foam' ) {
-        var model = this.cache.getModelAt(opt_uri || '', text, position.line);
-        var varType = this.typeTracker ? this.typeTracker.resolveVariableType(text, position, varMatch[1], model, this.index) : null;
-        if ( varType ) {
-          return this.getClassMemberItems(varType);
-        }
-      }
-
-      // Detect context: this.RequiredClass. ▊ — suggest create() and class constants
-      var reqClassMatch = prefix.match(/this\.([A-Z]\w*)\.\w*$/);
-      if ( reqClassMatch ) {
-        var requiresMap = this.cache.resolveRequiresMap(opt_uri, text, position.line);
-        var fullId = requiresMap[reqClassMatch[1]];
-        if ( fullId && this.index.classExists(fullId) ) {
-          return this.getRequiredClassItems(fullId);
-        }
-      }
-
-      // Detect context: this. ▊ — suggest members + requires + imports
-      if ( /this\.\w*$/.test(prefix) ) {
-        return this.handleThisCompletion(text, position, opt_uri);
-      }
-
-      return { isIncomplete: false, items: [] };
+      var r = this.resolver.membersAt(text, position, opt_uri);
+      if ( ! r || r.java ) return { isIncomplete: false, items: [] };
+      var list = r.key ? this.getClassPropertyItems(r.id) :
+        r.own && r.id === r.model ? this.handleThisCompletion(text, position, opt_uri, r.id) :
+        r.cls ? this.getRequiredClassItems(r.id) : this.getClassMemberItems(r.id);
+      if ( r.guess ) list.items.forEach(this.markGuess_.bind(this, r.guess));
+      return list;
     },
 
-    function handleThisCompletion(text, position, opt_uri) {
+    function markGuess_(why, item) {
+      var doc  = item.documentation;
+      var said = doc && doc.value !== undefined ? doc.value : doc || '';
+      item.documentation = { kind: 'markdown', value: ( said ? said + '\n\n' : '' ) + '*Guess: ' + why + '*' };
+    },
+
+    function handleThisCompletion(text, position, opt_uri, classId) {
       /** Suggest: own properties, methods, actions, required classes, imports. */
       var model = this.cache.getModelAt(opt_uri || '', text, position.line);
-      var classId = this.cache.getClassId(model);
-
-      // Mid-edit fallback: when the file fails to eval (broken body like
-      // `this.` with nothing after it), classId stays null. Route to the
-      // cache's text-regex fallback so completions keep working. A
-      // grammar-driven axiom extractor will replace this fallback.
-      if ( ! classId ) {
-        classId = this.cache.resolveClassIdFromText(text);
-      }
 
       var items = [];
 
@@ -252,7 +209,7 @@ foam.CLASS({
         ! ( model && model.type_ === 'LIB' );
       if ( autoRequire ) {
         var line    = text.split('\n')[position.line] || '';
-        var partial = /this\.(\w*)$/.exec(line.substring(0, position.character))[1];
+        var partial = /\w*$/.exec(line.substring(0, position.character))[0];
         var extra   = this.autoRequireItems_(text, position, partial, requiresMap, classId, model, opt_uri);
         for ( var i = 0 ; i < extra.length ; i++ ) items.push(extra[i]);
       }
@@ -681,13 +638,6 @@ foam.CLASS({
       var callIndent = this.lineIndent_(text, callOffset);
       return keyIndent.length > callIndent.length && keyIndent.indexOf(callIndent) === 0
         ? keyIndent.substring(callIndent.length) : '  ';
-    },
-
-    function handleCreateCompletion(text, shortName, position, opt_uri) {
-      /** Resolve short name from requires, then suggest its properties. */
-      var fullId = this.cache.resolveShortName(opt_uri, text, shortName, position ? position.line : 0);
-      if ( ! fullId ) return { isIncomplete: false, items: [] };
-      return this.getClassPropertyItems(fullId);
     },
 
     function instantiationValueItems_(text, position, opt_uri) {

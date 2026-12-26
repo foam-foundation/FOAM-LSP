@@ -29,6 +29,11 @@ foam.CLASS({
     {
       name: 'world',
       factory: function() { return this.World.create({ index: this.index }); }
+    },
+    {
+      name: 'scopes_',
+      documentation: 'What scan_ found in each function node.',
+      factory: function() { return new WeakMap(); }
     }
   ],
 
@@ -53,6 +58,72 @@ foam.CLASS({
       }
       this.world.opened = this.last_;
       return require('../lib/read/tree').at(this.last_.root, offset);
+    },
+
+    function receiverAt(text, offset, path) {
+      /**
+       * What stands before the name at \`offset\`: { model, key, own, short, type }, \`type\` as
+       * typeOf_ gives it. \`key\` is a name written as a key of create(), \`own\` a member of
+       * this or self, \`short\` the X of a \`this.X\` receiver. Null where the name is neither.
+       */
+      var nodes = this.nodesAt_(text, offset, path);
+      var node = nodes[nodes.length - 1], parent = nodes[nodes.length - 2];
+      if ( node.type !== 'Identifier' || ! parent ) return null;
+      var model = this.modelAt_(nodes), id = model && model.id;
+      if ( parent.type === 'MemberExpression' && parent.property === node && ! parent.computed ) {
+        var dotted = this.dotted_(parent.object, nodes), whole = dotted && this.world.classId(dotted);
+        if ( whole ) return { model: id, type: { cls: whole } };
+        return { model: id, own: this.isOwn_(parent.object), short: this.shortName_(parent.object),
+          type: this.typeOf_(parent.object, nodes.slice(0, -2)) };
+      }
+      var object = nodes[nodes.length - 3], call = nodes[nodes.length - 4];
+      // acorn gives a shorthand's value a node of its own.
+      if ( parent.type !== 'Property' || parent.key !== node && ! parent.shorthand || ! call || call.type !== 'CallExpression' ) return null;
+      var c = call.callee;
+      if ( call.arguments[0] !== object || c.type !== 'MemberExpression' || c.property.name !== 'create' ) return null;
+      var t = this.typeOf_(c.object, nodes.slice(0, -3));
+      return { model: id, key: true, short: this.shortName_(c.object), type: t && t.cls ? t : null };
+    },
+
+    function isOwn_(expr) {
+      return expr.type === 'ThisExpression' || expr.name === 'self';
+    },
+
+    function shortName_(expr) {
+      return expr.type === 'MemberExpression' && ! expr.computed && this.isOwn_(expr.object) ? expr.property.name : null;
+    },
+
+    function occurrences(text, path) {
+      /**
+       * The rows of every name of the file read through a value: each member after a dot, and
+       * each variable whose class is written ({ local: true, declaration }).
+       */
+      this.nodesAt_(text, 0, path);
+      var tree = require('../lib/read/tree'), out = [], at = [];
+      var stack = [ { node: this.last_.root, depth: 0 } ];
+      // One request: a member is looked up once.
+      this.world.memo = new Map();
+      try {
+        while ( stack.length ) {
+          var item = stack.pop(), node = item.node;
+          at.length = item.depth;
+          at.push(node);
+          var parent = at[at.length - 2];
+          if ( node.type === 'MemberExpression' && ! node.computed ) {
+            var row = this.memberAccess_(at.concat(node.property));
+            var model = row && row.why === 'this unknown' && this.modelAt_(at);
+            if ( model && model.id ) row = this.memberRow_(node.property, model.id, node.property.name, 'ref');
+            if ( row ) out.push(row);
+          } else if ( node.type === 'Identifier' && parent && ! ( parent.type === 'Property' && parent.key === node ) &&
+                      ! ( parent.type === 'MemberExpression' && parent.property === node && ! parent.computed ) && this.local_(node, at, new Set()) ) {
+            out.push({ start: node.start, end: node.end, local: true, declaration: parent.type === 'VariableDeclarator' && parent.id === node });
+          }
+          tree.children(node).forEach(function(c) { stack.push({ node: c, depth: item.depth + 1 }); });
+        }
+      } finally {
+        this.world.memo = null;
+      }
+      return out;
     },
 
     function nameAt(text, offset, path) {
@@ -175,7 +246,7 @@ foam.CLASS({
         var fn = path[i];
         if ( fn.type !== 'FunctionExpression' && fn.type !== 'FunctionDeclaration' ) continue;
         var up = path[i - 1];
-        if ( model && this.isMemberFunction_(path, i, model) ) return { inst: model.id };
+        if ( model && model.id && this.isMemberFunction_(path, i, model) ) return { inst: model.id };
         if ( up.type === 'CallExpression' && up.arguments.indexOf(fn) !== -1 ) {
           var c = up.callee, name = c.type === 'MemberExpression' && c.property.name;
           if ( this.SAME_THIS_CALLS.indexOf(name) !== -1 && c.object.type !== 'CallExpression' ) return this.typeOf_(c.object, path.slice(0, i - 1));
@@ -255,19 +326,33 @@ foam.CLASS({
 
     function declared_(fn, name) {
       /** { writes: [ value ] } when `fn` itself declares `name`, else null. */
+      var names = this.scopes_.get(fn);
+      if ( ! names ) this.scopes_.set(fn, names = this.scan_(fn));
+      var found = names.get(name);
+      return found && found.declared ? found : null;
+    },
+
+    function scan_(fn) {
+      /** name → { declared, writes } for the names `fn` declares or assigns. */
       var tree = require('../lib/read/tree');
-      var declared = false, writes = [], stack = [ { node: fn.body || fn, inner: false } ];
+      var names = new Map(), stack = [ { node: fn.body || fn, inner: false } ];
+      var of = function(name) {
+        var n = names.get(name);
+        if ( ! n ) names.set(name, n = { declared: false, writes: [] });
+        return n;
+      };
       while ( stack.length ) {
         var item = stack.pop(), node = item.node, inner = item.inner;
-        if ( node.type === 'VariableDeclarator' && ! inner && node.id.name === name ) {
-          declared = true;
-          if ( node.init ) writes.push(node.init);
+        if ( node.type === 'VariableDeclarator' && ! inner ) {
+          var n = of(node.id.name);
+          n.declared = true;
+          if ( node.init ) n.writes.push(node.init);
         }
-        if ( node.type === 'AssignmentExpression' && node.left.type === 'Identifier' && node.left.name === name ) writes.push(node.right);
+        if ( node.type === 'AssignmentExpression' && node.left.type === 'Identifier' ) of(node.left.name).writes.push(node.right);
         if ( /Function/.test(node.type) ) inner = true;
         tree.children(node).forEach(function(c) { stack.push({ node: c, inner: inner }); });
       }
-      return declared ? { writes: writes } : null;
+      return names;
     },
 
     function argType_(name, path) {

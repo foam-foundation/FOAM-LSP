@@ -12,7 +12,7 @@
 var h = require('./_harness');
 var test = h.test, section = h.section;
 var index = h.index, grammar = h.grammar;
-var cache = h.cache, typeTracker = h.typeTracker, analyzer = h.analyzer;
+var cache = h.cache, analyzer = h.analyzer;
 var completionHandler = h.completionHandler, memberHandler = h.memberHandler;
 var hoverHandler = h.hoverHandler, diagHandler = h.diagHandler;
 var defHandler = h.defHandler, semanticHandler = h.semanticHandler;
@@ -379,52 +379,6 @@ if ( enumCandidates.length === 0 ) {
 
 // === CSS TOKEN RESOLVER — REVERSE LOOKUP ===
 
-
-// === CREATE CONTEXT (DEEP + STRINGS + COMMENTS) ===
-section('findCreateContext — method-body resilience');
-
-var ca = foam.parse.lsp.CursorAnalyzer.create();
-
-// Deep-nested: cursor 30 lines below the .create(
-var deep = [
-  "foam.CLASS({",
-  "  package: 'test',",
-  "  name: 'X',",
-  "  requires: [ 'foam.u2.Element' ],",
-  "  methods: [",
-  "    function m() {",
-  "      var e = this.Element.create({"
-];
-for ( var pad = 0 ; pad < 25 ; pad++ ) deep.push("        // filler " + pad);
-deep.push("        ");  // cursor line
-deep.push("      });");
-deep.push("    }");
-deep.push("  ]");
-deep.push("});");
-var deepText = deep.join('\n');
-var deepLines = deepText.split('\n');
-var cursorLine = 6 + 25; // last filler → cursor line right after, offset from pad
-var deepCtx = ca.findCreateContext(deepText, cursorLine, cache, index);
-test(deepCtx === 'foam.u2.Element',
-  'findCreateContext: resolves 30+ lines below opening .create( (old limit was 20)');
-
-// String with `{` inside shouldn't fool the scanner
-var strText = [
-  "foam.CLASS({",
-  "  requires: [ 'foam.u2.Element' ],",
-  "  methods: [ function m() {",
-  "    var msg = 'hello { weird } string';",
-  "    this.Element.create({",
-  "      foo: 'bar'",
-  "    });",
-  "  } ]",
-  "});"
-].join('\n');
-var strLines = strText.split('\n');
-// Cursor line 5 is `      foo: 'bar'` — inside the create
-var strCtx = ca.findCreateContext(strText, 5, cache, index);
-test(strCtx === 'foam.u2.Element',
-  'findCreateContext: ignores braces inside string literals');
 
 // === CSS token autocomplete inside css: blocks (issue #5032) ===
 section('CompletionHandler — CSS token completions');
@@ -1181,7 +1135,4 @@ section('CompletionHandler — after a closed requires');
   var src = "foam.CLASS({\n  properties: [\n    {\n      class: 'String',\n      // don't\n      ";
   test(completionHandler.findEnclosingBracePos_(src, src.length) === src.indexOf('{\n      class'),
     'the enclosing brace is found past a comment with a quote');
-  var made = "foam.CLASS({\n  requires: [ 'foam.dao.ArraySink' ],\n  methods: [ function f() {\n    this.ArraySink.create({\n      // a } here\n      \n    });\n  } ]\n});";
-  test(analyzer.findCreateContext(made, 5, cache, index) === 'foam.dao.ArraySink',
-    'a } in a comment does not close a create({');
 })();

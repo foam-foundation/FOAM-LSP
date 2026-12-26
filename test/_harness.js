@@ -150,7 +150,7 @@ var TEST_FILES = [
 ];
 
 // Shared FOAM LSP instances. The original monolithic test file relied
-// on vars like `cache`, `typeTracker`, `analyzer`, `defHandler` being
+// on vars like `cache`, `analyzer`, `defHandler` being
 // declared in one section and referenced by tests 1000+ lines later. After
 // the category split those tests live in different modules, so every
 // shared instance must be instantiated once here and pulled from each
@@ -158,7 +158,6 @@ var TEST_FILES = [
 var index             = foam.parse.lsp.FoamIndex.create();
 var grammar           = foam.parse.lsp.FoamClassGrammar.create({ index: index });
 var cache             = foam.parse.lsp.FileModelCache.create();
-var typeTracker       = foam.parse.lsp.TypeTracker.create({ cache: cache });
 var analyzer          = foam.parse.lsp.CursorAnalyzer.create();
 var completionHandler = foam.parse.lsp.handlers.CompletionHandler.create({ index: index, grammar: grammar });
 var memberHandler     = foam.parse.lsp.handlers.MemberCompletionHandler.create({ index: index });
@@ -168,7 +167,7 @@ var hoverHandler      = foam.parse.lsp.handlers.HoverHandler.create({ index: ind
 var diagHandler       = foam.parse.lsp.handlers.DiagnosticsHandler.create({ index: index });
 var i18nHandler       = foam.parse.lsp.handlers.I18nHandler.create({ index: index, cache: cache });
 var defHandler        = foam.parse.lsp.handlers.DefinitionHandler.create({ index: index });
-var semanticHandler   = foam.parse.lsp.handlers.SemanticTokenHandler.create({ index: index, cache: cache, typeTracker: typeTracker });
+var semanticHandler   = foam.parse.lsp.handlers.SemanticTokenHandler.create({ index: index, cache: cache });
 
 module.exports = {
   roots:             roots,
@@ -184,7 +183,6 @@ module.exports = {
   index:             index,
   grammar:           grammar,
   cache:             cache,
-  typeTracker:       typeTracker,
   analyzer:          analyzer,
   completionHandler: completionHandler,
   memberHandler:     memberHandler,

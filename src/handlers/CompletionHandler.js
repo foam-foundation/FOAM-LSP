@@ -15,6 +15,7 @@ foam.CLASS({
     'foam.parse.lsp.CursorAnalyzer',
     'foam.parse.lsp.CursorSentinel',
     'foam.parse.lsp.CompletionItem',
+    'foam.parse.lsp.NameResolver',
     'foam.parse.StringPStream'
   ],
 
@@ -107,6 +108,12 @@ foam.CLASS({
       class: 'FObjectProperty',
       of: 'foam.parse.lsp.CSSTokenResolver',
       name: 'cssTokenResolver'
+    },
+    {
+      class: 'FObjectProperty',
+      of: 'foam.parse.lsp.NameResolver',
+      name: 'resolver',
+      factory: function() { return this.NameResolver.create({ index: this.index, cache: this.cache }); }
     },
     {
       name: 'completionItemSupport',
@@ -1006,121 +1013,29 @@ foam.CLASS({
     },
 
     function javaBlockCompletion_(text, position, lines, prefix, opt_uri) {
-      /**
-       * Suggest getter/setter methods when cursor is inside a Java code block.
-       * Uses shared getBacktickBlockContext for block detection.
-       */
-      var blockCtx = this.analyzer.getBacktickBlockContext(text, position);
-      if ( ! blockCtx || blockCtx.blockKey === 'css' ) return null;
-      // blockCtx.blockKey is one of: javaCode, javaPreSet, javaPostSet, javaFactory, javaGetter
-
-      // User is typing inside a Java code block
-      var model = this.cache.getModelAt(opt_uri || '', text, position.line);
-
-      var targetClassId = null;
-      var getSet, partial;
-
-      // Empty line or just whitespace inside Java block — suggest all getters and setters
-      var trimmedPrefix = prefix.trim();
-      if ( trimmedPrefix === '' ) {
-        if ( model ) {
-          getSet = 'both';
-          partial = '';
-          targetClassId = this.cache.getClassId(model);
-        }
-      }
-
-      // Check for get/set/is prefix — either bare (getCreatedBy, getcre) or on a variable (user.get)
-      // Also trigger on variable. (dot with no prefix yet) or variable.g/ge partial
-      var varGetSet = prefix.match(/(\w+)\.(get|set|is)(\w*)$/);
-      var varDot = ! varGetSet ? prefix.match(/(\w+)\.(\w*)$/) : null;
-      var bareGetSet = prefix.match(/(?:^|[\s(=!&|,])(?:return\s+)?(get|set|is)(\w*)$/);
-
-      if ( ! targetClassId && ! varGetSet && ! varDot && ! bareGetSet ) return null;
-
-      if ( varGetSet ) {
-        // variable.getX — resolve the variable's type from Java declarations
-        var javaVarName = varGetSet[1];
-        getSet = varGetSet[2];
-        partial = varGetSet[3] ? varGetSet[3].toLowerCase() : '';
-        targetClassId = this.analyzer.resolveJavaVariableType(text, position, javaVarName, model, this.index);
-      } else if ( varDot ) {
-        // variable. or variable.g or variable.ge — resolve type, show all getters+setters
-        var javaVarName = varDot[1];
-        var dotPartial = varDot[2] ? varDot[2].toLowerCase() : '';
-        targetClassId = this.analyzer.resolveJavaVariableType(text, position, javaVarName, model, this.index);
-        if ( targetClassId ) {
-          // Show both getters and setters, filtered by the partial after the dot
-          getSet = 'both';
-          partial = dotPartial;
-        }
-      }
-
-      if ( ! targetClassId && bareGetSet ) {
-        // Bare getX/setX — use the current model's class
-        getSet = bareGetSet[1];
-        partial = bareGetSet[2] ? bareGetSet[2].toLowerCase() : '';
-        if ( model ) {
-          targetClassId = this.cache.getClassId(model);
-        }
-      }
-
-      if ( ! targetClassId ) return null;
-
-      // Collect properties with Java types
+      /** Members of what stands before the dot in Java; with no dot, the class's getters and setters. */
+      var written = /(get|set|is)?(\w*)$/.exec(prefix);
+      var r = this.resolver.membersAt(text, position, opt_uri);
+      if ( ! r || ! r.java || ! r.type ) return null;
+      // With no receiver only an empty line, a get, a set or an is asks for members.
+      if ( ! r.dot && prefix.trim() && ! written[1] ) return null;
+      var verb = r.dot ? '' : written[1] || '', partial = written[0].toLowerCase();
+      var found = this.resolver.javaBinder.membersOf(r.type);
       var items = [];
-      var props = this.index.getProperties(targetClassId);
-
-      // Also add own model properties not yet in registry
-      if ( model ) {
-        var ownNames = {};
-        for ( var i = 0 ; i < props.length ; i++ ) ownNames[props[i].name] = true;
-        (model.properties || []).forEach(function(p) {
-          var name = typeof p === 'string' ? p : p.name;
-          if ( name && ! ownNames[name] ) {
-            props.push({ name: name, cls_: null });
-          }
-        });
-      }
-
-      for ( var i = 0 ; i < props.length ; i++ ) {
-        var p = props[i];
-        var propName = p.name;
-        var capName = propName.charAt(0).toUpperCase() + propName.substring(1);
-        var javaType = this.index.getPropertyJavaType(targetClassId, propName) || 'Object';
-        var getLabel = 'get' + capName + '()';
-        var setLabel = 'set' + capName + '(' + javaType + ')';
-
-        // Filter: for 'both' mode (variable.partial), match against full label
-        if ( partial ) {
-          var getMatches = getLabel.toLowerCase().indexOf(partial) !== -1;
-          var setMatches = setLabel.toLowerCase().indexOf(partial) !== -1;
-          if ( ! getMatches && ! setMatches ) continue;
-        }
-
-        if ( getSet === 'get' || getSet === 'is' || getSet === 'both' ) {
-          if ( ! partial || getLabel.toLowerCase().indexOf(partial) !== -1 ) {
-            items.push({
-              label: getLabel,
-              kind: 2,
-              detail: javaType + ' — ' + propName,
-              documentation: javaType + ' get' + capName + '()',
-              insertText: 'get' + capName + '()',
-              sortText: '!' + propName
-            });
-          }
-        }
-        if ( getSet === 'set' || getSet === 'both' ) {
-          if ( ! partial || setLabel.toLowerCase().indexOf(partial) !== -1 ) {
-            items.push({
-              label: setLabel,
-              kind: 2,
-              detail: 'void — ' + propName,
-              documentation: 'void set' + capName + '(' + javaType + ' val)',
-              insertText: 'set' + capName + '(',
-              sortText: '!' + propName
-            });
-          }
+      var add = function(label, detail, insert, sort, kind) {
+        if ( partial && label.toLowerCase().indexOf(partial) === -1 ) return;
+        items.push({ label: label, kind: kind, detail: detail, documentation: detail, insertText: insert, sortText: sort });
+      };
+      for ( var i = 0 ; i < found.length ; i++ ) {
+        var m = found[i];
+        if ( m.property ) {
+          var cap  = m.name.charAt(0).toUpperCase() + m.name.substring(1);
+          var type = this.index.getPropertyJavaType(m.owner, m.name) || 'Object';
+          if ( verb !== 'set' ) add('get' + cap + '()', type + ' — ' + m.name, 'get' + cap + '()', '!' + m.name, 2);
+          if ( verb !== 'get' && verb !== 'is' ) add('set' + cap + '(' + type + ')', 'void — ' + m.name, 'set' + cap + '(', '!' + m.name, 2);
+        } else if ( r.dot ) {
+          var call = m.kind === 'method';
+          add(call ? m.name + '()' : m.name, m.owner, call ? m.name + '(' : m.name, ( call ? '!1_' : '!2_' ) + m.name, call ? 2 : 21);
         }
       }
       return items;
