@@ -355,11 +355,11 @@ foam.CLASS({
        * Returns array of { name, sig, doc }.
        */
       var result = [];
-      var seen = {};
+      var seen = Object.create(null);
       var chain = this.getInheritanceChain(classId);
 
       // Collect FOAM method names to exclude (we only want Java-only methods)
-      var foamMethodNames = {};
+      var foamMethodNames = Object.create(null);
       var foamMethods = this.getMethods(classId);
       for ( var i = 0 ; i < foamMethods.length ; i++ ) foamMethodNames[foamMethods[i].name] = true;
 
@@ -777,7 +777,7 @@ foam.CLASS({
        * still resolve when the definition lives on a parent/mixin.
        */
       var out = [];
-      var seen = {};
+      var seen = Object.create(null);
       var id = classId;
       var guard = 0;
       while ( id && guard++ < 50 ) {
@@ -1713,7 +1713,7 @@ foam.CLASS({
       // completion / diagnostics). The grammar's pomFileName rule wraps
       // both quote styles in quotedAny() and emits a position-tagged msg
       // so collectAxiomPositions returns the file-entry name spans.
-      var byName = {};
+      var byName = Object.create(null);
       try {
         var grammar = this.getGrammar();
         var map     = grammar.collectAxiomPositions(pomText);
@@ -2499,7 +2499,7 @@ foam.CLASS({
        * model's own implements and refines arrays directly. Falls back to
        * runtime-only when fileText isn't provided.
        */
-      var propNames = {};
+      var propNames = Object.create(null);
 
       var props = this.getProperties(classId);
       for ( var i = 0 ; i < props.length ; i++ ) {
@@ -2547,7 +2547,7 @@ foam.CLASS({
     function getInheritedProperties(classId) {
       var cls = this.getClass(classId);
       if ( ! cls ) return [];
-      var own = {};
+      var own = Object.create(null);
       var ownProps = cls.getOwnAxiomsByClass(foam.lang.Property);
       for ( var i = 0 ; i < ownProps.length ; i++ ) own[ownProps[i].name] = true;
       var allProps = cls.getAxiomsByClass(foam.lang.Property);
@@ -3665,7 +3665,7 @@ foam.CLASS({
         // Merged short→full requires map across every class defined in one
         // file — `this.Short` anywhere in the file resolves through any of
         // its classes' requires.
-        var map = {};
+        var map = Object.create(null);
         for ( var c = 0 ; c < classIds.length ; c++ ) {
           var cls = self.getClass(classIds[c]);
           if ( ! cls || ! cls.model_ ) continue;
@@ -3878,7 +3878,7 @@ foam.CLASS({
         if ( ! cls ) continue;
 
         // Names that count as "members" — own + inherited, props + methods.
-        var memberNames = {};
+        var memberNames = Object.create(null);
         try {
           var props = cls.getAxiomsByClass(foam.lang.Property);
           for ( var p = 0 ; p < props.length ; p++ ) {
@@ -4672,7 +4672,7 @@ foam.CLASS({
         var javaImports = this.javaImportPaths(cls);
         if ( javaImports.length === 0 && ! (cls.model_ && cls.model_.package) ) continue;
 
-        var importLookup = {};
+        var importLookup = Object.create(null);
         for ( var x = 0 ; x < javaImports.length ; x++ ) {
           var imp = javaImports[x];
           if ( imp.indexOf('*') !== -1 ) continue;
@@ -4683,7 +4683,7 @@ foam.CLASS({
         self.scanJavaBlocks_(cls, function(src, axiomName) {
           CAP_IDENT.lastIndex = 0;
           var m;
-          var seenThisBlock = {};
+          var seenThisBlock = Object.create(null);
           while ( ( m = CAP_IDENT.exec(src) ) !== null ) {
             var token = m[1];
             if ( seenThisBlock[token] ) continue;
@@ -4727,7 +4727,7 @@ foam.CLASS({
       var methodAxioms = [];
       try { methodAxioms = cls.getOwnAxiomsByClass(foam.lang.Method); } catch (e) {}
       var rawMethods = model.methods || [];
-      var seenMethodNames = {};
+      var seenMethodNames = Object.create(null);
       for ( var i = 0 ; i < methodAxioms.length ; i++ ) {
         var ax = methodAxioms[i];
         var name = ax.name;
@@ -4777,7 +4777,7 @@ foam.CLASS({
       ];
       var propAxioms = [];
       try { propAxioms = cls.getOwnAxiomsByClass(foam.lang.Property); } catch (e) {}
-      var seenPropNames = {};
+      var seenPropNames = Object.create(null);
       for ( var p = 0 ; p < propAxioms.length ; p++ ) {
         var pax = propAxioms[p];
         if ( typeof pax.name !== 'string' ) continue;
@@ -4824,7 +4824,7 @@ foam.CLASS({
       // Methods, listeners, actions — FOAM axiom path first.
       for ( var g = 0 ; g < axiomGroups.length ; g++ ) {
         var grp = axiomGroups[g];
-        var seen = {};
+        var seen = Object.create(null);
         var axioms = [];
         try { axioms = cls.getOwnAxiomsByClass(grp.axiomClass); } catch (e) {}
         for ( var i = 0 ; i < axioms.length ; i++ ) {
@@ -4871,7 +4871,7 @@ foam.CLASS({
                          'assertValue', 'adapt'];
       var propAxioms  = [];
       try { propAxioms = cls.getOwnAxiomsByClass(foam.lang.Property); } catch (e) {}
-      var seenProp = {};
+      var seenProp = Object.create(null);
       for ( var p = 0 ; p < propAxioms.length ; p++ ) {
         var pax = propAxioms[p];
         seenProp[pax.name] = true;

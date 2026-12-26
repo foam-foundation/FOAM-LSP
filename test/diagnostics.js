@@ -195,6 +195,10 @@ test(unusedWarns.some(function(d) { return d.message.indexOf("'^bar'") !== -1; }
 test(! unusedWarns.some(function(d) { return d.message.indexOf("'^foo'") !== -1; }),
   'Unused ^classname: ^foo (applied via myClass) is NOT flagged');
 
+var protoCss = diagWithTokens.handle(unusedSrc.replace('^bar', '^toString'));
+test(protoCss.some(function(d) { return d.message.indexOf("'^toString'") !== -1; }),
+  'Unused ^classname: a name of Object.prototype is flagged like any other');
+
 // === issue #5092: pseudo-selector occurrences of an unused class ===
 // Every occurrence of an unused ^name gets its own diagnostic — including
 // ^name:hover / ^name p — not just the first selector it appears in.

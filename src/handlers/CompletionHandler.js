@@ -203,7 +203,7 @@ foam.CLASS({
       if ( ! classId ) return;
 
       // Build a lookup of names already suggested.
-      var seen = {};
+      var seen = Object.create(null);
       for ( var i = 0 ; i < items.length ; i++ ) {
         var label = items[i].label || '';
         var name = label.replace(/:\s*$/, '');
@@ -283,7 +283,7 @@ foam.CLASS({
           var items = [];
 
           // Also add own model properties not yet in registry
-          var propNames = {};
+          var propNames = Object.create(null);
           for ( var pi = 0 ; pi < props.length ; pi++ ) propNames[props[pi].name] = props[pi];
           (model.properties || []).forEach(function(p) {
             var name = typeof p === 'string' ? p : p.name;
@@ -291,7 +291,6 @@ foam.CLASS({
           });
 
           for ( var name in propNames ) {
-            if ( ! propNames.hasOwnProperty(name) ) continue;
             if ( partial && name.toLowerCase().indexOf(partial) === -1 ) continue;
             var p = propNames[name];
             var typeName = p.cls_ && p.cls_.model_ ? p.cls_.model_.name : 'Property';
@@ -310,7 +309,7 @@ foam.CLASS({
           // tableColumns). Not offered for searchColumns (properties only).
           if ( lineContext.lastIndexOf('tableColumns') >
                lineContext.lastIndexOf('searchColumns') ) {
-            var actionNames = {};
+            var actionNames = Object.create(null);
             var actions = this.index.getActions(classId);
             for ( var ai = 0 ; ai < actions.length ; ai++ ) actionNames[actions[ai].name] = true;
             (model.actions || []).forEach(function(a) {
@@ -556,7 +555,7 @@ foam.CLASS({
         'permissionRequired', 'cloneProperty', 'javaInfoType'
       ];
 
-      var seen = {};
+      var seen = Object.create(null);
       var keys = [];
       for ( var i = 0 ; i < staticKeys.length ; i++ ) {
         seen[staticKeys[i]] = true;
@@ -712,7 +711,7 @@ foam.CLASS({
       var lower = partial.toLowerCase();
 
       // Collect existing file names from POM to exclude
-      var existing = {};
+      var existing = Object.create(null);
       var nameRegex = /name\s*:\s*['"]([^'"]+)['"]/g;
       var nm;
       while ( ( nm = nameRegex.exec(text) ) !== null ) existing[nm[1]] = true;
@@ -785,7 +784,7 @@ foam.CLASS({
       /** Suggest Java dependencies from existing pom.js files in the project. */
       var items = [];
       var lower = partial.toLowerCase();
-      var seen = {};
+      var seen = Object.create(null);
 
       // Scan all loaded POMs for javaDependencies
       var poms = foam.poms || [];
@@ -1059,7 +1058,7 @@ foam.CLASS({
       if ( asIdx !== -1 ) partial = partial.substring(0, asIdx);
       var lower = partial.toLowerCase();
 
-      var names = {};
+      var names = Object.create(null);
 
       // Inherited axioms from the registry (if the class is already built).
       var classId = model ? this.cache.getClassId(model) : null;
@@ -1098,7 +1097,6 @@ foam.CLASS({
 
       var items = [];
       for ( var n in names ) {
-        if ( ! names.hasOwnProperty(n) ) continue;
         if ( lower && n.toLowerCase().indexOf(lower) === -1 ) continue;
         items.push({
           label: n,
@@ -1185,7 +1183,7 @@ foam.CLASS({
        * We accept a sug whose start position is within ±2 OR is within ±2 of
        * the cursor with only whitespace between — "cursor-effective" window.
        */
-      var suggestions = {};
+      var suggestions = Object.create(null);
       var maxPos = 0;
 
       // Precompute: for each offset, the nearest non-whitespace positions on
