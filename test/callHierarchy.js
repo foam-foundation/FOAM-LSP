@@ -109,10 +109,9 @@ if ( realCls && index.getFilePath('foam.core.controller.ApplicationController') 
 }
 
 // === itemFor_ uses the position's own uri ===
-// A method need not live in its class's file. fclone has no JS axiom on
-// foam.core.partition.All and resolves to FObject.java; pairing that line with
-// All.js pointed at line 393 of a 34-line file.
-var javaItem = ch.itemFor_('foam.core.partition.All', 'fclone');
+// A method need not live in its class's file: the position's own uri goes with its
+// line. The method asked here is written in FObject.java only.
+var javaItem = ch.itemFor_('foam.lang.FObject', index.getJavaMethods('foam.lang.FObject')[0].name);
 test(javaItem && javaItem.uri.endsWith('.java'),
   'itemFor_: a Java-resolved method keeps the .java uri its position came from'
   + ' (got ' + ( javaItem ? javaItem.uri.split('/').pop() : 'null' ) + ')');

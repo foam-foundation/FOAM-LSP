@@ -2151,8 +2151,8 @@ foam.CLASS({
     function getSymbolPosition(classId, memberName, kind) {
       /**
        * { uri, line, character } for a class or one of its members. Member
-       * lines come from the grammar position map (single parse per file);
-       * the class line comes from getClassLine. Always returns a valid object
+       * lines come from the file's syntax tree (memberSightings_); the class
+       * line comes from getClassLine. Always returns a valid object
        * so handlers never special-case null — falls back to the class line.
        */
       var filePath = this.getFilePath(classId);
@@ -2162,8 +2162,7 @@ foam.CLASS({
       var character = 0;
 
       if ( memberName && filePath ) {
-        var rec = this.sightingFor_(
-          this.memberBucket_(this.getFilePosMap_(filePath), memberName, kind), filePath, classId);
+        var rec = this.memberPosition(filePath, classId, memberName, kind);
         if ( rec ) {
           line = rec.line; character = rec.col || 0;
         } else {
@@ -2228,44 +2227,59 @@ foam.CLASS({
       return null;
     },
 
-    function sightingFor_(rec, filePath, classId) {
+    function memberPosition(filePath, classId, memberName, kind) {
       /**
-       * A position record holds a file's first member of a name and `also` the
-       * later ones: the one inside `classId`'s own model, else the first.
+       * { line, col } where the file writes the member: in `classId`'s own model,
+       * else the first that does, else null. A file of several may repeat a name.
        */
-      if ( ! rec || ! rec.also ) return rec;
-      var models;
-      try {
-        models = this.fileModelSummary_(filePath, require('fs'));
-      } catch ( e ) {
-        require('./logError').logLspError('sightingFor_ ' + filePath, e);
-        return rec;
-      }
-      for ( var i = 0 ; i < models.length ; i++ ) {
-        var m = models[i];
-        if ( m.refines || ( m.package ? m.package + '.' : '' ) + m.name !== classId ) continue;
-        var end = i + 1 < models.length ? models[i + 1].sourceLine_ : Infinity;
-        return [ rec ].concat(rec.also).find(function(r) {
-          return r.line >= m.sourceLine_ && r.line < end;
-        }) || rec;
-      }
-      return rec;
+      var seen = this.memberSightings_(filePath, memberName, kind);
+      return seen.find(function(r) { return r.id === classId; }) || seen[0] || null;
     },
 
-    function memberBucket_(posMap, memberName, kind) {
+    function memberSightings_(filePath, memberName, kind) {
       /**
-       * The position-map record for a member, or null. Bucket by LSP symbol
-       * kind: 7=Property, 6=Method, 22=EnumMember, 24=Action/Listener — 24 is
-       * not msg-tagged by the grammar, so it reads the method bucket.
+       * Where a file writes the member, one row per model that does: { id, refines,
+       * line, col }. Kinds are LSP's (7=Property, 6=Method, 22=EnumMember,
+       * 24=Action or Listener) and 'messages'. Cached on the file's mtime, so an edit made outside
+       * the editor is seen.
        */
-      if ( ! posMap ) return null;
-      var bucket =
-        kind === 7  ? posMap.property :
-        kind === 22 ? posMap.value    :
-        posMap.method;
-      var rec = bucket && bucket[memberName];
-      if ( ! rec && kind === 24 && posMap.method ) rec = posMap.method[memberName];
-      return rec || null;
+      var fs_ = require('fs'), mtime;
+      try { mtime = fs_.statSync(filePath).mtimeMs; }
+      catch ( e ) { return []; }
+      if ( ! this.memberCache_ ) this.memberCache_ = {};
+      var entry = this.memberCache_[filePath];
+      if ( ! entry || entry.mtimeMs !== mtime ) {
+        try {
+          var text = fs_.readFileSync(filePath, 'utf8');
+          var outline = require('../lib/read/outline'), lineOf = require('../lib/read/declarations').lines(text);
+          var cache = foam.parse.lsp.FileModelCache.create();
+          entry = this.memberCache_[filePath] = { mtimeMs: mtime, models: cache.parseFileModels(text).map(function(m) {
+            var members = {};
+            [ 'properties', 'methods', 'values', 'actions', 'listeners', 'messages' ].forEach(function(key) {
+              members[key] = outline.members(m, key).map(function(e) {
+                return { name: e.name, line: lineOf(e.nameStart), col: e.nameStart - text.lastIndexOf('\n', e.nameStart) - 1 };
+              });
+            });
+            return { id: m.refines ? null : cache.getClassId(m), refines: m.refines, line: m.sourceLine_, members: members };
+          }) };
+        } catch ( e ) {
+          require('./logError').logLspError('member positions ' + filePath, e);
+          return [];
+        }
+      }
+      var keys = kind === 'messages' ? [ 'messages' ] : kind === 7 ? [ 'properties' ] : kind === 22 ? [ 'values' ] :
+        kind === 24 ? [ 'actions', 'listeners', 'methods' ] : [ 'methods', 'listeners' ];
+      var out = [];
+      entry.models.forEach(function(m) {
+        for ( var i = 0 ; i < keys.length ; i++ ) {
+          var hit = m.members[keys[i]].find(function(e) { return e.name === memberName; });
+          if ( hit ) {
+            out.push({ id: m.id, refines: m.refines, modelLine: m.line, line: hit.line, col: hit.col });
+            return;
+          }
+        }
+      });
+      return out;
     },
 
     function dropRefinementsFrom_(filePath) {
@@ -2309,15 +2323,9 @@ foam.CLASS({
       /**
        * { uri, line, character } of a member declared in a REFINEMENT of
        * `classId`, or null. Refinements are indexed by target at file-index
-       * build time; each carries the line range of its own model.
-       *
-       * The range matters. A position map covers a whole file, and a
-       * refinement usually shares its file with the class that motivated it —
-       * ActionView.js holds both `ActionEnumRefinement` (refining
-       * foam.lang.Action) and `ActionView` itself, and both declare
-       * `buttonStyle`. Without the range check the first name-match in the
-       * file wins, which is how you get an answer that is in the right file
-       * and on the wrong line.
+       * build time; each carries the line of its own model, which tells it from
+       * the class that shares its file (ActionView.js declares `buttonStyle` both
+       * in ActionView and in its refinement of foam.lang.Action).
        */
       if ( ! this.fileIndex_ ) this.buildFileIndex();
       var refs = this.refinementIndex_ && this.refinementIndex_[classId];
@@ -2325,17 +2333,8 @@ foam.CLASS({
 
       for ( var i = 0 ; i < refs.length ; i++ ) {
         var r   = refs[i];
-        var rec = this.memberBucket_(this.getFilePosMap_(r.path), memberName, kind);
-        if ( ! rec ) continue;
-        // A name declared once per refinement in the same file yields one
-        // record plus its `also` siblings; only one of them is in this
-        // refinement's range.
-        var sightings = rec.also ? [ rec ].concat(rec.also) : [ rec ];
-        for ( var s = 0 ; s < sightings.length ; s++ ) {
-          var sr = sightings[s];
-          if ( sr.line < r.line || sr.line >= r.endLine ) continue;
-          return { uri: 'file://' + r.path, line: sr.line, character: sr.col || 0 };
-        }
+        var rec = this.memberSightings_(r.path, memberName, kind).find(function(s) { return s.modelLine === r.line; });
+        if ( rec ) return { uri: 'file://' + r.path, line: rec.line, character: rec.col };
       }
       return null;
     },

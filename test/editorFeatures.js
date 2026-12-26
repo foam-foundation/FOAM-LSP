@@ -140,16 +140,18 @@ test(twoFactorHits.length > 0 && twoFactorHits[0].location.uri.indexOf('UserRefi
   + ' (got ' + ( twoFactorHits.length ? twoFactorHits[0].location.uri.split('/').pop() + ':'
     + twoFactorHits[0].location.range.start.line : 'no hit' ) + ')');
 
-// The same discard broke the Java side long before refinements existed:
-// fclone has no JS axiom on foam.core.partition.All and resolves to FObject.java.
+// A method written only in javaCode is written in the .js; one only in the sibling
+// .java has no other place.
 var fcloneHits = wsSymbolHandler.handle('fclone').filter(function(sym) {
   return sym.name === 'fclone' && sym.containerName === 'foam.core.partition.All';
 });
-test(fcloneHits.length > 0 && fcloneHits[0].location.uri.endsWith('.java'),
-  'WorkspaceSymbol: a Java-resolved member points at the .java file, not the .js'
-  + ' (got ' + ( fcloneHits.length ? fcloneHits[0].location.uri.split('/').pop() : 'no hit' ) + ')');
+test(fcloneHits.length > 0 && fcloneHits[0].location.uri.endsWith('/All.js') && fcloneHits[0].location.range.start.line === 18,
+  'WorkspaceSymbol: a method with javaCode only is at its name in the .js');
+var javaName = index.getJavaMethods('foam.lang.FObject')[0].name;
+var javaOnly = index.getSymbolPosition('foam.lang.FObject', javaName, 6);
+test(javaOnly.uri.endsWith('/FObject.java') && javaOnly.line > 0,
+  'a method the .js does not write resolves into the sibling .java: ' + javaName + ' ' + JSON.stringify(javaOnly));
 
-// Empty index → empty results (no crash).
 var emptyIndex = foam.parse.lsp.FoamIndex.create();
 var emptyHandler = foam.parse.lsp.handlers.WorkspaceSymbolHandler.create({ index: emptyIndex });
 var none = emptyHandler.handle('Anything');
