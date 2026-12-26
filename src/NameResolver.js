@@ -74,7 +74,7 @@ foam.CLASS({
       // A name stands in for the one being typed, so that the text before it reads as a whole.
       var probe = text.slice(0, start) + '__c' + text.slice(end);
       try {
-        var java = this.javaBinder.receiverAt(this.closed_(this.ended_(probe, start + 3), start), start + 1, path);
+        var java = this.javaBinder.receiverAt(this.closed_(probe, start), start + 1, path);
         if ( java ) return { java: true, dot: java.dot, type: java.type };
         if ( /\.java$/.test(uri) ) return null;
         var found = this.binder.receiverAt(probe, start + 1, path);
@@ -83,12 +83,6 @@ foam.CLASS({
         require('./logError').logLspError('cannot bind ' + uri, e);
         return null;
       }
-    },
-
-    function ended_(text, at) {
-      /** A Java statement ends where nothing else is on its line. */
-      var rest = text.slice(at, at + 200).split('\n')[0];
-      return rest.trim() ? text : text.slice(0, at) + ';' + text.slice(at);
     },
 
     function closed_(text, at) {

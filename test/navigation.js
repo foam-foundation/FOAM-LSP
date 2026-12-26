@@ -1280,11 +1280,12 @@ section('Semantic tokens — the receiver decides');
     "  imports: [ 'userDAO' ],",
     "  properties: [ 'title' ],",
     "  constants: { LIMIT: 1 },",
+    "  actions: [ function go() {} ],",
     "  methods: [",
     "    function f(q) {",
     "      var s = this.Suggestion.create();",
     "      s.category; s.toString(); q.category;",
-    "      this.LIMIT; this.userDAO; this.TITLE;",
+    "      this.LIMIT; this.userDAO; this.TITLE; this.GO; this.go();",
     "      [ 1 ].forEach(function() { this.title; });",
     "    },",
     "    { name: 'g', javaCode: `",
@@ -1313,6 +1314,8 @@ section('Semantic tokens — the receiver decides');
   is('this.', 'LIMIT', '2/0', 'a constant');
   is('this.', 'userDAO', '2/2', 'an import is readonly');
   is('this.', 'TITLE', '2/0', 'the property object');
+  is('this.', 'GO', '2/0', 'the action object is no call');
+  is('this.', 'go', '8/0', 'an action');
   is('{ this.', 'title', '2/0', 'where `this` is not fixed, the current class');
   is('new foam.core.auth.User.', 'Builder', '0/0', 'Java: a class after new is no method');
   is(').', 'setEmail', '8/0', 'Java: a setter');

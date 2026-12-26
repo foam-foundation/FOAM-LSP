@@ -1178,6 +1178,9 @@ section('Member completion — the receiver decides');
   test(names(method("foo.^")).length === 0, 'an unknown receiver lists nothing');
   test(names(method("var v = nothing();\n      v.^")).length === 0, 'nor does a variable of no written class');
 
+  test(names(method("var s = this.Suggestion.create();\n      [ 1 ].forEach(function() { s = this.Count.create(); s.^ });")).length === 0,
+    'a variable also written in a callback has no one class');
+
   // Guesses, each said in the item.
   var loose = method("[ 1 ].forEach(function() { this.^ });");
   has(loose, 'title', 'where `this` is not fixed, the current class');
@@ -1213,7 +1216,8 @@ section('Member completion — the receiver decides');
   has(java('User u = null;\nu.^').replace(/\n      `[^]*$/, ''), 'getEmail', 'Java: the template cut at the cursor');
   has("foam.CLASS({\n  package: 'mc',\n  name: 'Fix',\n  methods: [\n    {\n      name: 'run',\n      javaCode: `\nif ( true ) {\n  foam.core.auth.User u = null;\n  u.^",
     'getEmail', 'Java: cut inside a block indented less than the model');
-  has(java('u.^\nfoam.core.auth.User v = null;').replace('u.^', 'foam.core.auth.User u = null;\nu.^'), 'getEmail',
-    'Java: a half typed line before a declaration');
+  has(java('User u = null;\nu.^\nUser v = null;'), 'getEmail', 'Java: a half typed line before a declaration');
+  has("foam.CLASS({\n  package: 'mc', name: 'Child', extends: 'foam.core.auth.User',\n  methods: [\n    { name: 'run', javaCode: `this.^` }\n  ]\n});",
+    'getEmail', 'Java: a class FOAM did not load has what it extends');
   has(java('get^', "  properties: [ 'title' ],\n"), 'getTitle', 'Java: a bare get lists the class\'s own');
 })();
