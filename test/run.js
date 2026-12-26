@@ -44,6 +44,23 @@ var toRun = requested.length ?
   CATEGORIES.filter(function(c){ return requested.indexOf(c) !== -1; }) :
   CATEGORIES.filter(function(c){ return OPT_IN.indexOf(c) === -1; });
 
+// This run's temp folder, for this process and every one it starts: two runs at once
+// no longer write the same fixed file names. The name is short because a unix socket
+// path under it must stay within macOS' 104 characters.
+(function ownTmp() {
+  var fs = require('fs'), path = require('path');
+  var base = require('os').tmpdir(), prefix = 'frun-';
+  // Ctrl+C skips the exit handler below: remove what a stopped run left an hour ago or more.
+  fs.readdirSync(base).forEach(function(name) {
+    if ( name.indexOf(prefix) !== 0 ) return;
+    var old = path.join(base, name), st = fs.statSync(old, { throwIfNoEntry: false });
+    if ( st && Date.now() - st.mtimeMs > 3600000 ) fs.rmSync(old, { recursive: true, force: true });
+  });
+  var dir = fs.mkdtempSync(path.join(base, prefix));
+  process.env.TMPDIR = process.env.TEMP = process.env.TMP = dir;
+  process.on('exit', function() { fs.rmSync(dir, { recursive: true, force: true }); });
+})();
+
 // The suite opens thousands of the checkout's sources, in this process and in
 // every one it starts: they all come from one file (lib/textStore.js), which
 // serves a text only while the file on disk is unchanged. FOAM_LSP_NO_CACHE=1
@@ -53,17 +70,8 @@ function serveTexts() {
   var roots = require('../lib/resolveFoam')(process.cwd());
   return require('../lib/textStore').open(roots).then(function(store) {
     if ( ! store ) return;
-    var fs   = require('fs'), path = require('path');
-    var tmp  = require('os').tmpdir(), prefix = 'foam-lsp-suite-texts-';
-    // Ctrl+C skips the exit handler below: remove what a stopped run left. A run is killed after 4 minutes.
-    fs.readdirSync(tmp).forEach(function(name) {
-      if ( name.indexOf(prefix) !== 0 ) return;
-      var old = path.join(tmp, name), st = fs.statSync(old, { throwIfNoEntry: false });
-      if ( st && Date.now() - st.mtimeMs > 3600000 ) fs.rmSync(old, { recursive: true, force: true });
-    });
-    var dir  = fs.mkdtempSync(path.join(tmp, prefix));
-    var file = path.join(dir, 'texts.bin');
-    process.on('exit', function() { fs.rmSync(dir, { recursive: true, force: true }); });
+    var path = require('path');
+    var file = path.join(require('os').tmpdir(), 'suite-texts.bin');
     store.share(file);
     return store.close().then(function() {
       process.env.FOAM_LSP_TEST_TEXTS = file;
