@@ -159,7 +159,10 @@ foam.CLASS({
     function pomCompletion_(text, position) {
       /** Keys where a key of the pom.js goes; names, flags and dependencies where their value does. */
       var offset = this.analyzer.positionToOffset(text, position);
-      var place = require('../../lib/read/place').at(text, offset);
+      // Without the comma, a new entry typed above another reads as part of it.
+      var whole = ! /[\[,]\s*$/.test(text.slice(0, offset)) ? text :
+        text.slice(0, offset) + text.slice(offset).replace(/^(?=(\s|\/\/.*\n)*[{'"])/, ',');
+      var place = require('../../lib/read/place').at(whole, offset);
       if ( ! place ) return [];
       var path = place.path, list = path[0];
       var files = list === 'files' || list === 'javaFiles' || list === 'projects';
