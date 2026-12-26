@@ -62,44 +62,72 @@ var toRun = requested.length ?
   CATEGORIES.filter(function(c){ return requested.indexOf(c) !== -1; }) :
   CATEGORIES.filter(function(c){ return OPT_IN.indexOf(c) === -1; });
 
-var h = require('./_harness');
-
-// Each require() runs its category's tests against the shared harness.
-// Categories are synchronous by default; a category that needs async work
-// (e.g. mock-http-server tests) exports { done: <promise> } — collected
-// below so SUMMARY can't print/exit before that work finishes. Sync
-// categories export no `done` (module.exports defaults to {}), so they're
-// filtered out and change nothing about how they run.
-var pending = [];
-toRun.forEach(function(c){
-  // A category that throws while loading is one failed category, not a failed
-  // run. Without the catch the throw unwinds this forEach, every later
-  // category goes unloaded, the Promise.all below is never reached, and the
-  // process ends on an empty event loop — exit 0, no SUMMARY, and a run that
-  // covered half the suite looks the same as a green one.
-  var mod;
-  try {
-    mod = require('./' + c);
-  } catch ( e ) {
-    h.test(false, 'category ' + c + ' threw while loading — ' +
-      ( e && e.stack ? e.stack : e ));
-    return;
-  }
-  if ( mod && mod.done && typeof mod.done.then === 'function' ) pending.push(mod.done);
-});
-
-function printSummaryAndExit() {
-  h.section('SUMMARY');
-  console.error(h.counters.passes + ' passed, ' + h.counters.failures + ' failed');
-  process.exit(h.counters.failures > 0 ? 1 : 0);
+// The suite opens thousands of the checkout's sources, in this process and in
+// every one it starts: they all come from one file (lib/textStore.js), which
+// serves a text only while the file on disk is unchanged. FOAM_LSP_NO_CACHE=1
+// reads the disk.
+function serveTexts() {
+  if ( process.env.FOAM_LSP_NO_CACHE ) return Promise.resolve();
+  var roots = require('../lib/resolveFoam')(process.cwd());
+  return require('../lib/textStore').open(roots).then(function(store) {
+    if ( ! store ) return;
+    var fs   = require('fs'), path = require('path');
+    var dir  = fs.mkdtempSync(path.join(require('os').tmpdir(), 'foam-lsp-suite-texts-'));
+    var file = path.join(dir, 'texts.bin');
+    process.on('exit', function() { fs.rmSync(dir, { recursive: true, force: true }); });
+    store.share(file);
+    return store.close().then(function() {
+      process.env.FOAM_LSP_TEST_TEXTS = file;
+      var preload = path.join(__dirname, 'servedTexts.js');
+      process.env.NODE_OPTIONS = ( process.env.NODE_OPTIONS || '' ) + ' --require=' + JSON.stringify(preload);
+      require(preload);
+    });
+  });
 }
 
-// .catch guard: a category whose own async code forgets to catch its
-// rejection (unlike i18n.js, which never lets `done` reject) must not take
-// the whole run down silently — record it as a failure via the harness
-// counter and still print SUMMARY / exit non-zero, same as any other FAIL.
-Promise.all(pending).then(printSummaryAndExit, function(err) {
-  h.test(false, 'an async test category rejected — ' +
-    ( err && err.stack ? err.stack : err ));
-  printSummaryAndExit();
-});
+function runCategories() {
+  var h = require('./_harness');
+
+  // Each require() runs its category's tests against the shared harness.
+  // Categories are synchronous by default; a category that needs async work
+  // (e.g. mock-http-server tests) exports { done: <promise> } — collected
+  // below so SUMMARY can't print/exit before that work finishes. Sync
+  // categories export no `done` (module.exports defaults to {}), so they're
+  // filtered out and change nothing about how they run.
+  var pending = [];
+  toRun.forEach(function(c){
+    // A category that throws while loading is one failed category, not a failed
+    // run. Without the catch the throw unwinds this forEach, every later
+    // category goes unloaded, the Promise.all below is never reached, and the
+    // process ends on an empty event loop — exit 0, no SUMMARY, and a run that
+    // covered half the suite looks the same as a green one.
+    var mod;
+    try {
+      mod = require('./' + c);
+    } catch ( e ) {
+      h.test(false, 'category ' + c + ' threw while loading — ' +
+        ( e && e.stack ? e.stack : e ));
+      return;
+    }
+    if ( mod && mod.done && typeof mod.done.then === 'function' ) pending.push(mod.done);
+  });
+
+  function printSummaryAndExit() {
+    h.section('SUMMARY');
+    console.error(h.counters.passes + ' passed, ' + h.counters.failures + ' failed');
+    process.exit(h.counters.failures > 0 ? 1 : 0);
+  }
+
+  // .catch guard: a category whose own async code forgets to catch its
+  // rejection (unlike i18n.js, which never lets `done` reject) must not take
+  // the whole run down silently — record it as a failure via the harness
+  // counter and still print SUMMARY / exit non-zero, same as any other FAIL.
+  Promise.all(pending).then(printSummaryAndExit, function(err) {
+    h.test(false, 'an async test category rejected — ' +
+      ( err && err.stack ? err.stack : err ));
+    printSummaryAndExit();
+  });
+}
+
+// Out of the promise, so that a throw reaches uncaughtException as before.
+serveTexts().then(function() { setImmediate(runCategories); });
