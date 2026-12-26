@@ -171,7 +171,8 @@ foam.CLASS({
       /**
        * What the .js files declare, loaded or not, those under src/ and those
        * a pom lists: { classes: id -> [ { file, row } ] (lib/read/declarations'
-       * rows), children: parent id -> { child id: 'extends'|'implements' } }.
+       * rows), children: parent id -> { child id: 'extends'|'implements' },
+       * refines: id -> [ file ] }.
        * Read on the first question the registry cannot answer (about 1 s for
        * 6000 files); reindexPath reads a saved file again.
        */
@@ -202,13 +203,13 @@ foam.CLASS({
       var classes = Object.create(null), children = Object.create(null), refinements = [];
       for ( var file in this.declFiles_ ) {
         this.declFiles_[file].forEach(function(row) {
-          if ( row.refines ) refinements.push(row);
+          if ( row.refines ) refinements.push({ file: file, refines: row.refines, impl: row.impl });
           else if ( row.id && row.k !== 'LIB' ) ( classes[row.id] || ( classes[row.id] = [] ) ).push({ file: file, row: row });
         });
       }
-      this.declIndex_ = { classes: classes, children: children };
+      this.declIndex_ = { classes: classes, children: children, refines: Object.create(null) };
 
-      var self = this;
+      var self = this, refined = this.declIndex_.refines;
       var link = function(parent, child, via) {
         parent = self.declaredId_(parent);
         var list = children[parent] || ( children[parent] = Object.create(null) );
@@ -224,6 +225,7 @@ foam.CLASS({
       }
       refinements.forEach(function(row) {
         var target = self.declaredId_(row.refines);
+        ( refined[target] || ( refined[target] = [] ) ).push(row.file);
         if ( classes[target] || self.classExists(target) ) {
           ( row.impl || [] ).forEach(function(i) { link(i, target, 'implements'); });
         }
@@ -2364,6 +2366,20 @@ foam.CLASS({
       if ( ! this.fileIndex_ ) this.buildFileIndex();
       var refs = this.refinementIndex_ && this.refinementIndex_[classId];
       return refs ? refs.slice() : [];
+    },
+
+    function refinementFiles(classId) {
+      /**
+       * The files that refine the class, in the order the poms load them. A boot
+       * file's eval stops before its refinements (foam3 src/foam/lang/EndBoot.js),
+       * so those come from what the listed files declare.
+       */
+      var written = this.declarations_().refines[this.fullIdOf(classId)] || [];
+      var paths = new Set(this.getRefinements(classId).map(function(r) { return r.path; }));
+      var listed = this.pomFiles_ || {}, missed = written.filter(function(f) { return listed[f] && ! paths.has(f); });
+      if ( ! missed.length ) return Array.from(paths);
+      var order = Object.keys(listed);
+      return Array.from(paths).concat(missed).sort(function(a, b) { return order.indexOf(a) - order.indexOf(b); });
     },
 
     function refinementMemberPosition_(classId, memberName, kind) {

@@ -91,8 +91,8 @@ foam.CLASS({
     },
 
     function memberRow_(node, id, name, role) {
-      // `x$` is the slot of the property x.
-      if ( name.length > 1 && name.endsWith('$') ) name = name.slice(0, -1);
+      // `x$` is the slot of the property x, unless a member is named `x$` itself.
+      if ( name.length > 1 && name.endsWith('$') && this.world.member(id, name).state !== 'yes' ) name = name.slice(0, -1);
       var m = this.world.member(id, name);
       if ( m.state !== 'yes' ) return this.row_(node, { id: id, member: name }, role,
         m.state === 'no' ? 'no such member' : 'class not loaded');
@@ -242,7 +242,7 @@ foam.CLASS({
           var name = expr.property.name;
           if ( t.inst ) return this.world.valueType(t.inst, name);
           var m = this.world.member(t.cls, name);
-          return m.state === 'yes' && m.kind === 'values' ? { inst: t.cls } : null;
+          return m.state === 'yes' && m.kind === 'values' ? { inst: t.cls } : this.world.constantType(t.cls, name);
         }
         case 'CallExpression': {
           var c = expr.callee;
