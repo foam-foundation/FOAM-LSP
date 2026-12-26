@@ -1,0 +1,297 @@
+/**
+ * @license
+ * Copyright 2026 The FOAM Authors. All Rights Reserved.
+ * http://www.apache.org/licenses/LICENSE-2.0
+ */
+
+foam.CLASS({
+  package: 'foam.parse.lsp',
+  name: 'Binder',
+
+  documentation: `What the name at a position of a JavaScript file means, from the syntax
+    tree (lib/read) and the World. A row is { start, end, symbol: { id, member? }, role,
+    sure, why }. Only what needs no inference over the project: a name whose receiver has
+    no written class gives an unsure row that says so.`,
+
+  requires: [ 'foam.parse.lsp.World' ],
+
+  constants: {
+    // Hooks of a property that FOAM calls with the object as `this`.
+    OBJECT_HOOKS: [ 'factory', 'expression', 'adapt', 'preSet', 'postSet', 'getter', 'setter' ],
+    // Calls whose function argument FOAM runs with the same `this`.
+    SAME_THIS_CALLS: [ 'slot', 'dynamic' ],
+    // Lists of member names of the class that holds them.
+    NAME_LISTS: [ 'tableColumns', 'searchColumns', 'ids' ]
+  },
+
+  properties: [
+    { name: 'index' },
+    {
+      name: 'world',
+      factory: function() { return this.World.create({ index: this.index }); }
+    }
+  ],
+
+  methods: [
+    function at(text, offset, path) {
+      /** The row of the name at `offset` of the file at `path`, or null when there is no FOAM name there. */
+      // A request with no file has a name of its own, so the text's classes are still read.
+      path = path || '(open file)';
+      if ( ! this.last_ || this.last_.text !== text || this.last_.path !== path ) {
+        this.last_ = this.world.readText(text);
+        this.last_.path = path;
+      }
+      this.world.opened = this.last_;
+      var nodes = require('../lib/read/tree').at(this.last_.root, offset);
+      var node = nodes[nodes.length - 1], parent = nodes[nodes.length - 2];
+      if ( node.type === 'Literal' && typeof node.value === 'string' ) return this.string_(nodes, offset - node.start);
+      if ( node.type !== 'Identifier' || ! parent ) return null;
+      if ( parent.type === 'MemberExpression' && parent.property === node && ! parent.computed ) return this.memberAccess_(nodes);
+      if ( parent.type === 'Property' && parent.key === node ) return this.key_(nodes);
+      return null;
+    },
+
+    function row_(node, symbol, role, why) {
+      return { start: node.start, end: node.end, symbol: symbol, role: role, sure: ! why, why: why };
+    },
+
+    function memberRow_(node, id, name, role) {
+      // `x$` is the slot of the property x.
+      if ( name.length > 1 && name.endsWith('$') ) name = name.slice(0, -1);
+      var m = this.world.member(id, name);
+      if ( m.state !== 'yes' ) return this.row_(node, { id: id, member: name }, role,
+        m.state === 'no' ? 'no such member' : 'class not loaded');
+      if ( m.kind === 'requires' ) {
+        var target = this.world.classId(m.target);
+        if ( target ) return this.row_(node, { id: target }, role);
+      }
+      return this.row_(node, { id: id, member: name }, role);
+    },
+
+    function memberAccess_(path) {
+      var node = path[path.length - 1], expr = path[path.length - 2];
+      var dotted = this.dotted_(expr, path);
+      var whole  = dotted && this.world.classId(dotted);
+      if ( whole ) return this.row_(node, { id: whole }, 'ref');
+      var t = this.typeOf_(expr.object, path.slice(0, -2));
+      if ( t && t.cls && this.isOfInstances_(t.cls, node.name) ) return this.row_(node, { id: t.cls, member: node.name }, 'ref', 'no such member');
+      if ( t ) return this.memberRow_(node, t.inst || t.cls, node.name, 'ref');
+      // What else starts with a package's name is a package or a LIB, which is no member.
+      if ( dotted && this.index.isPackageRoot(dotted.slice(0, dotted.indexOf('.'))) ) return null;
+      var own = expr.object.type === 'ThisExpression' || expr.object.name === 'self';
+      // `view.Foo`: a capitalized name with lower case letters is a short name of requires:.
+      var why = own ? 'this unknown' : /^[A-Z].*[a-z]/.test(node.name) ? 'class name' : 'receiver unknown';
+      return this.row_(node, { member: node.name }, 'ref', why);
+    },
+
+    function isOfInstances_(id, name) {
+      /** Whether only an instance has the member: a class has a property as its constant, and `X.id` is the class's own id. */
+      var m = this.world.member(id, name);
+      return m.kind === 'properties' && m.name === name && require('../lib/read/declarations').constantize(name) !== name;
+    },
+
+    function binds_(pattern, name) {
+      /** Whether a parameter or the left side of a declaration declares `name`: `x`, `{ x }`, `[ x ]`, `x = 1`, `...x`. */
+      if ( ! pattern ) return false;
+      if ( pattern.type === 'Identifier' ) return pattern.name === name;
+      var self = this;
+      return ( pattern.properties || pattern.elements || [ pattern.type === 'Property' ? pattern.value : pattern.left || pattern.argument ] )
+        .some(function(p) { return self.binds_(p, name); });
+    },
+
+    function dotted_(expr, path) {
+      /** 'a.b.C' of an expression written so from a name that no enclosing function declares, else null. */
+      var parts = [];
+      for ( ; expr.type === 'MemberExpression' && ! expr.computed ; expr = expr.object ) parts.unshift(expr.property.name);
+      if ( expr.type !== 'Identifier' ) return null;
+      var name = expr.name, self = this;
+      var local = path.some(function(fn) {
+        return fn.type === 'CatchClause' ? self.binds_(fn.param, name) : /Function/.test(fn.type) &&
+          ( fn.params.some(function(p) { return self.binds_(p, name); }) || !! self.declared_(fn, name) );
+      });
+      return local ? null : [ name ].concat(parts).join('.');
+    },
+
+    function string_(path, opt_at) {
+      /** The row of a string; `opt_at` is where in it, its quote included, the cursor is. */
+      var node = path[path.length - 1], parent = path[path.length - 2], value = node.value;
+      var parts = value.split(/\s+as\s+/);
+      var id    = parts[0].indexOf('.') !== -1 && this.world.classId(parts[0].trim());
+      if ( id ) return this.row_(node, { id: id }, 'ref');
+
+      // tableColumns: [ 'firstName' ]
+      var list = path[path.length - 3];
+      if ( parent.type === 'ArrayExpression' && list && list.type === 'Property' && this.NAME_LISTS.indexOf(list.key.name) !== -1 ) {
+        var model = this.modelAt_(path), first = value.split('.')[0];
+        // 'createdBy.userName': the second name is a member of another class.
+        if ( opt_at > first.length + 1 ) return this.row_(node, { member: value.slice(first.length + 1) }, 'ref', 'receiver unknown');
+        if ( model ) return this.memberRow_(node, model.id, first, 'ref');
+      }
+      return null;
+    },
+
+    function key_(path) {
+      /** A key of the object that makes an instance: `X.create({ key: v })`. */
+      var node = path[path.length - 1], object = path[path.length - 3], call = path[path.length - 4];
+      if ( ! call || call.type !== 'CallExpression' || call.arguments[0] !== object ) return null;
+      var c = call.callee;
+      if ( c.type !== 'MemberExpression' || c.property.name !== 'create' ) return null;
+      var t = this.typeOf_(c.object, path.slice(0, -3));
+      return t && t.cls ? this.memberRow_(node, t.cls, node.name, 'ref') : null;
+    },
+
+    function modelAt_(path) {
+      /** The innermost model whose object holds the position. */
+      var models = this.last_.models;
+      for ( var i = path.length - 1 ; i >= 0 ; i-- ) {
+        var node = path[i];
+        if ( node.type !== 'ObjectExpression' ) continue;
+        var m = models.find(function(m) { return m.node.start === node.start; });
+        if ( m ) return { id: m.refines || m.id, node: node, depth: i };
+      }
+      return null;
+    },
+
+    function thisType_(path) {
+      /** The class of `this` at the end of `path`, or null when nothing fixes it. */
+      var model = this.modelAt_(path);
+      for ( var i = path.length - 1 ; i >= 0 ; i-- ) {
+        var fn = path[i];
+        if ( fn.type !== 'FunctionExpression' && fn.type !== 'FunctionDeclaration' ) continue;
+        var up = path[i - 1];
+        if ( model && this.isMemberFunction_(path, i, model) ) return { inst: model.id };
+        if ( up.type === 'CallExpression' && up.arguments.indexOf(fn) !== -1 ) {
+          var c = up.callee, name = c.type === 'MemberExpression' && c.property.name;
+          if ( this.SAME_THIS_CALLS.indexOf(name) !== -1 && c.object.type !== 'CallExpression' ) return this.typeOf_(c.object, path.slice(0, i - 1));
+          if ( up.arguments.some(function(a) { return a.type === 'ThisExpression'; }) ) return this.thisType_(path.slice(0, i));
+          return null;
+        }
+        // fn.bind(this)
+        var outer = path[i - 2];
+        if ( up.type === 'MemberExpression' && up.property.name === 'bind' && outer && outer.type === 'CallExpression' &&
+             outer.arguments[0] && outer.arguments[0].type === 'ThisExpression' ) return this.thisType_(path.slice(0, i));
+        return null;
+      }
+      return null;
+    },
+
+    function isMemberFunction_(path, i, model) {
+      /** Whether the function at path[i] is a method, listener, action or property hook of the model. */
+      var rest = path.slice(model.depth + 1, i);
+      var key  = function(n) { return n && n.type === 'Property' ? n.key.name || n.key.value : null; };
+      var list = key(rest[0]);
+      if ( [ 'methods', 'listeners', 'actions' ].indexOf(list) !== -1 ) {
+        // methods: [ function f() {} ], [ { name: 'f', code: function() {} } ] or { f: function() {} }
+        if ( rest.length === 2 ) return rest[1].type === 'ArrayExpression';
+        var last = key(rest[rest.length - 1]);
+        if ( rest.length === 3 && rest[1].type === 'ObjectExpression' ) return true;
+        return rest.length === 4 && rest[1].type === 'ArrayExpression' && ( last === 'code' || last === 'isAvailable' || last === 'isEnabled' );
+      }
+      return list === 'properties' && rest.length === 4 && this.OBJECT_HOOKS.indexOf(key(rest[3])) !== -1;
+    },
+
+    function typeOf_(expr, path, opt_seen) {
+      /** { inst: id } or { cls: id } where the class of an expression is written, else null. */
+      var seen = opt_seen || new Set();
+      if ( seen.has(expr) ) return null;
+      seen.add(expr);
+      switch ( expr.type ) {
+        case 'ThisExpression': return this.thisType_(path);
+        case 'Identifier':     return this.local_(expr, path, seen);
+        case 'MemberExpression': {
+          if ( expr.computed ) return null;
+          var dotted = this.dotted_(expr, path), id = dotted && this.world.classId(dotted);
+          if ( id ) return { cls: id };
+          var t = this.typeOf_(expr.object, path, seen);
+          if ( ! t ) return null;
+          var name = expr.property.name;
+          if ( t.inst ) return this.world.valueType(t.inst, name);
+          var m = this.world.member(t.cls, name);
+          return m.state === 'yes' && m.kind === 'values' ? { inst: t.cls } : null;
+        }
+        case 'CallExpression': {
+          var c = expr.callee;
+          if ( c.type !== 'MemberExpression' ) return null;
+          var owner = this.typeOf_(c.object, path, seen);
+          if ( ! owner ) return null;
+          if ( c.property.name === 'create' && owner.cls ) return { inst: owner.cls };
+          return owner.inst && /^(f?clone|copyFrom)$/.test(c.property.name) ? owner : null;
+        }
+      }
+      return null;
+    },
+
+    function local_(ident, path, seen) {
+      /** The written class of a variable or parameter, from the nearest function that declares it. */
+      var name = ident.name;
+      for ( var i = path.length - 1 ; i >= 0 ; i-- ) {
+        var node = path[i];
+        if ( node.type === 'CatchClause' && this.binds_(node.param, name) ) return null;
+        if ( ! /Function|Program/.test(node.type) ) continue;
+        var self  = this;
+        var param = ( node.params || [] ).find(function(p) { return self.binds_(p, name); });
+        if ( param ) return param.type === 'Identifier' ? this.argType_(name, path.slice(0, i + 1)) : null;
+        var found = this.declared_(node, name);
+        if ( ! found ) continue;
+        if ( found.writes.length !== 1 || ! found.writes[0] ) return null;
+        return this.typeOf_(found.writes[0], path.slice(0, i + 1), seen);
+      }
+      return null;
+    },
+
+    function declared_(fn, name) {
+      /** { writes: [ value, null where it is taken out of a pattern ] } when `fn` itself declares `name`, else null. */
+      var tree = require('../lib/read/tree');
+      var declared = false, writes = [], stack = [ { node: fn.body || fn, inner: false } ];
+      while ( stack.length ) {
+        var item = stack.pop(), node = item.node, inner = item.inner;
+        if ( node.type === 'VariableDeclarator' && ! inner && this.binds_(node.id, name) ) {
+          declared = true;
+          if ( node.id.type !== 'Identifier' ) writes.push(null);
+          else if ( node.init ) writes.push(node.init);
+        }
+        if ( node.type === 'AssignmentExpression' && this.binds_(node.left, name) ) writes.push(node.left.type === 'Identifier' ? node.right : null);
+        if ( /Function/.test(node.type) ) inner = true;
+        tree.children(node).forEach(function(c) { stack.push({ node: c, inner: inner }); });
+      }
+      return declared ? { writes: writes } : null;
+    },
+
+    function argType_(name, path) {
+      /** The type written in `args:` for a parameter of the method at the end of `path`. */
+      var decl = require('../lib/read/declarations');
+      var args = null;
+      var holder = path[path.length - 3];
+      if ( holder && holder.type === 'ObjectExpression' ) {
+        var keys = decl.keys(holder);
+        args = keys.get('args') && keys.get('args').value;
+      }
+      var type = null;
+      if ( args && args.type === 'ArrayExpression' ) {
+        args.elements.forEach(function(el) {
+          if ( ! el || el.type !== 'ObjectExpression' ) return;
+          var k = decl.keys(el);
+          if ( k.get('name') && decl.str(k.get('name').value) === name && k.get('type') ) type = decl.str(k.get('type').value);
+        });
+      } else if ( args && decl.str(args) ) {
+        decl.str(args).split(',').forEach(function(a) {
+          var p = a.trim().split(/\s+/);
+          if ( p.length === 2 && p[1] === name ) type = p[0];
+        });
+      }
+      if ( type === 'DAO' ) type = 'foam.dao.DAO';
+      var id = type && type.indexOf('.') !== -1 && this.world.classId(type);
+      return id ? { inst: id } : null;
+    },
+
+    function place(symbol) {
+      /** { path, line, character, length } where a symbol is written, or null. */
+      if ( symbol.member ) {
+        var m = this.world.member(symbol.id, symbol.member);
+        return m.state === 'yes' ? { path: m.file.path, line: m.line, character: m.column, length: m.name.length } : null;
+      }
+      var found = this.world.modelsOf(symbol.id).find(function(d) { return ! d.model.refines; });
+      return found ? { path: found.file.path, line: found.model.line, character: 0, length: 0 } : null;
+    }
+  ]
+});

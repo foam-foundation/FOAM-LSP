@@ -8,6 +8,8 @@ foam.POM({
     { name: 'Diagnostic', flags: 'js' },
     { name: 'FoamIndex', flags: 'js' },
     { name: 'FoamClassGrammar', flags: 'js' },
+    { name: 'World', flags: 'js' },
+    { name: 'Binder', flags: 'js' },
     { name: 'JrlGrammar',       flags: 'js' },
     { name: 'CursorAnalyzer', flags: 'js' },
     { name: 'FileClassifier', flags: 'js' },

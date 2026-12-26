@@ -49,6 +49,10 @@ foam.CLASS({
       factory: function() { return {}; }
     },
     {
+      name: 'packageRoots_',
+      documentation: 'The first name of every class and LIB id, as a Set; lazy, dropped with symbolIndex_.'
+    },
+    {
       name: 'symbolIndex_',
       documentation: 'Flat workspace symbol array — lazy, built on first searchSymbols call. Entries: { name, kind, classId, filePath, containerName }.'
     },
@@ -3054,12 +3058,22 @@ foam.CLASS({
       }
     },
 
+    function isPackageRoot(name) {
+      /** Whether some class or foam.LIB id starts with \`name.\`. */
+      if ( ! this.packageRoots_ ) {
+        this.packageRoots_ = new Set(this.getAllClassIds().concat(this.getAllLibNames())
+          .map(function(id) { return id.split('.')[0]; }));
+      }
+      return this.packageRoots_.has(name);
+    },
+
     function invalidateSymbolIndex_() {
       // Called by reindexFile when a class is re-registered. Lazy-rebuild on
       // next searchSymbols call. Cheap to drop, expensive to incrementally
       // patch — for a small win in correctness we trade a small cost in
       // workspace-symbol latency right after a save.
       this.symbolIndex_        = null;
+      this.packageRoots_       = null;
       this.usageIndex_         = null;
       this.javaUsageIndex_     = null;
       this.stringUsageIndex_   = null;
