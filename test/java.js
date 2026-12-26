@@ -1195,6 +1195,9 @@ section('Go to definition in Java (JavaBinder)');
   check(go(model('new User.Builder(x).build().^getFirstName();\nlog("\\\\"("); who.getLastName();'.replace('who.getLastName', 'who.^getLastName').replace('new User.Builder(x).build().^getFirstName', 'new User.Builder(x).build().getFirstName'))), 'User.js', 'lastName',
     'an escaped quote in a template string is one quote of the Java');
 
+  none(model('^return;'), 'a keyword of Java is looked up nowhere');
+  none(model('x.get("^localUserDAO");'), 'a string of Java that is no class');
+
   // Text cut off at the cursor.
   [ 'who.^', 'who.getFirstName(^', '((User) ^', 'new User.Builder(x).^set', 'foam.mlang.^' ].forEach(function(code) {
     var src = model(code), end = src.indexOf('^') + 4;

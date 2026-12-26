@@ -48,7 +48,7 @@ foam.CLASS({
 
   methods: [
     function at(text, offset, path) {
-      /** The row of the name at `offset`, or null when the position is in no Java code. */
+      /** The row of the name at `offset`, unsure where there is none, or null outside Java. */
       var javaScan = require('../lib/javaScan');
       path = path || '(open file)';
       // Lasts one request: the classes of the text being asked about, and the file paths.
@@ -67,10 +67,12 @@ foam.CLASS({
       for ( var i = 0 ; i < toks.length && toks[i].s <= at ; i++ ) {
         if ( at <= toks[i].e && ( javaScan.word(toks[i]) || toks[i].v === '"' ) ) found = i;
       }
-      if ( found === -1 ) return null;
+      // Every position in Java has a row, so that no rule for JavaScript reads it.
+      var none = { sure: false, why: 'no name', place: null };
+      if ( found === -1 ) return none;
       if ( toks[found].v === '"' ) {
         var id = text.slice(ctx.base + toks[found].s + 1, ctx.base + toks[found].e - 1);
-        return id.indexOf('.') !== -1 && this.known_(id) ? this.classRow_(ctx, found, id) : null;
+        return id.indexOf('.') !== -1 && this.known_(id) ? this.classRow_(ctx, found, id) : none;
       }
       return this.resolve_(ctx, found);
     },
