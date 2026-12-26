@@ -571,7 +571,7 @@ var byNameHoverDone = h.withServerLane(async function() {
       process.stdin.emit('data', Buffer.from(
         'Content-Length: ' + Buffer.byteLength(json) + '\r\n\r\n' + json, 'utf8'));
       return new Promise(function(resolve, reject) {
-        var deadline = Date.now() + 20000;
+        var deadline = Date.now() + h.WAIT_MS;
         (function poll() {
           for ( var i = 0 ; i < frames.length ; i++ ) {
             if ( frames[i].id === msg.id ) return resolve(frames[i]);
@@ -711,6 +711,11 @@ section('Hover, type definition and parameter help name what definition opens');
   is('u.id =', 2, /^\*\*id\*\* \(`Long`\)/, 'a property of another object is that class\'s, not this one\'s of the name');
   is('a.id', 2, null, 'an unknown receiver says nothing');
   is('use(id)', 4, null, 'a local is no member of the same name');
+  [ 'try {} catch ( u ) { use(u); }', 'o.map(({ u }) => use(u));', 'o.map(function(u = 1) { use(u); });' ].forEach(function(code) {
+    var text = "foam.CLASS({ package: 'x', name: 'Bound', requires: [ 'foam.core.auth.User' ], methods: [ function f(o) { var u = this.User.create(); " + code + " } ] });";
+    var r = hoverHandler.handle(text, { line: 0, character: text.indexOf('use(u)') + 4 }, uri);
+    test(r === null, 'names: a name bound again is not the outer local: ' + code);
+  });
   is('var u = ', 4, user, 'a local shows its class');
   is('u.id =', 0, user, 'also where it is read');
   is('id: 3', 0, null, 'a key of another object\'s create says nothing');
