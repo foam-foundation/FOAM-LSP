@@ -74,6 +74,9 @@ function answers(root, checkout, corpus, positions, out, per) {
   });
   const listed = resolver.membersOf;
   if ( listed ) resolver.membersOf = function(type) { if ( type && type.id ) asked.push(type.id); return listed.apply(this, arguments); };
+  // Java member lists come from the JavaBinder.
+  const java = resolver.javaBinder, javaListed = java && java.membersOf;
+  if ( javaListed ) java.membersOf = function(type) { if ( type && type.id ) asked.push(type.id); return javaListed.apply(this, arguments); };
 
   // As server.js: members first, else the grammar's completion.
   const complete = function(text, position, uri) {
