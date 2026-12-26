@@ -1022,6 +1022,7 @@ function start(opts) {
         console.error('[LSP] didOpen: ' + tdoc.uri + ' lang=' + tdoc.languageId);
         documents[tdoc.uri] = { text: tdoc.text, version: tdoc.version || 0 };
         var okind = fileClassifier.classify(tdoc.uri, tdoc.text);
+        if ( definitionHandler.binder.infer && okind === 'class' ) definitionHandler.binder.infer.opened(uriToPath_(tdoc.uri), tdoc.text);
         if ( okind === 'class' || okind === 'pom' ) pushDiagnostics(tdoc.uri, tdoc.text);
         if ( okind === 'jrl' ) pushJrlDiagnostics(tdoc.uri, tdoc.text);
         break;

@@ -361,7 +361,10 @@ async function childCases() {
       'a child whose result another session has just stored makes none');
 
     section('infer — edits');
-    is_(ask(second, root, '// a comment\n' + HELPER), 't.B', 'an unsaved text has its own rows at once');
+    var typed = '// a comment\n' + HELPER;
+    is_(ask(second, root, typed), 't.B', 'an unsaved text keeps the rows of the lines it did not change');
+    await second.idle();
+    is_(ask(second, root, typed), 't.B', 'and soon has its own from the helper');
 
     write(root, 'src/caller.js', '// a comment\n' + caller(CALL));
     await second.changed(path.join(root, 'src/caller.js'));
@@ -456,11 +459,127 @@ async function childCases() {
     fs.writeFileSync(store.fileOf(root, 'facts'), '{ half');
     c = start(root);
     await c.start();
-    is_(ask(c, root, '//\n' + HELPER), 'nothing', 'broken facts leave an edited file without an answer');
+    logs.length = 0;
+    is_(ask(c, root, '//\n' + HELPER), 'still computing: ', 'broken facts: an edited text is asked for');
+    await c.idle();
+    is_(ask(c, root, '//\n' + HELPER), 'nothing', 'and is left without an answer');
+    test(/cannot evaluate src\/helper.js/.test(logs.join()), 'with a log line');
     write(root, 'src/caller.js', caller(''));
     await c.changed(path.join(root, 'src/caller.js'));
     await c.idle();
     is_(ask(c, root), 'a guess: t.B', 'and a save makes them again');
+
+    section('infer — the helper for an edited file');
+    root = project_();
+    c = start(root, { idleMs: 500 });
+    await c.start();
+    await c.idle();
+    test(c.helperPid() === null, 'nothing edited, no helper');
+    is_(ask(c, root), 't.B', 'the stored rows need none');
+    var lines = HELPER.replace('function helper', 'function helper');
+    var typed = lines + '\n// typed below';
+    is_(ask(c, root, typed), 't.B', 'a line that did not change keeps its row while the helper works');
+    var pid = c.helperPid();
+    test(pid > 0, 'the edit started one');
+    await c.idle();
+    var two = `foam.CLASS({ package: 't', name: 'H', methods: [
+  function helper(p) {
+    p.bName;
+  }
+] });`;
+    write(root, 'src/helper.js', two);
+    await c.changed(path.join(root, 'src/helper.js'));
+    is_(ask(c, root, two), 't.B', 'a saved file has its rows from the helper');
+    is_(ask(c, root, '// above\n' + two), 't.B', 'and a row moves with a line added above it');
+    is_(ask(c, root, two.replace('p.bName', 'p.nope; p.bName')), 'still computing: ', 'not one on the changed line');
+    await c.idle();
+    while ( c.helperPid() === pid ) await new Promise(function(done) { setTimeout(done, 100); });
+    test(c.helperPid() === null, 'it leaves when nothing is asked');
+    logs.length = 0;
+    ask(c, root, two + '\n// more');
+    await c.idle();
+    is_(ask(c, root, two + '\n// more'), 't.B', 'a later edit starts another');
+    test(c.helperPid() > 0 && ! logs.length, 'without a word in the log');
+
+    var helper = path.join(root, '..', path.basename(root) + '-helper.js');
+    roots.push(helper);
+    var brokenHelper = async function(body, opt) {
+      fs.writeFileSync(helper, body);
+      logs.length = 0;
+      var c = start(root, Object.assign({ helper: helper }, opt));
+      await c.start();
+      await c.idle();
+      ask(c, root, '//\n' + two);
+      await c.idle();
+      return c;
+    };
+    c = await brokenHelper('console.error("boom"); process.exit(1);');
+    test(/helper exited 1\nboom/.test(logs.join()), 'a helper that dies leaves a log line');
+    is_(ask(c, root, '//\n' + two), 'nothing', 'and no answer for the changed text');
+    c = await brokenHelper('setInterval(function() {}, 1000);', { answerMs: 200 });
+    test(/no answer for src\/helper.js in 200 ms/.test(logs.join()) && /helper ended by SIGKILL/.test(logs.join()),
+      'a helper that hangs is killed');
+    c = await brokenHelper('process.exit(1);');
+    write(root, 'src/caller.js', caller(''));
+    await c.changed(path.join(root, 'src/caller.js'));
+    await c.idle();
+    is_(ask(c, root, two), 'a guess: t.B', 'a save the helper cannot read is followed by a run');
+
+    section('infer — a start after changes');
+    root = project_();
+    c = start(root);
+    await c.start();
+    await c.idle();
+    c.stop();
+    // A run that never ends leaves only what the comparison says.
+    var stuck = path.join(root, '..', path.basename(root) + '-stuck.js');
+    roots.push(stuck);
+    fs.writeFileSync(stuck, 'var run = require(' + JSON.stringify(require.resolve('../lib/infer/project')) + ');' +
+      'run.run = function() { setInterval(function() {}, 1000); return new Promise(function() {}); };' +
+      'require(' + JSON.stringify(require.resolve('../lib/infer/child')) + ');');
+    var after = async function(root) {
+      var c = start(root, { child: stuck });
+      c.start();
+      var end = Date.now() + 30000;
+      // The comparison is in once something is sure again.
+      while ( Date.now() < end && ! ( ask(c, root) && ask(c, root).sure ) && c.stale.size !== 1 ) {
+        await new Promise(function(done) { setTimeout(done, 100); });
+      }
+      return c;
+    };
+    write(root, 'src/unrelated.js', `foam.CLASS({ package: 't', name: 'U' });`);
+    c = await after(root);
+    is_(ask(c, root), 't.B', 'a change that reaches nothing leaves the rows sure');
+    c.stop();
+    write(root, 'src/caller.js', caller(''));
+    c = await after(root);
+    is_(ask(c, root), 'still computing: t.B', 'one that reaches them marks them');
+    c.stop();
+    write(root, 'src/caller.js', caller(CALL));
+
+    section('infer — a new worktree');
+    var tree = tmp();
+    roots.push(tree);
+    git(root, [ 'worktree', 'add', '-q', path.join(tree, 'w'), '-b', 'other' ]);
+    var w = fs.realpathSync(path.join(tree, 'w'));
+    write(w, 'src/unrelated.js', `foam.CLASS({ package: 't', name: 'U2' });`);
+    c = await after(w);
+    is_(ask(c, w), 't.B', 'it answers from the run of the nearest worktree');
+    c.stop();
+
+    section('infer — git moves the files under a running server');
+    c = start(root, { gitMs: 100 });
+    await c.start();
+    await c.idle();
+    var runs_ = c.runs();
+    write(root, 'src/caller.js', caller(''));
+    git(root, [ 'add', '-A' ]);
+    git(root, [ '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'd' ]);
+    var until = Date.now() + 30000;
+    while ( Date.now() < until && c.runs() === runs_ ) await new Promise(function(done) { setTimeout(done, 100); });
+    await c.idle();
+    test(c.runs() > runs_, 'a commit no editor saved starts a run');
+    is_(ask(c, root), 'a guess: t.B', 'and its result is read');
 
     // A lock whose holder is gone.
     var gone = cp.spawnSync(process.execPath, [ '-e', '' ]).pid;
