@@ -155,7 +155,7 @@ foam.CLASS({
       /**
        * One lens per model in the file, anchored at the model's own
        * foam.CLASS() line (FileModelCache's sourceLine_ — no new regex),
-       * naming its direct-subclass count (FoamIndex.getSubclasses — about
+       * naming its direct-subclass count (FoamIndex.getDirectSubtypes — about
        * 20 ms for the first call after a save). Deliberately NOT a reference count: referencing this
        * class through ReferencesHandler.referencesForClassId union-scans
        * four workspace usage indexes and was measured at 1.9-16.8s on a
@@ -174,7 +174,7 @@ foam.CLASS({
         if ( ! classId ) continue;
 
         var line       = model.sourceLine_ || 0;
-        var subclasses = this.index.getSubclasses(classId);
+        var subclasses = this.index.getDirectSubtypes(classId).filter(function(s) { return s.via === 'extends'; });
 
         lenses.push({
           range: {
