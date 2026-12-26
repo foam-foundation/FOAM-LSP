@@ -1,11 +1,7 @@
 name: test
 on:
-  # A branch with a pull request is tested by pull_request (merged with main), so
-  # push covers main only; run a branch without one by hand (workflow_dispatch).
   push:
-    branches: [main]
   pull_request:
-  workflow_dispatch:
   schedule:
     - cron: '0 6 * * *'   # nightly: a foam3 change that breaks the LSP shows up within a day
 jobs:
