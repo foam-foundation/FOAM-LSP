@@ -189,6 +189,8 @@ var two = facts.extract('src/a/Two.js', "foam.CLASS({ name: 'A', properties: [ '
 test(JSON.stringify(two.map(function(r) { return [ r.id, r.p ]; })) === '[["A",[["x",1]]],["B",[["x",1],["y",2]]],["C",[["z",3]]],["D",null]]', 'two models on one line, and a function called where it is written: ' + JSON.stringify(two));
 var joined = libOf([ "foam.LIB({ name: 'a.Lib', methods: Object.assign({}, {", "  go: function() { return 7; }", "}) });" ]);
 test(joined === '[]', 'a map that a call makes is not read: ' + joined);
+var wrapped = libOf([ "foam.LIB({ name: 'a.Lib', methods: [", "  (function() {", "    var map = {};", "    return function intern(v) { return map[v]; };", "  })(),", "  ...[", "    function two() {} ]", "] });" ]);
+test(wrapped === '[["intern",4],["two",7]]', 'a function that a function called in the list returns, and a list written inside a spread: ' + wrapped);
 var commented = facts.extract('src/a/Off.js', [ "foam.CLASS({ name: 'Off',", "  // properties: [ { name: 'x' } ], methods: [ { name: 'go' } ],", "  properties: [", "    // { name: 'x' },", "    { name: 'x' }", "  ],", "  methods: [", "    /* { name: 'go' }, */", "    { name: 'go', javaCode: '' }", "  ] });" ].join('\n')).m[0];
 test(JSON.stringify([ commented.p, commented.m ]) === '[[["x",5]],[["go",9]]]', 'a `name:` key in a commented-out entry is not the member: ' + JSON.stringify([ commented.p, commented.m ]));
 var asValue = facts.extract('src/a/V.js', [ "foam.CLASS({ name: 'V', properties: [", "  { name: 'a', value: 'b', expression: function(x) { return x && 'b'; } },", "  'b' ] });" ].join('\n')).m[0].p;
