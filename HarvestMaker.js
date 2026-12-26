@@ -4,13 +4,12 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
-// HarvestMaker - boots foam3's core and the LSP grammar for a harvest worker
-// (bin/harvest.js). It loads no project models: the grammar only needs
-// the class-id, property-type and slot-name lists the coordinator passes in.
+// HarvestMaker - boots foam3's core and the LSP classes for a parse worker
+// (bin/harvest.js). It loads no project models.
 
 var path_ = require('path');
 
-exports.description = 'loads the LSP grammar for a harvest worker';
+exports.description = 'loads the LSP classes for a parse worker';
 
 exports.init = function() {
   flags.loadFiles = true;
