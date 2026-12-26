@@ -13,24 +13,6 @@
 //
 // Usage: cd <foam3 or app root> && node <FOAM-LSP>/test/run.js
 
-// Hard watchdog: fail fast if any single test infinite-loops. 240s covers the
-// ~80s of sync categories (pmake boot + workspace-wide usageIndex and
-// navigation full-workspace scans) PLUS the awaited async i18n categories
-// (mock HTTP servers, provider timeouts, TTL waits) that now run after them
-// via the Promise.all extension. Anything beyond this is a real bug.
-//
-// IMPORTANT: guard with `require.main === module` so the timer only arms when
-// this file is run as the test entrypoint. The LSP server's FileModelCache
-// evaluates arbitrary .js files to capture foam.CLASS calls — an unguarded
-// top-level setTimeout here would kill the LSP process after any user
-// opens this test file in their editor.
-if ( require.main === module ) {
-  setTimeout(function() {
-    console.error('\n\x1b[31m✘ WATCHDOG: tests exceeded 240s — possible infinite loop. Aborting.\x1b[0m');
-    process.exit(2);
-  }, 240000).unref();
-}
-
 // Category files, "building blocks first" so a grammar failure surfaces before
 // the handlers that depend on it. usageIndex (~79s) and navigation (~47s) do
 // full-workspace scans and dominate the run; pass a category list to skip them
@@ -43,7 +25,7 @@ var CATEGORIES = [
   'foamIndex', 'grammar', 'utilities', 'completion', 'hover', 'diagnostics',
   'i18n', 'codelens', 'scaffold', 'pom',
   'navigation', 'java', 'jrl', 'lint', 'lintCli', 'vscodeLint', 'bareCatch', 'editorFeatures', 'typeHierarchy', 'usageIndex',
-  'callHierarchy', 'pomValidation', 'pomNavigation', 'mcp', 'dispatch', 'classify', 'typing', 'ftypechecks', 'cli', 'textStore', 'foamTests'
+  'callHierarchy', 'pomValidation', 'pomNavigation', 'mcp', 'dispatch', 'classify', 'typing', 'ftypechecks', 'cli', 'textStore', 'runner', 'foamTests'
 ];
 
 // Resolve the category list BEFORE booting the harness so an unknown name fails
@@ -94,6 +76,15 @@ function serveTexts() {
 
 function runCategories() {
   var h = require('./_harness');
+
+  // Under require.main only: FileModelCache evaluates .js files an editor opens, and an
+  // unguarded timer here once killed the LSP.
+  if ( require.main === module ) {
+    h.watchdog(240000, function() {
+      console.error('\n\x1b[31m✘ WATCHDOG: no test finished for 240s — possible infinite loop. Aborting.\x1b[0m');
+      process.exit(2);
+    });
+  }
 
   // Each require() runs its category's tests against the shared harness.
   // Categories are synchronous by default; a category that needs async work

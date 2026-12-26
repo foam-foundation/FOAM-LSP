@@ -107,7 +107,20 @@ FoamIndexProto_.findWorkspaceJrlFiles_ = function(opt_root) {
 };
 
 // Test helpers
+
+// The longest one wait of the suite may take, a server's boot inside it, and the
+// longest the run may go without a finished test.
+var WAIT_MS = 150000;
+var watchdogs = [];
+// Calls fire when no test finishes for ms: only a hang, not a slow run.
+function watchdog(ms, fire) {
+  var timer = setTimeout(fire, ms).unref();
+  watchdogs.push(timer);
+  return timer;
+}
+
 function test(condition, message) {
+  watchdogs.forEach(function(t) { t.refresh(); });
   if ( condition ) {
     counters.passes++;
     console.error('  \x1b[32m✓\x1b[0m ' + message);
@@ -174,6 +187,8 @@ module.exports = {
   roots:             roots,
   workspaceWalk:     workspaceWalk_,   // the walk without the fixture journals
   counters:          counters,
+  WAIT_MS:           WAIT_MS,
+  watchdog:          watchdog,
   test:              test,
   section:           section,
   withServerLane:    withServerLane,
