@@ -42,6 +42,9 @@ foam.CLASS({
     function file(path) {
       /** { models } of a file on disk, or of the open one, or null. Only what member() and place() read is kept. */
       if ( this.opened && this.opened.path === path ) return this.opened;
+      // A request that sets memo looks at each file once.
+      var seen = this.memo && this.memo.get(path);
+      if ( seen ) return seen;
       var fs_ = require('fs'), stat;
       try { stat = fs_.statSync(path); } catch ( e ) { return null; }
       var hit = this.files_.get(path);
@@ -51,6 +54,7 @@ foam.CLASS({
         hit = { path: path, mtime: stat.mtimeMs, size: stat.size, models: models };
         this.files_.set(path, hit);
       }
+      if ( this.memo ) this.memo.set(path, hit);
       return hit;
     },
 

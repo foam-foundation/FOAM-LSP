@@ -182,8 +182,10 @@ foam.CLASS({
       /** What the word at token \`i\` names, else null. */
       var row = this.resolve_(ctx, i), s = row.symbol;
       var toks = ctx.u.toks, called = toks[i + 1] && toks[i + 1].v === '(';
-      // What is called after a dot is a method, whatever its receiver.
-      if ( called && i && toks[i - 1].v === '.' && ! ( s && ! s.member ) ) return 'method';
+      // What is called after a dot is a method, whatever its receiver, unless `new` names it.
+      var head = i;
+      while ( head > 1 && toks[head - 1].v === '.' && toks[head - 2].word ) head -= 2;
+      if ( called && i && toks[i - 1].v === '.' && ! ( head && toks[head - 1].v === 'new' ) ) return 'method';
       if ( ! s ) return null;
       if ( s.local ) return 'variable';
       if ( ! s.member ) return row.why === 'JDK' || row.why === 'unknown name' ? null : 'class';
