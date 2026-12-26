@@ -677,6 +677,13 @@ section('FoamIndex — reindexPath after a save');
     test(index.getFileFlags('lsp.reindex.Foo').indexOf('java') !== -1,
       'reindexPath(pom.js): flags come from the pom entry');
 
+    fs.writeFileSync(fooPath, '// for now');
+    index.reindexPath(fooPath, 'class');
+    fs.writeFileSync(fooPath, "foam.CLASS({ package: 'lsp.reindex', name: 'Foo' });\n");
+    index.reindexPath(fooPath, 'class');
+    test(index.getFileFlags('lsp.reindex.Foo').indexOf('java') !== -1,
+      'reindexPath: a file emptied for now keeps the flags of its pom entry');
+
     // Class file saved before its pom entry exists: nearest pom.js up the
     // tree is the owner, flags default to js.
     fs.writeFileSync(barPath, "foam.CLASS({ package: 'lsp.reindex', name: 'Bar' });\n");
@@ -1540,6 +1547,133 @@ section('FoamIndex — a save takes away nothing the files still declare');
   } finally {
     foam.sourceFile = undefined;
     delete foam.LSPKEEPTYPE;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    index.buildFileIndex();
+  }
+})();
+
+section('FoamIndex — a save that rebuilds, repeated, broken or declared twice');
+(function() {
+  var os     = require('os');
+  var tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-again-')));
+  var file = function(n) { return path.join(tmpDir, n + '.js'); };
+  var model = function(name, extra) { return "foam.CLASS({ package: 'lsp.again', name: '" + name + "', " + extra + " });\n"; };
+  var load = function(n, text) { fs.writeFileSync(file(n), text); foam.sourceFile = file(n); eval(text); foam.sourceFile = undefined; };
+  var saveIn = function(idx, n, text) {
+    fs.writeFileSync(file(n), text);
+    idx.reindexPath(file(n), 'class');
+    return idx.reregisterModels(cache.parseFileModels(text), file(n));
+  };
+  var save = function(n, text) { return saveIn(index, n, text); };
+  var lookup = function(id) { try { return foam.maybeLookup('lsp.again.' + id); } catch ( e ) { return null; } };
+  var has = function(id, name) { return !! ( lookup(id) && lookup(id).getAxiomByName(name) ); };
+  var listeners = function(cls) {
+    var list = cls.pubsub_.private_.listeners, n = 0;
+    for ( var node = list.children.installAxiom.next ; node ; node = node.next ) n++;
+    return n;
+  };
+  var logError = require('../src/logError'), was = logError.logLspError;
+  try {
+    fs.writeFileSync(path.join(tmpDir, 'pom.js'), "foam.POM({ name: 'again', files: [] });\n");
+
+    // The parent keeps every copy that stays subscribed to it.
+    save('Base', model('Base', "properties: [ 'id' ]"));
+    save('InBase', model('InBase', "properties: [ 'id' ]"));
+    var copies = model('Kid', "extends: 'lsp.again.Base', classes: [ { name: 'In', extends: 'lsp.again.InBase' } ], " +
+      "enums: [ { name: 'E', values: [ 'ON' ] } ]");
+    var again = function() { save('Kid', copies); lookup('Kid'); };
+    var counts = function() { return [ lookup('Base'), lookup('InBase'), foam.lang.AbstractEnum ].map(listeners).join(); };
+    again();
+    var first = counts();
+    again(); again(); again();
+    test(counts() === first, 'a class built again leaves no copy subscribed to its parent, nor do its inner class and enum (' + first + ', then ' + counts() + ')');
+
+    save('Kid2', model('Kid2', "extends: 'lsp.again.Kid.In'"));
+    lookup('Kid2');
+    save('Kid', copies.replace("extends: 'lsp.again.InBase'", "extends: 'lsp.again.InBase', properties: [ 'deep' ]"));
+    test(has('Kid2', 'deep'), 'a class that extends Outer.Inner is rebuilt when the file of Outer is saved');
+
+    var logs = [];
+    logError.logLspError = function(context, e) { logs.push(context); was(context, e); };
+    var broken = [ "implements: 'a.B'", "mixins: 'a.B'", "classes: [ null ]", "implements: 5", "mixins: { x: 1 }",
+      "implements: [ null ]", "classes: 'a.B'", "mixins: [ 5 ]", "properties: 'a.B'", "requires: 5", "extends: 5", "refines: { x: 1 }",
+      "implements: { x: 1 }", "requires: { x: 1 }", "properties: { x: 1 }" ];
+    broken.forEach(function(extra, i) { save('Typo' + i, model('Typo' + i, extra)); });
+    var at = logs.length;
+    save('Base', model('Base', "properties: [ 'id', 'later' ]"));
+    save('Base', model('Base', "properties: [ 'id', 'later' ]"));
+    test(has('Kid', 'later'), 'files with a list that is none, or a bad extends or refines, do not stop the save of another file');
+    var lines = logs.slice(at).filter(function(l) { return l.indexOf('uses of lsp.again.Typo0 ') === 0; });
+    test(lines.length === 0 && logs.filter(function(l) { return l.indexOf('uses of lsp.again.Typo0 ') === 0; }).length === 1,
+      'the bad file is logged once, not at each later save');
+    var queried = '';
+    index.invalidateSymbolIndex_();
+    index.invalidate('lsp.again.Base');
+    try { queried = index.getSubclasses('lsp.again.Base').join(); }
+    catch ( e ) { queried = e.message; }
+    test(queried === 'lsp.again.Kid', 'and the subclasses are still listed (got ' + queried + ')');
+    test(! logs.slice(at).some(function(l) { return l.indexOf('reverseMaps_ lsp.again.Typo') === 0; }),
+      'nor again by a query (got ' + logs.slice(at).join('; ') + ')');
+    foam.USED['foam.parse.lsp.LspAgain'] = { id: 'foam.parse.lsp.LspAgain', implements: 5 };
+    var keeps = null;
+    try { keeps = index.lspRuns_(); }
+    catch ( e ) {}
+    delete foam.USED['foam.parse.lsp.LspAgain'];
+    test(keeps && keeps('foam.parse.lsp.LspAgain'), 'a saved class the LSP runs on, with such a list, does not stop a rebuild');
+    logError.logLspError = was;
+
+    // Two files declare one id; the boot took the first, the index read the second last.
+    var fresh = foam.parse.lsp.FoamIndex.create();
+    fresh.buildFileIndex();
+    var winner = '\n\n' + model('Dup', "properties: [ 'winner' ]"), loser = model('Dup', "properties: [ 'loser' ]");
+    load('Winner', winner);
+    fs.writeFileSync(file('Loser'), loser);
+    fresh.reindexPath(file('Winner'), 'class');
+    var winnerLine = fresh.fileIndex_['lsp.again.Dup'].line;
+    // A file the boot flags out declares it too: a fresh load would not find the class there.
+    fs.writeFileSync(file('Flagged'), model('Dup', "properties: [ 'flagged' ]"));
+    fs.writeFileSync(file('pom'), "foam.POM({ name: 'again', files: [ { name: 'Flagged', flags: 'test' } ] });\n");
+    fresh.reindexPath(file('pom'), 'pom');
+    fresh.reindexPath(file('Loser'), 'class');
+    var loserLine = fresh.fileIndex_['lsp.again.Dup'].line;
+    var row = function() { var r = fresh.fileIndex_['lsp.again.Dup'] || {}; return path.basename(r.path || '') + ':' + r.line; };
+    saveIn(fresh, 'Winner', '// none');
+    test(has('Dup', 'loser') && ! has('Dup', 'winner'), 'two files declared the class at the start: the other one answers when the first drops it');
+    test(winnerLine !== loserLine && row() === 'Loser.js:' + loserLine, 'and the index has its file and line (got ' + row() + ')');
+
+    var both = foam.parse.lsp.FoamIndex.create();
+    both.buildFileIndex();
+    var one = '\n\n' + model('Pair', "properties: [ 'one' ]");
+    load('One', one);
+    both.reindexPath(file('One'), 'class');
+    saveIn(both, 'Two', model('Pair', "properties: [ 'two' ]"));
+    var kept = both.fileIndex_['lsp.again.Pair'];
+    test(kept.path === file('One') && kept.line === winnerLine, 'a save of the other file leaves the kept one its path and line (got ' + path.basename(kept.path) + ':' + kept.line + ')');
+    saveIn(both, 'One', '// none');
+    kept = both.fileIndex_['lsp.again.Pair'];
+    test(kept.path === file('Two') && kept.line === loserLine, 'and the other file\'s path and line once the first drops the class (got ' + path.basename(kept.path) + ':' + kept.line + ')');
+
+    var tried = foam.parse.lsp.FoamIndex.create();
+    save('Fine', model('Fine', "properties: [ 'a' ]"));
+    tried.buildFileIndex();
+    tried.reregisterFiles([
+      { models: null, filePath: file('Unreadable') },
+      { models: cache.parseFileModels(model('Fine', "properties: [ 'b' ]")), filePath: file('Fine') }
+    ]);
+    test(has('Fine', 'b'), 'a file that fails to register does not stop the next');
+
+    var renamed = foam.parse.lsp.FoamIndex.create();
+    save('Old', model('Old', "properties: [ 'a' ]"));
+    renamed.buildFileIndex();
+    renamed.reindexPath(file('Old'), 'class');
+    renamed.registeredStats_ = {};
+    renamed.registeredIds_ = {};
+    renamed.registeredStats_[file('Old')] = 'old';
+    fs.writeFileSync(file('Old'), model('New', "properties: [ 'a' ]"));
+    test(renamed.reregisterChanged() === 1 && has('New', 'a') && ! lookup('Old'), 'a class renamed on disk, known by its old id only, is registered again');
+  } finally {
+    logError.logLspError = was;
+    foam.sourceFile = undefined;
     fs.rmSync(tmpDir, { recursive: true, force: true });
     index.buildFileIndex();
   }

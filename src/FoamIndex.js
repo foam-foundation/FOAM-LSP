@@ -468,6 +468,11 @@ foam.CLASS({
       return short !== classId && this.classExists(short) && this.fullIdOf(short) === classId ? [ classId, short ] : [ classId ];
     },
 
+    function list_(value) {
+      /** A model's list; a saved file can hold anything there. */
+      return Array.isArray(value) ? value.filter(Boolean) : [];
+    },
+
     function reverseMaps_() {
       /**
        * { sub, mix, req, of, impl }: target class id → ids of the classes that extend,
@@ -486,13 +491,13 @@ foam.CLASS({
       };
       // One class's entries arrive together, so checking the last one is enough.
       var add = function(map, target, id) {
-        if ( ! target ) return;
+        if ( ! target || typeof target !== 'string' ) return;
         target = self.fullIdOf(target);   // the foam.lang files write `extends: 'Property'`
         var list = map[target] || ( map[target] = [] );
         if ( list[list.length - 1] !== id ) list.push(id);
       };
       var addRequires = function(model, id) {
-        ( model.requires || [] ).forEach(function(r) {
+        self.list_(model.requires).forEach(function(r) {
           add(maps.req, typeof r === 'string' ? r.split(/\s+as\s+/)[0].trim() : (r.path || ''), id);
         });
       };
@@ -515,15 +520,15 @@ foam.CLASS({
              ! require('fs').existsSync(declared.source) ) declared = null;
         if ( declared ) {
           add(maps.sub, declared.extends, id);
-          ( declared.mixins || [] ).forEach(function(x) { add(maps.mix, x.path || x, id); });
+          self.list_(declared.mixins).forEach(function(x) { add(maps.mix, x.path || x, id); });
         }
         if ( ! cls || ! cls.model_ ) continue;
         try {
           addRequires(cls.model_, id);
-          ( cls.model_.implements || [] ).forEach(function(x) {
+          self.list_(cls.model_.implements).forEach(function(x) {
             add(maps.impl, typeof x === 'string' ? x : (x.path || ''), id);
           });
-          ( cls.model_.properties || [] ).forEach(function(p) {
+          self.list_(cls.model_.properties).forEach(function(p) {
             if ( ! p || typeof p !== 'object' ) return;
             // `of` may be the declared string OR an adapted class object
             // whose id carries the dotted name.
@@ -1462,6 +1467,10 @@ foam.CLASS({
           var ownId = m.package ? m.package + '.' + m.name : m.name;
           if ( ownId ) this.fileIndex_[ownId] = this.indexEntry_(
             filePath, m.sourceLine_ || 0, fileFlags, pomFile, pomEntryName);
+          if ( ownId && ! m.refines ) {
+            var declared = this.declaredIn_ || ( this.declaredIn_ = {} );
+            ( declared[ownId] || ( declared[ownId] = {} ) )[filePath] = true;
+          }
         }
       } catch ( e ) {
         require('./logError').logLspError('indexFileClasses ' + filePath, e);
@@ -2887,7 +2896,8 @@ foam.CLASS({
           if ( m.refines || ! old || old.refines || ! old.source || old.source === filePath || old.source !== booted[m.id] ||
                ! self.modelIn_(old.source, m.id) ) return true;
           shadows[m.id] = filePath;
-          if ( files[m.id] ) files[m.id].path = old.source;
+          // The index took the saved file's line: read the kept file's again.
+          self.reindexPath(old.source, 'class');
           delete own[m.id];
           delete touched[m.id];
           return false;
@@ -2898,14 +2908,16 @@ foam.CLASS({
         ( declared[filePath] || [] ).slice().forEach(function(id) {
           var old = before[id], now = own[id];
           if ( ! old || old.source !== filePath || keeps(old.refines || id) || ( ! now && models.partial ) ) return;
-          if ( ! now && ! old.type_ && ! ( files[id] && files[id].path === filePath ) ) return;
+          // The index keeps one path of an id that two files declare: declaredIn_ has both.
+          var declares = ( files[id] && files[id].path === filePath ) || ( ( self.declaredIn_ || {} )[id] || {} )[filePath];
+          if ( ! now && ! old.type_ && ! declares ) return;
           // The junction of a relationship in this file: its row is that of the block refining it.
           if ( ! now && ! old.type_ && saved.some(function(m) { return m.refines === id; }) ) return;
           if ( ! old.refines ) {
-            var other = ! now && shadows[id] && shadows[id] !== filePath && self.modelIn_(shadows[id], id);
+            var other = ! now && self.otherModel_(id, filePath);
             if ( other ) {
               asked[id] = other;
-              if ( files[id] ) files[id].path = other.source;
+              self.reindexPath(other.source, 'class');
               touched[id] = true;
             }
             else if ( ! now || now.refines ) {
@@ -2955,6 +2967,23 @@ foam.CLASS({
       // A refinement changes the class it refines, so that one is logged too.
       this.registryLog_ = ( this.registryLog_ || [] ).concat(ids, refined, rebuilt);
       return ids.concat(Object.keys(gone));
+    },
+
+    function otherModel_(id, filePath) {
+      /**
+       * The class as another file declares it: one saved in this session (shadows_),
+       * or one the index read with flags the boot loads.
+       */
+      var shadow = ( this.shadows_ || {} )[id], self = this;
+      var paths = Object.keys(( this.declaredIn_ || {} )[id] || {}).filter(function(p) {
+        var row = self.pathIndex_ && self.pathIndex_[p];
+        return row && foam.checkFlags(foam.adaptFlags(row.flags.join('|')));
+      });
+      if ( shadow ) paths.unshift(shadow);
+      for ( var i = 0 ; i < paths.length ; i++ ) {
+        var model = paths[i] !== filePath && this.modelIn_(paths[i], id);
+        if ( model ) return model;
+      }
     },
 
     function latestModel_(id) {
@@ -3098,14 +3127,15 @@ foam.CLASS({
        * itself runs on this registry: foam.lang, the LSP's own classes and every
        * class they extend or implement.
        */
-      var kept = {};
+      var kept = {}, self = this;
       var keep = function(id) {
         if ( ! id || kept[id] ) return;
         kept[id] = true;
         var m = foam.USED[id] || foam.UNUSED[id];
         if ( ! m ) return;
         keep(m.extends);
-        ( m.implements || [] ).forEach(function(i) { keep(i.path || i); });
+        // rebuildDependents_ logs a list that is none.
+        self.list_(m.implements).forEach(function(i) { keep(i.path || i); });
       };
       Object.keys(foam.USED).forEach(function(id) {
         if ( id.indexOf('foam.parse.lsp.') === 0 ) keep(id);
@@ -3130,7 +3160,7 @@ foam.CLASS({
       var set = {}, queue = Object.keys(touched).filter(function(id) { return ! keeps(id); });
       var children = {};
       var add = function(parent, child) { if ( parent ) ( children[parent] || ( children[parent] = {} ) )[child] = true; };
-      var addUses = function(m, child) {
+      var addUses = function(m, child, outer) {
         add(m.extends, child);
         ( m.implements || [] ).forEach(function(i) { add(i.path || i, child); });
         ( m.mixins || [] ).forEach(function(x) { add(x, child); });
@@ -3141,10 +3171,23 @@ foam.CLASS({
           if ( type && type.indexOf('.') > 0 && type.indexOf('foam.lang.') !== 0 ) add(type, child);
         }
         // An inner class is built with its outer class.
-        if ( Array.isArray(m.classes) ) m.classes.forEach(function(c) { addUses(c.model || c, child); });
+        if ( Array.isArray(m.classes) ) m.classes.forEach(function(c) {
+          var inner = c.model || c, path = outer + '.' + inner.name;
+          add(child, path);   // a class can extend Outer.Inner
+          addUses(inner, child, path);
+        });
       };
       var latest = this.latestModels_();
-      for ( var id in latest ) addUses(latest[id], latest[id].refines || id);
+      // A saved file can hold a list that is none: that must not stop the other files.
+      var logged = this.loggedBad_ || ( this.loggedBad_ = new WeakSet() );
+      for ( var id in latest ) {
+        var model = latest[id];
+        try { addUses(model, model.refines || id, model.refines || id); }
+        catch ( e ) {
+          if ( ! logged.has(model) ) require('./logError').logLspError('uses of ' + id + ' in ' + model.source, e);
+          logged.add(model);
+        }
+      }
       for ( var q = 0 ; q < queue.length ; q++ ) {
         var id = queue[q];
         if ( set[id] || keeps(id) ) continue;
