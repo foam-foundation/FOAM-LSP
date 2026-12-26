@@ -155,6 +155,17 @@ is(r, 'c.js', 'this.extra.cName', 't.C', 'the keys of create() are properties of
 
 section('infer — FOAM callbacks and views');
 
+r = run({ 'b.js': B, 'a.js': `foam.CLASS({ package: 't', name: 'P', extends: 'foam.lang.Property', properties: [
+    { name: 'held', value: function() { this.normalize(); } },
+    { name: 'adapt', value: function() { this.label; } },
+    { name: 'tableCellFormatter', value: function() { this.start(); } } ],
+  methods: [ function normalize() {} ] });
+foam.CLASS({ package: 't', name: 'Q', properties: [ { name: 'adapt', value: function() { this.mine; } }, 'mine' ] });` });
+is(r, 'a.js', 'this.normalize', 't.P', 'a function held as a value is called on what holds it');
+test(( r.at('a.js', 'this.label') || [ 0 ] )[0] === 0, 'an adapt that a Property class holds as a value is not called on the property');
+is(r, 'a.js', 'this.start', 'foam.u2.Element', 'and a cell formatter so held runs on an element');
+is(r, 'a.js', 'this.mine', 't.Q', 'the same name in a class that is no Property is a plain function');
+
 r = run({ 'b.js': B, 'a.js': a(`properties: [ { class: 'FObjectProperty', of: 't.B', name: 'b',
     postSet: function(o, n) { n.go(); },
     tableCellFormatter: function(value, obj) { obj.b; this.add(value.bName); } },
@@ -857,6 +868,17 @@ async function childCases() {
     };
     c = await broken('console.error("boom"); process.exit(1);');
     test(/run exited 1\nboom/.test(logs.join()) && ask(c, root) === null, 'a child that dies leaves a log line and no answer');
+    c = await broken('process.exit(1);', { quietMs: 4000 });
+    var failedRuns = c.runs();
+    for ( var i = 0 ; i < 3 ; i++ ) {
+      write(root, 'src/more.js', '// ' + i);
+      await c.changed(path.join(root, 'src/more.js'));
+      await new Promise(function(done) { setTimeout(done, 300); });
+    }
+    test(c.runs() === failedRuns, 'saves after a failed run start none at once: ' + ( c.runs() - failedRuns ));
+    await c.idle();
+    test(c.runs() === failedRuns + 1, 'and one for all of them later');
+    fs.rmSync(path.join(root, 'src/more.js'));
     c = await broken('process.kill(process.pid, "SIGKILL");');
     test(/run ended by SIGKILL/.test(logs.join()), 'so does one that is killed');
     c = await broken('setTimeout(function() {}, 60000);', { deadlineMs: 100, graceMs: 100 });
@@ -1132,6 +1154,47 @@ async function childCases() {
     await c.idle();
     test(c.runs() === at + 1, 'one after they stop');
 
+    section('infer — a save that declares what a file did not find');
+    var model = function(name, rest) { return "foam.CLASS({ package: 't', name: '" + name + "'" + rest + " });"; };
+    var reader = model('R', ", requires: [ 't.N2' ], methods: [ { name: 'f', args: [ { type: 't.T1', name: 'p' } ], code: function(p) { p.val; } }," +
+      " function g() { this.N2.create().made; } ]");
+    root = project_();
+    write(root, 'src/r.js', reader);
+    write(root, 'src/t1.js', model('T1', ''));
+    c = start(root);
+    await c.start();
+    await c.idle();
+    var read = function(snippet, text) {
+      text = text || reader;
+      return said(c.receiver(path.join(root, 'src/r.js'), text, text.indexOf(snippet) + snippet.length));
+    };
+    // Saves and waits; the runs it took.
+    var save = async function(rel, text) {
+      var was = c.runs();
+      if ( text === null ) fs.rmSync(path.join(root, rel)); else write(root, rel, text);
+      await c.changed(path.join(root, rel));
+      await c.idle();
+      return c.runs() - was;
+    };
+    test(read('p.val') === 'nothing' && read('create().made') === 'nothing', 'nothing declares the two names yet');
+    var T1 = model('T1', ", properties: [ 'val' ]");
+    test(await save('src/t1.js', T1) === 1 && read('p.val') === 't.T1', 'a new member somebody asked for: ' + read('p.val'));
+    test(await save('src/n2.js', model('N2', ", properties: [ 'made' ]")) === 1 && read('create().made') === 't.N2',
+      'a new class somebody asked for: ' + read('create().made'));
+    test(await save('src/t1.js', '// a comment\n' + T1) === 0, 'a comment asks for no run');
+    test(await save('src/other.js', model('Other', ", properties: [ 'unread' ]")) === 0,
+      'nor does a class and a member nobody asked for');
+    await save('src/t1.js', "foam.CLASS({ package: 't', name: 'T1', properties: [ ");
+    await save('src/t1.js', T1);
+    test(read('p.val') === 't.T1', 'a class saved half typed and repaired answers again: ' + read('p.val'));
+    await save('src/n2.js', null);
+    await save('src/n2.js', model('N2', ", properties: [ 'made' ]"));
+    test(read('create().made') === 't.N2', 'a class deleted and brought back answers again: ' + read('create().made'));
+    var renamed = reader.replace('p.val;', 'p.val; p.other;');
+    await save('src/r.js', renamed);
+    test(await save('src/t1.js', model('T1', ", properties: [ 'other' ]")) === 1 && read('p.other', renamed) === 't.T1',
+      'a renamed member is found under its new name, also one first asked for after the run: ' + read('p.other', renamed));
+
     section('infer — the priority of a run');
     var seen = path.join(scripts, 'priority');
     var looks = script_('looks.js', 'var p = ' + req('project') + ', run = p.run; p.run = function(a, b) {' +
@@ -1228,7 +1291,7 @@ async function childCases() {
 function definitionCases() {
   section('infer — definition asks for a receiver no class is written for');
   var handler = h.defHandler, binder = handler.binder;
-  var text = `foam.CLASS({ package: 't', name: 'Z', methods: [ function f(sink) { sink.array; sink.where; sink.select_; this.g(function() { this.array; }); } ] });`;
+  var text = `foam.CLASS({ package: 't', name: 'Z', methods: [ function f(sink) { sink.array; sink.where; sink.select_; sink.getFile; this.g(function() { this.array; }); } ] });`;
   var row = function(answer, snippet) {
     binder.infer = { receiver: function() { return answer; } };
     return binder.at(text, text.indexOf(snippet) + snippet.length - 1, '/tmp/z.js');
@@ -1246,6 +1309,9 @@ function definitionCases() {
   test(r.sure && !! binder.place(r.symbol), 'classes that inherit the name from one class are one answer');
   r = row(sure([ 'foam.dao.MDAO', 'foam.dao.AbstractDAO' ]), 'sink.select_');
   test(! r.sure && r.why === 'one of several classes' && r.symbol.id === 'foam.dao.AbstractDAO', 'a parent and a subclass that both declare it: the parent, as a guess (got ' + r.symbol.id + ')');
+  r = row(sure([ 'foam.apploader.NodeModelFileFetcher', 'foam.apploader.WebModelFileFetcher' ]), 'sink.getFile');
+  test(! r.sure && r.why === 'one of several classes' && r.symbol.id === 'foam.apploader.WebModelFileFetcher',
+    'a class that is not loaded leaves the loaded one a guess (got ' + r.sure + ' ' + r.why + ' ' + r.symbol.id + ')');
   r = row(sure([ 'foam.lang.FObject' ]), 'sink.array');
   test(! r.sure && r.why === 'receiver unknown', 'no class with the member leaves the receiver unknown');
   r = row({ classes: [ 'foam.dao.ArraySink' ], sure: false, why: 'a guess' }, 'this.array');
