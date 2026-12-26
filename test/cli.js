@@ -65,8 +65,8 @@ test(JSON.stringify(bx.p) === '[["x",4],["y",4]]' && JSON.stringify(bx.m) === '[
 var libOf = function(body) { return JSON.stringify(facts.extract('src/a/lib.js', body.join('\n')).m[0].m); };
 var listed = libOf([ "foam.LIB({", "  name: 'a.Lib',", "  constants: [ { name: 'MAX', value: 1 } ],", "  methods: [", "    function one() {},", "    {", "      name: 'two',", "      code: function() { return 2; }",
   "    },", "    {", "      name: 'three',", "      code: foam.Function.memoize1(function() {})", "    },", "    function four() {}", "  ]", "});" ]);
-test(listed === '[["one",5],["two",8],["three",11],["four",14],["MAX",3]]',
-  'a LIB that lists its functions and constants: their names, each at its source, or at its `name:` key when a call makes it: ' + listed);
+test(listed === '[["one",5],["two",7],["three",11],["four",14],["MAX",3]]',
+  'a LIB that lists its functions and constants: their names, each at its `name:` key, or at its source when it is a function: ' + listed);
 var mx = facts.extract('src/a/Members.js', [
   "foam.CLASS({",
   "  package: 'a',",
@@ -106,6 +106,20 @@ test(JSON.stringify([ mx[0].c, mx[0].g, mx[1].v ]) === '[[["maxSize",5],["SLASH"
 var made = facts.extract('src/a/Made.js', "foam.INTERFACE({\n  package: 'a', name: 'Svc', proxy: true, client: true });\nfoam.RELATIONSHIP({ sourceModel: 'a.b.Owner', targetModel: 'a.Pet', forwardName: 'pets' });").m;
 test(made.map(function(r) { return r.id + ':' + r.ln; }).join() === 'a.Svc:1,a.ProxySvc:1,a.ClientSvc:1,a.b.OwnerPetPetsRelationship:3',
   'proxy: and client: make classes at the interface, and a relationship gets the id FOAM gives it: ' + made.map(function(r) { return r.id; }));
+var keyed = facts.extract('src/a/Keyed.js', [
+  "foam.CLASS({ name: 'Keyed', methods: [",
+  "  {",
+  "    name: 'put',",
+  "    args: 'X x',",
+  "    code: function(x) { return { name: 'put' }; }",
+  "  },",
+  "  {",
+  "    code: function(x) {},",
+  "    name: 'last'",
+  "  }",
+  "] });"
+].join('\n')).m[0];
+test(JSON.stringify(keyed.m) === '[["put",3],["last",9]]', 'a method with a name: key is at that key, not at its code: ' + JSON.stringify(keyed.m));
 var stubs = facts.extract('src/a/Stubs.js', [ "foam.CLASS({", "  package: 'a',", "  name: 'Stubs',", "  methods: [", "    { name: 'one', code: function() {} },",
   "    { name: 'two', code: function() {} },", "    { name: 'three', javaCode: 'return;' }", "  ]", "});" ].join('\n')).m[0];
 test(JSON.stringify(stubs.m) === '[["one",5],["two",6],["three",7]]', 'two methods with the same source have two lines, and one with only javaCode has its own: ' + JSON.stringify(stubs.m));
