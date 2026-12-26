@@ -335,6 +335,8 @@ foam.CLASS({
           this.evalIndividualBlocks_(text, context, calls, evalState);
         }
         // RuntimeError after some models captured — partial results are fine
+        // A reader must not take a class missing from them as removed.
+        models.partial = true;
       }
 
       return models;

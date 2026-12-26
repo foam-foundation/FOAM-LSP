@@ -1065,6 +1065,424 @@ section('FoamIndex — Java-only methods follow the .java file');
   }
 })();
 
+// A built class is a copy of its parent and of what refines it, so a save has to
+// rebuild what was built from the saved file (rebuildDependents_).
+section('FoamIndex — a save rebuilds what was built from the saved classes');
+(function() {
+  var os     = require('os');
+  var tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-rebuild-')));
+  var file = function(n) { return path.join(tmpDir, n + '.js'); };
+  var write = function(n, text) { fs.writeFileSync(file(n), text); };
+  // What a didSave does with the file's text.
+  var save = function(n, text) {
+    write(n, text);
+    index.reindexPath(file(n), 'class');
+    index.reregisterModels(cache.parseFileModels(text), file(n));
+  };
+  var props = function(id) { return index.getProperties('lsp.rebuild.' + id).map(function(p) { return p.name; }); };
+  var has = function(id, name) { return props(id).indexOf(name) !== -1; };
+  var model = function(name, extra) { return "foam.CLASS({ package: 'lsp.rebuild', name: '" + name + "', " + extra + " });\n"; };
+  var refine = function(target, list) {
+    return "foam.CLASS({ package: 'lsp.rebuild', name: 'PRefine', refines: 'lsp.rebuild." + target + "', properties: [ " + list + " ] });\n";
+  };
+  try {
+    write('P', model('P', "properties: [ 'id', 'old' ]"));
+    write('C', model('C', "extends: 'lsp.rebuild.P', properties: [ 'mine' ]"));
+    write('G', model('G', "extends: 'lsp.rebuild.C'"));
+    write('I', "foam.INTERFACE({ package: 'lsp.rebuild', name: 'I', properties: [ 'fromI' ] });\n");
+    write('Impl', model('Impl', "implements: [ 'lsp.rebuild.I' ]"));
+    write('R', refine('P', "'refined', 'dropped'"));
+    write('Other', model('Other', "properties: [ 'id' ]"));
+    [ 'P', 'C', 'G', 'I', 'Impl', 'R', 'Other' ].forEach(function(n) {
+      foam.sourceFile = file(n);
+      eval(fs.readFileSync(file(n), 'utf8'));
+    });
+    foam.sourceFile = undefined;
+    foam.RELATIONSHIP({ package: 'lsp.rebuild', sourceModel: 'lsp.rebuild.P', targetModel: 'lsp.rebuild.Other',
+      forwardName: 'others', inverseName: 'owner' });
+    var pom = path.join(tmpDir, 'pom.js');
+    fs.writeFileSync(pom, "foam.POM({ name: 'rebuild', files: [ " +
+      [ 'P', 'C', 'G', 'I', 'Impl', 'R', 'Other' ].map(function(n) { return "{ name: '" + n + "' }"; }).join(', ') + " ] });\n");
+    index.reindexPath(pom, 'pom');
+    test(has('G', 'old') && has('G', 'refined') && has('Impl', 'fromI') && has('P', 'others'), 'before any save: members are inherited, refined and related');
+
+    save('P', model('P', "properties: [ 'id', 'old', 'added' ]"));
+    test(has('P', 'added'), 'save the parent: it has its new property');
+    test(has('C', 'added') && has('G', 'added'), 'save the parent: child and grandchild have it too (got ' + props('G') + ')');
+    test(has('P', 'refined') && has('G', 'refined'), 'save the parent: the refinement another file adds is kept');
+    test(has('P', 'others') && has('G', 'others'), 'save the parent: its relationship property is kept');
+    test(has('C', 'mine'), 'save the parent: the child keeps its own');
+
+    save('R', refine('P', "'refined'"));
+    test(has('G', 'refined') && ! has('P', 'dropped') && ! has('G', 'dropped'), 'a member taken out of a refinement is gone (got ' + props('P') + ')');
+
+    save('R', refine('Other', "'refined'"));
+    test(has('Other', 'refined') && ! has('P', 'refined') && ! has('G', 'refined'), 'a refinement pointed elsewhere leaves its old target');
+
+    save('I', "foam.INTERFACE({ package: 'lsp.rebuild', name: 'I', properties: [ 'fromI', 'more' ] });\n");
+    test(has('Impl', 'more'), 'save an interface: its implementor has the new property');
+
+    write('P', model('P', "properties: [ 'id', 'old', 'added' ]") + '// unfinished\nfoam.CLASS({');
+    save('R', 'foam.CLASS({ refines: ');
+    test(has('Other', 'refined'), 'a save that does not parse keeps what the file refined before');
+
+    var element = foam.lookup('foam.u2.Element'), grammarBase = foam.lookup('foam.parse.Grammar');
+    var keeps = index.lspRuns_();
+    test(keeps('foam.lang.FObject') && keeps('foam.parse.Grammar') && keeps('foam.parse.lsp.FoamIndex') && ! keeps('foam.u2.View'),
+      'the classes the LSP runs on are never rebuilt');
+    index.rebuildDependents_({ 'foam.parse.Grammar': true, 'foam.lang.FObject': true }, {});
+    test(foam.lookup('foam.parse.Grammar') === grammarBase && foam.lookup('foam.u2.Element') === element, 'asking for one of them rebuilds nothing');
+  } finally {
+    foam.sourceFile = undefined;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    index.buildFileIndex();
+  }
+})();
+
+section('FoamIndex — a save over classes not built yet, or broken by the save before');
+(function() {
+  var os     = require('os');
+  var tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-rebuild2-')));
+  var file = function(n) { return path.join(tmpDir, n + '.js'); };
+  var model = function(name, extra) { return "foam.CLASS({ package: 'lsp.rebuild2', name: '" + name + "', " + extra + " });\n"; };
+  var load = function(n, text) { fs.writeFileSync(file(n), text); foam.sourceFile = file(n); eval(text); foam.sourceFile = undefined; };
+  var save = function(n, text) { fs.writeFileSync(file(n), text); index.reregisterModels(cache.parseFileModels(text), file(n)); };
+  var has = function(id, name) { return !! foam.lookup('lsp.rebuild2.' + id).getAxiomByName(name); };
+  var label = function() { return foam.lookup('lsp.rebuild2.L').getAxiomByName('x').label; };
+  var L = "properties: [ { name: 'x', label: 'base' } ]";
+  var lRefine = function(l) { return "refines: 'lsp.rebuild2.L', properties: [ { name: 'x', label: '" + l + "' } ]"; };
+  try {
+    load('U', model('U', "properties: [ 'id' ]"));
+    load('UR', model('UR', "refines: 'lsp.rebuild2.U', properties: [ 'kept', 'dropped' ]"));
+    save('UR', model('UR', "refines: 'lsp.rebuild2.U', properties: [ 'kept' ]"));
+    test(has('U', 'kept') && ! has('U', 'dropped'), 'a member taken out of a refinement is gone from a class not built before the save');
+
+    load('L', model('L', L));
+    load('LR1', model('LR1', lRefine('one')));
+    load('LR2', model('LR2', lRefine('two')));
+    var booted = label();
+    save('LR2', model('LR2', lRefine('two')));
+    test(label() === booted, 'saving one of two refinements keeps which of them wins (' + booted + ', got ' + label() + ')');
+    save('LR1', model('LR1', lRefine('one')));
+    test(label() === booted, 'saving the other one too (' + booted + ', got ' + label() + ')');
+    save('L', model('L', "extends: 'lsp.rebuild2.Typo', " + L));
+    save('LR1', model('LR1', lRefine('one')));
+    save('L', model('L', L));
+    test(label() === booted, 'saving it while the class does not build (' + booted + ', got ' + label() + ')');
+    load('L2', model('L2', L));
+    load('LR3', model('LR3', "refines: 'lsp.rebuild2.L', properties: [ { name: 'y', label: 'first' } ]"));
+    load('LR4', model('LR4', "refines: 'lsp.rebuild2.L2', properties: [ { name: 'y', label: 'last' } ]"));
+    var y = function(id) { return foam.lookup('lsp.rebuild2.' + id).getAxiomByName('y').label; };
+    load('M', model('M', L));   // the same two on one class from the start: which one wins
+    load('MR3', model('MR3', "refines: 'lsp.rebuild2.M', properties: [ { name: 'y', label: 'first' } ]"));
+    load('MR4', model('MR4', "refines: 'lsp.rebuild2.M', properties: [ { name: 'y', label: 'last' } ]"));
+    save('L', model('L', L));
+    save('LR4', model('LR4', "refines: 'lsp.rebuild2.L', properties: [ { name: 'y', label: 'last' } ]"));
+    test(y('L') === y('M'), 'a refinement pointed at another class keeps its place in the load order (' + y('M') + ', got ' + y('L') + ')');
+
+    load('B', model('B', "properties: [ 'id' ]"));
+    load('BC', model('BC', "extends: 'lsp.rebuild2.B'"));
+    load('BO', model('BO', "properties: [ 'id' ]"));
+    foam.lookup('lsp.rebuild2.BC'); foam.lookup('lsp.rebuild2.BO');
+    foam.RELATIONSHIP({ package: 'lsp.rebuild2', sourceModel: 'lsp.rebuild2.B', targetModel: 'lsp.rebuild2.BO', forwardName: 'others', inverseName: 'owner' });
+    foam.RELATIONSHIP({ package: 'lsp.rebuild2', sourceModel: 'lsp.rebuild2.BC', targetModel: 'lsp.rebuild2.BO', forwardName: 'childOthers', inverseName: 'childOwner' });
+    save('B', model('B', "extends: 'lsp.rebuild2.Typo', properties: [ 'id' ]"));
+    save('B', model('B', "extends: 'lsp.rebuild2.Typo2', properties: [ 'id' ]"));
+    save('B', model('B', "properties: [ 'id' ]"));
+    test(has('B', 'others') && has('BC', 'others') && has('BC', 'childOthers'), 'saves with a bad extends, then a good one: the relationships are back');
+
+    var rel = path.join(h.roots.foam3, 'src/foam/dao/Relationship.js');
+    index.reregisterModels(cache.parseFileModels(fs.readFileSync(rel, 'utf8')), rel);
+    save('B', model('B', "properties: [ 'id' ]"));
+    test(has('B', 'others') && has('BC', 'childOthers'), 'a save of Relationship.js, then of a class: its relationships are kept');
+  } finally {
+    foam.sourceFile = undefined;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+})();
+
+section('FoamIndex — a custom property type, a rename, and a parent saved after its subclass');
+(function() {
+  var os     = require('os');
+  var tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-rebuild3-')));
+  var file = function(n) { return path.join(tmpDir, n + '.js'); };
+  var model = function(name, extra) { return "foam.CLASS({ package: 'lsp.rebuild3', name: '" + name + "', " + extra + " });\n"; };
+  // What a didSave does with the file's text.
+  var save = function(n, text) {
+    fs.writeFileSync(file(n), text);
+    index.reindexPath(file(n), 'class');
+    index.reregisterModels(cache.parseFileModels(text), file(n));
+  };
+  var lookup = function(id) { try { return foam.maybeLookup('lsp.rebuild3.' + id); } catch ( e ) { return null; } };
+  var has = function(id, name) { return !! ( lookup(id) && lookup(id).getAxiomByName(name) ); };
+  var type = function(value) { return model('T', "extends: 'foam.lang.String', properties: [ [ 'value', '" + value + "' ] ]"); };
+  var one = function(name) { return model(name, "properties: [ 'x' ]"); };
+  try {
+    save('T', type('one'));
+    save('U', model('U', "properties: [ { class: 'lsp.rebuild3.T', name: 'typed' } ]"));
+    save('UR', model('UR', "refines: 'lsp.rebuild3.V', properties: [ { class: 'lsp.rebuild3.T', name: 'refined' } ]"));
+    save('V', one('V'));
+    var def = function(id, name) { return lookup(id).getAxiomByName(name).value; };
+    test(def('U', 'typed') === 'one' && def('V', 'refined') === 'one', 'before the edit: both properties have the default');
+    save('T', type('two'));
+    test(def('U', 'typed') === 'two', 'a property type with a new default: a property of that type has it (got ' + def('U', 'typed') + ')');
+    test(def('V', 'refined') === 'two', 'the same for a property a refinement adds (got ' + def('V', 'refined') + ')');
+
+    save('A', one('A') + one('K'));
+    save('AR', model('AR', "refines: 'lsp.rebuild3.A', properties: [ 'refinedA' ]"));
+    save('AS', model('AS', "extends: 'lsp.rebuild3.A'"));
+    save('A', one('A2') + one('K'));
+    test(! lookup('A') && has('A2', 'x') && has('K', 'x'), 'a class renamed in its file: the old id is gone');
+    test(! has('AS', 'x'), 'its subclass no longer has the old parent');
+    save('A', one('A') + one('K'));
+    test(has('AS', 'x') && has('AS', 'refinedA'), 'renamed back: the subclass and the refinement return');
+    save('A', one('K') + one('A') + 'foam.CLASS({');
+    save('A', one('K') + 'foam.CLASS({');
+    test(!! lookup('A'), 'a save that only partly parses removes nothing');
+    save('N', one('A'));
+    save('A', one('K'));
+    test(has('A', 'x'), 'a class moved to another file stays');
+
+    save('B', model('B', "extends: 'lsp.rebuild3.Parent'"));
+    test(! lookup('B'), 'a subclass saved before its parent does not build');
+    save('Parent', one('Parent'));
+    test(has('B', 'x'), 'save the parent: the subclass builds');
+  } finally {
+    foam.sourceFile = undefined;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    index.buildFileIndex();
+  }
+})();
+
+section('FoamIndex — a save next to a class that does not build, inner classes, and removals');
+(function() {
+  var os     = require('os');
+  var tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-rebuild4-')));
+  var file = function(n) { return path.join(tmpDir, n + '.js'); };
+  var model = function(name, extra) { return "foam.CLASS({ package: 'lsp.rebuild4', name: '" + name + "', " + extra + " });\n"; };
+  var refine = function(name, target, list) { return model(name, "refines: 'lsp.rebuild4." + target + "', properties: [ " + list + " ]"); };
+  var load = function(n, text) { fs.writeFileSync(file(n), text); foam.sourceFile = file(n); eval(text); foam.sourceFile = undefined; };
+  // What a didSave does with the file's text.
+  var save = function(n, text) {
+    fs.writeFileSync(file(n), text);
+    index.reindexPath(file(n), 'class');
+    return index.reregisterModels(cache.parseFileModels(text), file(n));
+  };
+  var lookup = function(id) { try { return foam.maybeLookup('lsp.rebuild4.' + id); } catch ( e ) { return null; } };
+  var has = function(id, name) { return !! ( lookup(id) && lookup(id).getAxiomByName(name) ); };
+  try {
+    fs.writeFileSync(path.join(tmpDir, 'pom.js'), "foam.POM({ name: 'rebuild4', files: [] });\n");
+    save('A', model('A', "properties: [ 'id' ]"));
+    save('AR', refine('AR', 'A', "'kept', 'dropped'"));
+    save('A', model('A', "extends: 'lsp.rebuild4.Typo', properties: [ 'id' ]"));
+    save('AR', refine('AR', 'A', "'kept'"));
+    var broken = lookup('A');
+    save('A', model('A', "properties: [ 'id' ]"));
+    test(! broken && has('A', 'kept') && ! has('A', 'dropped'), 'a refinement edited while its class does not build: only its last text applies, and once the class builds');
+
+    load('Kid', model('Kid', "extends: 'lsp.rebuild4.Late'"));
+    test(! lookup('Kid'), 'a class loaded at boot before its parent exists does not build');
+    save('Kid', model('Kid2', "properties: [ 'x' ]") + model('Kid', "extends: 'lsp.rebuild4.Late'"));
+    load('Kid3', model('Kid3', "extends: 'lsp.rebuild4.Late'"));
+    lookup('Kid3');
+    index.reindexPath(file('Kid3'), 'class');
+    save('Late', model('Late', "properties: [ 'x' ]"));
+    test(has('Kid3', 'x'), 'save the parent: a class only the boot registered builds');
+
+    save('Early', model('Early', "properties: [ { class: 'Enum', of: 'lsp.rebuild4.Status', name: 'status' } ]"));
+    save('A', model('A', "properties: [ 'id' ]") + model('AR2', "refines: 'lsp.rebuild4.A', properties: [ { class: 'lsp.rebuild4.Kind', name: 'kind' } ]"));
+    test(! lookup('Early') && ! has('A', 'kind'), 'a property of an enum, and one of a type, not written yet: FOAM refuses both');
+    save('Status', "foam.ENUM({ package: 'lsp.rebuild4', name: 'Status', values: [ 'ON' ] });\n");
+    save('Kind', model('Kind', "extends: 'foam.lang.String'"));
+    test(has('Early', 'status') && has('A', 'kind'), 'save the enum and the type: the class and the refinement are there');
+
+    save('T', model('T', "extends: 'foam.lang.String', properties: [ [ 'value', 'one' ] ]"));
+    save('B', model('B', "properties: [ 'b' ]"));
+    var outer = function(list) { return model('Outer', "classes: [ " + list + " ]"); };
+    var inner = "{ name: 'In', extends: 'lsp.rebuild4.B', properties: [ { class: 'lsp.rebuild4.T', name: 't' } ] }";
+    save('Outer', outer(inner + ", { name: 'Old' }"));
+    lookup('Outer');
+    test(has('Outer.In', 'b') && !! lookup('Outer.Old'), 'before the edit: both inner classes answer');
+    save('B', model('B', "properties: [ 'b', 'added' ]"));
+    test(has('Outer.In', 'added'), 'save a parent: an inner class that extends it has the new property');
+    save('T', model('T', "extends: 'foam.lang.String', properties: [ [ 'value', 'two' ] ]"));
+    test(lookup('Outer.In').getAxiomByName('t').value === 'two', 'save a property type: a property of an inner class has the new default');
+    save('Outer', outer(inner));
+    test(!! lookup('Outer') && has('Outer.In', 'b') && ! lookup('Outer.Old'), 'an inner class taken out of its class is gone');
+    var ids = save('Outer', model('Outer2', "properties: [ 'x' ]"));
+    test(! lookup('Outer') && ! lookup('Outer.In'), 'a class renamed: its inner class is gone with it');
+    test(ids.indexOf('lsp.rebuild4.Outer') !== -1 && ids.indexOf('lsp.rebuild4.Outer2') !== -1, 'the ids whose answer changed name the old class too (got ' + ids + ')');
+
+    save('C', model('C', "properties: [ 'id' ]"));
+    save('CR', refine('CR', 'C', "'refined'") + model('D', "properties: [ 'd' ]"));
+    save('CR', refine('CR', 'C', "'refined' 'typo'") + model('D', "properties: [ 'd' ]"));
+    test(has('C', 'refined') && has('D', 'd'), 'a refinement with a syntax error keeps what it had, though the rest of the file parses');
+    test(index.hasClassesFrom(file('CR')), 'the index knows the file holds classes');
+    save('CR', refine('CR', 'C', "'refined' 'typo'") + model('C', "properties: [ 'id', 'moved' ]"));
+    test(has('C', 'moved') && has('C', 'refined'), 'the same when the class it refines is saved in the same file');
+    save('CR', refine('CR', 'C', "'refined'") + model('D', "properties: [ 'd' ]"));
+    save('C', model('C', "properties: [ 'id' ]"));
+    save('CR', '// all commented out');
+    test(! has('C', 'refined') && ! lookup('D') && ! index.hasClassesFrom(file('CR')), 'the last class and refinement of a file taken out: both are gone');
+
+    var ofLang = "foam.CLASS({ package: 'lsp.rebuild4', name: 'LatchRefine', refines: 'foam.lang.Latch', documentation: 'x' });\n";
+    var at = index.registryLog_.length;
+    save('LR', ofLang);
+    test(index.registryLog_.slice(at).indexOf('foam.lang.Latch') !== -1, 'a saved refinement of a foam.lang class logs that class');
+
+    save('R1', model('R1', "properties: [ 'id' ]"));
+    save('R2', model('R2', "properties: [ 'id' ]"));
+    save('R3', model('R3', "properties: [ 'id' ]"));
+    [ 'R1', 'R2', 'R3' ].forEach(lookup);
+    [ [ 'R1', 'R2' ], [ 'R3', 'R1' ] ].forEach(function(p) {
+      foam.RELATIONSHIP({ package: 'lsp.rebuild4', sourceModel: 'lsp.rebuild4.' + p[0], targetModel: 'lsp.rebuild4.' + p[1], forwardName: 'f' + p[0], inverseName: 'i' + p[0] });
+    });
+    save('R1', model('R1', "properties: [ 'other' ]"));   // R2 refers to R1 by its id
+    save('R2', model('R2', "properties: [ 'id', 'more' ]"));
+    var ends = index.waitingEnds_.length;
+    save('R2', model('R2', "properties: [ 'id', 'more' ]"));
+    test(ends > 0 && index.waitingEnds_.length === ends, 'relationships that wait for the id are kept once, however many saves (got ' + ends + ', ' + index.waitingEnds_.length + ')');
+    test(has('R1', 'other') && has('R1', 'iR3') && has('R2', 'more'), 'a class saved without its id: the save goes through and other relationships stay');
+    save('R1', model('R1', "properties: [ 'id' ]"));
+    test(has('R1', 'fR1') && has('R1', 'iR3') && has('R2', 'iR1') && has('R3', 'fR3'), 'its id is back: so are its relationships');
+  } finally {
+    foam.sourceFile = undefined;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    index.buildFileIndex();
+  }
+})();
+
+section('FoamIndex — a save after FOAM refused a class, and classes a file makes without declaring them');
+(function() {
+  var os     = require('os');
+  var tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-rebuild5-')));
+  var file = function(n) { return path.join(tmpDir, n + '.js'); };
+  var model = function(name, extra) { return "foam.CLASS({ package: 'lsp.rebuild5', name: '" + name + "', " + extra + " });\n"; };
+  var refine = function(name, target, list) { return model(name, "refines: 'lsp.rebuild5." + target + "', properties: [ " + list + " ]"); };
+  var status = function(name, extra) { return "foam.ENUM({ package: 'lsp.rebuild5', name: '" + name + "', values: [ 'ON' ]" + ( extra || '' ) + " });\n"; };
+  var ofEnum = function(of) { return "{ class: 'Enum', of: 'lsp.rebuild5." + of + "', name: 'status' }"; };
+  var load = function(n, text) { fs.writeFileSync(file(n), text); foam.sourceFile = file(n); eval(text); foam.sourceFile = undefined; };
+  var save = function(n, text) {
+    fs.writeFileSync(file(n), text);
+    index.reindexPath(file(n), 'class');
+    return index.reregisterModels(cache.parseFileModels(text), file(n));
+  };
+  var lookup = function(id) { try { return foam.maybeLookup('lsp.rebuild5.' + id); } catch ( e ) { return null; } };
+  var has = function(id, name) { return !! ( lookup(id) && lookup(id).getAxiomByName(name) ); };
+  try {
+    fs.writeFileSync(path.join(tmpDir, 'pom.js'), "foam.POM({ name: 'rebuild5', files: [] });\n");
+    load('D', model('D', "properties: [ 'id' ]"));
+    load('DR', refine('DR', 'D', ofEnum('Late') + ", 'last'"));
+    load('DR2', refine('DR2', 'D', "'none'"));
+    save('DR2', refine('DR2', 'D', "'one'"));   // builds D: FOAM refuses DR
+    save('Late', status('Late'));
+    test(!! foam.USED['lsp.rebuild5.DR'], 'a refinement refused for an enum not written yet is applied once the enum is saved');
+    save('DR2', refine('DR2', 'D', "'two'"));
+    test(has('D', 'last') && has('D', 'two') && ! has('D', 'one'), 'a refinement the boot loaded, refused for an enum not written yet, is not lost at the next save');
+    fs.writeFileSync(file('Unloaded'), refine('Unloaded', 'D', "'flagged'"));
+    index.reindexPath(file('Unloaded'), 'class');
+    save('D', model('D', "properties: [ 'id' ]"));
+    test(has('D', 'last') && ! has('D', 'flagged'), 'a refinement that was indexed and never loaded (a test file) stays out');
+
+    save('A', model('A', "properties: [ 'id' ]"));
+    var iface = function(list) { return "foam.INTERFACE({ package: 'lsp.rebuild5', name: 'I', properties: [ " + list + " ] });\n"; };
+    save('I', iface("'one'"));
+    save('AI', model('AI', "refines: 'lsp.rebuild5.A', implements: [ 'lsp.rebuild5.I' ]"));
+    var one = has('A', 'one');
+    save('I', iface("'one', 'two'"));
+    save('IM', model('IM', "implements: [ { path: 'lsp.rebuild5.I' } ]"));
+    save('MM', model('MM', "mixins: [ 'lsp.rebuild5.IM' ]"));
+    lookup('MM');
+    save('I', iface("'one', 'two', 'three'"));
+    test(has('IM', 'three') && has('MM', 'three'), 'the same for a class that names the interface by path, and one that mixes that class in');
+    test(one && has('A', 'two'), 'save an interface a refinement adds to a class: the class has the new property');
+
+    save('Bad', status('Bad', ", extends: 'lsp.rebuild5.Typo'"));
+    save('User', model('User', 'properties: [ ' + ofEnum('Bad') + ' ]'));
+    var refusedUser = ! lookup('User');
+    save('Bad', status('Bad'));
+    test(refusedUser && has('User', 'status'), 'a class refused for an enum that did not build: it builds once the enum is fixed');
+
+    save('Kid', model('Kid', "extends: 'lsp.rebuild5.User', properties: [ 'k' ]"));
+    lookup('Kid');
+    save('Bad', status('Bad2'));
+    save('User', model('User', "properties: [ 'x', " + ofEnum('Bad') + ' ]'));
+    var refusedKid = ! lookup('Kid');
+    save('Bad', status('Bad'));
+    test(refusedKid && has('Kid', 'x') && index.getSubclasses('lsp.rebuild5.User').join() === 'lsp.rebuild5.Kid', 'an enum renamed and renamed back: a class refused in between and its subclass are there');
+
+    save('Later', model('Later', "properties: [ 'more' ]"));
+    save('Later', refine('Later', 'A', "'more'"));
+    test(! foam.isRegistered('lsp.rebuild5.Later') && has('A', 'more'), 'a class that gets its refines: in the next save is no longer a class');
+
+    save('B', model('B', "properties: [ 'id' ]"));
+    var rel = "foam.RELATIONSHIP({ package: 'lsp.rebuild5', sourceModel: 'lsp.rebuild5.A', targetModel: 'lsp.rebuild5.B', forwardName: 'bs', inverseName: 'a' });\n";
+    save('AB', rel);
+    test(! index.classExists('lsp.rebuild5.ABRelationship'), 'a saved relationship is not a class');
+
+    var kept = "foam.CLASS({ package: 'foam.lang', name: 'LspRebuild5', classes: [ { name: 'In' } ] });\n";
+    load('Kept', kept);
+    foam.lookup('foam.lang.LspRebuild5');
+    save('Kept', kept);
+    test(!! foam.maybeLookup('foam.lang.LspRebuild5.In'), 'a saved class that is never rebuilt keeps its inner class');
+    save('Kept', kept.replace(' });', ", properties: [ 'more' ] });"));
+    test(!! foam.lookup('foam.lang.LspRebuild5').getAxiomByName('more'), 'and has the property the save adds');
+    save('Kept', '// none');
+    test(!! foam.maybeLookup('foam.lang.LspRebuild5') && !! foam.USED['foam.lang.LspRebuild5'], 'and stays when its file no longer has it');
+
+    var booted = model('Booted', "properties: [ 'id' ]");
+    load('Booted', booted);
+    load('Unbuilt', model('Unbuilt', "properties: [ 'id' ]"));
+    lookup('Booted');
+    [ 'Booted', 'Unbuilt' ].forEach(function(n) { index.reindexPath(file(n), 'class'); save(n, '// none'); });
+    test(! lookup('Booted') && ! lookup('Unbuilt'), 'a class the boot loaded, taken out of its file, is gone');
+
+    save('Move1', refine('Move', 'A', "'carried'"));
+    save('Move2', refine('Move', 'A', "'carried'"));
+    save('Move1', '// none');
+    test(has('A', 'carried'), 'a refinement moved to another file stays');
+
+    var script = model('S', "properties: [ 'id' ]") + "foam.SCRIPT({ package: 'lsp.rebuild5', name: 'SScript', code: function() {\n" + model('Made', "properties: [ 'x' ]") + '} });\n';
+    load('S', script);
+    save('S', script);
+    test(has('Made', 'x'), 'a class that a script of the saved file made is still there');
+
+    save('Parts', model('Parts', "ids: [ 'a', 'b' ], properties: [ 'a', 'b' ]"));
+    save('Other', model('Other', "properties: [ 'id' ]") + refine('PartsRefine', 'Parts', "'c'"));
+    var id = foam.USED['lsp.rebuild5.PartsId'] || foam.UNUSED['lsp.rebuild5.PartsId'];
+    test(!! id && has('Parts', 'c') && id.source !== file('Other'), 'a class FOAM makes while it builds another does not get the file of the last refinement (got ' + ( id && id.source ) + ')');
+  } finally {
+    foam.sourceFile = undefined;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    index.buildFileIndex();
+  }
+})();
+
+section('FoamIndex — a services.jrl edit reaches symbol search');
+(function() {
+  var os     = require('os');
+  var tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-svc-')));
+  var jrl    = path.join(tmpDir, 'services.jrl');
+  var row    = function(name) { fs.writeFileSync(jrl, 'p({"class":"foam.core.boot.CSpec","name":"' + name + '"})\n'); };
+  var realJrl = index.findWorkspaceJrlFiles_;
+  var names = function() { return index.searchSymbols('lspFreshWidget').map(function(s) { return s.name; }).join(); };
+  try {
+    row('lspFreshWidgetOneDAO');
+    index.findWorkspaceJrlFiles_ = function() { return [ jrl ]; };
+    index.invalidateSymbolIndex_();
+    index.invalidate('foam.lang.Nothing');
+    index.snapshotRegistered();
+    test(names() === 'lspFreshWidgetOneDAO', 'before the edit: the service is a symbol (got ' + names() + ')');
+    row('lspFreshWidgetTwoServiceDAO');
+    index.refreshJournals();
+    test(names() === 'lspFreshWidgetTwoServiceDAO', 'after refreshJournals: the new name, not the old (got ' + names() + ')');
+  } finally {
+    index.findWorkspaceJrlFiles_ = realJrl;
+    index.invalidateSymbolIndex_();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+})();
+
 // === a class FOAM cannot build keeps what it declares ===
 section('FoamIndex — a class that cannot build is still listed under its parent');
 (function() {
@@ -1117,7 +1535,7 @@ section('FoamIndex — a class that cannot build is still listed under its paren
     test(subs('Base') === 'Kid', 'still listed once FOAM has failed to build it, got ' + subs('Base'));
 
     save('Base', bases + text('Kid', ext('OtherBase') + broken));
-    test(subs('Base') === '' && subs('OtherBase').split().sort().join() === 'Alone,Kid',
+    test(subs('Base') === '' && subs('OtherBase').split(',').sort().join() === 'Alone,Kid',
       'still broken under another parent: moved, got ' + subs('Base') + ' / ' + subs('OtherBase'));
 
     save('Base', bases + text('Kid', ext('Base')));
@@ -1135,6 +1553,7 @@ section('FoamIndex — a class that cannot build is still listed under its paren
     idx.getPropertyTypes();
     test(subs('Base') === 'Kid,Early', 'listed when another lookup built it first, got ' + subs('Base'));
 
+    bases += text('Kid', ext('Base'));
     save('Base', bases + text('Gone', ext('Base') + broken));
     test(subs('Base') === 'Kid,Gone', 'a second broken class is listed, got ' + subs('Base'));
     save('Base', bases + text('Renamed', ext('Base') + broken));
