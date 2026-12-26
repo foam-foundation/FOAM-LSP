@@ -42,6 +42,11 @@ foam.CLASS({
       factory: function() { return Object.create(null); }
     },
     {
+      name: 'declStamps_',
+      documentation: 'Path → mtime:size of each file readDeclarations_ read, for refreshDeclarations.',
+      factory: function() { return Object.create(null); }
+    },
+    {
       name: 'fileIndex_',
       documentation: 'Class ID to file path mapping built from foam.poms.'
     },
@@ -173,7 +178,8 @@ foam.CLASS({
        * a pom lists: { classes: id -> [ { file, row } ] (lib/read/declarations'
        * rows), children: parent id -> { child id: 'extends'|'implements' } }.
        * Read on the first question the registry cannot answer (about 1 s for
-       * 6000 files); reindexPath reads a saved file again.
+       * 6000 files); reindexPath reads a saved file again, refreshDeclarations
+       * the files that changed with no save.
        */
       if ( this.declIndex_ ) return this.declIndex_;
       if ( ! this.declFiles_ ) {
@@ -186,7 +192,7 @@ foam.CLASS({
       var classes = Object.create(null), children = Object.create(null), refinements = [];
       for ( var file in this.declFiles_ ) {
         this.declFiles_[file].forEach(function(row) {
-          if ( row.refines ) refinements.push(row);
+          if ( row.refines ) refinements.push({ file: file, row: row });
           else if ( row.id && row.k !== 'LIB' ) ( classes[row.id] || ( classes[row.id] = [] ) ).push({ file: file, row: row });
         });
       }
@@ -199,16 +205,20 @@ foam.CLASS({
         if ( ! list[child] ) list[child] = via;
       };
       for ( var id in classes ) {
-        classes[id].forEach(function(d) {
+        // A class the index has a file for is that file's: another one that declares the id does not run.
+        var at = this.getFilePath(id);
+        var own = classes[id].filter(function(d) { return d.file === at; });
+        ( own.length ? own : classes[id] ).forEach(function(d) {
           // A loaded class's unwritten parent is the registry's to say.
           var up = d.row.ext || ( ! self.classExists(id) && self.defaultParent_(id, d.row.k) );
           if ( up ) link(up, id, 'extends');
           ( d.row.impl || [] ).forEach(function(i) { link(i, id, 'implements'); });
         });
       }
-      refinements.forEach(function(row) {
-        var target = self.declaredId_(row.refines);
-        if ( classes[target] || self.classExists(target) ) {
+      refinements.forEach(function(r) {
+        var row = r.row, target = self.declaredId_(row.refines);
+        // A file no POM lists refines nothing that runs.
+        if ( self.classExists(target) ? self.pathIndex_[r.file] : classes[target] ) {
           ( row.impl || [] ).forEach(function(i) { link(i, target, 'implements'); });
         }
       });
@@ -265,6 +275,8 @@ foam.CLASS({
       var out = into || this.declFiles_;
       var fs_ = require('fs'), tree = require('../lib/read/tree'), decl = require('../lib/read/declarations');
       try {
+        // Before the read: a write between the two is then read again.
+        this.declStamps_[file] = this.fileStamp_(file);
         var text = fs_.readFileSync(file, 'utf8');
         // Any X: an app declares classes with calls of its own (foam.FSM).
         out[file] = /foam\.[A-Z]/.test(text) ? decl.declarations(tree.parse(text).tree, text) : [];
@@ -272,6 +284,44 @@ foam.CLASS({
         delete out[file];
         if ( e.code !== 'ENOENT' ) require('./logError').logLspError('declarations of ' + file, e);
       }
+    },
+
+    function fileStamp_(file) {
+      var st = require('fs').statSync(file);
+      return st.mtimeMs + ':' + st.size;
+    },
+
+    function refreshDeclarations() {
+      /**
+       * Brings what declarations_ and classDeclared read up to the files on disk,
+       * for what changes them with no save: an edit between two clients of the
+       * daemon, a pull, a full reset. Stats every file and reads only the changed
+       * and new ones. Returns how many changed.
+       */
+      delete this.cache_.javaOnly;   // a .java file may be new or gone
+      var store = this.declFiles_ || ( this.unlisted_ && this.unlisted_.files );
+      if ( ! store ) return 0;
+      var files = this.sourceFiles_(), listed = this.pathIndex_ || {}, changed = 0;
+      var js = this.declFiles_ ? files.js : files.js.filter(function(f) { return ! listed[f]; });
+      if ( this.declFiles_ ) this.srcJava_ = files.java;
+      var live = new Set(js);
+      js.forEach(function(f) {
+        try { if ( f in store && this.fileStamp_(f) === this.declStamps_[f] ) return; }
+        catch ( e ) { if ( e.code === 'ENOENT' ) { live.delete(f); return; } }
+        this.readDeclarations_(f, store);
+        changed++;
+      }, this);
+      for ( var file in store ) {
+        if ( live.has(file) ) continue;
+        delete store[file];
+        delete this.declStamps_[file];
+        changed++;
+      }
+      if ( changed ) {
+        this.declIndex_ = this.symbolIndex_ = this.javaOnlyRefIndex_ = null;
+        if ( this.unlisted_ ) this.unlisted_.classes = null;
+      }
+      return changed;
     },
 
     function declaredId_(name) {
@@ -1363,6 +1413,7 @@ foam.CLASS({
     function invalidateAll() {
       /** Clear all caches. */
       this.cache_ = {};
+      this.refreshDeclarations();
     },
 
     function invalidateJrlUsageIndex(savedPath) {
