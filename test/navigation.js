@@ -778,20 +778,18 @@ if ( index.classExists('foam.u2.view.ReferenceArrayView') && index.classExists('
 }
 
 // === A property declared in a refinement, from the cursor-driven path ===
-// resolveMemberOnClass_ resolves the definer to User, because the refinement
-// installs the axiom there — but User.js does not declare the property, so the
-// grammar lookup found nothing and it fell to User.js line 0.
-var refMemberLoc = defHandler.resolveMemberOnClass_('foam.core.auth.User', 'twoFactorEnabled');
-test(refMemberLoc && refMemberLoc.uri.indexOf('UserRefinements.js') !== -1
-  && refMemberLoc.range.start.line === 14,
-  'resolveMemberOnClass_: User.twoFactorEnabled lands in UserRefinements.js:14'
-  + ' (got ' + ( refMemberLoc ? refMemberLoc.uri.split('/').pop() + ':' + refMemberLoc.range.start.line : 'null' ) + ')');
-
-// Non-regression: a property the class declares itself is untouched.
-var ownLoc = defHandler.resolveMemberOnClass_('foam.lang.Property', 'name');
-test(ownLoc && ownLoc.uri.indexOf('Property.js') !== -1,
-  'resolveMemberOnClass_: a property in the class\'s own file still resolves there'
-  + ' (got ' + ( ownLoc ? ownLoc.uri.split('/').pop() : 'null' ) + ')');
+// The refinement installs the property on User, but User.js does not declare it.
+(function() {
+  var go = function(code, needle) {
+    var src = "foam.CLASS({ name: 'R', methods: [ function f() { " + code + " } ] });";
+    var r = defHandler.handle(src, { line: 0, character: src.indexOf(needle) + 1 }, 'file:///tmp/Refined.js');
+    return r ? r.uri.split('/').pop() + ':' + r.range.start.line : null;
+  };
+  var refined = go('foam.core.auth.User.create().twoFactorEnabled;', 'twoFactorEnabled');
+  test(refined === 'UserRefinements.js:14', 'User.twoFactorEnabled lands in UserRefinements.js:14 (got ' + refined + ')');
+  var own = go('foam.lang.Property.create().documentation;', 'documentation;');
+  test(own && own.indexOf('Property.js:') === 0, 'a property in the class\'s own file still resolves there (got ' + own + ')');
+})();
 
 // === A service name in a .js model navigates to services.jrl ===
 // JrlHandler has had this rule, but it only fires with the cursor inside a
@@ -1099,8 +1097,12 @@ section('DefinitionHandler — what a name means where it stands');
     "  requires: [ 'foam.core.auth.User' ],",
     "  tableColumns: [ 'lastName' ],",
     "  properties: [",
-    "    { class: 'FObjectProperty', of: 'foam.core.auth.User', name: 'owner' }",
+    "    { class: 'FObjectProperty', of: 'foam.core.auth.User', name: 'owner' },",
+    "    { name: 'made', factory: function() { return this.values; } },",
+    "    { name: 'shown', tableCellFormatter: function() { this.bound; } }",
     "  ],",
+    "  actions: [ { name: 'go', code: function() { this.typed; }, isEnabled: function() { return this.listed; } } ],",
+    "  classes: [ { name: 'Part', properties: [ 'inside' ] } ],",
     "  methods: [",
     "    function firstMethod(o) {",
     "      var u = this.User.create({ email: o });",
@@ -1114,6 +1116,23 @@ section('DefinitionHandler — what a name means where it stands');
     "      this.toString();",
     "      foam.String.daoize(o);",
     "    },",
+    "    function bound() {",
+    "      this.slot(function() { return this.owner$; });",
+    "      [].forEach(function(o) { this.userDAO; }, this);",
+    "      (function() { this.firstMethod(); }).bind(this);",
+    "    },",
+    "    function values(o) {",
+    "      var a;",
+    "      a = this.User.create();",
+    "      a.clone().birthday;",
+    "      this.User;",
+    "      this.Part.create().inside;",
+    "      foam.core.auth.User.FIRST_NAME;",
+    "      foam.log.LogLevel.INFO.label;",
+    "      foam.core.auth.User.create().spid.description;",
+    "    },",
+    "    { name: 'listed', args: [ { name: 'u', type: 'foam.core.auth.User' } ], code: function(u) { u.jobTitle; } },",
+    "    { name: 'stored', args: 'DAO dao', code: function(dao) { dao.select(); } },",
     "    { name: 'typed', args: 'foam.core.auth.User user', code: function(user) { user.middleName; } }",
     "  ]",
     "});"
@@ -1135,7 +1154,51 @@ section('DefinitionHandler — what a name means where it stands');
   is(go(src, 'self.owner', 5), 'Bound.js', "name: 'owner'", 'self is the object of the method');
   is(go(src, 'foam.String.daoize', 12), 'foam/dao/Lib.js', 'daoize', 'a LIB function is left to the LIB rule');
 
+  is(go(src, 'return this.owner$', 12), 'Bound.js', "name: 'owner'", 'this.slot() runs with the same this, and x$ is x');
+  is(go(src, 'this.userDAO; }', 5), 'Bound.js', 'imports:', 'a callback given this as an argument');
+  is(go(src, 'this.firstMethod(); }).bind', 5), 'Bound.js', 'function firstMethod', 'a bound function');
+  is(go(src, 'return this.values', 12), 'Bound.js', 'function values', 'a factory runs with the object');
+  is(go(src, 'this.typed; }', 5), 'Bound.js', "name: 'typed'", "an action's code");
+  is(go(src, 'return this.listed', 12), 'Bound.js', "name: 'listed'", "an action's isEnabled");
+  test(go(src, 'this.bound; }', 5) === null, 'a formatter is not run with the object, and this class is not loaded');
+  is(go(src, 'birthday', 0), 'foam/core/auth/User.js', 'birthday', 'a variable assigned a clone() of a create()');
+  is(go(src, 'this.User;', 5), 'foam/core/auth/User.js', 'foam.CLASS', 'a short name of requires: is its class');
+  is(go(src, 'create().inside', 9), 'Bound.js', "'inside'", 'a member of an inner class');
+  is(go(src, 'FIRST_NAME', 0), 'foam/core/auth/User.js', "name: 'firstName'", 'the constant of a property');
+  is(go(src, 'INFO.label', 5), 'foam/lang/Enum.js', 'label', 'a member of an enum value');
+  test(go(src, 'spid.description', 5) === null, 'a Reference holds an id, not an object of its class');
+  is(go(src, 'u.jobTitle', 2), 'foam/core/auth/User.js', 'jobTitle', 'a parameter typed in an args: list');
+  is(go(src, 'dao.select', 4), 'foam/dao/DAO.js', 'select', 'a parameter typed DAO');
+
+  var inFile = [
+    "foam.CLASS({ package: 'x', name: 'Mx', methods: [ function mixed() {} ] });",
+    "foam.INTERFACE({ package: 'x', name: 'Ix', mixins: [ 'x.Mx' ], methods: [",
+    "  { name: 'mixed' }, { name: 'declared' }, { name: 'toString' } ] });",
+    "foam.CLASS({ package: 'x', name: 'Base', methods: [ function declared() {} ] });",
+    "foam.CLASS({ package: 'x', name: 'Impl', extends: 'x.Base', implements: [ 'x.Ix' ],",
+    "  methods: { run: function() { this.declared(); this.toString(); } } });",
+    "foam.CLASS({ package: 'x', name: 'On', methods: [ { name: 'on', args: 'x.Ix ix', code: function(ix) { ix.mixed(); } } ] });"
+  ].join('\n');
+  is(go(inFile, 'this.declared', 5), 'Bound.js', "name: 'Base'", "an interface's method has no code, so the superclass's stays");
+  is(go(inFile, 'ix.mixed', 3), 'Bound.js', "name: 'mixed' }", "an interface's own method comes before its mixin's");
+  is(go(inFile, 'this.toString', 5), 'Bound.js', "name: 'toString'", "an interface's method does replace FObject's");
+
+  var row = function(code, needle) { var r = defHandler.binder.at(code, code.indexOf(needle) + 1); return r && r.sure && r.symbol.id; };
+  test(row("x({ of: 'foam.core.auth.User' });", 'foam.core') === 'foam.core.auth.User', 'a class id in a string is a row');
+  test(row('foam.core.auth.User.create();', 'User') === 'foam.core.auth.User', 'a class id in code is a row');
+
+  var deep = "foam.CLASS({ extends: 'foam.lang.FObject', x: " + '['.repeat(20000) + ']'.repeat(20000) + ' });';
+  is(go(deep, 'foam.lang.FObject', 10), 'foam/lang/FObject.js', 'foam.', 'a file nested too deep for the parser is still answered');
+
   var expr = "foam.CLASS({\n  package: 'x', name: 'E',\n  implements: [ 'foam.mlang.Expr' ],\n  methods: [ function f() { this.toString(); } ]\n});";
   is(go(expr, 'this.toString', 5), 'foam/lang/FObject.js', 'toString',
     'of two declarations of a method, the one whose text runs');
+})();
+
+section('DefinitionHandler — a mixin installs after the class\'s own members');
+(function() {
+  var src = "foam.CLASS({\n  package: 'x', name: 'M',\n  methods: [ function f() { foam.u2.wizard.wizardflow.Predicated.create().end(); } ]\n});";
+  var lines = src.split('\n'), r = defHandler.handle(src, { line: 2, character: lines[2].indexOf('end()') + 1 }, 'file:///tmp/Mix.js');
+  r = r && [].concat(r)[0];
+  test(r && /SubDSL\.js$/.test(r.uri), 'Predicated.end is the mixin SubDSL\'s (got ' + ( r && r.uri ) + ')');
 })();

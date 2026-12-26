@@ -65,18 +65,19 @@ foam.CLASS({
       if ( refines ) refines = this.index.fullIdOf(refines);
       var name = str('name'), pkg = str('package');
       var id   = outer ? outer + '.' + name : ( pkg && type !== 'LIB' ? pkg + '.' + name : name );
-      var m    = { id: refines ? '' : id, refines: refines, type: type, node: node, at: at, members: new Map(), up: [] };
+      var m    = { id: refines ? '' : id, refines: refines, type: type, node: node, at: at, members: new Map() };
       out.push(m);
 
       if ( str('extends') ) m.extends = str('extends');
-      [ 'mixins', 'implements' ].forEach(function(k) {
+      var listed = function(k) {
         var p = keys.get(k);
-        if ( p ) decl.items(p.value).forEach(function(el) {
+        return p ? decl.items(p.value).map(function(el) {
           var path = el.type === 'ObjectExpression' && decl.keys(el).get('path');
-          var s    = decl.str(path ? path.value : el);
-          if ( s ) m.up.push(s);
-        });
-      });
+          return decl.str(path ? path.value : el);
+        }).filter(Boolean) : [];
+      };
+      m.mixins     = listed('mixins');
+      m.implements = listed('implements');
 
       var add = function(name, kind, at, extra) {
         if ( ! m.members.has(name) ) m.members.set(name, Object.assign({ name: name, kind: kind, at: at }, extra));
@@ -141,59 +142,93 @@ foam.CLASS({
       /** The full id of a class FOAM loaded or a file declares, else null. */
       if ( ! name ) return null;
       if ( this.index.classExists(name) ) return this.index.fullIdOf(name);
+      // A class of the open file that no pom lists.
+      if ( this.opened && this.opened.models.some(function(m) { return m.id === name; }) ) return name;
       return this.index.getFilePath(name) ? name : null;
     },
 
-    function parents(id) {
-      /** The classes `id` takes members from, the nearest first; null when nothing is known of it. */
-      var out = [], self = this;
-      var cls = this.index.classExists(id) && this.index.getClass(id);
-      var add = function(n) { var p = self.classId(n && ( n.path || n )) || self.classId('foam.lang.' + n); if ( p && p !== id ) out.push(p); };
-      if ( cls ) {
-        var model = cls.model_;
-        ( model.mixins || [] ).forEach(add);
-        cls.getOwnAxiomsByClass(foam.lang.Implements).forEach(function(i) { add(i.path); });
-        ( model.implements || [] ).forEach(add);
-        if ( id !== 'foam.lang.FObject' ) add(model.extends || 'foam.lang.FObject');
-        return out;
-      }
-      var models = this.modelsOf(id);
-      if ( ! models.length ) return null;
-      models.forEach(function(d) {
-        d.model.up.forEach(add);
-        if ( ! d.model.refines && d.model.type === 'CLASS' ) add(d.model.extends || 'foam.lang.FObject');
-      });
+    function sources(id) {
+      /**
+       * Where `id` takes its members from, the one that wins first, as { id, models }.
+       * FOAM installs a model's mixins after its own members (foam3 src/foam/lang/Mixin.js,
+       * priority 19) and a refinement after the class; then come the interfaces, the last
+       * listed first, then the superclass. `unread` is set when one of them is neither
+       * loaded nor in a file.
+       */
+      var self = this, out = [], seen = new Set();
+      var add = function(c, whole) {
+        if ( seen.has(c) ) return;
+        seen.add(c);
+        var cls    = self.index.classExists(c) && self.index.getClass(c);
+        var models = self.modelsOf(c);
+        if ( ! models.length && ! cls ) { out.unread = true; return; }
+        // A class made by code has no model in a file: the registry's lists stand in.
+        var lists = models.length ? models.map(function(d) { return d.model; }) :
+          [ { mixins: cls.model_.mixins || [], implements: cls.model_.implements || [] } ];
+        var last = function(rows, key) {
+          [].concat.apply([], rows.map(function(m) { return m[key] || []; })).reverse().forEach(function(n) {
+            var p = n.path || n;
+            var to = self.classId(p) || self.classId('foam.lang.' + p);
+            if ( to ) add(to, false); else out.unread = true;
+          });
+        };
+        var own = models.find(function(d) { return ! d.model.refines; });
+        if ( own && own.model.type === 'INTERFACE' ) {
+          out.push({ id: c, models: models, isInterface: true });
+          last(lists, 'mixins');
+        } else {
+          models.forEach(function(d) {
+            last([ d.model ], 'mixins');
+            out.push({ id: c, models: [ d ] });
+          });
+          if ( ! models.length ) { last(lists, 'mixins'); out.push({ id: c, models: [] }); }
+        }
+        last(lists, 'implements');
+        if ( ! whole || c === 'foam.lang.FObject' ) return;
+        var up = cls ? cls.model_.extends : own && own.model.extends;
+        add(self.classId(up) || self.classId('foam.lang.' + up) || 'foam.lang.FObject', true);
+      };
+      add(id, true);
       return out;
+    },
+
+    function declared_(models, name) {
+      /** The declarations of `name` in these models of a class. */
+      var decl = require('../lib/read/declarations');
+      var constant = /^[A-Z][A-Z0-9_]*$/.test(name), found = [];
+      models.forEach(function(d) {
+        var hit = d.model.members.get(name);
+        // FOO_BAR is the constant of the property or action fooBar.
+        if ( ! hit && constant ) d.model.members.forEach(function(e) {
+          if ( ! hit && ( e.kind === 'properties' || e.kind === 'actions' || e.kind === 'constants' || e.kind === 'values' ) && decl.constantize(e.name) === name ) hit = e;
+        });
+        if ( hit ) found.push({ state: 'yes', kind: hit.kind, target: hit.target, of: hit.of, file: d.file, at: hit.at });
+      });
+      return found;
     },
 
     function member(id, name) {
       /**
        * The member `name` of a class: { state: 'yes', owner, kind, target, file, at },
-       * or state 'no', 'made' (the registry has it and no file writes it) or
-       * 'not loaded' (a class it extends is neither loaded nor in a file).
+       * or state 'no' (no file writes it) or 'not loaded' (a class it extends is
+       * neither loaded nor in a file).
        */
-      var decl = require('../lib/read/declarations');
-      var seen = {}, todo = [ id ], unread = false, constant = /^[A-Z][A-Z0-9_]*$/.test(name);
-      for ( var i = 0 ; i < todo.length ; i++ ) {
-        var c = todo[i];
-        if ( seen[c] ) continue;
-        seen[c] = true;
-        var models = this.modelsOf(c), found = [];
-        models.forEach(function(d) {
-          var hit = d.model.members.get(name);
-          // FOO_BAR is the constant of the property or action fooBar.
-          if ( ! hit && constant ) d.model.members.forEach(function(e) {
-            if ( ! hit && ( e.kind === 'properties' || e.kind === 'actions' || e.kind === 'constants' || e.kind === 'values' ) && decl.constantize(e.name) === name ) hit = e;
-          });
-          if ( hit ) found.push({ state: 'yes', owner: c, kind: hit.kind, target: hit.target, of: hit.of, file: d.file, at: hit.at });
-        });
-        if ( found.length ) return found.length > 1 && this.running_(found, c, name) || found[0];
-        var up = this.parents(c);
-        if ( up ) todo.push.apply(todo, up);
-        else unread = true;
+      var from = this.sources(id), declared = null;
+      for ( var i = 0 ; i < from.length ; i++ ) {
+        var c = from[i].id, found = this.declared_(from[i].models, name);
+        if ( ! found.length ) continue;
+        // A class may declare a method twice: the first may not be the one that runs.
+        var all = this.declared_(this.modelsOf(c), name);
+        var hit = all.length > 1 && this.running_(all, c, name) || found[0];
+        hit.owner = c;
+        // An interface's method has no code, so a superclass's own stays; FObject's does not
+        // (foam3 src/foam/lang/Interface.js, InterfaceMethod).
+        if ( c !== id && from[i].isInterface && hit.kind === 'methods' ) { declared = declared || hit; continue; }
+        if ( declared && c === 'foam.lang.FObject' ) break;
+        return hit;
       }
-      var cls = this.index.classExists(id) && this.index.getClass(id);
-      return { state: cls && cls.getAxiomByName(name) ? 'made' : unread ? 'not loaded' : 'no' };
+      if ( declared ) return declared;
+      return { state: from.unread ? 'not loaded' : 'no' };
     },
 
     function running_(found, id, name) {

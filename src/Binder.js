@@ -58,7 +58,7 @@ foam.CLASS({
       if ( name.length > 1 && name.endsWith('$') ) name = name.slice(0, -1);
       var m = this.world.member(id, name);
       if ( m.state !== 'yes' ) return this.row_(node, { id: id, member: name }, role,
-        m.state === 'no' ? 'no such member' : m.state === 'made' ? 'made by code' : 'class not loaded');
+        m.state === 'no' ? 'no such member' : 'class not loaded');
       if ( m.kind === 'requires' ) {
         var target = this.world.classId(m.target);
         if ( target ) return this.row_(node, { id: target }, role);
@@ -94,12 +94,6 @@ foam.CLASS({
       var parts = value.split(/\s+as\s+/);
       var id    = parts[0].indexOf('.') !== -1 && this.world.classId(parts[0].trim());
       if ( id ) return this.row_(node, { id: id }, 'ref');
-
-      if ( parent.type === 'Property' && parent.value === node && ( parent.key.name || parent.key.value ) === 'class' ) {
-        var type = this.index.getPropertyTypes().find(function(t) { return t.name === value; });
-        var cid  = type ? type.id : this.world.classId(value);
-        return cid ? this.row_(node, { id: cid }, 'ref') : null;
-      }
 
       // tableColumns: [ 'firstName' ]
       var list = path[path.length - 3];
@@ -237,13 +231,11 @@ foam.CLASS({
 
     function argType_(name, path) {
       /** The type written in `args:` for a parameter of the method at the end of `path`. */
-      var fn = path[path.length - 1], model = this.modelAt_(path);
       var decl = require('../lib/read/declarations');
-      var method = fn.id && fn.id.name, args = null;
+      var args = null;
       var holder = path[path.length - 3];
       if ( holder && holder.type === 'ObjectExpression' ) {
         var keys = decl.keys(holder);
-        if ( keys.get('name') ) method = decl.str(keys.get('name').value);
         args = keys.get('args') && keys.get('args').value;
       }
       var type = null;
@@ -258,11 +250,6 @@ foam.CLASS({
           var p = a.trim().split(/\s+/);
           if ( p.length === 2 && p[1] === name ) type = p[0];
         });
-      } else if ( model && method ) {
-        var cls = this.index.classExists(model.id) && this.index.getClass(model.id);
-        var axiom = cls && cls.getAxiomByName(method);
-        var arg = axiom && axiom.args && axiom.args.find && axiom.args.find(function(a) { return a.name === name; });
-        type = arg && arg.type;
       }
       if ( type === 'DAO' ) type = 'foam.dao.DAO';
       var id = type && type.indexOf('.') !== -1 && this.world.classId(type);
