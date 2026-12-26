@@ -1,0 +1,776 @@
+/**
+ * @license
+ * Copyright 2026 The FOAM Authors. All Rights Reserved.
+ * http://www.apache.org/licenses/LICENSE-2.0
+ */
+
+foam.CLASS({
+  package: 'foam.parse.lsp',
+  name: 'JavaBinder',
+
+  documentation: `What the name at a position of Java means, in a javaCode template of a
+    model or in a hand-written .java file: rows { start, end, symbol: { id, member? },
+    sure, why, place }. FOAM members come from the World, everything else from the Java
+    text (lib/javaScan.js). Nothing is compiled, and a JDK member is no FOAM answer.`,
+
+  requires: [ 'foam.parse.lsp.World' ],
+
+  constants: {
+    // Keys whose value is Java code; the other java* keys hold names and type names.
+    CODE_KEY: /^java(?!(Imports|Implements|Type|InfoType|Class|Throws|Extends|Name|Path|Files)$)[A-Z]\w*$/,
+    // Names Java resolves by itself, or that foam.lang also has: never a FOAM class unless imported.
+    JDK_NAMES: ('String Object Exception RuntimeException Long Integer Boolean Double Float Math System Thread ' +
+      'Character Byte Short Number Class Enum Iterable Runnable StringBuilder StringBuffer Throwable Error Override ' +
+      'Deprecated SuppressWarnings FunctionalInterface IllegalArgumentException IllegalStateException ' +
+      'UnsupportedOperationException NullPointerException InterruptedException CloneNotSupportedException ' +
+      'ClassNotFoundException ArithmeticException Comparable AutoCloseable CharSequence Process ProcessBuilder ' +
+      'Void Cloneable ' +
+      'List Map Date Set HashMap ArrayList LinkedHashMap HashSet Iterator Arrays Collections Calendar Optional UUID ' +
+      'Objects LinkedList TreeMap TreeSet Queue Deque ArrayDeque Collection Comparator Locale Random TimeZone ' +
+      'Currency Timer Base64 Properties Scanner StringTokenizer NoSuchElementException ' +
+      'ConcurrentModificationException').split(' '),
+    // Methods a property gets in Java.
+    ACCESSOR: /^(get|set|is|has|clear)([A-Z]\w*)$/
+  },
+
+  properties: [
+    { name: 'index' },
+    {
+      name: 'world',
+      factory: function() { return this.World.create({ index: this.index }); }
+    },
+    {
+      name: 'files_',
+      documentation: 'Java file path → { mtime, size, ctx }.',
+      factory: function() { return new Map(); }
+    }
+  ],
+
+  methods: [
+    function at(text, offset, path) {
+      /** The row of the name at `offset`, or null when the position is in no Java code. */
+      var javaScan = require('../lib/javaScan');
+      path = path || '(open file)';
+      // Lasts one request: the classes of the text being asked about, and the file paths.
+      this.req_ = { open: new Map(), paths: null, names: new Map() };
+      var ctx;
+      if ( /\.java$/.test(path) ) {
+        this.world.opened = null;
+        if ( ! this.open_ || this.open_.text !== text || this.open_.path !== path ) this.open_ = this.fileCtx_(text, path);
+        ctx = this.open_;
+        this.register_(ctx);
+      } else {
+        ctx = this.blockCtx_(text, offset, path);
+      }
+      if ( ! ctx ) return null;
+      var toks = ctx.u.toks, at = offset - ctx.base, found = -1;
+      for ( var i = 0 ; i < toks.length && toks[i].s <= at ; i++ ) {
+        if ( at <= toks[i].e && ( javaScan.word(toks[i]) || toks[i].v === '"' ) ) found = i;
+      }
+      if ( found === -1 ) return null;
+      if ( toks[found].v === '"' ) {
+        var id = text.slice(ctx.base + toks[found].s + 1, ctx.base + toks[found].e - 1);
+        return id.indexOf('.') !== -1 && this.known_(id) ? this.classRow_(ctx, found, id) : null;
+      }
+      return this.resolve_(ctx, found);
+    },
+
+    // ---- where the Java is ------------------------------------------------------------
+
+    function fileCtx_(text, path) {
+      var u = require('../lib/javaScan').scan(text), toks = u.toks;
+      var ctx = { u: u, base: 0, path: path, text: text, self: null, pkg: '', one: {}, wild: [], statics: [], params: {} };
+      for ( var i = 0 ; i < toks.length ; i++ ) {
+        var v = toks[i].v;
+        if ( ( v !== 'package' && v !== 'import' ) || toks[i].s && ! /(^|\n)[ \t]*$/.test(text.slice(Math.max(0, toks[i].s - 80), toks[i].s)) ) continue;
+        var j = i + 1, isStatic = toks[j] && toks[j].v === 'static';
+        if ( isStatic ) j++;
+        var name = '';
+        for ( ; toks[j] && toks[j].v !== ';' ; j++ ) name += toks[j].v;
+        if ( v === 'package' ) ctx.pkg = name;
+        else this.addImport_(ctx, ( isStatic ? 'static ' : '' ) + name);
+        i = j;
+      }
+      this.nameTypes_(ctx, ctx.pkg);
+      return ctx;
+    },
+
+    function addImport_(ctx, written) {
+      var name = written.replace(/^static\s+/, ''), last = name.slice(name.lastIndexOf('.') + 1);
+      if ( written !== name ) ctx.statics.push({ cls: name.slice(0, -last.length - 1), name: last });
+      else if ( last === '*' ) ctx.wild.push(name.slice(0, -2));
+      else ctx.one[last] = name;
+    },
+
+    function nameTypes_(ctx, outer) {
+      /** Gives each type of the text an id; `outer` holds the top-level ones. */
+      ctx.ids = new Map();
+      ctx.u.types.forEach(function(t) {
+        var up = t.outer ? ctx.ids.get(t.outer) : outer;
+        ctx.ids.set(t, t.name ? ( up ? up + '.' + t.name : t.name ) : up + '$' + t.open);
+      });
+    },
+
+    function register_(ctx) {
+      var open = this.req_.open;
+      ctx.u.types.forEach(function(t) { open.set(ctx.ids.get(t), { ctx: ctx, type: t }); });
+    },
+
+    function modelCtx_(id) {
+      /** What a model's Java sees: its own and its refinements' javaImports. */
+      var self = this;
+      var ctx = { u: null, self: id, pkg: id.slice(0, id.lastIndexOf('.')), one: {}, wild: [], statics: [], params: {} };
+      this.world.modelsOf(id).forEach(function(d) {
+        ( d.model.javaImports || [] ).forEach(function(j) { self.addImport_(ctx, j); });
+      });
+      return ctx;
+    },
+
+    function blockCtx_(text, offset, path) {
+      /** The ctx of the javaCode template or string that holds `offset`, else null. */
+      if ( ! this.last_ || this.last_.text !== text || this.last_.path !== path ) {
+        this.last_ = this.world.readText(text);
+        this.last_.path = path;
+      }
+      this.world.opened = this.last_;
+      var nodes = require('../lib/read/tree').at(this.last_.root, offset);
+      var code = null, k;
+      for ( k = nodes.length - 1 ; k > 0 ; k-- ) {
+        var n = nodes[k], p = nodes[k - 1];
+        if ( p.type !== 'Property' || p.value !== n ) continue;
+        var key = p.key.name || p.key.value;
+        if ( ! this.CODE_KEY.test(key) ) continue;
+        if ( n.type === 'TemplateLiteral' || n.type === 'Literal' && typeof n.value === 'string' ) code = n;
+        break;
+      }
+      if ( ! code || offset <= code.start || offset >= code.end ) return null;
+
+      var models = this.last_.models, model = null, depth;
+      for ( depth = k - 2 ; depth >= 0 && ! model ; depth-- ) {
+        model = models.find(function(m) { return nodes[depth].type === 'ObjectExpression' && m.node.start === nodes[depth].start; }) || null;
+      }
+      if ( ! model ) return null;
+      var holder = nodes[k - 2], id = model.refines || model.id;
+      var classBody = holder.start === model.node.start && key === 'javaCode';
+      var ctx = this.modelCtx_(id);
+      ctx.base = code.start + 1;
+      ctx.path = path;
+      ctx.text = text;
+      ctx.u = require('../lib/javaScan').scan(text.slice(ctx.base, code.end - 1), classBody, true);
+      this.nameTypes_(ctx, id);
+      this.register_(ctx);
+      if ( ! classBody ) this.params_(ctx, holder, key);
+      return ctx;
+    },
+
+    function params_(ctx, holder, key) {
+      /** The names a javaCode body gets from the method, action or property around it. */
+      var decl = require('../lib/read/declarations'), self = this;
+      var keys = decl.keys(holder);
+      var name = keys.get('name') && decl.str(keys.get('name').value);
+      if ( ! name ) return;
+      var add = function(param, type, node) {
+        var found = node ? ctx.text.slice(node.start, node.end).search(new RegExp('\\b' + param + '\\b')) : -1;
+        ctx.params[param] = { type: type, offset: found >= 0 ? node.start + found : -1 };
+      };
+      if ( key !== 'javaCode' ) {
+        // javaPostSet and the rest of the setter's hooks.
+        var prop = this.world.declared_(this.world.modelsOf(ctx.self), name)[0];
+        var type = prop && function() { return self.memberType_(prop, ctx.self); };
+        if ( prop && prop.kind === 'properties' ) [ 'val', 'oldVal' ].forEach(function(p) { add(p, type, null); });
+        return;
+      }
+      var args = keys.get('args'), list = args && this.world.readArgs(args.value);
+      if ( ! list || ! list.length ) list = this.inheritedArgs_(ctx.self, name);
+      list.forEach(function(a) {
+        add(a.name, function() { return self.typeFromString_(a.ctx || ctx, a.type); }, args && args.value);
+      });
+      if ( ! list.length && keys.get('isAvailable') !== undefined ) add('x', function() { return { id: 'foam.lang.X' }; }, null);
+    },
+
+    function inheritedArgs_(id, name) {
+      /** The args a method takes from the one it overrides, with the ctx that reads their types. */
+      var cls = this.index.classExists(id) && this.index.getClass(id);
+      var axiom = cls && cls.getAxiomByName(name);
+      if ( axiom && axiom.args && axiom.args.length ) {
+        var from = axiom.sourceCls_ && this.modelCtx_(axiom.sourceCls_.id);
+        return Array.from(axiom.args).map(function(a) { return { name: a.name, type: a.javaType || a.type, ctx: from }; });
+      }
+      var seen = new Set(), queue = [ id ];
+      while ( queue.length ) {
+        var at = queue.shift();
+        if ( seen.has(at) ) continue;
+        seen.add(at);
+        var hit = this.world.declared_(this.world.modelsOf(at), name).find(function(h) { return h.args; });
+        if ( hit ) {
+          var ctx = this.modelCtx_(at);
+          return hit.args.map(function(a) { return { name: a.name, type: a.type, ctx: ctx }; });
+        }
+        queue.push.apply(queue, this.supersOf_(at));
+      }
+      var action = axiom && foam.lang.Action.isInstance(axiom);
+      return action ? [ { name: 'x', type: 'foam.lang.X' } ] : [];
+    },
+
+    // ---- the classes Java can name ----------------------------------------------------
+
+    function known_(id) {
+      return !! ( this.req_.open.has(id) || this.world.classId(id) || this.javaFile_(id) );
+    },
+
+    function javaFile_(id) {
+      /** { ctx, type } of the hand-written .java file that declares `id`, or a class around it, else null. */
+      var open = this.req_.open.get(id);
+      if ( open ) return open;
+      var seen = this.req_.names;
+      if ( seen.has(id) ) return seen.get(id);
+      seen.set(id, null);
+      var parts = id.split('.'), found = null;
+      // a.b.Outer.Inner is in a/b/Outer.java.
+      for ( var n = parts.length ; n > 1 && n > parts.length - 3 && ! found ; n-- ) {
+        var path = this.javaPath_(parts.slice(0, n));
+        var ctx  = path && this.readJava_(path);
+        var type = ctx && ctx.u.types.find(function(t) { return ctx.ids.get(t) === id; });
+        if ( type ) found = { ctx: ctx, type: type };
+      }
+      seen.set(id, found);
+      return found;
+    },
+
+    function javaPath_(parts) {
+      /** The file that the package and name in `parts` stand for: from the poms' javaFiles, else beside them. */
+      var path_ = require('path'), fs_ = require('fs');
+      if ( ! this.req_.paths ) this.req_.paths = this.javaPaths_();
+      var tail = path_.sep + parts.join(path_.sep) + '.java';
+      var listed = ( this.req_.paths.byName.get(parts[parts.length - 1]) || [] ).find(function(p) { return p.endsWith(tail); });
+      if ( listed ) return listed;
+      var root = this.req_.paths.roots.find(function(r) { return fs_.existsSync(r + tail); });
+      return root ? root + tail : null;
+    },
+
+    function javaPaths_() {
+      /**
+       * { byName: simple name → paths, roots } from the poms' javaFiles entries alone,
+       * so the first answer reads no file it does not need.
+       */
+      var path_ = require('path'), byName = new Map(), roots = new Set();
+      ( foam.poms || [] ).forEach(function(pom) {
+        ( pom.javaFiles || [] ).forEach(function(f) {
+          if ( ! f || ! f.name ) return;
+          var file = path_.resolve(pom.location || '', f.name + '.java');
+          var name = path_.basename(file, '.java');
+          if ( ! byName.has(name) ) byName.set(name, []);
+          byName.get(name).push(file);
+        });
+      });
+      // The source folders: where the files of loaded classes stand, less their package.
+      var add = function(file, id) {
+        var tail = path_.sep + id.split('.').join(path_.sep) + '.js';
+        if ( file && file.endsWith(tail) ) roots.add(file.slice(0, -tail.length));
+      };
+      add(this.index.getFilePath('foam.lang.FObject'), 'foam.lang.FObject');
+      var last = this.world.opened;
+      if ( last && last.models[0] ) add(last.path, last.models[0].id);
+      return { byName: byName, roots: Array.from(roots) };
+    },
+
+    function readJava_(path) {
+      var fs_ = require('fs'), stat;
+      try { stat = fs_.statSync(path); } catch ( e ) { return null; }
+      var hit = this.files_.get(path);
+      if ( ! hit || hit.mtime !== stat.mtimeMs || hit.size !== stat.size ) {
+        hit = { mtime: stat.mtimeMs, size: stat.size, ctx: this.fileCtx_(fs_.readFileSync(path, 'utf8'), path) };
+        this.files_.set(path, hit);
+      }
+      return hit.ctx;
+    },
+
+    function resolveName_(ctx, name) {
+      /** The class a simple name stands for: { id }, { jdk: name } or null. */
+      if ( ctx.u ) {
+        var local = ctx.u.types.find(function(t) { return t.name === name; });
+        if ( local ) return { id: ctx.ids.get(local) };
+      }
+      var full = ctx.one[name];
+      if ( full ) return this.resolveFull_(full);
+      if ( ctx.self && this.known_(ctx.self + '.' + name) ) return { id: ctx.self + '.' + name };
+      if ( ctx.pkg && this.known_(ctx.pkg + '.' + name) ) return { id: ctx.pkg + '.' + name };
+      for ( var i = 0 ; i < ctx.wild.length ; i++ ) {
+        if ( this.known_(ctx.wild[i] + '.' + name) ) return { id: ctx.wild[i] + '.' + name };
+      }
+      if ( this.JDK_NAMES.indexOf(name) !== -1 ) return { jdk: name };
+      return this.known_('foam.lang.' + name) ? { id: 'foam.lang.' + name } : null;
+    },
+
+    function resolveFull_(full) {
+      if ( /^(javax?|jakarta|jdk|sun|com\.sun)\./.test(full) ) return { jdk: full };
+      return this.known_(full) ? { id: full } : null;
+    },
+
+    function resolveDotted_(ctx, name) {
+      /** 'a.b.C' in full, or Outer.Inner from a name the text can write. */
+      var direct = this.resolveFull_(name);
+      if ( direct ) return direct;
+      var dot = name.indexOf('.'), head = this.resolveName_(ctx, name.slice(0, dot));
+      return head && head.id && this.known_(head.id + name.slice(dot)) ? { id: head.id + name.slice(dot) } : null;
+    },
+
+    function typeFromString_(ctx, written) {
+      /** { id, arr, builder } or { jdk, arr } for a type as written, else null. */
+      if ( ! written || typeof written !== 'string' ) return null;
+      var arr = 0;
+      var name = written.replace(/<.*>/, '').replace(/\[\]|\.\.\./g, function() { arr++; return ''; }).trim();
+      if ( name === 'Context' || name === 'X' ) name = ctx.one[name] || 'foam.lang.X';
+      if ( name === 'DAO' && ! ctx.one.DAO ) name = 'foam.dao.DAO';
+      if ( /^(int|long|boolean|double|float|char|byte|short|void)$/.test(name) ) return { jdk: name, arr: arr };
+      var builder = /\.Builder$/.test(name);
+      if ( builder ) name = name.slice(0, -8);
+      var found = name.indexOf('.') === -1 ? this.resolveName_(ctx, name) : this.resolveDotted_(ctx, name);
+      return found && Object.assign({ arr: arr, builder: builder }, found);
+    },
+
+    function typeFromTokens_(ctx, from, to) {
+      var toks = ctx.u.toks, written = '';
+      for ( var i = from ; i <= to ; i++ ) written += toks[i].v;
+      return this.typeFromString_(ctx, written);
+    },
+
+    // ---- members ----------------------------------------------------------------------
+
+    function supersOf_(id) {
+      /** The ids a class takes members from, superclass first. */
+      var self = this, out = [];
+      var java = this.javaFile_(id);
+      if ( java ) java.type.supers.forEach(function(r) {
+        var t = self.typeFromTokens_(java.ctx, r[0], r[1]);
+        if ( t && t.id && t.id !== id ) out.push(t.id);
+      });
+      var models = this.world.modelsOf(id), extended = false, type = '';
+      models.forEach(function(d) {
+        var m = d.model;
+        if ( m.extends ) extended = true;
+        if ( ! m.refines ) type = m.type;
+        var listed = ( m.extends ? [ m.extends ] : [] ).concat(m.implements || [], m.mixins || []);
+        listed.forEach(function(n) {
+          var to = self.world.classId(n) || self.world.classId('foam.lang.' + n);
+          if ( to && to !== id ) out.push(to);
+        });
+      });
+      // What FOAM's generated class gets without writing it.
+      if ( models.length && ! extended && id !== 'foam.lang.FObject' ) out.push(type === 'ENUM' ? 'foam.lang.FEnum' : 'foam.lang.FObject');
+      return out;
+    },
+
+    function lookup_(id, name, call, argc, seen) {
+      /** The member `name` of a class or of what it extends: { id, name, place, type() }, or null. */
+      if ( seen.has(id) ) return null;
+      seen.add(id);
+      var hit = this.modelMember_(id, name, call, argc) || this.javaMember_(id, name, call, argc);
+      var supers = hit ? [] : this.supersOf_(id);
+      for ( var i = 0 ; i < supers.length && ! hit ; i++ ) hit = this.lookup_(supers[i], name, call, argc, seen);
+      return hit;
+    },
+
+    function modelMember_(id, name, call, argc) {
+      var self = this, models = this.world.modelsOf(id);
+      if ( ! models.length ) return null;
+      var direct = this.world.declared_(models, name);
+      var found = direct.find(function(h) {
+        return call ? /^(methods|actions|listeners)$/.test(h.kind) : h.kind !== 'methods';
+      });
+      if ( found ) return this.modelHit_(id, found);
+      var made = call && this.madeMethod_(id, name);
+      if ( made ) return made;
+      var accessor = call && this.ACCESSOR.exec(name);
+      var field = ! call && /_$/.test(name) && name.slice(0, -1);
+      if ( accessor || field ) {
+        var names = field ? [ field ] : [ accessor[2].charAt(0).toLowerCase() + accessor[2].slice(1), accessor[2] ];
+        for ( var i = 0 ; i < names.length ; i++ ) {
+          var prop = this.world.declared_(models, names[i]).find(function(h) { return h.kind === 'properties' || h.kind === 'imports'; });
+          if ( prop ) {
+            var hit = this.modelHit_(id, prop);
+            if ( accessor && accessor[1] === 'set' ) hit.type = function() { return { id: id, self: true }; };
+            else if ( accessor && accessor[1] !== 'get' ) hit.type = function() { return { jdk: 'boolean' }; };
+            return hit;
+          }
+        }
+      }
+      // Members written in the class's own javaCode.
+      for ( var m = 0 ; m < models.length ; m++ ) {
+        if ( models[m].model.javaCode === undefined ) continue;
+        var ctx = this.classCode_(id, models[m]);
+        var inBody = ctx && this.declIn_(ctx, null, name, call, argc);
+        if ( inBody ) return inBody;
+      }
+      return null;
+    },
+
+    function madeMethod_(id, name) {
+      /** A method the class has that no file writes, as proxy: makes one: it is at its class. */
+      var cls = this.index.classExists(id) && this.index.getClass(id);
+      var axiom = cls && Object.prototype.hasOwnProperty.call(cls.axiomMap_, name) && cls.axiomMap_[name];
+      if ( ! axiom || ! foam.lang.Method.isInstance(axiom) || axiom.sourceCls_ && axiom.sourceCls_.id !== id ) return null;
+      var self = this, place = this.classPlace_(id);
+      return place && {
+        id: id, name: name, place: place,
+        type: function() { return self.typeFromString_(self.modelCtx_(id), axiom.javaType || axiom.type); }
+      };
+    },
+
+    function classCode_(id, d) {
+      /** The ctx of a model's class-level javaCode. */
+      var path = d.file.path, text = d.file.text;
+      if ( text === undefined ) {
+        try { text = require('fs').readFileSync(path, 'utf8'); }
+        catch ( e ) { require('./logError').logLspError('javaCode of ' + path, e); return null; }
+      }
+      var start = d.model.javaCode + 1, quote = text[d.model.javaCode], end = start;
+      while ( end < text.length && text[end] !== quote ) end += text[end] === '\\' ? 2 : 1;
+      var ctx = this.modelCtx_(id);
+      ctx.base = start;
+      ctx.path = path;
+      ctx.text = text;
+      ctx.u = require('../lib/javaScan').scan(text.slice(start, end), true, true);
+      this.nameTypes_(ctx, id);
+      this.register_(ctx);
+      return ctx;
+    },
+
+    function javaMember_(id, name, call, argc) {
+      var java = this.javaFile_(id);
+      return java ? this.declIn_(java.ctx, java.type, name, call, argc) : null;
+    },
+
+    function declIn_(ctx, type, name, call, argc) {
+      /** The member `name` that this Java text declares in `type` (null: the top of a class body). */
+      var self = this;
+      var found = ctx.u.decls.filter(function(d) {
+        return d.name === name && d.cls === type && ( call ? d.kind === 'method' : d.kind === 'field' || d.kind === 'const' );
+      });
+      // Overloads: the one that takes as many arguments as the call gives.
+      var d = found.find(function(f) { return f.args === argc; }) || found[0];
+      if ( d ) return {
+        id: type ? ctx.ids.get(type) : ctx.self, name: name, place: this.declPlace_(ctx, d.at),
+        type: function() { return d.kind === 'const' ? { id: ctx.ids.get(type) } : self.declType_(ctx, d); }
+      };
+      var inner = ! call && ctx.u.types.find(function(t) { return t.name === name && t.outer === type; });
+      return inner ? { isClass: ctx.ids.get(inner) } : null;
+    },
+
+    function modelHit_(id, h) {
+      var self = this;
+      return {
+        id: id, name: h.name,
+        place: { path: h.file.path, line: h.line, character: h.column, length: h.name.length },
+        type: function() { return self.memberType_(h, id); }
+      };
+    },
+
+    function memberType_(h, id) {
+      /** The Java type of what a model member holds or returns. */
+      var cls = this.index.classExists(id) && this.index.getClass(id);
+      var axiom = cls && cls.getAxiomByName(h.name);
+      var owner = axiom && axiom.sourceCls_ && axiom.sourceCls_.id || id;
+      var ctx = this.modelCtx_(owner);
+      if ( h.kind === 'values' ) return { id: id };
+      if ( h.kind === 'imports' ) return /DAO$/.test(h.name) ? { id: 'foam.dao.DAO' } : null;
+      var written = axiom && typeof axiom.javaType === 'string' && axiom.javaType || h.javaType;
+      if ( h.kind !== 'properties' ) {
+        return this.typeFromString_(ctx, written || axiom && typeof axiom.type === 'string' && axiom.type || h.typeName);
+      }
+      var of = axiom && axiom.of || h.of;
+      of = of && ( typeof of === 'string' ? of : of.id );
+      var kind = axiom && axiom.cls_ ? axiom.cls_.id : h.propClass || '';
+      if ( /Reference$/.test(kind) ) return { jdk: 'Object' };
+      if ( /DAOProperty$/.test(kind) ) return { id: 'foam.dao.DAO' };
+      var byClass = of && this.typeFromString_(ctx, /Array$/.test(kind) ? of + '[]' : of);
+      return byClass || this.typeFromString_(ctx, written) || ( written ? null : { jdk: 'Object' } );
+    },
+
+    function declType_(ctx, d) {
+      /** The type of a declared name: as written, else that of what `var` is given. */
+      if ( d.type ) return this.typeFromTokens_(ctx, d.type[0], d.type[1]);
+      if ( ! d.init || d.resolving ) return null;
+      d.resolving = true;
+      var toks = ctx.u.toks, a = d.init[0], b = d.init[1], out = null;
+      if ( toks[a].v === '(' && toks[ctx.u.match[a] + 1] && toks[ctx.u.match[a] + 1].v !== '.' && ctx.u.match[a] < b ) {
+        out = this.typeFromTokens_(ctx, a + 1, ctx.u.match[a] - 1);
+      } else {
+        var e = this.exprType_(ctx, b);
+        // Only a single primary: `a + b.c` has no type of its last part.
+        if ( e && e.start === a ) out = e.t;
+      }
+      if ( out && d.element ) out = out.arr ? Object.assign({}, out, { arr: out.arr - 1 }) : null;
+      d.resolving = false;
+      return out;
+    },
+
+    function member_(type, name, call, argc) {
+      /** What `name` means on a value of `type`: { id, name, place, type() }, { isClass }, or { why }. */
+      var self = this;
+      if ( type.jdk ) return { why: 'JDK member' };
+      if ( type.arr ) return { why: 'array member' };
+      var id = type.id;
+      var as = function(t) { return function() { return t; }; };
+      if ( type.builder ) {
+        if ( name === 'build' ) return { isClass: id, type: as({ id: id }) };
+        var set = this.lookup_(id, name, true, argc, new Set());
+        if ( set && /^set/.test(name) ) set.type = as(type);
+        return set || { why: 'no such member' };
+      }
+      var hit = this.lookup_(id, name, call, argc, new Set());
+      if ( hit && /^(f|deep)[cC]lone$/.test(name) ) hit.type = as({ id: id });
+      if ( hit ) return hit;
+      // FOAM generates these on every class.
+      if ( call && name === 'getOwnClassInfo' ) return { isClass: id, type: as({ id: 'foam.lang.ClassInfo' }) };
+      if ( ! this.known_(id) ) return { why: 'class not found' };
+      return { why: 'no such member' };
+    },
+
+    // ---- what an expression is --------------------------------------------------------
+
+    function thisId_(ctx, i) {
+      var inner = this.enclosing_(ctx, i)[0];
+      return inner ? ctx.ids.get(inner) : ctx.self;
+    },
+
+    function enclosing_(ctx, i) {
+      /** The types of the text around token `i`, the innermost first. */
+      return ctx.u.types.filter(function(t) { return t.open < i && i < t.close; }).reverse();
+    },
+
+    function local_(ctx, i, name) {
+      /** The variable or parameter of this name that token `i` reads. */
+      var best = null;
+      ctx.u.decls.forEach(function(d) {
+        if ( d.name === name && ( d.kind === 'local' || d.kind === 'param' ) && d.from <= i && i <= d.to && ( ! best || d.at > best.at ) ) best = d;
+      });
+      return best;
+    },
+
+    function variable_(ctx, i, name) {
+      /**
+       * The variable, parameter or field that the unqualified name at token `i` reads,
+       * the nearest first: { symbol, place, type() }, or null.
+       */
+      var self = this;
+      var d = this.local_(ctx, i, name);
+      if ( d ) return { symbol: { id: this.thisId_(ctx, i), local: name }, place: this.declPlace_(ctx, d.at), type: function() { return self.declType_(ctx, d); } };
+      var p = ctx.params[name];
+      if ( p ) return { symbol: { id: ctx.self, local: name }, place: p.offset < 0 ? null : this.place_(ctx.path, ctx.text, p.offset, name.length), type: p.type || function() { return null; } };
+      var ids = this.enclosing_(ctx, i).map(function(t) { return ctx.ids.get(t); });
+      if ( ctx.self ) ids.push(ctx.self);
+      for ( var k = 0 ; k < ids.length ; k++ ) {
+        var hit = this.lookup_(ids[k], name, false, -1, new Set());
+        if ( hit && ! hit.isClass ) return { symbol: { id: hit.id, member: hit.name }, place: hit.place, type: hit.type };
+      }
+      return this.static_(ctx, name, false, -1);
+    },
+
+    function static_(ctx, name, call, argc) {
+      /** The member that an `import static` brings in under this name. */
+      for ( var i = 0 ; i < ctx.statics.length ; i++ ) {
+        var s = ctx.statics[i];
+        if ( s.name !== '*' && s.name !== name || ! this.known_(s.cls) ) continue;
+        var hit = this.lookup_(s.cls, name, call, argc, new Set());
+        if ( hit && ! hit.isClass ) return { symbol: { id: hit.id, member: hit.name }, place: hit.place, type: hit.type };
+      }
+      return null;
+    },
+
+    function ownMethod_(ctx, i, name, argc) {
+      /** A method called with no receiver. */
+      var ids = this.enclosing_(ctx, i).map(function(t) { return ctx.ids.get(t); });
+      if ( ctx.self ) ids.push(ctx.self);
+      for ( var k = 0 ; k < ids.length ; k++ ) {
+        var hit = this.lookup_(ids[k], name, true, argc, new Set());
+        if ( hit ) return { symbol: { id: hit.id, member: hit.name }, place: hit.place, type: hit.type };
+      }
+      return this.static_(ctx, name, true, argc);
+    },
+
+    function exprType_(ctx, j) {
+      /** { t: type, start: its first token } of the primary expression that ends at token `j`, or null. */
+      var toks = ctx.u.toks, match = ctx.u.match, self = this;
+      var javaScan = require('../lib/javaScan');
+      if ( j < 0 ) return null;
+      var v = toks[j].v;
+      var as = function(t, start) { return t ? { t: t, start: start } : null; };
+      if ( v === '"' ) return as({ jdk: 'String' }, j);
+      if ( v === ']' ) {
+        var a = this.exprType_(ctx, match[j] - 1);
+        return a && a.t.arr ? as(Object.assign({}, a.t, { arr: a.t.arr - 1 }), a.start) : null;
+      }
+      if ( v === '}' ) {
+        // new Type(...) { ... }
+        var call = match[j] - 1;
+        return toks[call] && toks[call].v === ')' ? this.exprType_(ctx, call) : null;
+      }
+      if ( v === ')' ) {
+        var o = match[j], p = o - 1;
+        if ( o < 0 ) return null;
+        if ( toks[p] && toks[p].v === '>' ) {
+          while ( p > 0 && toks[p].v !== '<' ) p--;
+          p--;
+        }
+        if ( toks[p] && javaScan.word(toks[p]) ) {
+          var head = p;
+          while ( head >= 2 && toks[head - 1].v === '.' && javaScan.word(toks[head - 2]) ) head -= 2;
+          if ( head && toks[head - 1].v === 'new' ) return as(this.typeFromTokens_(ctx, head, p), head - 1);
+          var argc = this.argCount_(ctx, o);
+          if ( p >= 2 && toks[p - 1].v === '.' ) {
+            var r = this.exprType_(ctx, p - 2);
+            var m = r && this.member_(r.t, toks[p].v, true, argc);
+            return m && m.type ? as(m.type(), r.start) : null;
+          }
+          var own = this.ownMethod_(ctx, p, toks[p].v, argc);
+          return own ? as(own.type(), p) : null;
+        }
+        // ((Type) x) is a cast, else what is inside.
+        if ( toks[o + 1] && toks[o + 1].v === '(' && match[o + 1] + 1 < j ) {
+          return as(this.typeFromTokens_(ctx, o + 2, match[o + 1] - 1), o);
+        }
+        var inner = this.exprType_(ctx, j - 1);
+        return inner && as(inner.t, o);
+      }
+      if ( v === 'this' ) return as({ id: this.thisId_(ctx, j) }, j);
+      if ( v === 'super' ) return as(this.superType_(ctx, j), j);
+      if ( ! javaScan.word(toks[j]) && v !== 'class' ) return null;
+      if ( j >= 2 && toks[j - 1].v === '.' ) {
+        var whole = this.packageClass_(ctx, j);
+        if ( whole && whole.end === j ) return as({ id: whole.id }, whole.start);
+        var recv = this.exprType_(ctx, j - 2);
+        if ( ! recv ) return null;
+        if ( v === 'class' ) return as({ jdk: 'Class' }, recv.start);
+        var hit = this.member_(recv.t, v, false, -1);
+        if ( hit.isClass ) return as({ id: hit.isClass }, recv.start);
+        if ( hit.type ) return as(hit.type(), recv.start);
+        return recv.t.id && this.known_(recv.t.id + '.' + v) ? as({ id: recv.t.id + '.' + v }, recv.start) : null;
+      }
+      var found = this.variable_(ctx, j, v);
+      if ( found ) return as(found.type(), j);
+      var named = this.resolveName_(ctx, v);
+      return as(named, j);
+    },
+
+    function superType_(ctx, i) {
+      var inner = this.enclosing_(ctx, i)[0];
+      var up = this.supersOf_(inner ? ctx.ids.get(inner) : ctx.self)[0];
+      return up ? { id: up } : null;
+    },
+
+    function argCount_(ctx, open) {
+      var toks = ctx.u.toks, close = ctx.u.match[open];
+      var count = close > open + 1 ? 1 : 0;
+      for ( var i = open + 1 ; i < close ; i++ ) {
+        var v = toks[i].v;
+        if ( v === '(' || v === '[' || v === '{' ) i = ctx.u.match[i];
+        else if ( v === ',' ) count++;
+      }
+      return count;
+    },
+
+    function packageClass_(ctx, j) {
+      /**
+       * The class that the dotted name around token `j` writes in full, when its first
+       * word is no variable: { id, start, end }, or null.
+       */
+      var toks = ctx.u.toks, javaScan = require('../lib/javaScan');
+      var start = j;
+      while ( start >= 2 && toks[start - 1].v === '.' && javaScan.word(toks[start - 2]) ) start -= 2;
+      if ( ! /^[a-z]/.test(toks[start].v) || this.variable_(ctx, start, toks[start].v) ) return null;
+      var name = toks[start].v;
+      for ( var end = start + 2 ; toks[end] && toks[end - 1].v === '.' && javaScan.word(toks[end]) ; end += 2 ) {
+        name += '.' + toks[end].v;
+        if ( this.known_(name) ) return { id: name, start: start, end: end };
+      }
+      return null;
+    },
+
+    // ---- the answer -------------------------------------------------------------------
+
+    function place_(path, text, offset, length) {
+      var before = text.slice(0, offset).split('\n');
+      return { path: path, line: before.length - 1, character: before[before.length - 1].length, length: length };
+    },
+
+    function declPlace_(ctx, token) {
+      var t = ctx.u.toks[token];
+      return this.place_(ctx.path, ctx.text, ctx.base + t.s, t.v.length);
+    },
+
+    function classPlace_(id) {
+      var model = this.world.modelsOf(id).find(function(d) { return ! d.model.refines; });
+      if ( model ) return { path: model.file.path, line: model.model.line, character: 0, length: 0 };
+      var java = this.javaFile_(id);
+      return java ? this.declPlace_(java.ctx, java.type.at >= 0 ? java.type.at : java.type.open) : null;
+    },
+
+    function row_(ctx, i, symbol, place, why) {
+      var t = ctx.u.toks[i];
+      return { start: ctx.base + t.s, end: ctx.base + t.e, symbol: symbol, sure: ! why, why: why, place: place };
+    },
+
+    function classRow_(ctx, i, id) {
+      var place = this.classPlace_(id);
+      return this.row_(ctx, i, { id: id }, place, place ? undefined : 'class not found');
+    },
+
+    function typeRow_(ctx, i, type) {
+      var name = ctx.u.toks[i].v;
+      if ( ! type ) return this.row_(ctx, i, { id: name }, null, 'unknown name');
+      if ( type.jdk ) return this.row_(ctx, i, { id: type.jdk }, null, 'JDK');
+      return this.classRow_(ctx, i, type.id);
+    },
+
+    function answer_(ctx, i, found, name) {
+      /** The row for what variable_, member_ or ownMethod_ found. */
+      if ( found.isClass ) return this.classRow_(ctx, i, found.isClass);
+      if ( found.why ) return this.row_(ctx, i, { member: name }, null, found.why);
+      var symbol = found.symbol || { id: found.id, member: found.name };
+      return this.row_(ctx, i, symbol, found.place, found.place ? undefined : 'no written place');
+    },
+
+    function resolve_(ctx, i) {
+      var toks = ctx.u.toks, name = toks[i].v;
+      var next = toks[i + 1] ? toks[i + 1].v : '';
+      var prev = toks[i - 1] ? toks[i - 1].v : '';
+
+      var declared = ctx.u.decls.find(function(d) { return d.at === i; });
+      if ( declared ) {
+        var cls = declared.cls ? ctx.ids.get(declared.cls) : ctx.self;
+        var local = declared.kind === 'local' || declared.kind === 'param';
+        return this.row_(ctx, i, local ? { id: cls, local: name } : { id: cls, member: name }, this.declPlace_(ctx, i));
+      }
+      var own = ctx.u.types.find(function(t) { return t.at === i; });
+      if ( own ) return this.row_(ctx, i, { id: ctx.ids.get(own) }, this.declPlace_(ctx, i));
+
+      if ( prev === 'new' ) {
+        var end = require('../lib/javaScan').chainEnd(toks, i);
+        if ( end === i ) return this.typeRow_(ctx, i, this.resolveName_(ctx, name));
+      }
+
+      // Any word of a class name written in full means that class.
+      var whole = this.packageClass_(ctx, i);
+      if ( whole && i <= whole.end ) return this.classRow_(ctx, i, whole.id);
+
+      if ( prev === '.' || prev === '::' ) {
+        var recv = this.exprType_(ctx, i - 2);
+        var called = next === '(' || prev === '::';
+        if ( ! recv ) return this.row_(ctx, i, { member: name }, null, 'receiver unknown');
+        if ( toks[i - 2].v !== ')' && name === 'Builder' && recv.t.id ) return this.classRow_(ctx, i, recv.t.id);
+        var hit = this.member_(recv.t, name, called, next === '(' ? this.argCount_(ctx, i + 1) : -1);
+        if ( hit.why && recv.t.id && this.known_(recv.t.id + '.' + name) ) return this.classRow_(ctx, i, recv.t.id + '.' + name);
+        return this.answer_(ctx, i, hit, name);
+      }
+
+      if ( next === '(' ) {
+        var method = this.ownMethod_(ctx, i, name, this.argCount_(ctx, i + 1));
+        return method ? this.answer_(ctx, i, method, name) : this.row_(ctx, i, { member: name }, null, 'no such member');
+      }
+      var variable = this.variable_(ctx, i, name);
+      if ( variable ) return this.answer_(ctx, i, variable, name);
+      return this.typeRow_(ctx, i, this.resolveName_(ctx, name));
+    }
+  ]
+});

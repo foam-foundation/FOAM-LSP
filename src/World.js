@@ -91,6 +91,9 @@ foam.CLASS({
       };
       m.mixins     = listed('mixins');
       m.implements = listed('implements');
+      m.javaImports = listed('javaImports');
+      var code = keys.get('javaCode');
+      if ( code ) m.javaCode = code.value.start;
 
       var add = function(name, kind, at, extra) {
         if ( ! m.members.has(name) ) m.members.set(name, Object.assign({ name: name, kind: kind, at: at }, placeOf(at, name), extra));
@@ -113,12 +116,21 @@ foam.CLASS({
         });
       });
 
-      var props = keys.get('properties');
-      if ( props ) decl.items(props.value).forEach(function(el) {
-        var k = el.type === 'ObjectExpression' && decl.keys(el);
-        if ( ! k || ! k.get('of') || ! k.get('name') ) return;
-        var member = m.members.get(decl.str(k.get('name').value));
-        if ( member ) member.of = decl.str(k.get('of').value);
+      // What a member writes about its type, which Java needs for a class FOAM did not load.
+      var world = this;
+      [ 'properties', 'methods', 'actions', 'listeners', 'constants' ].forEach(function(list) {
+        var p = keys.get(list);
+        if ( p ) decl.items(p.value).forEach(function(el) {
+          var k = el.type === 'ObjectExpression' && decl.keys(el);
+          if ( ! k || ! k.get('name') ) return;
+          var member = m.members.get(decl.str(k.get('name').value));
+          if ( ! member ) return;
+          if ( k.get('args') ) member.args = world.readArgs(k.get('args').value);
+          [ 'of', 'class', 'type', 'javaType' ].forEach(function(key) {
+            var v = k.get(key) && decl.str(k.get(key).value);
+            if ( v ) member[key === 'class' ? 'propClass' : key === 'type' ? 'typeName' : key] = v;
+          });
+        });
       });
 
       var inner = keys.get('classes');
@@ -128,6 +140,23 @@ foam.CLASS({
           if ( el.type === 'ObjectExpression' ) self.readModel_('CLASS', el, el.start, id, out, placeOf);
         });
       }
+    },
+
+    function readArgs(node) {
+      /** [ { name, type } ] of a written args: value, a list of objects or one 'Type name, ...' string. */
+      var decl = require('../lib/read/declarations'), out = [];
+      var written = decl.str(node);
+      if ( written ) written.split(',').forEach(function(a) {
+        var p = a.trim().split(/\s+/);
+        if ( p.length > 1 ) out.push({ type: p.slice(0, -1).join(' '), name: p[p.length - 1] });
+      });
+      else if ( node.type === 'ArrayExpression' ) node.elements.forEach(function(el) {
+        var k = el && el.type === 'ObjectExpression' && decl.keys(el);
+        var name = k && k.get('name') && decl.str(k.get('name').value);
+        var type = k && ( k.get('javaType') || k.get('type') );
+        if ( name ) out.push({ name: name, type: type && decl.str(type.value) || '' });
+      });
+      return out;
     },
 
     function modelsOf(id) {
