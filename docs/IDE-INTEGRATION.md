@@ -16,7 +16,7 @@ Zed, or any LSP-compatible editor.
   Neovim lspconfig               ├── FoamIndex.js       (class registry queries)
   Any LSP client                 ├── FoamClassGrammar.js (grammar parser for completions)
                                  ├── CursorAnalyzer.js   (shared text/position utilities)
-       ──stdio──►                ├── TypeTracker.js      (variable type resolution)
+       ──stdio──►                ├── NameResolver.js     (what a name is, from the binders)
     JSON-RPC 2.0                 ├── CSSTokenResolver.js (CSS token resolution)
     over stdin/stdout            └── handlers/
                                      ├── CompletionHandler.js

@@ -58,7 +58,6 @@ editors/vscode/                    src/
                                      ├── FoamIndex.js (class registry queries)
                                      ├── FoamClassGrammar.js (FOAM grammar parser)
                                      ├── CursorAnalyzer.js (shared text utilities)
-                                     ├── TypeTracker.js (variable type resolution)
                                      └── handlers/
                                          ├── CompletionHandler.js
                                          ├── HoverHandler.js
@@ -113,14 +112,7 @@ Dynamic suggestions built from FOAM registry:
 #### CursorAnalyzer (`src/CursorAnalyzer.js`)
 Shared text/position utilities used by handlers. Provides fallback regex parsing for incomplete files where eval fails.
 
-10 methods: `offsetToPosition`, `positionToOffset`, `getDottedWordAtPosition`, `getSegmentAtPosition`, `resolveClassId`, `parseRequires`, `parseImports`, `resolveShortName`, `findCreateContext`, `getMethodSignature`
-
-#### TypeTracker (`src/TypeTracker.js`)
-Resolves variable types from `.create()` assignments. Scans backward from cursor position to find `var x = this.Foo.create()` patterns and resolves `Foo` through the requires map.
-
-- **`getVariableTypes(text, position, model, index)`**: returns `{ varName: classId }` for variables in scope at the cursor position
-
-Used by MemberCompletionHandler and SemanticTokenHandler to provide type-aware completions and highlighting for local variables.
+9 methods: `offsetToPosition`, `positionToOffset`, `getDottedWordAtPosition`, `getSegmentAtPosition`, `resolveClassId`, `parseRequires`, `parseImports`, `resolveShortName`, `getMethodSignature`
 
 ## Data Flow
 
@@ -540,8 +532,7 @@ cd <foam3 or app root> && node <FOAM-LSP>/test/run.js
 - CursorAnalyzer (position math, class resolution, requires parsing)
 - WorkspaceAnalyzer (single file, pattern grouping)
 - Folding ranges, code actions, workspace symbols
-- TypeTracker (variable type resolution from .create() assignments)
-- SemanticTokenHandler (class references, typed variables)
+- SemanticTokenHandler (members, typed variables, Java)
 - Flag-aware file index (test classes not flagged as unknown)
 - Java block completions (getters/setters, variable.method, empty-line)
 - Java block hover (getter types, class name resolution)
@@ -570,7 +561,6 @@ FOAM-LSP/
 │   ├── FoamIndex.js               # Class registry queries
 │   ├── FoamClassGrammar.js        # FOAM grammar parser
 │   ├── CursorAnalyzer.js          # Shared text utilities
-│   ├── TypeTracker.js             # Variable type resolution
 │   ├── server.js                  # JSON-RPC main loop (500+ lines)
 │   ├── lintChecks.js              # foam-lint check names (one list for every surface)
 │   ├── handlers/

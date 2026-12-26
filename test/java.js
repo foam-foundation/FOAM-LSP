@@ -394,84 +394,8 @@ if ( index.classExists(SFV) ) {
   }
 }
 
-// === JAVA BODY PARSING: parseFile + parseBlock ===
-// JavaGrammar emits position-tagged tokens for method calls, casts, new
-// expressions, and local variable declarations inside method bodies and
-// javaCode template literals. These tests pin the behavior so future
-// grammar changes don't silently regress the body-parsing feature.
-
-section('JavaParser: method-body extraction');
-
-var JavaParser = foam.lookup('foam.parse.lsp.JavaParser');
-var jParser = JavaParser.create();
-
-// A representative javaCode block — patterns mirror real ptv3 FSM/javaCode
-// usage but with generic class names so the test stays foam-only.
-var javaBody = [
-  'Logger logger = Loggers.logger(x, this, "demo");',
-  'Config config = registry.findConfig(x);',
-  'DAO theDAO = (DAO) x.get("demoDAO");',
-  'Parser p = new Parser(Demo.getOwnClassInfo());',
-  'if ( status == DemoLifecycle.QUEUED ) return;'
-].join('\n');
-
-var jr = jParser.parseFile(javaBody);
-test(jr.calls.length === 4,
-  'parseFile: 4 method calls extracted (Loggers.logger, registry.findConfig, x.get, Demo.getOwnClassInfo)');
-test(jr.calls.some(function(c) { return c.receiver === 'Loggers' && c.methodName === 'logger'; }),
-  'parseFile: Loggers.logger captured');
-test(jr.calls.some(function(c) { return c.receiver === 'registry' && c.methodName === 'findConfig'; }),
-  'parseFile: registry.findConfig captured (lowercase receiver)');
-test(! jr.calls.some(function(c) { return c.methodName === 'QUEUED'; }),
-  'parseFile: enum constants are NOT false-positive method calls');
-test(jr.casts.length === 1 && jr.casts[0].typeName === 'DAO',
-  'parseFile: 1 cast (DAO), no false positives from `(x)` argument lists');
-test(jr.news.length === 1 && jr.news[0].typeName === 'Parser',
-  'parseFile: 1 newExpr (new Parser)');
-test(jr.locals.length === 4,
-  'parseFile: 4 local declarations');
-test(jr.locals.some(function(l) { return l.typeName === 'Logger' && l.varName === 'logger'; }),
-  'parseFile: Logger logger captured');
-test(jr.locals.some(function(l) { return l.typeName === 'Parser' && l.varName === 'p'; }),
-  'parseFile: Parser p captured (single-char var name)');
-
-// parseBlock offsets — same body but pretend it lives at line 10 col 4
-section('JavaParser: parseBlock offsets');
-
-var jb = jParser.parseBlock(javaBody, 10, 4);
-test(jb.calls.length === 4,
-  'parseBlock: same call count as parseFile');
-test(jb.calls.every(function(c) { return c.line >= 10; }),
-  'parseBlock: all call lines shifted by baseLine');
-var firstLine0Call = jb.calls.filter(function(c) { return c.line === 10; });
-// First line cols are shifted by baseCol (4)
-test(firstLine0Call.length === 0 || firstLine0Call.every(function(c) { return c.col >= 4; }),
-  'parseBlock: line-0 calls shifted by baseCol');
-test(jb.locals.every(function(l) { return l.line >= 10; }),
-  'parseBlock: locals lines shifted by baseLine');
-
-// Multi-line javaCode mirroring a real javaCode: backtick block. The block
-// lives at line 5 col 8 (typical 4-space FOAM indent + javaCode: prefix).
-var multiBody = [
-  'String name = config.getName();',
-  'if ( SafetyUtil.isEmpty(name) ) return null;',
-  'return name;'
-].join('\n');
-var multi = jParser.parseBlock(multiBody, 5, 8);
-test(multi.calls.length >= 2,
-  'parseBlock multi-line: >= 2 calls');
-// First-line call (config.getName) on line 5 with col offset
-var lineFiveCalls = multi.calls.filter(function(c) { return c.line === 5; });
-test(lineFiveCalls.length === 1 && lineFiveCalls[0].col >= 8,
-  'parseBlock multi-line: first-line call honors baseCol');
-// Second-line call (SafetyUtil.isEmpty) — line 6, recv col reset (no baseCol)
-// recv `SafetyUtil` is at source col 5; if buggy and offset, would be 13.
-var lineSixCalls = multi.calls.filter(function(c) { return c.line === 6; });
-test(lineSixCalls.length === 1 && lineSixCalls[0].recvCol === 5,
-  'parseBlock multi-line: subsequent-line recvCol is NOT offset by baseCol (raw col 5)');
-
 // === SemanticTokenHandler: method-name tokens inside javaCode ===
-// SemanticTokenHandler now consumes JavaParser to surface methodName
+// SemanticTokenHandler surfaces methodName
 // tokens (type 8) for receiver.method(args) patterns inside javaCode
 // blocks. Without this, method names were invisible to syntax highlighting.
 section('SemanticTokenHandler: method tokens inside javaCode');
@@ -603,77 +527,12 @@ test(ssStringTok === 1, 'string literal itself emits one string token');
 test(ssBadInString === 0,
   'no keyword/number/type tokens inside a string literal (review finding)');
 
-// === var-decl type inference (Java 10+ `var` keyword) ===
-// `var <name> = ...` is invisible to the upper-typed `localDecl` rule.
-// JavaParser infers the type from the RHS shape: `new T(...)`, `(T) ...`,
-// `T.staticMethod(`, or `T.class`. Each form gets a regression test so
-// future RHS-pattern additions can't silently regress.
-section('JavaParser: var-decl type inference');
-
-var varBody = [
-  'var a = new Foo();',                                    // new T(...)
-  'var b = (Bar) src.something(x);',                       // (T) ...
-  'a.doSomething(x);',
-  'var c = Baz.create();',                                 // T.staticMethod(
-  'var d = Demo.class;',                                   // T.class literal
-  'var e = (Quux<String>) registry.get("q");',             // generics in cast
-  'a = (Foo) src.refresh(x);'                              // reassignment, not decl
-].join('\n');
-
-var vr = jParser.parseFile(varBody);
-var byVar = {};
-vr.locals.forEach(function(l) { byVar[l.varName] = l; });
-
-test(byVar.a && byVar.a.typeName === 'Foo' && byVar.a.inferred_,
-  'var a = new Foo() → typeName=Foo (inferred from new)');
-test(byVar.b && byVar.b.typeName === 'Bar' && byVar.b.inferred_,
-  'var b = (Bar) ... → typeName=Bar (inferred from cast)');
-test(byVar.c && byVar.c.typeName === 'Baz' && byVar.c.inferred_,
-  'var c = Baz.create() → typeName=Baz (inferred from static call)');
-test(byVar.d && byVar.d.typeName === 'Demo.class' && byVar.d.inferred_,
-  'var d = Demo.class → typeName=Demo.class (inferred from class literal)');
-test(byVar.e && byVar.e.typeName === 'Quux' && byVar.e.inferred_,
-  'var e = (Quux<String>) ... → typeName=Quux (cast strips generics)');
-
-// Reassignment to a var (without `var` keyword) must NOT be picked up as
-// a new local. `a = (Foo) ...` has only one `a` entry — from the original
-// `var a = new Foo()` line.
-var aLocals = vr.locals.filter(function(l) { return l.varName === 'a'; });
-test(aLocals.length === 1,
-  'Reassignment `a = (Foo) ...` is not added as a duplicate local');
-
-// Method calls on a var-declared receiver still resolve in the calls list.
-// `a.doSomething(x)` produces a qualifiedCall with receiver=a.
-test(vr.calls.some(function(c) { return c.receiver === 'a' && c.methodName === 'doSomething'; }),
-  'qualifiedCall captured on a var-declared receiver (a.doSomething)');
-
 // === MESSAGE AXIOM: hover + go-to-definition ===
 
 
-// === PR #5193 round 2: grammar arms that swallowed comments/strings ===
-// varDeclRhs scanned raw chars up to ;/newline, so a comment or string
-// inside a var-decl RHS was consumed before the blockComment/stringLit
-// arms ever ran — the span never reached comments[]/strings[] and the
-// interior was repainted with code tokens. RHS now also stops at " and /
-// so those arms take over. Known deliberate gap: generics and annotation
-// args (`Map<String, /* c */ Integer>`, `@Anno(/* c */)`) still consume
-// comments — their arms scan raw chars too, left as-is (near-zero
-// real-world occurrences).
-section('JavaParser: varDeclRhs comment/string recovery');
+section('SemanticTokenHandler: comments inside an expression');
 
-var rhsC = jParser.parseFile('var q = foo(/* keep */ 1);');
-test(rhsC.comments.length === 1,
-  'comment inside a var-decl RHS reaches comments[] (was swallowed)');
-
-var rhsS = jParser.parseFile('var s = "if while return";');
-test(rhsS.strings.length === 1,
-  'string literal as var-decl RHS reaches strings[] (was swallowed)');
-
-var rhsD = jParser.parseFile('var half = total / 2;\nvar dao = new MDAO(x);');
-test(rhsD.locals.some(function(l) { return l.varName === 'dao' && l.typeName === 'MDAO'; }),
-  'division in an earlier RHS does not break later var-decl inference');
-
-// Semantic-token level: the comment inside the RHS suppresses code tokens.
+// A comment in the middle of a declaration suppresses code tokens.
 var rcSrc = [
   'foam.CLASS({',
   '  package: ' + Q + 'com.example' + Q + ',',
@@ -703,9 +562,9 @@ for ( var rci = 0 ; rci < rcData.length ; rci += 5 ) {
   if ( rcType !== 5 && inCmt ) rcBadInComment++;
 }
 test(rcCommentTok >= 1,
-  'comment inside a var-decl RHS emits a comment token');
+  'comment inside a declaration emits a comment token');
 test(rcBadInComment === 0,
-  'no code tokens (e.g. `while` keyword) inside a var-decl RHS comment');
+  'no code tokens (e.g. `while` keyword) inside a comment in a declaration');
 
 // === Java receivers, and which declaration types a JS variable ===
 section('Java block — the receiver decides');
