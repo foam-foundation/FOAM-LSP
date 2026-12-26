@@ -54,7 +54,7 @@ fs.writeFileSync(path.join(root, 'pom.js'), BAD_POM);
 var repoRoot   = h.roots.foam3;
 var serverPath = path.join(__dirname, '..', 'bin', 'lsp-start.js');
 var child = cp.spawn(process.execPath, [ serverPath, path.join(repoRoot, 'pom') ], {
-  cwd: repoRoot, stdio: [ 'pipe', 'pipe', 'pipe' ]
+  cwd: repoRoot, stdio: [ 'pipe', 'pipe', 'pipe' ], env: Object.assign({}, process.env, { FOAM_LSP_TIMING: '1' })
 });
 
 // stderr is KEPT (not 'ignore'): it carries the child's boot log and any
@@ -151,6 +151,7 @@ module.exports.done = (async function() {
   send('textDocument/didOpen', { textDocument: {
     uri: POM_URI, languageId: 'javascript', version: 1, text: BAD_POM } });
   var d1 = await diagsFor(POM_URI, 'the didOpen(pom.js) diagnostics push');
+  test(/textStore \{"hits":[1-9]/.test(childErr), 'the boot reads its sources from the text store');
   test(d1.length === 1 && d1[0].code === 'pom-flag-whitespace',
     'didOpen(pom.js) pushes the pom-flag-whitespace diagnostic through the wire');
 
@@ -395,7 +396,7 @@ module.exports.done = (async function() {
     JSON.stringify(tdLoc && tdLoc.range));
 
   // foam3's MCPWebAgent is written in java only. Its definition is its .java
-  // file; its subtypes are unknown, which is null and not an empty list.
+  // file.
   var javaDef = await request('foam/byName', { name: 'MCPWebAgent', op: 'definition' });
   var javaLoc = javaDef.result && javaDef.result[0];
   test(!! javaLoc && /\/foam\/core\/ai\/mcp\/MCPWebAgent\.java$/.test(javaLoc.uri) && javaLoc.range.start.line > 0,
@@ -404,7 +405,35 @@ module.exports.done = (async function() {
   test([ 'json', 'query' ].every(function(d) { return ( twins.result || [] ).some(function(l) { return l.uri.endsWith('/foam/lib/' + d + '/StringParser.java'); }); }),
     'foam/byName definition lists each java class of a short name, got: ' + JSON.stringify(twins.result));
   var javaTypes = await request('foam/byName', { name: 'MCPWebAgent', op: 'typeHierarchy' });
-  test(javaTypes.result === null, 'foam/byName typeHierarchy on it stays unresolved, got: ' + JSON.stringify(javaTypes.result));
+  test(!! javaTypes.result && javaTypes.result.supertypes.length === 0,
+    'foam/byName typeHierarchy answers for it: it extends nothing, got: ' + JSON.stringify(javaTypes.result));
+  var javaHover = await request('foam/byName', { name: 'MCPWebAgent', op: 'hover' });
+  test(javaHover.result === null, 'foam/byName hover on it stays unresolved, got: ' + JSON.stringify(javaHover.result));
+  var twinTypes = await request('foam/byName', { name: 'StringParser', op: 'typeHierarchy' });
+  test(twinTypes.result === null, 'a name two java classes share has no one hierarchy, got: ' + JSON.stringify(twinTypes.result));
+  // ProxyParser is made by `proxy: true`: a class with no file of its own.
+  var noFile = await request('foam/byName', { name: 'foam.lib.parse.ProxyParser', op: 'typeHierarchy' });
+  var noFileImpl = await request('foam/byName', { name: 'foam.lib.parse.ProxyParser', op: 'implementation' });
+  test(noFile.result.subtypes.length > 0 && noFile.result.subtypes.length === noFileImpl.result.length,
+    'a class with no known file has the same subtypes in both lookups, got: ' + noFile.result.subtypes.length + ' and ' + noFileImpl.result.length);
+  // foam.core.test.Test is a test build's model: java classes name it as their parent.
+  var unloaded = await request('foam/byName', { name: 'foam.core.test.Test', op: 'definition' });
+  test(!! unloaded.result && /\/Test\.js$/.test(unloaded.result[0].uri), 'a class that is not loaded has its definition, got: ' + JSON.stringify(unloaded.result));
+  var unloadedTypes = await request('foam/byName', { name: 'foam.core.test.Test', op: 'typeHierarchy' });
+  test(!! unloadedTypes.result && /not loaded/.test(unloadedTypes.result.unresolved), 'and says why it has no hierarchy, got: ' + JSON.stringify(unloadedTypes.result));
+  var refinement = 'foam.layout.PropertySectionRefine';
+  var refDef = await request('foam/byName', { name: refinement, op: 'definition' });
+  test(!! refDef.result && refDef.result.length === 1, 'a refinement has its definition, got: ' + JSON.stringify(refDef.result));
+  var refTypes = await request('foam/byName', { name: refinement, op: 'typeHierarchy' });
+  test(!! refTypes.result && / is a refinement, .* ask for foam\.lang\.Property$/.test(refTypes.result.unresolved),
+    'and names the class to ask for, got: ' + JSON.stringify(refTypes.result));
+  var made = await request('foam/byName', { name: 'foam.lib.parse.ProxyParser', op: 'definition' });
+  test(!! made.result && /\/Parser\.js$/.test(made.result[0].uri), 'a class that proxy: true makes is defined where its source is, got: ' + JSON.stringify(made.result));
+  var detach = await request('foam/byName', { name: 'foam.core.partition.PartitionedDAO.DetachableSink', op: 'typeHierarchy' });
+  test(!! detach.result && detach.result.supertypes.length > 0, 'a member class can be asked for, got: ' + JSON.stringify(detach.result));
+  var deeper = await request('foam/byName', { name: 'foam.lang.ContextAwareSupport', op: 'typeHierarchy' });
+  test(!! deeper.result && deeper.result.subtypes.length > 0,
+    'a java class that a hierarchy lists can be asked in turn, got: ' + JSON.stringify(deeper.result));
 })().catch(function(e) {
   test(false, 'dispatch tests failed — ' + e.message);
 }).then(function() {

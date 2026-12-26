@@ -29,26 +29,24 @@ foam.CLASS({
       if ( ! word ) return [];
 
       var classId = this.resolveClassId_(text, position, word, opt_uri);
-      if ( ! classId ) return [];
+      return classId ? this.locationsForClassId(classId) : [];
+    },
 
-      var targets = [];
-      if ( this.index.isInterface(classId) ) {
-        targets = this.index.getImplementors(classId);
-      } else {
-        targets = this.index.getSubclasses(classId);
-      }
-
-      var locations = [];
-      for ( var i = 0 ; i < targets.length ; i++ ) {
-        var filePath = this.index.getFilePath(targets[i]);
-        if ( ! filePath ) continue;
-        var line = this.index.getClassLine(targets[i]);
-        locations.push({
-          uri: 'file://' + filePath,
-          range: { start: { line: line, character: 0 }, end: { line: line, character: 0 } }
-        });
-      }
-      return locations;
+    function locationsForClassId(classId) {
+      /**
+       * The implementors of an interface, or the direct subclasses of a class:
+       * models first, then the classes only a hand-written .java file declares.
+       */
+      // The registry knows nothing of an interface that only a .java file declares.
+      var isInterface = this.index.isInterface(classId) ||
+        this.index.findJavaOnlyTypes(classId).some(function(t) { return t.kind === 11; });
+      return this.index.getDirectSubtypes(classId).filter(function(s) {
+        // An interface that extends this one is a subtype, not an implementor.
+        return s.file && ( ! isInterface || s.via === 'implements' );
+      }).map(function(s) {
+        var at = { line: s.line, character: 0 };
+        return { uri: 'file://' + s.file, range: { start: at, end: at } };
+      });
     },
 
     function resolveClassId_(text, position, word, opt_uri) {

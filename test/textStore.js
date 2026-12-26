@@ -198,6 +198,74 @@ async function run() {
   await s.close();
   test(s.stats().hits === hits && s.stats().texts === 0 && fs.readFileSync === kept, 'after the boot the texts are let go and a kept reference reads the disk');
 
+  var st = makeRepo(FILES);
+  write(st, 'src/a.js', 'var a = 2;\n'); git(st, [ 'add', 'src/a.js' ]);
+  s = await open(st);
+  test(s.text(path.join(st, 'src/a.js')) === null && s.text(path.join(st, 'src/b.js')) !== null, 'a staged, uncommitted text is not stored');
+
+  git(st, [ 'update-index', '--assume-unchanged', 'src/b.js' ]);
+  write(st, 'src/b.js', 'var b = 2;\n');
+  var dirtyOf = async function(repo, p) { return ( await manifest.manifest(roots(repo)) ).find(function(x) { return x.path === p; }).dirty; };
+  test(await dirtyOf(st, 'src/b.js') === true, 'an edited assume-unchanged file is dirty');
+
+  var cr = makeRepo(FILES);
+  git(cr, [ 'config', 'core.autocrlf', 'true' ]);
+  [ 'a', 'b' ].forEach(function(n) { fs.unlinkSync(path.join(cr, 'src/' + n + '.js')); git(cr, [ 'checkout', '--', 'src/' + n + '.js' ]); });
+  git(cr, [ 'update-index', '--assume-unchanged', 'src/a.js' ]);
+  git(cr, [ 'update-index', '--skip-worktree', 'src/b.js' ]);
+  test(/\r\n/.test(fs.readFileSync(path.join(cr, 'src/a.js'), 'utf8')) && await dirtyOf(cr, 'src/a.js') === false && await dirtyOf(cr, 'src/b.js') === false,
+    'an unedited flagged file in an autocrlf checkout is not dirty');
+
+  var ln = tmp(); init(ln); write(ln, 'src/t.js', 't;\n'); fs.symlinkSync('t.js', path.join(ln, 'src/l.js')); commit(ln);
+  git(ln, [ 'update-index', '--assume-unchanged', 'src/l.js' ]);
+  test(( await manifest.manifest({ project: ln, foam3: ln }) ).every(function(x) { return ! x.dirty; }), '... nor is an unedited flagged symlink');
+  fs.unlinkSync(path.join(ln, 'src/l.js')); fs.symlinkSync('u.js', path.join(ln, 'src/l.js')); write(ln, 'src/u.js', 'u;\n');
+  test(( await manifest.manifest({ project: ln, foam3: ln }) ).find(function(x) { return x.path === 'src/l.js'; }).dirty, '... but one that points elsewhere is');
+
+  var nf = makeRepo(FILES);
+  git(nf, [ 'update-index', '--assume-unchanged', 'src/a.js' ]);
+  write(nf, 'src/a.js', 'var a = 2;\n');
+  write(nf, '.git/info/attributes', 'src/a.js filter=gone\n');
+  git(nf, [ 'config', 'filter.gone.clean', 'no-such-filter' ]); git(nf, [ 'config', 'filter.gone.required', 'true' ]);
+  test(await dirtyOf(nf, 'src/a.js') === true && await dirtyOf(nf, 'src/b.js') === false, 'a flagged file whose filter does not run is dirty, and the rest is still listed');
+
+  section('text store - kept and written');
+  var sh = makeRepo(FILES), shwt = path.join(tmp(), 'wt');
+  git(sh, [ 'worktree', 'add', '-q', '-b', 'w', shwt ]);
+  git(shwt, [ 'submodule', 'update', '-q', '--init' ]);
+  write(shwt, 'src/a.js', 'var a = "w";\n'); commit(shwt);
+  await ( await open(sh) ).close();
+  await ( await open(shwt) ).close();
+  s = await open(sh);
+  test(s.stats().fetched === 0, 'a write keeps the texts of the other worktrees');
+
+  // A server stopped as soon as it can be: nothing asynchronous gets to run.
+  var quick = makeRepo(FILES), qfile = textStore.storeFile(path.join((await manifest.owner(quick)).common, ''));
+  await settle();
+  cp.execFileSync(process.execPath, [ '-e', 'require(process.argv[1]).open(JSON.parse(process.argv[2])).then(function(s) { s.close(); process.exit(0); });',
+    path.join(__dirname, '..', 'lib', 'textStore.js'), JSON.stringify(roots(quick)) ]);
+  test(fs.existsSync(qfile), 'a process that exits right after close() leaves a store');
+
+  // The pid of a writer on another machine is not running here either.
+  var dead = cp.spawnSync(process.execPath, [ '-e', '' ]).pid, hours = new Date(Date.now() - 2 * 3600e3);
+  var left = qfile + '.' + dead + '.tmp', busy = qfile + '.' + ( dead + 1 ) + '.tmp';
+  fs.writeFileSync(left, 'x'); fs.utimesSync(left, hours, hours); fs.writeFileSync(busy, 'x'); fs.unlinkSync(qfile);
+  await ( await textStore.open(roots(quick)) ).close();
+  test(! fs.existsSync(left) && fs.existsSync(busy) && fs.existsSync(qfile), 'a write removes a tmp left hours ago, not one that may still be written');
+  fs.unlinkSync(busy);
+
+  // Only cat-file is slow, so the first open gives up while the texts are on their way.
+  var slow = tmp(), real = cp.execFileSync('which', [ 'git' ]).toString().trim();
+  fs.writeFileSync(path.join(slow, 'git'), '#!/bin/sh\ncase "$*" in *cat-file*) sleep 1;; esac\nexec ' + real + ' "$@"\n', { mode: 0o755 });
+  fs.unlinkSync(qfile);
+  var was = process.env.PATH, got;
+  process.env.PATH = slow + path.delimiter + was;
+  try {
+    got = await textStore.open(roots(quick), 200);
+    for ( var t = 0 ; t < 300 && ! fs.existsSync(qfile) ; t++ ) await new Promise(function(r) { setTimeout(r, 100); });
+  } finally { process.env.PATH = was; }
+  test(got === null && fs.existsSync(qfile), 'texts that arrive after the limit are still written');
+
   section('text store - a damaged or contested store');
   var d = makeRepo(FILES), dfile = textStore.storeFile(path.join((await manifest.owner(d)).common, ''));
   var two = await Promise.all([ open(d), open(d) ]);
