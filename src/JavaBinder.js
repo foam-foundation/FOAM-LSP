@@ -43,6 +43,10 @@ foam.CLASS({
       name: 'files_',
       documentation: 'Java file path → { mtime, size, ctx }.',
       factory: function() { return new Map(); }
+    },
+    {
+      name: 'poms_',
+      documentation: 'What readPoms_ made of the loaded poms, read again when their count changes.'
     }
   ],
 
@@ -270,11 +274,27 @@ foam.CLASS({
     },
 
     function javaPaths_() {
+      /** { byName, jsOnly } of the poms, and the source folders the classes of this request stand in. */
+      var path_ = require('path'), roots = new Set();
+      var count = ( foam.poms || [] ).length;
+      if ( ! this.poms_ || this.poms_.count !== count ) this.poms_ = Object.assign({ count: count }, this.readPoms_());
+      // The source folders: where the files of loaded classes stand, less their package.
+      var add = function(file, id) {
+        var tail = path_.sep + id.split('.').join(path_.sep) + '.js';
+        if ( file && file.endsWith(tail) ) roots.add(file.slice(0, -tail.length));
+      };
+      add(this.index.getFilePath('foam.lang.FObject'), 'foam.lang.FObject');
+      var last = this.world.opened;
+      if ( last && last.models[0] ) add(last.path, last.models[0].id);
+      return { byName: this.poms_.byName, roots: Array.from(roots), jsOnly: this.poms_.jsOnly };
+    },
+
+    function readPoms_() {
       /**
-       * { byName: simple name → paths, roots, jsOnly: .js paths } from the poms alone,
+       * { byName: simple name → .java paths, jsOnly: .js paths } from the poms alone,
        * so the first answer reads no file it does not need.
        */
-      var path_ = require('path'), byName = new Map(), roots = new Set();
+      var path_ = require('path'), byName = new Map();
       var jsOnly = new Set(), java = new Set();
       ( foam.poms || [] ).forEach(function(pom) {
         ( pom.files || [] ).forEach(function(f) {
@@ -292,16 +312,8 @@ foam.CLASS({
           byName.get(name).push(file);
         });
       });
-      // The source folders: where the files of loaded classes stand, less their package.
-      var add = function(file, id) {
-        var tail = path_.sep + id.split('.').join(path_.sep) + '.js';
-        if ( file && file.endsWith(tail) ) roots.add(file.slice(0, -tail.length));
-      };
-      add(this.index.getFilePath('foam.lang.FObject'), 'foam.lang.FObject');
-      var last = this.world.opened;
-      if ( last && last.models[0] ) add(last.path, last.models[0].id);
       java.forEach(function(f) { jsOnly.delete(f); });
-      return { byName: byName, roots: Array.from(roots), jsOnly: jsOnly };
+      return { byName: byName, jsOnly: jsOnly };
     },
 
     function readJava_(path) {
