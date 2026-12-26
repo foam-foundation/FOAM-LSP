@@ -2112,7 +2112,9 @@ foam.CLASS({
        *     have one of that name. The registry can say nothing more about it
        *   - a class in the file index that this process did not load (a test build's),
        *     by full id: notLoaded is set, and only its place is known
-       * Returns { classId, memberName?, uri, line, character, kind, javaOnly?, notLoaded? } or null.
+       *   - a refinement, by the full id of its own name: refines has the class it
+       *     refines, which is the one the registry knows
+       * Returns { classId, memberName?, uri, line, character, kind, javaOnly?, notLoaded?, refines? } or null.
        */
       if ( ! name ) return null;
 
@@ -2123,8 +2125,8 @@ foam.CLASS({
           return { classId: c.id, uri: 'file://' + c.file, line: c.line, character: 0, kind: c.kind };
         });
         if ( java.length ) return Object.assign({ javaOnly: java }, java[0]);
-        var file = self.getFilePath(name);
-        return file ? { classId: name, uri: 'file://' + file, line: self.getClassLine(name), character: 0, kind: 5, notLoaded: true } : null;
+        var file = self.getFilePath(name), loaded = foam.USED[name] || foam.UNUSED[name];
+        return file ? { classId: name, uri: 'file://' + file, line: self.getClassLine(name), character: 0, kind: 5, notLoaded: ! loaded, refines: loaded && loaded.refines } : null;
       }
 
       if ( this.classExists(name) ) {
@@ -3908,10 +3910,10 @@ foam.CLASS({
     function resolveJavaOnlyRefs_() {
       /**
        * Class id → the spans that name it as a supertype, from javaTypesCache_.
-       * A name with no import is a member of a class around the type that writes
-       * it, else a class of the file's package, else of one it imports whole; a
-       * name that is none of these (java.lang's) is left out. `Outer.Member` is
-       * resolved by `Outer`.
+       * A name is a member of a class around the type that writes it, else what an
+       * import names, else a class of the file's package, else of one it imports
+       * whole; a name that is none of these (java.lang's) is left out.
+       * `Outer.Member` is resolved by `Outer`.
        */
       var byTarget = {};
       var self     = this;
@@ -3919,20 +3921,19 @@ foam.CLASS({
 
       function known(id) { return scanned[id] || self.classDeclared(id); }
 
-      // `of` is the type whose header writes the name.
-      function resolve(name, of, parsed) {
-        var head   = name.split('.')[0], rest = name.slice(head.length);
-        // Only a dotted name can be full already: the registry also knows foam.lang's by short name.
-        if ( rest && known(name) ) return name;
-        var scopes = [];
-        for ( var outer = of.split('.').slice(0, -1) ; outer.length ; outer.pop() ) {
-          if ( scanned[outer.join('.')] ) scopes.push(outer.join('.'));
+      // `s` is one of parsed.supers.
+      function resolve(s, parsed) {
+        // A member of a class around the type hides an import of its name, so `written` goes first.
+        for ( var outer = s.of.split('.').slice(0, -1) ; outer.length ; outer.pop() ) {
+          var scope = outer.join('.');
+          if ( scanned[scope] && scanned[scope + '.' + s.written.split('.')[0]] ) return scope + '.' + s.written;
         }
-        var found = scopes.concat(parsed.package, parsed.wild).filter(Boolean)
+        var head = s.name.split('.')[0], rest = s.name.slice(head.length);
+        var found = [ parsed.package ].concat(parsed.wild).filter(Boolean)
           .map(function(scope) { return scope + '.' + head; })
           .find(known);
-        // A dotted name that nothing here explains is a full one: a library's.
-        return found ? found + rest : rest ? name : undefined;
+        // A dotted name whose first word is no class here is a full one.
+        return found ? found + rest : rest ? s.name : undefined;
       }
 
       Object.values(this.javaTypesCache_).forEach(function(c) {
@@ -3941,7 +3942,7 @@ foam.CLASS({
       Object.keys(this.javaTypesCache_).forEach(function(file) {
         var parsed = self.javaTypesCache_[file].parsed;
         ( parsed ? parsed.supers : [] ).forEach(function(s) {
-          var target = resolve(s.name, s.of, parsed);
+          var target = resolve(s, parsed);
           if ( ! target ) return;
           ( byTarget[target] || ( byTarget[target] = [] ) ).push({
             file: file, line: s.line - 1, character: s.col - 1, length: s.written.length,

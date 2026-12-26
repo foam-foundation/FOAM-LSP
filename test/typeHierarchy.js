@@ -87,8 +87,8 @@ section('Subtypes that only a .java file declares');
 (function() {
   var fs_ = require('fs'), path_ = require('path');
   var tmp = fs_.mkdtempSync(path_.join(require('os').tmpdir(), 'foam-lsp-java-'));
-  // The second entry has no file: nothing of it is parsed.
-  var pom = { location: tmp, javaFiles: [ { name: 'ProbeImpl' }, { name: 'ProbeGone' } ] };
+  // The last entry has no file: nothing of it is parsed.
+  var pom = { location: tmp, javaFiles: [ { name: 'ProbeImpl' }, { name: 'ProbeHides' }, { name: 'ProbeGone' } ] };
   var CA  = 'foam.lang.ContextAware', uri = 'file://' + path_.join(tmp, 'ProbeImpl.java');
   fs_.writeFileSync(path_.join(tmp, 'ProbeImpl.java'), [
     'package foam.lang;',
@@ -110,6 +110,14 @@ section('Subtypes that only a .java file declares');
     '  static class Deep { static class Sib2 extends ProbeOuter.Base {} }',
     '}',
     'class ProbeUses extends ProbeOuter.Base {}'
+  ].join('\n'));
+  fs_.writeFileSync(path_.join(tmp, 'ProbeHides.java'), [
+    'package foam.lang;',
+    'import foam.dao.ProxySink;',
+    'import foam.dao.ProbeUses;',
+    'class ProbeImports extends ProbeUses {}',
+    'class ProbeHides { static class ProxySink {} static class Kid extends ProxySink {} }',
+    'class ProbeApart { static class Kid extends ProxySink {} }'
   ].join('\n'));
   foam.poms.push(pom);
   try {
@@ -162,6 +170,10 @@ section('Subtypes that only a .java file declares');
     test(users === 'ProbeOuter.Deep.Sib2,ProbeOuter.Sib,ProbeUses', 'a member class is found as a parent, written short or as Outer.Member (got ' + users + ')');
     test([ 'ProbeUses', 'ProbeOuter.Sib', 'ProbeOuter.Deep.Sib2' ].every(function(n) { return parentsOf(n) === 'ProbeOuter.Base'; }),
       'and is their supertype, though it names none itself');
+    test(parentsOf('ProbeHides.Kid') === 'ProbeHides.ProxySink', 'a member class hides an import of its name (got ' + parentsOf('ProbeHides.Kid') + ')');
+    test(parentsOf('ProbeApart.Kid').indexOf('foam.dao.ProxySink,') === 0, 'and only inside its class (got ' + parentsOf('ProbeApart.Kid') + ')');
+    test(index.getDirectSubtypes('foam.dao.ProbeUses').map(function(s) { return s.id; }).join() === 'foam.lang.ProbeImports',
+      'an import goes before a class of the same package, and need not be a known class');
     var bare = index.resolveSymbol(BASE);
     test(!! bare && bare.classId === BASE, 'a member class that names no supertype resolves (got ' + JSON.stringify(bare) + ')');
     var ofSvc = implHandler.locationsForClassId('foam.lang.ProbeSvc');

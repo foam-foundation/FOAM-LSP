@@ -418,9 +418,15 @@ module.exports.done = (async function() {
   test(!! unloaded.result && /\/Test\.js$/.test(unloaded.result[0].uri), 'a class that is not loaded has its definition, got: ' + JSON.stringify(unloaded.result));
   var unloadedTypes = await request('foam/byName', { name: 'foam.core.test.Test', op: 'typeHierarchy' });
   test(!! unloadedTypes.result && /not loaded/.test(unloadedTypes.result.unresolved), 'and says why it has no hierarchy, got: ' + JSON.stringify(unloadedTypes.result));
+  var refinement = 'foam.layout.PropertySectionRefine';
+  var refDef = await request('foam/byName', { name: refinement, op: 'definition' });
+  test(!! refDef.result && refDef.result.length === 1, 'a refinement has its definition, got: ' + JSON.stringify(refDef.result));
+  var refTypes = await request('foam/byName', { name: refinement, op: 'typeHierarchy' });
+  test(!! refTypes.result && / is a refinement, .* ask for foam\.lang\.Property$/.test(refTypes.result.unresolved),
+    'and names the class to ask for, got: ' + JSON.stringify(refTypes.result));
   var made = await request('foam/byName', { name: 'foam.lib.parse.ProxyParser', op: 'definition' });
   test(!! made.result && /\/Parser\.js$/.test(made.result[0].uri), 'a class that proxy: true makes is defined where its source is, got: ' + JSON.stringify(made.result));
-  var detach = await request('foam/byName', { name: 'foam.dao.MDAO.DetachSelect', op: 'typeHierarchy' });
+  var detach = await request('foam/byName', { name: 'foam.core.partition.PartitionedDAO.DetachableSink', op: 'typeHierarchy' });
   test(!! detach.result && detach.result.supertypes.length > 0, 'a member class can be asked for, got: ' + JSON.stringify(detach.result));
   var deeper = await request('foam/byName', { name: 'foam.lang.ContextAwareSupport', op: 'typeHierarchy' });
   test(!! deeper.result && deeper.result.subtypes.length > 0,
