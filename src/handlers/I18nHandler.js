@@ -208,7 +208,8 @@ foam.CLASS({
         for ( var i = 0 ; i < msgs.length ; i++ ) {
           if ( ! msgs[i] || msgs[i].name !== messageName ) continue;
           var map = msgs[i].messageMap || {};
-          return langs.filter(function(l) { return ! map[l]; });
+          return ( 'messageMap' in msgs[i] || msgs[i].open_ ) && ! msgs[i].messageMap || map.open_ ? [] :
+            langs.filter(function(l) { return ! ( l in map ); });
         }
       }
       return [];
@@ -598,9 +599,11 @@ foam.CLASS({
           var msg = msgs[i];
           if ( ! msg || ! msg.name ) continue;
           // A map only code can tell proves no language missing.
-          if ( 'messageMap' in msg && ! msg.messageMap ) continue;
+          if ( ( 'messageMap' in msg || msg.open_ ) && ! msg.messageMap ) continue;
           var map = msg.messageMap || {};
-          var missing = langs.filter(function(l) { return ! map[l]; });
+          if ( map.open_ ) continue;
+          // A written key counts, whatever its value is.
+          var missing = langs.filter(function(l) { return ! ( l in map ); });
           if ( ! missing.length ) continue;
           if ( ! this.messageMapEditable_(text, msg.name) ) continue;
           // The `name: '...'` of this entry.
