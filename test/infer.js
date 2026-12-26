@@ -356,6 +356,10 @@ rules([
     `extends: 't.P', implements: [ 't.I' ]`, 't.D.create().make().both;'), 't.C' ],
   [ 'the last mixin', classes(`foam.CLASS({ package: 't', name: 'M1', ${makes('B')} }); foam.CLASS({ package: 't', name: 'M2', ${makes('C')} });`,
     `mixins: [ 't.M1', 't.M2' ]`, 't.D.create().make().both;'), 't.C' ],
+  [ 'the class before a mixin with a priority over 100', classes(`foam.CLASS({ package: 't', name: 'M1', ${makes('B')} });`,
+    `mixins: [ { path: 't.M1', priority: 200 } ], ${makes('C')}`, 't.D.create().make().both;'), 't.C' ],
+  [ 'a requires written as an object', { 'd.js': `foam.CLASS({ package: 't', name: 'D', requires: [ { path: 't.B', name: 'Bee' } ],
+    methods: [ function f() { this.Bee.create().both; } ] });` }, 't.B' ],
   [ 'SUPER is the superclass, not the mixin', { 'd.js': `foam.CLASS({ package: 't', name: 'M1', ${makes('B')} });` + P +
     `foam.CLASS({ package: 't', name: 'D', extends: 't.P', mixins: [ 't.M1' ], methods: [ function make() { this.SUPER().both; } ] });` }, 't.C' ],
   [ 'the superclass gets what SUPER is handed', { 'd.js': `foam.CLASS({ package: 't', name: 'P', methods: [ function make(x) { x.both; } ] });
