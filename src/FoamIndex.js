@@ -171,8 +171,7 @@ foam.CLASS({
       /**
        * What the .js files declare, loaded or not, those under src/ and those
        * a pom lists: { classes: id -> [ { file, row } ] (lib/read/declarations'
-       * rows), children: parent id -> { child id: 'extends'|'implements' },
-       * refines: id -> [ file ] }.
+       * rows), children: parent id -> { child id: 'extends'|'implements' } }.
        * Read on the first question the registry cannot answer (about 1 s for
        * 6000 files); reindexPath reads a saved file again.
        */
@@ -203,13 +202,13 @@ foam.CLASS({
       var classes = Object.create(null), children = Object.create(null), refinements = [];
       for ( var file in this.declFiles_ ) {
         this.declFiles_[file].forEach(function(row) {
-          if ( row.refines ) refinements.push({ file: file, refines: row.refines, impl: row.impl });
+          if ( row.refines ) refinements.push(row);
           else if ( row.id && row.k !== 'LIB' ) ( classes[row.id] || ( classes[row.id] = [] ) ).push({ file: file, row: row });
         });
       }
-      this.declIndex_ = { classes: classes, children: children, refines: Object.create(null) };
+      this.declIndex_ = { classes: classes, children: children };
 
-      var self = this, refined = this.declIndex_.refines;
+      var self = this;
       var link = function(parent, child, via) {
         parent = self.declaredId_(parent);
         var list = children[parent] || ( children[parent] = Object.create(null) );
@@ -225,7 +224,6 @@ foam.CLASS({
       }
       refinements.forEach(function(row) {
         var target = self.declaredId_(row.refines);
-        ( refined[target] || ( refined[target] = [] ) ).push(row.file);
         if ( classes[target] || self.classExists(target) ) {
           ( row.impl || [] ).forEach(function(i) { link(i, target, 'implements'); });
         }
@@ -1507,8 +1505,14 @@ foam.CLASS({
         // let that file's count go 1 -> 2 -> 4.
         this.dropRefinementsFrom_(filePath);
         if ( this.pathIndex_ ) delete this.pathIndex_[filePath];
+        if ( this.relationshipFiles_ ) delete this.relationshipFiles_[filePath];
         for ( var i = 0 ; i < models.length ; i++ ) {
           var m = models[i];
+
+          if ( m.type_ === 'RELATIONSHIP' ) {
+            var ends = this.relationshipFiles_ || ( this.relationshipFiles_ = {} );
+            ( ends[filePath] || ( ends[filePath] = [] ) ).push(m.package + '.' + m.name);
+          }
 
           if ( m.type_ === 'LIB' ) {
             if ( ! m.name ) continue;
@@ -1579,9 +1583,26 @@ foam.CLASS({
       if ( hit ) return hit;
       this.fileModelEvals_ = ( this.fileModelEvals_ || 0 ) + 1;
       var text = disk ? disk.read(filePath) : fs_.readFileSync(filePath, 'utf8');
-      var rows = this.modelRows_(text);
-      if ( disk ) disk.put(filePath, st, rows, this.isWhole_(text, rows));
+      var rows = this.modelRows_(text), whole = this.isWhole_(text, rows);
+      if ( ! whole ) rows = this.withUnreached_(text, rows);
+      if ( disk ) disk.put(filePath, st, rows, whole);
       return rows;
+    },
+
+    function withUnreached_(text, rows) {
+      /**
+       * These rows and one for each refinement and relationship after the line the eval
+       * stopped at, from the file's tree: a boot file (foam3 src/foam/lang/EndBoot.js)
+       * throws before it refines Property.
+       */
+      var parsed = require('../lib/read/tree').parse(text), lines = new Set(rows.map(function(r) { return r.sourceLine_ || 0; }));
+      return rows.concat(require('../lib/read/declarations').declarations(parsed.tree, text, parsed.broken).filter(function(d) {
+        return ( d.refines || d.k === 'RELATIONSHIP' ) && ! lines.has(d.ln - 1);
+      }).map(function(d) {
+        var dot = d.id.lastIndexOf('.');
+        return d.refines ? { type_: d.k, refines: d.refines, sourceLine_: d.ln - 1 } :
+          { type_: d.k, package: d.id.slice(0, Math.max(0, dot)), name: d.id.slice(dot + 1), sourceLine_: d.ln - 1 };
+      })).sort(function(a, b) { return ( a.sourceLine_ || 0 ) - ( b.sourceLine_ || 0 ); });
     },
 
     function isWhole_(text, rows) {
@@ -2368,18 +2389,12 @@ foam.CLASS({
       return refs ? refs.slice() : [];
     },
 
-    function refinementFiles(classId) {
-      /**
-       * The files that refine the class, in the order the poms load them. A boot
-       * file's eval stops before its refinements (foam3 src/foam/lang/EndBoot.js),
-       * so those come from what the listed files declare.
-       */
-      var written = this.declarations_().refines[this.fullIdOf(classId)] || [];
-      var paths = new Set(this.getRefinements(classId).map(function(r) { return r.path; }));
-      var listed = this.pomFiles_ || {}, missed = written.filter(function(f) { return listed[f] && ! paths.has(f); });
-      if ( ! missed.length ) return Array.from(paths);
-      var order = Object.keys(listed);
-      return Array.from(paths).concat(missed).sort(function(a, b) { return order.indexOf(a) - order.indexOf(b); });
+    function relationshipFiles(id) {
+      /** The files that may declare the relationship: its id adds the forward name to the name an eval gives it. */
+      var files = this.relationshipFiles_ || {};
+      return Object.keys(files).filter(function(f) {
+        return files[f].some(function(own) { return own === id || id.indexOf(own.replace(/Relationship$/, '')) === 0; });
+      });
     },
 
     function refinementMemberPosition_(classId, memberName, kind) {

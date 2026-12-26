@@ -207,7 +207,7 @@ foam.CLASS({
       // A class that no pom lists yet is in the open file only, and so may a refinement be.
       var open = this.opened && this.opened.path;
       if ( open && open !== own ) add(open, false);
-      var paths = new Set(this.index.refinementFiles(id));
+      var paths = new Set(this.index.getRefinements(id).map(function(r) { return r.path; }));
       if ( open ) paths.add(open);
       paths.forEach(function(path) { add(path, true); });
       return out.concat(this.relationshipRows_(id));
@@ -221,8 +221,11 @@ foam.CLASS({
       var self = this, cls = this.index.classExists(id) && this.index.getClass(id);
       if ( ! cls || ! cls.getOwnAxiomsByClass || ! foam.dao.Relationship ) return [];
       return cls.getOwnAxiomsByClass(foam.dao.Relationship).flatMap(function(r) {
-        var at = self.index.declaredClass(r.id), f = at && self.file(at.file);
-        var written = f && f.models.find(function(m) { return m.relationship && m.relationship.id === r.id; });
+        var f, written;
+        self.index.relationshipFiles(r.id).some(function(path) {
+          f = self.file(path);
+          return written = f && f.models.find(function(m) { return m.relationship && m.relationship.id === r.id; });
+        });
         if ( ! written ) return [];
         var members = new Map(), rel = written.relationship;
         var add = function(end, model) {
@@ -312,8 +315,8 @@ foam.CLASS({
         var owner = this.classId(c.from.slice(0, dot));
         if ( ! owner ) continue;
         this.copying_.add(c.from);
-        var m = this.member(owner, written);
-        this.copying_.delete(c.from);
+        try { var m = this.member(owner, written); }
+        finally { this.copying_.delete(c.from); }
         if ( m.state === 'yes' && ( m.name === name || decl.constantize(m.name) === name ) )
           return { name: m.name, kind: 'properties', line: c.line, column: c.column, at: c.at };
       }

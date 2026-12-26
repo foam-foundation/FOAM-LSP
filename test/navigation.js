@@ -1339,7 +1339,8 @@ section('DefinitionHandler — what a name means where it stands');
   var world = foam.parse.lsp.World.create({ index: {
     classExists: function() { return false; },
     getDeclaringFile: function() { return changing; },
-    refinementFiles: function() { return []; },
+    getRefinements: function() { return []; },
+    relationshipFiles: function() { return []; },
     declaredClass: function() { return null; },
     getFilePath: function() { return null; }
   } });
