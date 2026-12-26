@@ -23,6 +23,11 @@ var commentSpans  = require('../lib/jsScan').commentSpans;
 var daemon        = require('../src/daemon');
 var mcp           = require('../editors/mcp/server');
 
+// Every project here is a test repository that is its own foam3: an exported FOAM3_ROOT would replace it,
+// here and in the processes started here.
+var foamWas = process.env.FOAM3_ROOT;
+delete process.env.FOAM3_ROOT;
+
 var CLI = path.join(__dirname, '..', 'bin', 'foam-lsp-cli.js');
 function tmp() { return fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'foam-lsp-cli-test-')); }
 function git(dir, args) { return cp.execFileSync('git', [ '-C', dir ].concat(args), { stdio: [ 'ignore', 'pipe', 'pipe' ] }).toString(); }
@@ -493,7 +498,7 @@ var done = manifestLib.manifest(roots).then(function(files) {
       var fake = []; for ( var j = 0 ; j < 320 ; j++ ) fake.push({ path: 'src/x' + j + '.js', abs: stub, sha: 'x' + j });
       return Promise.race([
         factStore.factsFor(fake, path.join(tmp(), 'facts-x-y.jsonl')).then(function() { return 'resolved'; }, function(e) { return e.message; }),
-        new Promise(function(r) { timer = setTimeout(function() { r('never settled'); }, 30000); })
+        new Promise(function(r) { timer = setTimeout(function() { r('never settled'); }, h.WAIT_MS); })
       ]).then(function(how) {
         clearTimeout(timer);
         factStore.workerFile = was;
@@ -878,5 +883,7 @@ var done = manifestLib.manifest(roots).then(function(files) {
   if ( cacheWas === undefined ) delete process.env.FOAM_LSP_CACHE_DIR; else process.env.FOAM_LSP_CACHE_DIR = cacheWas;
 });
 
-module.exports = { done: Promise.all([ done, Promise.all([ took, mixed ]).catch(function(e) { test(false, 'cli tests threw - ' + ( e && e.stack ? e.stack : e )); }) ]) };
+module.exports = { done: Promise.all([ done, Promise.all([ took, mixed ]).catch(function(e) { test(false, 'cli tests threw - ' + ( e && e.stack ? e.stack : e )); }) ]).finally(function() {
+  if ( foamWas !== undefined ) process.env.FOAM3_ROOT = foamWas;
+}) };
 
