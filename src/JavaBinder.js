@@ -75,10 +75,24 @@ foam.CLASS({
       var none = { sure: false, why: 'no name', place: null };
       if ( found === -1 ) return none;
       if ( toks[found].v === '"' ) {
-        var id = text.slice(ctx.base + toks[found].s + 1, ctx.base + toks[found].e - 1);
-        return id.indexOf('.') !== -1 && this.known_(id) ? this.classRow_(ctx, found, id) : none;
+        var id = this.idInString_(text, ctx.base + toks[found].s + 1, ctx.base + toks[found].e - 1, offset);
+        return id ? this.classRow_(ctx, found, id) : none;
       }
       return this.resolve_(ctx, found);
+    },
+
+    function idInString_(text, from, to, offset) {
+      /** The class whose full id is written around `offset` between `from` and `to`, or null. */
+      var start = offset, end = offset;
+      while ( start > from && /[\w.$]/.test(text[start - 1]) ) start--;
+      while ( end < to && /[\w$]/.test(text[end]) ) end++;
+      // The cursor may stand on any word of the id, and the id may go on after it.
+      for ( ; ; ) {
+        var id = text.slice(start, end);
+        if ( id.indexOf('.') !== -1 && this.known_(id) ) return id;
+        if ( end >= to || text[end] !== '.' ) return null;
+        for ( end++ ; end < to && /[\w$]/.test(text[end]) ; ) end++;
+      }
     },
 
     // ---- where the Java is ------------------------------------------------------------
