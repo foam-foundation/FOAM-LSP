@@ -214,6 +214,17 @@ var broken = reader.extract('src/a/Broken.js', [ "foam.CLASS({ package: 'a', nam
 test(broken.x === 'syntax' && broken.m.map(function(r) { return r.id; }).join() === 'a.Before,a.B,a.After' && JSON.stringify(broken.m[1].m) === '[["ok",3],["half",4],["after",5]]',
   'a file that does not parse is flagged, and its models and members around the error are read: ' + JSON.stringify(broken));
 test(reader.extract('src/a/Open.js', "foam.CLASS({ name: 'B' ").m[0].id === 'B', 'a file that ends inside a model still has it');
+// Read line by line, the rest of a template that never closes is scanned once a line, and each
+// line after the first is a statement of its own, until the stack overflows.
+var rest = '\n' + '  x();\n'.repeat(50), open = require('../lib/read/tree').parse('var a = 1, t = `' + rest).tree.body;
+test(open.length === 1 && open[0].declarations[1].init.quasis[0].value.raw === rest, 'the rest of a template that never closes is one piece of text: ' + open.length);
+// acorn counts the lines from the start of the text in its raise, so the calls are the work.
+var counted = 0, proto = require('../lib/read/acorn/acorn').Parser.prototype, raisers = [ proto.raise, proto.raiseRecoverable ];
+proto.raise = proto.raiseRecoverable = function() { counted++; return raisers[0].apply(this, arguments); };
+var skipped = reader.extract('src/a/Skips.js', '# 1__0\n'.repeat(50) + "foam.CLASS({ name: 'S' });");
+proto.raise = raisers[0];
+proto.raiseRecoverable = raisers[1];
+test(counted === 1 && skipped.m.length === 1 && skipped.m[0].ln === 51, 'the errors skipped in a broken file count no lines, only the one of the strict parse does: ' + counted);
 test(reader.extract('src/a/pom.js', "foam.POM({ name: 'x' });").m === undefined, 'pom.js has no models');
 var named = function(text) { return reader.extract('src/a/x.js', text).t.sort().join(); };
 test(named('a.util.deep.go.call(x); a.util.MAX;') === 'a.util,a.util.MAX,a.util.deep,a.util.deep.go' && named("package: 'a'; f(a.util); f(e.x.y);") === 'a.util,e.x', 'a lower-case name before a member is a token, each prefix too; the whole name only from the root of a package: ' + named('a.util.deep.go.call(x); a.util.MAX;'));
