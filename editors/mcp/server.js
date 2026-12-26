@@ -317,7 +317,7 @@ function toolSchemas() {
     },
     {
       name:        'foam_call_hierarchy',
-      description: 'Who calls method Class.method, and what does it call? Use instead of grep for "callers of X.y", "who calls y", "what does y call": returns the calling and called methods (each line is that method\'s declaration, not the call) across JS, javaCode and .java files, resolving overrides that a text search cannot tell apart. Address by symbol name (Class.method) or cursor position.',
+      description: 'Who calls method Class.method, and what does it call? Use instead of grep for "callers of X.y", "who calls y", "what does y call": returns the calling and called methods (each line is that method\'s declaration, not the call; an inner class has no such line and shows the call) across JS, javaCode and .java files, resolving overrides that a text search cannot tell apart. Address by symbol name (Class.method) or cursor position.',
       inputSchema: {
         type: 'object',
         properties: Object.assign({}, target, {

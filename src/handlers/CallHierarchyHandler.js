@@ -68,7 +68,9 @@ foam.CLASS({
         var key = r.inside.id + ' ' + r.inside.member;
         if ( ! callers.has(key) ) {
           // A hand-written .java caller is where the call was read, at the line of its method.
-          var at = r.inside.line !== undefined && { uri: 'file://' + r.path, line: r.inside.line, character: r.inside.character };
+          // A class with no file of its own (an inner class) is where the call is.
+          var at = r.inside.line !== undefined ? { uri: 'file://' + r.path, line: r.inside.line, character: r.inside.character } :
+            ! self.index.getDeclaringFile(r.inside.id) && { uri: 'file://' + r.path, line: r.line, character: r.character };
           callers.set(key, { from: self.itemFor_(r.inside.id, r.inside.member, at), fromRanges: [] });
         }
         callers.get(key).fromRanges.push(self.range_(r));
@@ -106,15 +108,22 @@ foam.CLASS({
       return { start: { line: r.line, character: r.character }, end: { line: r.line, character: r.character + r.length } };
     },
 
+    function memberPlace_(classId, memberName) {
+      var info = this.index.symbolInfo_(classId, memberName);
+      if ( info ) return info;
+      // A class neither loaded nor declared here: its files still say where the member is.
+      var m = this.index.getWorld().member(classId, memberName);
+      if ( m.state === 'yes' ) return { uri: 'file://' + m.file.path, line: m.line, character: m.column };
+      return this.index.getSymbolPosition(classId, memberName, this.SYMBOL_KIND_METHOD);
+    },
+
     function itemFor_(classId, memberName, opt_at) {
       // The position carries its own uri, and it is not always the class's
       // file — a method can live in a refinement or on the Java side. Pair the
       // line with the file it came from.
       var filePath = this.index.getDeclaringFile(classId);
       // A call can be in a property's factory, which symbolInfo_ finds and a method's place does not.
-      var pos      = opt_at || ( filePath ? this.index.symbolInfo_(classId, memberName) ||
-                                              this.index.getSymbolPosition(classId, memberName, this.SYMBOL_KIND_METHOD)
-                                          : { line: 0, character: 0 } );
+      var pos      = opt_at || ( filePath ? this.memberPlace_(classId, memberName) : { line: 0, character: 0 } );
       var uri      = pos.uri || ( filePath ? 'file://' + filePath
                                            : 'file:///' + classId.replace(/\./g, '/') );
       var range    = { start: { line: pos.line, character: pos.character }, end: { line: pos.line, character: pos.character } };
