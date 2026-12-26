@@ -1040,7 +1040,7 @@ section('Java block — the receiver decides');
   got = on('User u = (User) ((foam.core.auth.Subject) s).getRealUser();', 'getRealUser', 1);
   test(got === 'foam/core/auth/Subject.js', 'a cast of the whole expression is not its receiver (got ' + got + ')');
   got = on('foam.lang.FObject o = null;', 'foam.lang.FObject', 6);
-  test(got === 'foam/lang/FObject.js', 'the package part of a class written in full opens the class (got ' + got + ')');
+  test(got === 'foam/lang/FObject.java', 'the package part of a class written in full opens the class (got ' + got + ')');
   got = on('foam.core.auth.User sub = null; sub.getEmail();', 'sub.getEmail', 1);
   test(got === 'file:///tmp/JavaReceiver.js', 'a variable named like a method of this class is its own declaration (got ' + got + ')');
   got = on('String s = null; s.equals("a");', 's.equals', 3);
@@ -1140,6 +1140,23 @@ section('Go to definition in Java (JavaBinder)');
 
   // A model that extends.
   check(go(model('super.^getFirstName();', "  extends: 'foam.core.auth.User',\n")), 'User.js', 'firstName', 'super is the parent');
+
+  // A short name is the class javac reads, not a JavaScript model that shares it.
+  var parsing = "package foam.parse;\nimport foam.lib.parse.*;\nclass Hand {\n  void f() {\n";
+  var hand = "/nowhere/jb/Hand.java";
+  check(go(parsing + "    ^Range.create('0', '9');\n  }\n}", hand), "Range.java", "class Range",
+    "a wildcard import is read before a JavaScript model of the same package");
+  check(go(parsing + "    Range.^create('0', '9');\n  }\n}", hand), "Range.java", "create(",
+    "its member is that class's");
+  check(go(parsing + "    Grammar g = null;\n    g.^addAction(\"a\", null);\n  }\n}", hand), "Grammar.js", "addAction",
+    "a model Java builds is read before a JavaScript one");
+  var mdao = "package jb;\nimport foam.dao.MDAO;\nclass Hand {\n  void f(MDAO m) {\n";
+  check(go(mdao + "    ^MDAO n;\n  }\n}", hand), "MDAO.java", "class MDAO",
+    "a .java file beside a JavaScript model of its id is the class");
+  check(go(mdao + "    m.^put_(null, null);\n  }\n}", hand), "MDAO.java", "put_(",
+    "its member is the one in the .java file");
+  check(go(mdao + "    m.^addUniqueIndex_();\n  }\n}", hand), "MDAO.js", "addUniqueIndex_",
+    "a member only the model writes is still found there");
 
   // Parameters an override does not repeat.
   var override = "foam.CLASS({ package: 'jb', name: 'Act', implements: [ 'foam.core.ruler.RuleAction' ],\n  methods: [ { name: 'applyAction', javaCode: `agency.^submit(x, null, \"\");` } ]\n});";

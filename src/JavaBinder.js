@@ -242,24 +242,48 @@ foam.CLASS({
       return found;
     },
 
+    function paths_() {
+      if ( ! this.req_.paths ) this.req_.paths = this.javaPaths_();
+      return this.req_.paths;
+    },
+
+    function jsOnly_(id) {
+      /** Every model of the class is in a file its pom keeps out of the Java build. */
+      var models = this.world.modelsOf(id), jsOnly = this.paths_().jsOnly;
+      return models.length > 0 && models.every(function(d) { return jsOnly.has(d.file.path); });
+    },
+
+    function inJava_(id) {
+      /** Whether the Java compiler has a class of this id. */
+      return this.known_(id) && ( !! this.javaFile_(id) || ! this.jsOnly_(id) );
+    },
+
     function javaPath_(parts) {
       /** The file that the package and name in `parts` stand for: from the poms' javaFiles, else beside them. */
       var path_ = require('path'), fs_ = require('fs');
-      if ( ! this.req_.paths ) this.req_.paths = this.javaPaths_();
+      var paths = this.paths_();
       var tail = path_.sep + parts.join(path_.sep) + '.java';
-      var listed = ( this.req_.paths.byName.get(parts[parts.length - 1]) || [] ).find(function(p) { return p.endsWith(tail); });
+      var listed = ( paths.byName.get(parts[parts.length - 1]) || [] ).find(function(p) { return p.endsWith(tail); });
       if ( listed ) return listed;
-      var root = this.req_.paths.roots.find(function(r) { return fs_.existsSync(r + tail); });
+      var root = paths.roots.find(function(r) { return fs_.existsSync(r + tail); });
       return root ? root + tail : null;
     },
 
     function javaPaths_() {
       /**
-       * { byName: simple name → paths, roots } from the poms' javaFiles entries alone,
+       * { byName: simple name → paths, roots, jsOnly: .js paths } from the poms alone,
        * so the first answer reads no file it does not need.
        */
       var path_ = require('path'), byName = new Map(), roots = new Set();
+      var jsOnly = new Set(), java = new Set();
       ( foam.poms || [] ).forEach(function(pom) {
+        ( pom.files || [] ).forEach(function(f) {
+          if ( ! f || ! f.name ) return;
+          var file = path_.resolve(pom.location || '', f.name + '.js');
+          // No flags builds both.
+          if ( ! f.flags || String(f.flags).split(/[|&,]/).indexOf('java') !== -1 ) java.add(file);
+          else jsOnly.add(file);
+        });
         ( pom.javaFiles || [] ).forEach(function(f) {
           if ( ! f || ! f.name ) return;
           var file = path_.resolve(pom.location || '', f.name + '.java');
@@ -276,7 +300,8 @@ foam.CLASS({
       add(this.index.getFilePath('foam.lang.FObject'), 'foam.lang.FObject');
       var last = this.world.opened;
       if ( last && last.models[0] ) add(last.path, last.models[0].id);
-      return { byName: byName, roots: Array.from(roots) };
+      java.forEach(function(f) { jsOnly.delete(f); });
+      return { byName: byName, roots: Array.from(roots), jsOnly: jsOnly };
     },
 
     function readJava_(path) {
@@ -300,13 +325,18 @@ foam.CLASS({
       if ( full ) return this.resolveFull_(full);
       if ( ctx.self && this.known_(ctx.self + '.' + name) ) return { id: ctx.self + '.' + name };
       var jdk = this.JDK_NAMES.indexOf(name) !== -1;
-      var from = ( ctx.pkg ? [ ctx.pkg ] : [] ).concat(ctx.wild);
-      for ( var i = 0 ; i < from.length ; i++ ) {
-        // foam.lang.String and its like are property classes with no Java of their own.
-        if ( ! ( jdk && from[i] === 'foam.lang' ) && this.known_(from[i] + '.' + name) ) return { id: from[i] + '.' + name };
-      }
+      // foam.lang.String and its like are property classes with no Java of their own.
+      var from = ( ctx.pkg ? [ ctx.pkg ] : [] ).concat(ctx.wild)
+        .filter(function(p) { return ! ( jdk && p === 'foam.lang' ); });
+      var ids = from.map(function(p) { return p + '.' + name; });
+      var lang = 'foam.lang.' + name, self = this;
+      var found = ids.find(function(id) { return self.inJava_(id); });
+      if ( found ) return { id: found };
       if ( jdk ) return { jdk: name };
-      return this.known_('foam.lang.' + name) ? { id: 'foam.lang.' + name } : null;
+      if ( this.inJava_(lang) ) return { id: lang };
+      // Java has none: the JavaScript class of the name is all there is to open.
+      found = ids.concat(lang).find(function(id) { return self.known_(id); });
+      return found ? { id: found } : null;
     },
 
     function resolveFull_(full) {
@@ -352,7 +382,7 @@ foam.CLASS({
         var t = self.typeFromTokens_(java.ctx, r[0], r[1]);
         if ( t && t.id && t.id !== id ) out.push(t.id);
       });
-      var models = this.world.modelsOf(id), extended = false, type = '';
+      var models = java && this.jsOnly_(id) ? [] : this.world.modelsOf(id), extended = false, type = '';
       models.forEach(function(d) {
         var m = d.model;
         if ( m.extends ) extended = true;
@@ -375,7 +405,10 @@ foam.CLASS({
       /** The member `name` of a class or of what it extends: { id, name, place, type() }, or null. */
       if ( seen.has(id) ) return null;
       seen.add(id);
-      var hit = this.modelMember_(id, name, call, argc) || this.javaMember_(id, name, call, argc);
+      // Beside a .java file, a model kept out of the Java build is only the class's JavaScript.
+      var hit = this.jsOnly_(id) ?
+        this.javaMember_(id, name, call, argc) || this.modelMember_(id, name, call, argc) :
+        this.modelMember_(id, name, call, argc) || this.javaMember_(id, name, call, argc);
       var supers = hit ? [] : this.supersOf_(id);
       for ( var i = 0 ; i < supers.length && ! hit ; i++ ) hit = this.lookup_(supers[i], name, call, argc, seen);
       return hit;
@@ -752,8 +785,8 @@ foam.CLASS({
       var models = this.world.modelsOf(id);
       // A relationship's class is written only as refinements of it.
       var model = models.find(function(d) { return ! d.model.refines; }) || models[0];
-      if ( model ) return { path: model.file.path, line: model.model.line, character: 0, length: 0 };
       var java = this.javaFile_(id);
+      if ( model && ! ( java && this.jsOnly_(id) ) ) return { path: model.file.path, line: model.model.line, character: 0, length: 0 };
       return java ? this.declPlace_(java.ctx, java.type.at >= 0 ? java.type.at : java.type.open) : null;
     },
 
