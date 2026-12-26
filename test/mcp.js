@@ -1076,6 +1076,16 @@ var freshDone = resendDone.then(async function() {
     var finds = [ await kidAfter(base('OtherBase')), await kidAfter(base('Base')), await kidAfter('// ' + base('Base').replace(/\n/g, ' ')), await kidAfter(base('Base')) ];
     test(finds.join() === '1,0,1,0', 'its parent renamed, back, commented out, back: a finding, none, a finding, none (got ' + finds + ')');
 
+    var kids = async function() {
+      var res = await a.request('typeHierarchy/subtypes', { item: { data: { classId: 'fresh.Base' } } });
+      return ( res.result || [] ).map(function(i) { return i.name; }).join();
+    };
+    var before = await kids();
+    a.save('Kid.js', '// ' + kid.replace(/\n/g, ' '));
+    var after = await kids();
+    a.save('Kid.js', kid);
+    test(/Kid/.test(before) && ! /Kid/.test(after), 'a saved file with its class commented out: no longer listed as a subclass (' + before + ' / ' + after + ')');
+
     // The journal is renamed outside the editor; the next server was built before that.
     await sleep(1500);
     put('services.jrl', services('gadgets'));
@@ -1154,6 +1164,24 @@ section('resident daemon — what listen and the server start');
   test(!! ( asked && asked.initializationOptions && asked.initializationOptions.errorsAsErrors ), 'the MCP bridge asks for errors as errors');
 }
 
+// A server that was given up on may still write, and exit, after the next one started.
+{
+  var dropped = new mcp.FoamLSPClient(require('os').tmpdir()), read = 0;
+  var env = process.env.FOAM_LSP_NO_DAEMON;
+  process.env.FOAM_LSP_NO_DAEMON = '1';
+  dropped._rawRequest = function() { return new Promise(function() {}); };
+  dropped._onStdout = function() { read++; };
+  dropped.start();
+  if ( env === undefined ) delete process.env.FOAM_LSP_NO_DAEMON; else process.env.FOAM_LSP_NO_DAEMON = env;
+  var old = dropped.child, next = {};
+  old.kill();
+  dropped.child = next;
+  old.stdout.emit('data', Buffer.from('late'));
+  test(read === 0, 'the MCP bridge ignores what a dropped server writes');
+  old.emit('exit', 1, null);
+  test(dropped.child === next, 'and its exit leaves the next server running');
+}
+
 section('gitWatch — which git commands move files');
 (function() {
   var os = require('os'), path = require('path'), cp = require('child_process');
@@ -1173,6 +1201,37 @@ section('gitWatch — which git commands move files');
     test(! main() && ! side(), 'and is reported once, to its own worktree only');
     write('d', wt); git('reset -q --hard HEAD~1', wt);
     test(!! side(), 'a reset in a linked worktree is seen through its own reflog');
+
+    var fails = function(args) { try { git(args); return false; } catch ( e ) { return true; } };
+    var edit = function(text, branch) {
+      if ( branch ) git('checkout -q -b ' + branch);
+      fs.writeFileSync(path.join(root, 'a'), text); git('commit -qam ' + text);
+    };
+    git('checkout -q -b mine'); git('checkout -q -b clash'); edit('theirs'); git('checkout -q mine'); edit('ours');
+    var stops = function(args, head, undo) {
+      var w = watch([ root ]);
+      var stopped = fails(args), first = w(), second = w(), booted = watch([ root ])();
+      test(stopped && first && path.basename(first) === head && ! second && ! booted,
+        args + ' stopped on a conflict is seen once, and not by a watch started during it (got ' + [ first, second, booted ] + ')');
+      git(undo);
+      w();
+    };
+    stops('merge -q clash', 'MERGE_HEAD', 'merge --abort');
+    stops('cherry-pick clash', 'CHERRY_PICK_HEAD', 'cherry-pick --abort');
+    edit('later');   // so that undoing the commit before it conflicts
+    stops('revert --no-edit HEAD~1', 'REVERT_HEAD', 'revert --abort');
+    // The rebase checks its base out first, which the reflog shows: the watch starts after that stop.
+    git('checkout -q -b picks clash'); edit('third'); git('checkout -q mine');
+    var during = watch([ root ]);
+    fails('rebase clash');
+    test(!! during(), 'a rebase that stops is seen');
+    var stoppedAt = path.join(root, '.git', 'REBASE_HEAD'), at = fs.readFileSync(stoppedAt, 'utf8');
+    fs.rmSync(stoppedAt);
+    during();
+    fs.writeFileSync(stoppedAt, at);
+    test(path.basename(during() || '') === 'REBASE_HEAD', 'and so is its next stop, which only writes REBASE_HEAD');
+    git('rebase --abort');
+    git('checkout -q same');
     // Lines written here as git writes them: a reset to HEAD, then an amended commit.
     var reflog = function(from, to, action) { fs.appendFileSync(path.join(root, '.git', 'logs', 'HEAD'), from + ' ' + to + ' t <t@t> 1 +0000\t' + action + '\n'); };
     var sha = cp.execSync('git rev-parse HEAD', { cwd: root }).toString().trim();
@@ -1181,6 +1240,12 @@ section('gitWatch — which git commands move files');
     test(!! main(), 'a reset to HEAD, which logs the same sha twice, moves files');
     reflog(sha, sha.replace(/./g, 'a'), 'commit (amend): again');
     test(! main(), 'an amended commit moves no files');
+    var logFile = path.join(root, '.git', 'logs', 'HEAD'), headFile = path.join(root, '.git', 'HEAD');
+    var headWas = fs.readFileSync(headFile, 'utf8'), expired = watch([ root ]);
+    fs.writeFileSync(logFile, sha + ' ' + sha.replace(/./g, 'b') + ' t <t@t> 1 +0000\tcommit: x\n');
+    fs.writeFileSync(headFile, 'ref: refs/heads/side\n');
+    test(expired() === headFile, 'with the last line gone from the reflog, a changed HEAD counts');
+    fs.writeFileSync(headFile, headWas);
     var both = watch([ root, wt ]);
     write('e', wt); git('reset -q --hard HEAD~1', wt);
     test(!! both(), 'a move in the second of two repositories is seen');
