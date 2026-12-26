@@ -96,11 +96,25 @@ foam.CLASS({
       var self = this;
       var rows = got.classes.map(function(id) { return self.memberRow_(node, id, node.name, 'ref'); })
         .filter(function(r) { return r.sure; });
+      if ( rows.length > 1 ) rows = this.declarers_(rows);
       if ( got.sure && rows.length === 1 ) return rows[0];
       // Only an unknown receiver says more with this: the others have a fallback of their own.
       if ( unknown.why !== 'receiver unknown' ) return unknown;
       var why = got.why || ( rows.length > 1 ? 'one of several classes' : unknown.why );
       return this.row_(node, rows.length ? rows[0].symbol : unknown.symbol, 'ref', why);
+    },
+
+    function declarers_(rows) {
+      /** One row for each class that declares the name, first the one that the others extend. */
+      var self = this, byOwner = new Map();
+      rows.forEach(function(r) {
+        var owner = r.symbol.member ? self.world.member(r.symbol.id, r.symbol.member).owner : r.symbol.id;
+        if ( ! byOwner.has(owner) ) byOwner.set(owner, r);
+      });
+      var top = Array.from(byOwner).find(function(o) {
+        return rows.every(function(r) { return self.world.sources(r.symbol.id).some(function(c) { return c.id === o[0]; }); });
+      });
+      return Array.from(new Set(top ? [ top[1] ].concat(Array.from(byOwner.values())) : byOwner.values()));
     },
 
     function isOfInstances_(id, name) {

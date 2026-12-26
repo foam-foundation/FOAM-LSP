@@ -621,6 +621,78 @@ is(r, 'a.js', 'p.bName', 't.B', 'with the call, the parameter has a class');
 r = run({ 'b.js': B, 'a.js': methods(`function f() { }, function helper(p) { p.bName; }`) });
 is(r, 'a.js', 'p.bName', 'guess t.B', 'with the call gone, nothing is sure any more');
 
+section('infer — a class written short');
+
+// '0.js' is read before the classes it refines.
+r = run({ '0.js': `foam.CLASS({ refines: 'Property', properties: [ 'added' ],
+    classes: [ { name: 'In', properties: [ 'inName' ] } ] });
+foam.CLASS({ refines: 'FObject', methods: [ function mine() { this.clone(); } ] });`,
+  'a.js': `foam.CLASS({ package: 't', name: 'P', extends: 'Property' });
+foam.CLASS({ package: 't', name: 'A', requires: [ 't.P', 'foam.lang.Property.In' ], methods: [ function f() {
+  var p = this.P.create();
+  p.label;
+  p.added;
+  this.In.create().inName;
+} ] });` });
+is(r, 'a.js', 'p.label', 't.P', 'a refinement of Property leaves the property classes foam.lang.Property');
+is(r, 'a.js', 'p.added', 't.P', 'and adds to it');
+is(r, 'a.js', 'inName', 'foam.lang.Property.In', 'a class written inside one is inside foam.lang.Property');
+is(r, '0.js', 'this.clone', 'foam.lang.FObject', 'this in a refinement written short is that class');
+
+r = run({ 'b.js': `foam.CLASS({ name: 'Slot', properties: [ 'own' ] });
+foam.CLASS({ refines: 'Slot', properties: [ 'more' ] });`, 'a.js': `foam.CLASS({ package: 't', name: 'A', requires: [ 'Slot' ], methods: [ function f() { this.Slot.create().more; } ] });` });
+is(r, 'a.js', 'more', 'Slot', 'a short id that a class is declared by stays that class');
+
+section('infer — every class found is listed');
+
+var FAMILY = `foam.CLASS({ package: 't', name: 'P', properties: [ 'p' ], methods: [ function go() {} ] });
+foam.CLASS({ package: 't', name: 'K', extends: 't.P', methods: [ function go() {} ] });
+foam.CLASS({ package: 't', name: 'L', extends: 't.P' });
+foam.CLASS({ package: 't', name: 'M', extends: 't.P' });`;
+
+r = run({ 'b.js': FAMILY, 'a.js': methods(`function f(q) {
+  var v = q ? t.P.create() : t.K.create();
+  v.go();
+  var w = q ? t.L.create() : t.M.create();
+  w.p;
+}`) });
+is(r, 'a.js', 'v.go', 't.K,t.P', 'a subclass that declares the name is listed beside its parent');
+is(r, 'a.js', 'w.p', 't.L,t.M', 'two classes that inherit a name are both listed');
+
+r = run({ 'b.js': FAMILY + [ 1, 2, 3, 4, 5 ].map(function(i) { return `foam.CLASS({ package: 't', name: 'N${i}', extends: 't.P' });`; }).join(''),
+  'a.js': methods('function f(q) { var v = null; switch ( q ) { ' + [ 1, 2, 3, 4, 5 ].map(function(i) { return `case ${i}: v = t.N${i}.create(); break;`; }).join(' ') + ' } v.p; }') });
+is(r, 'a.js', 'v.p', 't.N1,t.N2,t.N3,t.N4,t.N5', 'the limit counts the classes that declare the name, here one');
+
+section('infer — names of Object.prototype');
+
+r = run({ 'b.js': B, 'a.js': a(`properties: [ { class: 'FObjectProperty', of: 't.B', name: 'b',
+    toString: function() { return ''; }, valueOf: function() { return 1; } } ],
+  methods: [ function f(o) { this.b.bName; if ( typeof o === 'constructor' ) return; this.b.go(); } ]`) });
+is(r, 'a.js', 'this.b.bName', 't.B', 'a property with a toString of its own');
+is(r, 'a.js', 'this.b.go', 't.B', 'typeof compared with such a name');
+
+r = run({ 'b.js': B, 'services.jrl': 'p({ name: "constructor", of: "t.B" })',
+  'a.js': a("imports: [ 'constructor as held' ], methods: [ function f() { this.held.find(1).then(x => x.bName); } ]") });
+is(r, 'a.js', 'x.bName', 't.B', 'a service of such a name');
+
+section('infer — what a refinement and a wide value keep');
+
+r = run({ 'b.js': B + `
+foam.CLASS({ refines: 't.B', properties: [ { name: 'next', documentation: 'more' } ] });`, 'a.js': methods(`function f() { this.B.create().next.cName; }`) });
+is(r, 'a.js', 'next.cName', 't.C', 'a refinement keeps the parts of a member it does not write');
+
+var sinks = [ 1, 2, 3, 4, 5, 6, 7, 8, 9 ];
+r = run({ 'b.js': sinks.map(function(i) { return `foam.CLASS({ package: 't', name: 'S${i}', implements: [ 'foam.dao.DAO' ] });`; }).join(''),
+  'a.js': `foam.CLASS({ package: 't', name: 'A', methods: [ ${sinks.map(function(i) { return `function m${i}() { this.f(t.S${i}.create()); }`; }).join(',')}, function f(k) { k.where; } ] });` });
+is(r, 'a.js', 'k.where', 'guess foam.dao.DAO', 'too many classes with only an interface in common become it');
+
+var store = require('../lib/infer/facts')(T);
+store.unit = 'reads.js';
+store.keysOf('lit');
+store.unit = 'writes.js';
+store.shape('lit', [ 'k' ]);
+test(store.dirty.has('reads.js'), 'who read the keys of a literal is evaluated again when they change');
+
 // ---- the run in a child process -------------------------------------------------------
 
 var cp    = require('child_process');
@@ -1156,7 +1228,7 @@ async function childCases() {
 function definitionCases() {
   section('infer — definition asks for a receiver no class is written for');
   var handler = h.defHandler, binder = handler.binder;
-  var text = `foam.CLASS({ package: 't', name: 'Z', methods: [ function f(sink) { sink.array; this.g(function() { this.array; }); } ] });`;
+  var text = `foam.CLASS({ package: 't', name: 'Z', methods: [ function f(sink) { sink.array; sink.where; sink.select_; this.g(function() { this.array; }); } ] });`;
   var row = function(answer, snippet) {
     binder.infer = { receiver: function() { return answer; } };
     return binder.at(text, text.indexOf(snippet) + snippet.length - 1, '/tmp/z.js');
@@ -1170,6 +1242,10 @@ function definitionCases() {
   test(! r.sure && r.why === 'still computing', 'a run going on is said');
   r = row(sure([ 'foam.dao.ArraySink', 'foam.lang.FObjectArray' ]), 'sink.array');
   test(r.sure && r.symbol.id === 'foam.dao.ArraySink', 'a class without the member does not count');
+  r = row(sure([ 'foam.dao.MDAO', 'foam.dao.NullDAO' ]), 'sink.where');
+  test(r.sure && !! binder.place(r.symbol), 'classes that inherit the name from one class are one answer');
+  r = row(sure([ 'foam.dao.MDAO', 'foam.dao.AbstractDAO' ]), 'sink.select_');
+  test(! r.sure && r.why === 'one of several classes' && r.symbol.id === 'foam.dao.AbstractDAO', 'a parent and a subclass that both declare it: the parent, as a guess (got ' + r.symbol.id + ')');
   r = row(sure([ 'foam.lang.FObject' ]), 'sink.array');
   test(! r.sure && r.why === 'receiver unknown', 'no class with the member leaves the receiver unknown');
   r = row({ classes: [ 'foam.dao.ArraySink' ], sure: false, why: 'a guess' }, 'this.array');
