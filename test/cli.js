@@ -70,6 +70,9 @@ test(listed === '[["one",5],["two",8],["three",11],["four",14],["MAX",3]]',
 var stubs = facts.extract('src/a/Stubs.js', [ "foam.CLASS({", "  package: 'a',", "  name: 'Stubs',", "  methods: [", "    { name: 'one', code: function() {} },",
   "    { name: 'two', code: function() {} },", "    { name: 'three', javaCode: 'return;' }", "  ]", "});" ].join('\n')).m[0];
 test(JSON.stringify(stubs.m) === '[["one",5],["two",6],["three",7]]', 'two methods with the same source have two lines, and one with only javaCode has its own: ' + JSON.stringify(stubs.m));
+var spaced = facts.extract('src/a/Spaced.js', [ "foam.CLASS({", "  package: 'a',", "  name: 'Spaced',", "  methods: [", "    { name:'foo', javaCode: 'return;' },", "    { name: 'bar', code: function() {",
+  "      return { name: 'baz' }; } },", "    { name:  'baz', javaCode: 'return;' }", "  ]", "});", "foam.CLASS({ package: 'a', name: 'Later', methods: [ { name: 'foo', code: function() {} } ] });" ].join('\n')).m[0];
+test(JSON.stringify(spaced.m) === '[["foo",5],["bar",6],["baz",8]]', 'a `name:` key with no space or two, a later class with a method of that name, and the name inside the method before: ' + JSON.stringify(spaced.m));
 var mapped = libOf([ "foam.LIB({", "  name: 'a.Lib',", "  constants: { MAX: 1 },", "  methods: {", "    one: function() { return 1; },", "    two() {}", "  }", "});" ]);
 test(mapped === '[["one",5],["two",6],["MAX",0]]', 'a LIB that maps names to its functions and constants: ' + mapped);
 test(facts.extract('src/a/Broken.js', "foam.CLASS({ name: 'B' ").x === 'syntax', 'a file that does not parse is flagged, not dropped');
@@ -439,6 +442,8 @@ var done = manifestLib.manifest(roots).then(function(files) {
   write(r, 'src/a/Text.js', "foam.LIB({ name: 'a.Text', methods: [ function pad(s) {} ] });\n");
   write(r, 'src/a/Mode.js', "foam.ENUM({ package: 'a', name: 'Mode', values: [ 'HIDDEN' ] });\n");
   write(r, 'src/b/Use.js', "foam.CLASS({ package: 'b', name: 'Use', methods: [\n  function f(x) { a.Text.pad(x.pad()); /* a.Text.pad */ },\n  function g(x) { my.a.Text.pad(x); },\n  function h() { return a.Mode.HIDDEN; }\n] });\n");
+  write(r, 'src/b/Own.js', "foam.CLASS({ package: 'b', name: 'Own', methods: [\n  function near(o) { o.near(); }\n] });\n");
+  write(r, 'src/b/Full.java', "package b;\nclass Full { void f() { a.Text.pad(a.Text.padding); } }\n");
   git(r, [ 'add', '-A' ]);
   return WorktreeIndex.open(r).then(function(idx) {
     var defs = function(s) { return idx.definition(s).map(function(d) { return d.symbol + ' ' + d.path + ':' + d.line; }).join(); };
@@ -447,8 +452,9 @@ var done = manifestLib.manifest(roots).then(function(files) {
     test(idx.symbols('more').some(function(s) { return s.name === 'a.Base.more' && s.path === 'src/a/More.js'; }), 'symbols lists it with its own place');
     test(places(idx.memberReferences('a.Base.more').references) === 'src/a/More.js:6 this', 'this.more in the refinement that adds it is a sure use: ' + JSON.stringify(idx.memberReferences('a.Base.more')));
     var pad = idx.memberReferences('a.Text.pad'), hidden = idx.memberReferences('a.Mode.HIDDEN');
-    test(places(pad.references) === 'src/b/Use.js:2 named', 'a.Text.pad in full is a sure use; a comment and my.a.Text.pad are none: ' + JSON.stringify(pad.references));
+    test(places(pad.references) === 'src/b/Full.java:2 named,src/b/Use.js:2 named', 'a.Text.pad in full is a sure use; in java too; a comment, my.a.Text.pad and a.Text.padding are none: ' + JSON.stringify(pad.references));
     test(places(pad.candidates) === 'src/b/Use.js:2 call,src/b/Use.js:3 call', 'pad on another receiver is a candidate: ' + JSON.stringify(pad.candidates));
+    test(places(idx.memberReferences('b.Own.near').candidates) === 'src/b/Own.js:2 call', 'the class\'s own file is searched for candidates, also when no file names the class');
     test(places(hidden.references) === 'src/b/Use.js:4 constant' && hidden.candidates.length === 0, 'an enum value in full is listed once: ' + JSON.stringify(hidden));
   });
 }).then(function() {
