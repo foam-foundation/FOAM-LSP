@@ -20,6 +20,9 @@ foam.CLASS({
     OBJECT_HOOKS: [ 'factory', 'expression', 'adapt', 'preSet', 'postSet', 'getter', 'setter' ],
     // Calls whose function argument FOAM runs with the same `this`.
     SAME_THIS_CALLS: [ 'slot', 'dynamic' ],
+    // Keys of a property, action or section whose function FOAM calls with the members its parameters name.
+    FILLED_BY_NAME: [ 'validateObj', 'internalValidateObj', 'visibility', 'createVisibility', 'readVisibility', 'updateVisibility',
+      'isAvailable', 'internalIsAvailable', 'isEnabled', 'internalIsEnabled', 'confirmationRequired', 'toolTip', 'title', 'subTitle' ],
     // Lists of member names of the class that holds them.
     NAME_LISTS: [ 'tableColumns', 'searchColumns', 'ids' ]
   },
@@ -35,14 +38,7 @@ foam.CLASS({
   methods: [
     function at(text, offset, path) {
       /** The row of the name at `offset` of the file at `path`, or null when there is no FOAM name there. */
-      // A request with no file has a name of its own, so the text's classes are still read.
-      path = path || '(open file)';
-      if ( ! this.last_ || this.last_.text !== text || this.last_.path !== path ) {
-        this.last_ = this.world.readText(text);
-        this.last_.path = path;
-      }
-      this.world.opened = this.last_;
-      var nodes = require('../lib/read/tree').at(this.last_.root, offset);
+      var nodes = this.nodesAt_(text, offset, path);
       var node = nodes[nodes.length - 1], parent = nodes[nodes.length - 2];
       if ( node.type === 'Literal' && typeof node.value === 'string' ) return this.string_(nodes, offset - node.start);
       if ( node.type !== 'Identifier' || ! parent ) return null;
@@ -51,14 +47,72 @@ foam.CLASS({
       return null;
     },
 
+    function nodesAt_(text, offset, path) {
+      // A request with no file has a name of its own, so the text's classes are still read.
+      path = path || '(open file)';
+      if ( ! this.last_ || this.last_.text !== text || this.last_.path !== path ) {
+        this.last_ = this.world.readText(text);
+        this.last_.path = path;
+      }
+      this.world.opened = this.last_;
+      return require('../lib/read/tree').at(this.last_.root, offset);
+    },
+
+    function nameAt(text, offset, path) {
+      /**
+       * What a name that at() gives no row is, as { kind, id }:
+       * 'local' a variable or parameter, with the class written for it in `id` or null;
+       * 'bound' a parameter FOAM fills with the property of that name;
+       * 'declared' a member being written, or a string;
+       * 'key' a key of some other object; 'other' anything else.
+       */
+      var nodes = this.nodesAt_(text, offset, path);
+      var node = nodes[nodes.length - 1], parent = nodes[nodes.length - 2];
+      if ( node.type === 'Literal' && typeof node.value === 'string' ) return { kind: 'declared' };
+      if ( node.type !== 'Identifier' || ! parent ) return { kind: 'other' };
+      if ( parent.type === 'MemberExpression' && parent.property === node && ! parent.computed ) return { kind: 'other' };
+      var model = this.modelAt_(nodes);
+      // A key of an entry of an enum's values: names a property of the enum.
+      if ( parent.type === 'Property' && parent.key === node ) return { kind: this.isValueKey_(nodes, model) ? 'declared' : 'key' };
+      if ( /Function/.test(parent.type) && parent.id === node )
+        return { kind: model && this.isMemberFunction_(nodes, nodes.length - 2, model) ? 'declared' : 'other' };
+      for ( var i = nodes.length - 2 ; i >= 0 ; i-- ) {
+        var fn = nodes[i];
+        if ( ! /Function|Program/.test(fn.type) ) continue;
+        var param = ( fn.params || [] ).some(function(p) { return p.type === 'Identifier' && p.name === node.name; });
+        if ( ! param && ! this.declared_(fn, node.name) ) continue;
+        var up = nodes[i - 1], call = up && up.type === 'CallExpression' && up.callee.property;
+        if ( param && up && ( up.type === 'Property' && up.key.name === 'expression' || call && this.SAME_THIS_CALLS.indexOf(call.name) !== -1 ) )
+          return { kind: 'bound' };
+        if ( param && up && up.type === 'Property' && this.FILLED_BY_NAME.indexOf(up.key.name) !== -1 ) return { kind: 'filled' };
+        var t = this.local_(node, nodes, new Set());
+        return { kind: 'local', id: t && ( t.inst || t.cls ) || null };
+      }
+      return { kind: 'other' };
+    },
+
+    function isValueKey_(path, model) {
+      var n = path.length, list = path[n - 5];
+      return !! model && n - 6 === model.depth && list.type === 'Property' && list.key.name === 'values' &&
+        path[n - 4].type === 'ArrayExpression';
+    },
+
+    function hasMember(id, name) {
+      /** Whether a file writes the member, or the loaded class has it (from a mixin, a proxy or a relationship). */
+      if ( this.world.member(id, name).state === 'yes' ) return true;
+      var axiom = this.index.classExists(id) && this.index.getClass(id).getAxiomByName(name);
+      // The axiom map is a plain object: `valueOf` and `constructor` find Object's own.
+      return !! axiom && axiom !== ( {} )[name];
+    },
+
     function row_(node, symbol, role, why) {
       return { start: node.start, end: node.end, symbol: symbol, role: role, sure: ! why, why: why };
     },
 
     function memberRow_(node, id, name, role) {
-      // `x$` is the slot of the property x.
-      if ( name.length > 1 && name.endsWith('$') ) name = name.slice(0, -1);
+      // `x$` is the slot of the property x, unless a member is really named so.
       var m = this.world.member(id, name);
+      if ( m.state !== 'yes' && name.length > 1 && name.endsWith('$') ) m = this.world.member(id, name = name.slice(0, -1));
       if ( m.state !== 'yes' ) return this.row_(node, { id: id, member: name }, role,
         m.state === 'no' ? 'no such member' : 'class not loaded');
       if ( m.kind === 'requires' ) {
@@ -74,7 +128,7 @@ foam.CLASS({
       var whole  = dotted && this.world.classId(dotted);
       if ( whole ) return this.row_(node, { id: whole }, 'ref');
       var t = this.typeOf_(expr.object, path.slice(0, -2));
-      if ( t && t.cls && this.isOfInstances_(t.cls, node.name) ) return this.row_(node, { id: t.cls, member: node.name }, 'ref', 'no such member');
+      if ( t && t.cls && this.isOfInstances_(t.cls, node.name) ) return this.row_(node, { id: t.cls, member: node.name }, 'ref', 'only an instance has it');
       if ( t ) return this.memberRow_(node, t.inst || t.cls, node.name, 'ref');
       // What else starts with a package's name is a package or a LIB, which is no member.
       if ( dotted && this.index.isPackageRoot(dotted.slice(0, dotted.indexOf('.'))) ) return null;

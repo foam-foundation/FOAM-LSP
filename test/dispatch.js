@@ -214,6 +214,19 @@ module.exports.done = (async function() {
   test(!! defJava.result && /SafetyUtil\.java$/.test(defJava.result.uri),
     'definition answers in a .java file (got ' + JSON.stringify(defJava.result) + ')');
 
+  var CALL_URI = JAVA_URI.replace('Hand', 'Call');
+  send('textDocument/didOpen', { textDocument: { uri: CALL_URI, languageId: 'java', version: 1,
+    text: 'class Call {\n  void go(foam.core.logger.LogMessageDAO d) {\n    d.put_(x, obj);\n  }\n}\n' } });
+  var hovJava = await request('textDocument/hover', { textDocument: { uri: CALL_URI }, position: { line: 2, character: 7 } });
+  test(!! hovJava.result && /put_/.test(hovJava.result.contents.value),
+    'hover answers in a .java file (got ' + JSON.stringify(hovJava.result) + ')');
+  var typeJava = await request('textDocument/typeDefinition', { textDocument: { uri: CALL_URI }, position: { line: 2, character: 4 } });
+  test(!! typeJava.result && /LogMessageDAO\.js$/.test(typeJava.result.uri),
+    'typeDefinition answers in a .java file (got ' + JSON.stringify(typeJava.result) + ')');
+  var sigJava = await request('textDocument/signatureHelp', { textDocument: { uri: CALL_URI }, position: { line: 2, character: 14 } });
+  test(!! sigJava.result && sigJava.result.signatures[0].label === 'put_(x, obj)',
+    'signatureHelp answers in a .java file (got ' + JSON.stringify(sigJava.result) + ')');
+
   // Unknown method: -32601, the JSON-RPC method-not-found contract.
   var unknown = await request('foam/noSuchMethod', {});
   test(!! unknown.error && unknown.error.code === -32601,

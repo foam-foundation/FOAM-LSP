@@ -950,15 +950,16 @@ section('VS Code TextMate: FOAM css selectors (<< and ^)');
 section('SignatureHelpHandler — the call under the cursor');
 (function() {
   var help = function(body) {
-    var src = "foam.CLASS({\n  package: 'x', name: 'Y',\n  requires: [ 'foam.dao.ArraySink' ],\n  properties: [ { class: 'foam.dao.DAOProperty', name: 'dao' } ],\n" +
+    var src = "foam.CLASS({\n  package: 'x', name: 'Y',\n  requires: [ 'foam.dao.ArraySink' ],\n  properties: [ { class: 'FObjectProperty', of: 'foam.dao.DAO', name: 'dao' } ],\n" +
       "  methods: [\n    function foo(a, b) {},\n    function bar() {\n      " + body + "▮\n    }\n  ]\n});";
     var p = src.split('▮')[0].split('\n');
     var handler = foam.parse.lsp.handlers.SignatureHelpHandler.create({
       index: { getMethods: function(id) { return id === 'x.Y' ? [ { name: 'foo', args: [ { name: 'a' }, { name: 'b' } ] } ] : index.getMethods(id); },
         classExists: function(id) { return index.classExists(id); },
-        resolvePropertyTypeClassId: function(c, n) { return c === 'x.Y' && n === 'dao' ? 'foam.dao.DAO' : null; },
         getMethodReturnType: function(c, n) { return index.getMethodReturnType(c, n); } },
-      cache: cache });
+      cache: cache,
+      // The names are read by the real classes; the fake index above has the methods.
+      resolver: foam.parse.lsp.NameResolver.create({ index: index, cache: cache }) });
     var r = handler.handle(src.replace('▮', ''), { line: p.length - 1, character: p[p.length - 1].length });
     return r ? r.signatures[0].label + ' @' + r.activeParameter : null;
   };
@@ -991,6 +992,13 @@ section('SignatureHelpHandler — the call under the cursor');
   test(one === 'put_(x, obj) @1', 'SignatureHelp: a one-line string with escaped quotes (got ' + one + ')');
   one = inJava('`\n    log("\\\\"("); super.put_(x, ▮obj);\n  `');
   test(one === 'put_(x, obj) @1', 'SignatureHelp: an escaped quote in a Java string does not end it (got ' + one + ')');
+  var file = "class A extends foam.dao.ProxyDAO {\n  void go(foam.core.logger.LogMessageDAO d) {\n    run(() -> { d.put_(x, ";
+  var inFile = foam.parse.lsp.handlers.SignatureHelpHandler.create({ index: index, cache: cache }).handle(file, { line: 2, character: 26 }, 'file:///tmp/A.java');
+  test(inFile && inFile.signatures[0].label === 'put_(x, obj)' && inFile.activeParameter === 1, 'SignatureHelp: a .java file (got ' + JSON.stringify(inFile) + ')');
+  var quoted = foam.parse.lsp.handlers.SignatureHelpHandler.create({ index: index, cache: cache }).handle("class A { void go(foam.core.logger.LogMessageDAO d) {\n    d.put_(\"say \\\"(\", ", { line: 1, character: 22 }, 'file:///tmp/A.java');
+  test(quoted && quoted.activeParameter === 1, 'SignatureHelp: an escaped quote in a .java string does not end it (got ' + JSON.stringify(quoted) + ')');
+  var lambda = foam.parse.lsp.handlers.SignatureHelpHandler.create({ index: index, cache: cache }).handle("class A { void go(foam.core.logger.LogMessageDAO d) {\n    d.put_(x, () -> { ", { line: 1, character: 22 }, 'file:///tmp/A.java');
+  test(lambda === null, 'SignatureHelp: the body of a Java lambda is no argument');
   var dao = help('this.dao.where(');
   test(dao && dao.indexOf('where(') === 0, 'SignatureHelp: a property receiver is followed (got ' + dao + ')');
 })();

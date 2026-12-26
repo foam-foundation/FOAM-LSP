@@ -58,12 +58,15 @@ function start(opts) {
   // journalEntryIndex is: a `var` further down is hoisted but undefined here.
   var fileClassifier = foam.parse.lsp.FileClassifier.create();
 
+  // One binder of each kind for every handler that asks what a name is.
+  var nameResolver = foam.parse.lsp.NameResolver.create({ index: index, cache: fileModelCache });
+
   var completionHandler  = foam.parse.lsp.handlers.CompletionHandler.create({ fileClassifier: fileClassifier, index: index, grammar: grammar, cache: fileModelCache, cssTokenResolver: cssTokenResolver });
-  var hoverHandler       = foam.parse.lsp.handlers.HoverHandler.create({ fileClassifier: fileClassifier, index: index, cache: fileModelCache, typeTracker: typeTracker, cssTokenResolver: cssTokenResolver });
+  var hoverHandler       = foam.parse.lsp.handlers.HoverHandler.create({ fileClassifier: fileClassifier, index: index, cache: fileModelCache, resolver: nameResolver, cssTokenResolver: cssTokenResolver });
   // Created before definitionHandler because that handler takes it: a `var`
   // declared further down is hoisted but still undefined here.
   var journalEntryIndex  = foam.parse.lsp.JournalEntryIndex.create({ index: index });
-  var definitionHandler  = foam.parse.lsp.handlers.DefinitionHandler.create({ fileClassifier: fileClassifier, index: index, journalEntryIndex: journalEntryIndex });
+  var definitionHandler  = foam.parse.lsp.handlers.DefinitionHandler.create({ fileClassifier: fileClassifier, index: index, binder: nameResolver.binder, javaBinder: nameResolver.javaBinder, journalEntryIndex: journalEntryIndex });
   var i18nHandler        = foam.parse.lsp.handlers.I18nHandler.create({ index: index, cache: fileModelCache });
   // Translation provider: created here (server-start scope) so `provider` is
   // reachable from the 'initialize' case below, where config actually
@@ -88,7 +91,7 @@ function start(opts) {
   // Client capabilities for textDocument/diagnostic answers, set at initialize.
   var pullDiagCaps = null;
 
-  var signatureHelpHandler   = foam.parse.lsp.handlers.SignatureHelpHandler.create({ index: index, cache: fileModelCache });
+  var signatureHelpHandler   = foam.parse.lsp.handlers.SignatureHelpHandler.create({ index: index, cache: fileModelCache, resolver: nameResolver });
   var foldingRangeHandler    = foam.parse.lsp.handlers.FoldingRangeHandler.create();
   var codeActionHandler      = foam.parse.lsp.handlers.CodeActionHandler.create({ index: index, cssTokenResolver: cssTokenResolver, i18nHandler: i18nHandler, featureConfig: featureConfig, cache: fileModelCache, typingChecker: diagnosticsHandler.typingChecker });
   var codeLensHandler        = foam.parse.lsp.handlers.CodeLensHandler.create({ fileClassifier: fileClassifier, index: index, cache: fileModelCache, i18nHandler: i18nHandler, featureConfig: featureConfig });
@@ -96,7 +99,7 @@ function start(opts) {
   var workspaceSymbolHandler = foam.parse.lsp.handlers.WorkspaceSymbolHandler.create({ index: index });
   var typeHierarchyHandler   = foam.parse.lsp.handlers.TypeHierarchyHandler.create({ index: index, cache: fileModelCache });
   var implementationHandler  = foam.parse.lsp.handlers.ImplementationHandler.create({ index: index, cache: fileModelCache });
-  var typeDefinitionHandler  = foam.parse.lsp.handlers.TypeDefinitionHandler.create({ index: index, cache: fileModelCache });
+  var typeDefinitionHandler  = foam.parse.lsp.handlers.TypeDefinitionHandler.create({ index: index, cache: fileModelCache, resolver: nameResolver });
   var callHierarchyHandler   = foam.parse.lsp.handlers.CallHierarchyHandler.create({ index: index, cache: fileModelCache });
   var pomValidator           = foam.parse.lsp.handlers.PomValidator.create({ index: index });
   diagnosticsHandler.pomValidator = pomValidator;
@@ -391,6 +394,10 @@ function start(opts) {
     return !! doc && fileClassifier.classify(uri, doc.text) === 'class';
   }
 
+  function isJavaDoc(uri, doc) {
+    return !! doc && /\.java$/.test(uri);
+  }
+
   function isJrlFile(uri) {
     return uri && uri.endsWith('.jrl');
   }
@@ -621,14 +628,15 @@ function start(opts) {
   // cases. Each one is answered the same way: look up the open document,
   // answer the empty value if it is not a document this request applies to,
   // call one handler inside a try, and answer the empty value again on a
-  // throw. Only three things actually differ between them — which handler to
+  // throw. Only four things actually differ between them — which handler to
   // call, whether the empty answer is [] or null, and whether the request
-  // needs a FOAM class file or merely any open document — so only those three
-  // are written per request. The shape itself is written once, in
+  // needs a FOAM class file or merely any open document, and whether a .java
+  // file is answered too — so only those four are written per request. The shape itself is written once, in
   // answerDocRequest_. Adding a request of this kind is one row.
   //
   //   list:   true  -> the empty answer is a fresh [], otherwise null
   //   anyDoc: true  -> any open document will do; the default demands a class
+  //   java: true    -> a .java file is answered too
   var DOC_REQUESTS = {
     'textDocument/documentSymbol':       { list: true,
       run: function(doc, p) { return symbolHandler.handle(doc.text, p.textDocument.uri); } },
@@ -646,7 +654,7 @@ function start(opts) {
       run: function(doc, p) { return codeActionHandler.handle(doc.text, p.range, p.context, p.textDocument.uri); } },
     'textDocument/documentHighlight':    { list: true, anyDoc: true,
       run: function(doc, p) { return documentHighlightHandler.handle(doc.text, p.position); } },
-    'textDocument/signatureHelp':        {
+    'textDocument/signatureHelp':        { java: true,
       run: function(doc, p) { return signatureHelpHandler.handle(doc.text, p.position, p.textDocument.uri); } },
     'textDocument/prepareRename':        {
       run: function(doc, p) { return renameHandler.prepare(doc.text, p.position); } },
@@ -654,7 +662,7 @@ function start(opts) {
       run: function(doc, p) { return renameHandler.handle(doc.text, p.position, p.newName, documents); } },
     'textDocument/prepareTypeHierarchy': {
       run: function(doc, p) { return typeHierarchyHandler.prepare(doc.text, p.position, p.textDocument.uri); } },
-    'textDocument/typeDefinition':       {
+    'textDocument/typeDefinition':       { java: true,
       run: function(doc, p) { return typeDefinitionHandler.handle(doc.text, p.position, p.textDocument.uri); } },
     'textDocument/prepareCallHierarchy': {
       run: function(doc, p) { return callHierarchyHandler.prepare(doc.text, p.position, p.textDocument.uri); } },
@@ -677,7 +685,7 @@ function start(opts) {
     // to happen.
     var empty = route.list ? [] : null;
 
-    if ( ! ( route.anyDoc ? !! doc : isClassDoc(uri, doc) ) ) { respond(id, empty); return; }
+    if ( ! ( route.anyDoc ? !! doc : isClassDoc(uri, doc) || route.java && isJavaDoc(uri, doc) ) ) { respond(id, empty); return; }
     try {
       respond(id, route.run(doc, params));
     } catch (e) {
@@ -1103,7 +1111,7 @@ function start(opts) {
           }
           break;
         }
-        if ( ! isClassDoc(params.textDocument.uri, doc) ) { respond(id, null); break; }
+        if ( ! isClassDoc(params.textDocument.uri, doc) && ! isJavaDoc(params.textDocument.uri, doc) ) { respond(id, null); break; }
         try {
           var result = hoverHandler.handle(doc.text, params.position, params.textDocument.uri);
           console.error('[LSP] hover: success');
@@ -1130,7 +1138,7 @@ function start(opts) {
         // docs are allowed through alongside class docs and .java files;
         // everything else still bails.
         var defKind = fileClassifier.classify(params.textDocument.uri, doc.text);
-        if ( defKind !== 'class' && defKind !== 'pom' && ! /\.java$/.test(params.textDocument.uri) ) {
+        if ( defKind !== 'class' && defKind !== 'pom' && ! isJavaDoc(params.textDocument.uri, doc) ) {
           respond(id, null); break;
         }
         try {

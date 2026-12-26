@@ -12,7 +12,7 @@ foam.CLASS({
 
   requires: [
     'foam.parse.lsp.CursorAnalyzer',
-    'foam.parse.lsp.TypeTracker'
+    'foam.parse.lsp.NameResolver'
   ],
 
   properties: [
@@ -26,9 +26,9 @@ foam.CLASS({
     },
     {
       class: 'FObjectProperty',
-      of: 'foam.parse.lsp.TypeTracker',
-      name: 'typeTracker',
-      factory: function() { return this.TypeTracker.create({ cache: this.cache }); }
+      of: 'foam.parse.lsp.NameResolver',
+      name: 'resolver',
+      factory: function() { return this.NameResolver.create({ index: this.index, cache: this.cache }); }
     }
   ],
 
@@ -38,6 +38,7 @@ foam.CLASS({
       var blockCtx = this.analyzer.getBacktickBlockContext(text, position);
       var java     = blockCtx && blockCtx.blockKey !== 'css';
       var start    = java ? blockCtx.blockOffset : 0;
+      // A .java file is read as it stands: blankJava() is for Java written in a JS string.
       if ( ! blockCtx ) {
         // Java in a one-line string: javaCode: 'return getDelegate().put_(x, obj);'
         var quoted = /\bjava\w*\s*:\s*(['"])((?:\\.|(?!\1)[^\\\n])*)$/.exec(text.substring(text.lastIndexOf('\n', offset - 1) + 1, offset));
@@ -49,20 +50,10 @@ foam.CLASS({
       if ( ! call ) return null;
       var methodName = call.name;
 
-      var model = this.cache.getModelAt(opt_uri || '', text, position.line);
-      if ( ! this.cache.getClassId(model) ) {
-        // A call still being typed rarely parses: read the models without its lines.
-        var lines = text.split('\n');
-        for ( var i = position.line - code.substring(call.at).split('\n').length + 1 ; i <= position.line ; i++ ) lines[i] = '';
-        model = this.cache.getModelAt('', lines.join('\n'), position.line);
-      }
-      if ( ! model ) return null;
-      var receiver = this.analyzer.receiverBefore(code, call.at);
-      var classId  = ! receiver || receiver === 'this' || receiver === 'self' ? this.cache.getClassId(model) :
-        java ? this.analyzer.resolveJavaExpressionType(text, position, receiver, model, this.index) :
-        this.receiverClass_(text, position, receiver, model) ||
-          // A view builder chain (`this.start().addClass(`) stays an Element.
-          ( /(^|\.)(start|startContext|end|tag|add|addClass|enableClass|style|attrs|E)\(/.test(receiver) ? 'foam.u2.Element' : null );
+      var at = this.analyzer.offsetToPosition(text, start + call.at);
+      var name = this.resolver.at(text, at, opt_uri);
+      var classId = name && name.id || null;
+      var guess = classId ? name.guess : null;
       if ( ! classId ) return null;
 
       var methods = this.index.getMethods(classId);
@@ -97,7 +88,7 @@ foam.CLASS({
       return {
         signatures: [{
           label:         sig,
-          documentation: method.documentation || '',
+          documentation: ( guess ? 'Guess: ' + guess + '.\n\n' : '' ) + ( method.documentation || '' ),
           parameters:    params
         }],
         activeSignature: 0,
@@ -119,7 +110,7 @@ foam.CLASS({
         else if ( c === '(' || c === '[' || c === '{' ) {
           if ( depth ) { depth--; continue; }
           var before = code.substring(Math.max(0, i - 200), i);
-          if ( c === '{' && /(\)|=>)\s*$/.test(before) ) return null;
+          if ( c === '{' && /(\)|=>|->)\s*$/.test(before) ) return null;
           if ( c === '(' ) {
             var m = before.match(/([A-Za-z_$][\w$]*)\s*$/);
             if ( m && keywords.indexOf(m[1]) === -1 && ! /\bfunction\s+[\w$]+\s*$/.test(before) ) {
@@ -130,21 +121,6 @@ foam.CLASS({
         }
       }
       return null;
-    },
-
-    function receiverClass_(text, position, receiver, model) {
-      /** Class id of a JS receiver expression, or null. */
-      var classId  = this.cache.getClassId(model);
-      var requires = this.cache.buildRequiresMap(model);
-      var name     = receiver.replace(/^(this|self)\./, '');
-      var created  = name.match(/^([\w.]+)\.create\s*\([^]*\)$/);
-      if ( created ) name = created[1];
-      if ( requires[name] ) return requires[name];
-      if ( this.index.classExists(name) ) return name;
-      if ( ! /^[\w$]+$/.test(name) ) return null;
-      return name === receiver ?
-        this.typeTracker.resolveVariableType(text, position, name, model, this.index) :
-        this.index.resolvePropertyTypeClassId(classId, name);
     }
   ]
 });

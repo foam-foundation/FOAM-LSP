@@ -11,7 +11,8 @@ foam.CLASS({
   documentation: 'textDocument/typeDefinition — distinct from definition. For a property usage `this.foo`, jump to the property\'s declared class (e.g. foam.lang.Long); for a class reference, jump to the class itself.',
 
   requires: [
-    'foam.parse.lsp.CursorAnalyzer'
+    'foam.parse.lsp.CursorAnalyzer',
+    'foam.parse.lsp.NameResolver'
   ],
 
   properties: [
@@ -20,39 +21,37 @@ foam.CLASS({
     {
       name: 'analyzer',
       factory: function() { return this.CursorAnalyzer.create(); }
+    },
+    {
+      name: 'resolver',
+      factory: function() { return this.NameResolver.create({ index: this.index, cache: this.cache }); }
     }
   ],
 
   methods: [
     function handle(text, position, opt_uri) {
-      var segment = this.analyzer.getSegmentAtPosition(text, position);
-      if ( ! segment ) return null;
+      var name = this.resolver.at(text, position, opt_uri);
+      if ( ! name ) return null;
 
-      // Case A: segment IS a class id (or short name of one) — same as Definition.
-      var directId = segment;
-      if ( ! this.index.classExists(directId) && this.cache ) {
-        directId = this.cache.resolveShortName(opt_uri, text, segment, position.line);
-      }
-      if ( directId && this.index.classExists(directId) ) {
-        var directLoc = this.location_(directId);
+      if ( name.rules ) {
+        // A class id, or the short name of one: the same as Definition.
+        var segment = this.analyzer.getSegmentAtPosition(text, position);
+        if ( ! segment ) return null;
+        var direct = this.index.classExists(segment) ? segment :
+          this.cache && this.cache.resolveShortName(opt_uri, text, segment, position.line);
+        var directLoc = direct && this.index.classExists(direct) && this.location_(direct);
         if ( directLoc ) return directLoc;
       }
 
-      // Case B: segment is a property name on the current class — jump to its
-      // Property subclass file (e.g. `foam.lang.Long`).
-      var ownerId = this.cache ? this.cache.getClassIdAt(opt_uri || '', text, position.line) : null;
-      if ( ! ownerId ) return null;
+      if ( ! name.id ) return null;
+      if ( ! name.member ) return this.location_(name.id);
 
-      var props = this.index.getProperties(ownerId);
-      for ( var i = 0 ; i < props.length ; i++ ) {
-        if ( props[i].name !== segment ) continue;
-        var propClassId = props[i].cls_ && props[i].cls_.id;
-        if ( ! propClassId ) continue;
-        var propLoc = this.location_(propClassId);
-        if ( propLoc ) return propLoc;
-      }
-
-      return null;
+      // A property goes to its Property subclass (e.g. `foam.lang.Long`), a Java
+      // field to the class it is declared as.
+      var cls  = this.index.getClass(name.id);
+      var prop = cls && cls.getAxiomByName(name.member);
+      var type = prop && foam.lang.Property.isInstance(prop) ? prop.cls_.id : name.type && name.type();
+      return type ? this.location_(type) : null;
     },
 
     function location_(classId) {

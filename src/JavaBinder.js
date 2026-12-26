@@ -629,7 +629,7 @@ foam.CLASS({
       if ( hit && /^(f|deep)[cC]lone$/.test(name) ) hit.type = as({ id: id });
       if ( hit ) return hit;
       if ( ! this.known_(id) ) return { why: 'class not found' };
-      return { why: 'no such member' };
+      return { why: 'no such member', id: id };
     },
 
     // ---- what an expression is --------------------------------------------------------
@@ -896,9 +896,11 @@ foam.CLASS({
     function answer_(ctx, i, found, name) {
       /** The row for what variable_, member_ or ownMethod_ found. */
       if ( found.isClass ) return this.classRow_(ctx, i, found.isClass);
-      if ( found.why ) return this.row_(ctx, i, { member: name }, null, found.why);
+      if ( found.why ) return this.row_(ctx, i, found.id ? { id: found.id, member: name } : { member: name }, null, found.why);
       var symbol = found.symbol || { id: found.id, member: found.name };
-      return this.row_(ctx, i, symbol, found.place, found.place ? undefined : 'no written place');
+      var row = this.row_(ctx, i, symbol, found.place, found.place ? undefined : 'no written place');
+      row.type = found.type;
+      return row;
     },
 
     function resolve_(ctx, i) {
@@ -910,7 +912,9 @@ foam.CLASS({
       if ( declared ) {
         var cls = declared.cls ? ctx.ids.get(declared.cls) : ctx.self;
         var local = declared.kind === 'local' || declared.kind === 'param';
-        return this.row_(ctx, i, local ? { id: cls, local: name } : { id: cls, member: name }, this.declPlace_(ctx, i));
+        var row = this.row_(ctx, i, local ? { id: cls, local: name } : { id: cls, member: name }, this.declPlace_(ctx, i));
+        if ( declared.kind !== 'method' ) row.type = this.declType_.bind(this, ctx, declared);
+        return row;
       }
       var own = ctx.u.types.find(function(t) { return t.at === i; });
       if ( own ) return this.row_(ctx, i, { id: ctx.ids.get(own) }, this.declPlace_(ctx, i));
@@ -943,7 +947,7 @@ foam.CLASS({
         // A constructor has no return type, so no declaration was read for it.
         var self = this.thisId_(ctx, i);
         if ( self && self.slice(self.lastIndexOf('.') + 1) === name ) return this.classRow_(ctx, i, self);
-        return this.row_(ctx, i, { member: name }, null, 'no such member');
+        return this.row_(ctx, i, { id: self, member: name }, null, 'no such member');
       }
       var variable = this.variable_(ctx, i, name);
       if ( variable ) return this.answer_(ctx, i, variable, name);

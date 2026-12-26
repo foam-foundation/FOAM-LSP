@@ -69,7 +69,7 @@ test(javaEmptyResult.items.some(function(i) { return i.label.indexOf('setFirstNa
 section('Java Block Hover');
 
 // Hover on getter inside javaCode — shows type
-var javaHoverText = 'foam.CLASS({\n  package: ' + Q + 'foam.parse' + Q + ',\n  name: ' + Q + 'Suggestion' + Q + ',\n  methods: [\n    {\n      name: ' + Q + 'test' + Q + ',\n      javaCode: ' + BT + '\n        getText\n      ' + BT + '\n    }\n  ]\n})';
+var javaHoverText = 'foam.CLASS({\n  package: ' + Q + 'foam.parse' + Q + ',\n  name: ' + Q + 'Suggestion' + Q + ',\n  methods: [\n    {\n      name: ' + Q + 'test' + Q + ',\n      javaCode: ' + BT + '\n        getText();\n      ' + BT + '\n    }\n  ]\n})';
 var javaGetterHover = hoverHandler.handle(javaHoverText, { line: 7, character: 12 });
 test(javaGetterHover != null, 'Java hover: getter shows type info');
 test(javaGetterHover && javaGetterHover.contents.value.indexOf('String') !== -1, 'Java hover: getText shows String type');
@@ -1013,8 +1013,6 @@ section('Java block — the receiver decides');
   test(r2 && /foam\/dao\/DAO\.js$/.test([].concat(r2)[0].uri), 'an escaped quote in a Java string before it is no quote');
   got = go('.find_', 1);
   test(got === 'foam/dao/DAO.js', 'a cast receiver is followed (got ' + got + ')');
-  test(analyzer.resolveJavaExpressionType(src, { line: 4, character: 0 }, '((ArraySink) a).b) ((DAO) c',
-    { package: 'x', name: 'Y' }, index) === null, 'a receiver it cannot read answers null, not an error');
   got = go('LogMessageDAO.this.put_', 'LogMessageDAO.this.'.length);
   test(got && /LogMessageDAO/.test(got), 'Outer.this is the current class (got ' + got + ')');
   got = go('unknown().put_', 'unknown().'.length);
