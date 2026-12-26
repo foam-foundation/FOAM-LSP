@@ -1367,7 +1367,7 @@ foam.CLASS({
       var hit  = disk && disk.get(filePath, st);
       if ( hit ) return hit;
       this.fileModelEvals_ = ( this.fileModelEvals_ || 0 ) + 1;
-      var rows = this.modelRows_(fs_.readFileSync(filePath, 'utf8'));
+      var rows = this.modelRows_(disk ? disk.read(filePath) : fs_.readFileSync(filePath, 'utf8'));
       if ( disk ) disk.put(filePath, st, rows);
       return rows;
     },
@@ -1398,6 +1398,11 @@ foam.CLASS({
        * size match st; missing(files) lists the files get misses; merge(rows)
        * adds rows a harvest worker wrote; saveDiskCaches_ writes the changed
        * ones. Null when FOAM_LSP_NO_CACHE is set or the cache can't be set up.
+       *
+       * file-models rows depend on the file's text alone, so in a git checkout
+       * (__foamLSPRepo__, bin/lsp-start.js) they are keyed by blob sha in
+       * models-<repo>-<key>.json, one for all worktrees. The other caches depend
+       * on the registry or are keyed by path, and stay per project.
        */
       var caches = this.diskCaches_ || ( this.diskCaches_ = {} );
       if ( caches[name] !== undefined ) return caches[name];
@@ -1413,15 +1418,31 @@ foam.CLASS({
         var key   = h.digest('hex');
         var roots = globalThis.__foamLSPRoots__ || {};
         var dir   = process.env.FOAM_LSP_CACHE_DIR || path_.join(os.homedir(), '.cache', 'foam-lsp');
-        var file  = path_.join(dir, name + '-' + crypto.createHash('sha1').update(String(roots.project)).digest('hex').slice(0, 12) + '.json');
+        var sha12 = function(s) { return crypto.createHash('sha1').update(s).digest('hex').slice(0, 12); };
+        var repo  = name === 'file-models' && globalThis.__foamLSPRepo__;
+        // The key is in a shared file's name, so worktrees on different sources do not overwrite each other.
+        var file  = path_.join(dir, repo ?
+          'models-' + sha12(repo) + '-' + key.slice(0, 12) + '.json' :
+          name + '-' + sha12(String(roots.project)) + '.json');
+        // The file get() hashed last: read() and put() go by these bytes, not by a second read.
+        var last;
+        var blob = function(f) {
+          var buf = fs_.readFileSync(f);
+          return last = { f: f, buf: buf, sha: require('../lib/manifest').blobSha(buf) };
+        };
         var cache = {
           files: {}, dirty: true, loaded: false,
           get: function(f, st) {
+            if ( repo ) return this.files[blob(f).sha];
             var hit = this.files[f];
             return hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size ? hit.value : undefined;
           },
+          read: function(f) {
+            return repo && last && last.f === f ? last.buf.toString('utf8') : fs_.readFileSync(f, 'utf8');
+          },
           put: function(f, st, value) {
-            this.files[f] = { mtimeMs: st.mtimeMs, size: st.size, value: value };
+            if ( repo ) this.files[( last && last.f === f ? last : blob(f) ).sha] = value;
+            else this.files[f] = { mtimeMs: st.mtimeMs, size: st.size, value: value };
             this.dirty = true;
           },
           missing: function(files) {
@@ -1431,14 +1452,19 @@ foam.CLASS({
             });
           },
           merge: function(rows) {
-            for ( var f in rows ) { this.files[f] = rows[f]; this.dirty = true; }
+            for ( var f in rows ) {
+              if ( repo ) this.files[rows[f].sha] = rows[f].value; else this.files[f] = rows[f];
+              this.dirty = true;
+            }
           },
           save: function() {
             if ( ! this.dirty ) return;
             try {
               fs_.mkdirSync(dir, { recursive: true });
               var tmp = file + '.' + process.pid + '.tmp';
-              fs_.writeFileSync(tmp, JSON.stringify({ key: key, files: this.files }));
+              // Another worktree may have added to a shared file since it was read.
+              if ( repo ) this.files = Object.assign({}, saved_(), this.files);
+              fs_.writeFileSync(tmp, JSON.stringify({ key: key, files: this.files }), { mode: 0o600 });
               fs_.renameSync(tmp, file);
               this.dirty = false;
             } catch ( e ) {
@@ -1446,12 +1472,21 @@ foam.CLASS({
             }
           }
         };
-        try {
-          var saved = JSON.parse(fs_.readFileSync(file, 'utf8'));
-          if ( saved.key === key ) { cache.files = saved.files; cache.dirty = false; cache.loaded = true; }
-        } catch ( e ) {
-          if ( e.code !== 'ENOENT' ) require('./logError').logLspError(name + ' cache read', e);
-        }
+        // The entries on disk under this key, or {}: a file cut off or gone is read as empty.
+        var saved_ = function() {
+          try {
+            var saved = JSON.parse(fs_.readFileSync(file, 'utf8'));
+            if ( saved.key === key ) return saved.files;
+          } catch ( e ) {
+            if ( e.code !== 'ENOENT' ) require('./logError').logLspError(name + ' cache read', e);
+          }
+          return null;
+        };
+        var found = saved_();
+        if ( found ) { cache.files = found; cache.dirty = false; cache.loaded = true; }
+        // The mtime says a shared file is in use, for a prune.
+        if ( found && repo ) try { var now = new Date(); fs_.utimesSync(file, now, now); }
+        catch ( e ) { require('./logError').logLspError(name + ' cache touch', e); }
         caches[name] = cache;
       } catch ( e ) {
         require('./logError').logLspError(name + ' cache setup', e);
