@@ -315,6 +315,8 @@ section('Classes that are not loaded');
     '  public static class Compass implements test.decl.Shape {}',
     '}' ]);
 
+  // Registered, as a demo with no package: is, and so in no list of dotted ids.
+  foam.CLASS({ name: 'LspUnpackaged' });
   var reset = function() {
     index.declFiles_ = index.declIndex_ = index.symbolIndex_ = index.javaOnlyRefIndex_ = null;
   };
