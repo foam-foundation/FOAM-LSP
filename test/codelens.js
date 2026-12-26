@@ -23,6 +23,8 @@ var FeatureConfig = require('../src/FeatureConfig');
 foam.CLASS({ package: 'test.codelens.hier', name: 'HierBase' });
 foam.CLASS({ package: 'test.codelens.hier', name: 'HierSubA', extends: 'test.codelens.hier.HierBase' });
 foam.CLASS({ package: 'test.codelens.hier', name: 'HierSubB', extends: 'test.codelens.hier.HierBase' });
+// Registered past reregisterModels, so the index's reverse maps have to be told.
+h.index.invalidate('test.codelens.hier.HierBase');
 
 function config(overrides) {
   return FeatureConfig.load({ initOptions: { features: overrides || {} } });
