@@ -68,8 +68,9 @@ foam.CLASS({
       };
       if ( ! s ) return { java: true, unknown: true };
       if ( s.local ) return { java: true, local: true, id: type() };
-      // A member with no written place is one the loaded class has.
-      if ( ! row.sure && row.why !== 'no written place' ) return { java: true, unknown: true };
+      // The class is known, and the loaded class may have what no file writes.
+      var loaded = row.why === 'no written place' || row.why === 'no such member' && s.id;
+      if ( ! row.sure && ! loaded ) return { java: true, unknown: true };
       return { java: true, id: s.id, member: s.member, type: type };
     },
 
@@ -85,6 +86,10 @@ foam.CLASS({
         var id = model && this.cache.buildRequiresMap(model)[s.member];
         return id ? { id: id, guess: 'the receiver is not known; this is what requires: names' } : null;
       }
+      // A view builder chain (`this.start().addClass(`) stays an Element.
+      if ( row.why === 'receiver unknown' && /(^|\.)(start|startContext|end|tag|add|addClass|enableClass|style|attrs|E)\(/.test(
+             this.analyzer.receiverBefore(this.analyzer.blankCode(text.substring(0, row.start)), row.start) || '') )
+        return { id: 'foam.u2.Element', member: s.member, guess: 'the chain is taken to build an Element' };
       return null;
     },
 

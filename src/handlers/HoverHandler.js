@@ -199,6 +199,8 @@ foam.CLASS({
       var line = lines[position.line] || '';
       var afterCursor = line.substring(position.character);
       if ( ! /^[A-Za-z0-9_$]*\s*:/.test(afterCursor) ) return null;
+      // `a ? b.value : c` is no key.
+      if ( /\.\s*[\w$]*$/.test(line.substring(0, position.character)) ) return null;
 
       // Determine scope from surrounding container. Inner-object scopes
       // (methodKey/actionKey/etc.) take precedence so a `javaCode:` key
@@ -292,7 +294,8 @@ foam.CLASS({
     },
 
     function javaHover_(name, text, position) {
-      if ( ! name.unknown ) return this.nameHover_(name, text, position);
+      var hover = ! name.unknown && this.nameHover_(name, text, position);
+      if ( hover ) return hover;
       // x is always the FOAM context, which no file writes these for.
       var lines = text.split('\n'), line = lines[position.line] || '';
       var word = this.analyzer.getSegmentAtPosition(text, position);
@@ -315,12 +318,15 @@ foam.CLASS({
       var word = this.analyzer.getSegmentAtPosition(text, position) || member;
       var at = line.lastIndexOf(word, position.character);
 
+      var method = this.index.getMethods(id).find(function(m) { return m.name === member; });
+
       // Java names a property by its getter and setter.
-      var accessor = name.java && word !== member && /^(get|set)([A-Z]\w*)$/.exec(word);
-      var javaType = accessor && this.index.getPropertyJavaType(id, member);
+      var accessor = name.java && ! method && /^(get|set)([A-Z]\w*)$/.exec(word);
+      var property = accessor && word === member ? accessor[2].charAt(0).toLowerCase() + accessor[2].slice(1) : member;
+      var javaType = accessor && this.index.getPropertyJavaType(id, property);
       if ( javaType ) {
         var sig = accessor[1] === 'get' ? javaType + ' get' + accessor[2] + '()' : 'void set' + accessor[2] + '(' + javaType + ' val)';
-        var what = ( accessor[1] === 'get' ? 'Getter' : 'Setter' ) + ' for `' + member + '`';
+        var what = ( accessor[1] === 'get' ? 'Getter' : 'Setter' ) + ' for `' + property + '`';
         var before = line.substring(0, at);
         if ( /\.\s*$/.test(before) && ! /\bthis\s*\.\s*$/.test(before) )
           return markdown('```java\n' + sig + '\n```\n*' + id + '*\n\n' + what);
@@ -328,7 +334,7 @@ foam.CLASS({
           '\n\n' + what + ' on `' + id + '`');
       }
 
-      var values = this.index.getEnumValues(id);
+      var values = /^[A-Z][A-Z0-9_]*$/.test(member) ? this.index.getEnumValues(id) : [];
       for ( var i = 0 ; i < values.length ; i++ ) {
         if ( values[i].name !== member ) continue;
         var md = '**' + id + '.' + member + '**\n\nEnum value (ordinal: ' + values[i].ordinal + ')';
@@ -339,7 +345,6 @@ foam.CLASS({
       var propDoc = this.index.getPropertyDoc(id, member);
       if ( propDoc ) return markdown(propDoc);
 
-      var method = this.index.getMethods(id).find(function(m) { return m.name === member; });
       if ( method ) {
         var md = this.buildMethodHover_(method, id);
         var retType = ! name.java && this.index.getMethodReturnType(id, member);

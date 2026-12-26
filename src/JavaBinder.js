@@ -597,7 +597,7 @@ foam.CLASS({
       if ( hit && /^(f|deep)[cC]lone$/.test(name) ) hit.type = as({ id: id });
       if ( hit ) return hit;
       if ( ! this.known_(id) ) return { why: 'class not found' };
-      return { why: 'no such member' };
+      return { why: 'no such member', id: id };
     },
 
     // ---- what an expression is --------------------------------------------------------
@@ -834,7 +834,7 @@ foam.CLASS({
     function answer_(ctx, i, found, name) {
       /** The row for what variable_, member_ or ownMethod_ found. */
       if ( found.isClass ) return this.classRow_(ctx, i, found.isClass);
-      if ( found.why ) return this.row_(ctx, i, { member: name }, null, found.why);
+      if ( found.why ) return this.row_(ctx, i, found.id ? { id: found.id, member: name } : { member: name }, null, found.why);
       var symbol = found.symbol || { id: found.id, member: found.name };
       var row = this.row_(ctx, i, symbol, found.place, found.place ? undefined : 'no written place');
       row.type = found.type;
@@ -881,7 +881,7 @@ foam.CLASS({
 
       if ( next === '(' ) {
         var method = this.ownMethod_(ctx, i, name, this.argCount_(ctx, i + 1));
-        return method ? this.answer_(ctx, i, method, name) : this.row_(ctx, i, { member: name }, null, 'no such member');
+        return method ? this.answer_(ctx, i, method, name) : this.row_(ctx, i, { id: this.thisId_(ctx, i), member: name }, null, 'no such member');
       }
       var variable = this.variable_(ctx, i, name);
       if ( variable ) return this.answer_(ctx, i, variable, name);

@@ -53,11 +53,6 @@ foam.CLASS({
       var name = this.resolver.at(text, at, opt_uri);
       var classId = name && name.member === methodName ? name.id : null;
       var guess = classId ? name.guess : null;
-      // A view builder chain (`this.start().addClass(`) stays an Element.
-      if ( ! classId && ! java && /(^|\.)(start|startContext|end|tag|add|addClass|enableClass|style|attrs|E)\(/.test(this.analyzer.receiverBefore(code, call.at) || '') ) {
-        classId = 'foam.u2.Element';
-        guess = 'the chain is taken to build an Element';
-      }
       if ( ! classId ) return null;
 
       var methods = this.index.getMethods(classId);
