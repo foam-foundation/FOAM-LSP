@@ -140,7 +140,7 @@ function create(opts) {
   function declared() { return opts.index ? opts.index.getIndexedClassIds() : []; }
 
   // The files whose style findings read these classes' axioms: their own and their
-  // refinements'. A subclass already loaded keeps the parent it was built from.
+  // refinements'. A save logs the subclasses it rebuilt too (FoamIndex.rebuildDependents_).
   function readersOf(ids) {
     var index = opts.index, files = [];
     ids.forEach(function(id) {

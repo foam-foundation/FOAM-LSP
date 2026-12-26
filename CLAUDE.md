@@ -26,8 +26,9 @@ The LSP boots the FOAM runtime via `pmake` (same as `build.sh`), loading all mod
 | `JrlGrammar.js` | Position-harvesting grammar for .jrl files (entry heads, embedded class refs, triple-string spans, object keys); also the class value being typed at the cursor, for completion | `collectJrlPositions()`, `openClassValue()`. `keys` holds the identifier of each `"name":` / `name:` key, quotes excluded; a lookahead matches the closing quote and colon, so a value, a dotted or spaced key, or text inside a string leaves no record |
 | `JournalEntryIndex.js` | Query-driven journal lookup: service name / model-entry id → journal file + line. Entry slicing is `JrlLoader.sliceEntries()`; this class only adds ordered ops + a per-entry key. Service lookups touch only services.jrl, but EVERY services.jrl in the workspace (`FoamIndex.getServiceJournalFiles()`, nearest-first from the asking file); entry lookups stay on the pom/source directory answer (`getJournalDirs()`); journals over maxFileSize skipped; raw-text pre-gate skips parsing non-matching files; per-entry eval isolates malformed entries; per-file parses cached by mtime+size; invalidated on .jrl save | `getServiceLocations()`, `getEntryLocations()`, `invalidate()` |
 | `FileClassifier.js` | The ONE answer to "what kind of file is this", and the ONE scan for where a file's `foam.<X>(` calls are | `classify(uri, text)`. `.jrl` and `pom.js` are decided by FILENAME; everything else by PARSE — the first significant `foam.UPPERCASE(` call, where significant means outside comments and string literals. Every gate routes through one shared instance — server dispatch, `DiagnosticsHandler`, and the six handlers that used to sniff with their own regex (CodeLens, Completion, Definition, Hover, MemberCompletion, Symbol), which is also what makes its per-URI memo effective. `significantCalls(text)` returns every such call as `{ name, offset, line, nested }` — `nested` marks a call inside another foam call's parentheses (a class a method builds at runtime); the bracket count skips regex literals by the previous-token rule — see "Model positions" below; `commentSpans(text)` returns the comments that same walk skipped, so it shares the regex-literal rule: the `/*` in `var re = /[/*]/;` is part of the regex, not a comment |
-| `server.js` | JSON-RPC main loop | Message dispatch, handler creation, helper functions. `start({ input, output, quit })` serves one client over any stream pair and returns `{ stop }`, which clears its timers and passes the process's one FTypechecks watcher to the next server |
-| `daemon.js` | One resident LSP per project, shared by every MCP session over a unix socket | `socketPath(root)` keys on project root, resolved foam3 and `lib/lspVersion.js`; `listen()` refreshes the registry on each connect (`FoamIndex.reregisterChanged`, `refreshJournals`) and exits when `registryStaleReason()` names an edit it cannot follow (pom changed, file gone, class dropped, parse sources changed) |
+| `server.js` | JSON-RPC main loop | Message dispatch, handler creation, helper functions. A handler that throws answers the empty value, or an error for a client that sets `initializationOptions.errorsAsErrors` (the MCP). `start({ input, output, quit })` serves one client over any stream pair and returns `{ stop }`, which clears its timers and passes the process's one FTypechecks watcher to the next server |
+| `gitWatch.js` | Whether git moved a repository's files | Reads the reflog (`<gitdir>/logs/HEAD`, so worktrees and submodules too): a new line whose two shas differ and whose action is not a plain commit ends the server (`FOAM_LSP_EXIT_ON_HEAD_CHANGE`), and so does a new `MERGE_HEAD`, `REBASE_HEAD`, `CHERRY_PICK_HEAD` or `REVERT_HEAD` (stopped on a conflict: files written, no reflog line). With no reflog, HEAD's text |
+| `daemon.js` | One resident LSP per project, shared by every MCP session over a unix socket | `socketPath(root)` keys on project root, resolved foam3 and `lib/lspVersion.js`; `listen()` refreshes the registry on each connect (`FoamIndex.reregisterChanged`, `refreshJournals`; a changed file goes through the same `reregisterModels` as a save), building the waiting server again when anything changed and exits when `registryStaleReason()` names an edit it cannot follow (pom changed, file gone, class dropped, parse sources changed). A main thread that has not run for 10 minutes is ended from a worker thread (`endIfStuck`): every client gave up at 5 |
 | `lib/lspVersion.js` | The LSP's version | Hash of every `.js` under `src/`, `lib/`, `bin/` plus the two makers; keys the daemon socket (the disk caches are keyed by `src/sourceHash.js`) |
 | `lintChecks.js` | foam-lint check names | The one list `LintHandler.ALL_CHECKS` and the MCP `foam_lint` enum both read, so a new check shows up on every surface. `.DEFAULT` runs when no checks are named; `.OPT_IN` (`typing`, `journal-rows`) only when named, so adding them did not change what an existing CI run reports |
 | `bin/lint-cli.js` | foam-lint without the LSP server | Boots pmake, runs `LintHandler.lint()`; `--diff <ref>`, `--checks`, `--format text\|json`, `--strict`; exit 0 clean or warns only, 1 any error (any finding with `--strict`), 2 boot, check-name or `--diff` ref error. `--diff` paths are cwd-relative (`git diff --relative`), so the project may be a repo subdirectory |
@@ -232,6 +233,24 @@ that file's rows first (`dropRefinementsFrom_`, driven by the reverse map
 refining file counted its refinement three times. The drop is unconditional:
 gating it on `pathIndex_` missed a file whose only models are nameless
 refinements, which never gets a `pathIndex_` row.
+
+A built class is a copy of its parent, and registering it again drops what
+`refines` blocks and relationships added. So `reregisterModels` (a save, and a
+daemon connect) rebuilds the saved classes' subclasses and implementors and
+the classes with a property of their type, transitively, drops a class the file
+renamed or removed, and applies their refinements and relationships again
+(`rebuildDependents_`). The models come from FOAM's own tables and from
+`registeredModels_`, which keeps the last model of a class FOAM refused to
+build: FOAM keeps none. Such a class stays listed under its parent
+(`getSubclasses`) and is tried again at each save. A file is read only for a
+refinement no table holds (two share one id) and for a class refused before the
+index looked. `foam.lang`, the LSP's own classes and what they extend are never
+rebuilt (`lspRuns_`), since the server runs on them. A save of `foam.u2.View`
+(294 subclasses) takes about 55 ms (5 ms before) on an idle machine, and the
+next reverse lookup, which builds them all, about 155 ms (10 ms before).
+
+Known gap: a `foam.RELATIONSHIP` edited in its own file is not followed until
+restart, since FOAM records no file for the ends it installed.
 
 Known gap (predates this): deleting or renaming a refining file leaves its rows
 behind until restart. Nothing re-indexes a path that no longer exists — the
