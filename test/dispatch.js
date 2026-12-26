@@ -205,6 +205,15 @@ module.exports.done = (async function() {
     textDocument: { uri: POM_URI }, position: { line: 0, character: 2 } });
   test(hoverPom.result === null, 'hover on a pom doc answers null');
 
+  // A .java file is no FOAM class, and definition still answers in it.
+  var JAVA_URI = 'file://' + path.join(root, 'Hand.java');
+  send('textDocument/didOpen', { textDocument: { uri: JAVA_URI, languageId: 'java', version: 1,
+    text: 'import foam.util.SafetyUtil;\nclass Hand {\n  SafetyUtil u;\n}\n' } });
+  var defJava = await request('textDocument/definition', {
+    textDocument: { uri: JAVA_URI }, position: { line: 2, character: 4 } });
+  test(!! defJava.result && /SafetyUtil\.java$/.test(defJava.result.uri),
+    'definition answers in a .java file (got ' + JSON.stringify(defJava.result) + ')');
+
   // Unknown method: -32601, the JSON-RPC method-not-found contract.
   var unknown = await request('foam/noSuchMethod', {});
   test(!! unknown.error && unknown.error.code === -32601,
