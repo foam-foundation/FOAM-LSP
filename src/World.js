@@ -35,29 +35,42 @@ foam.CLASS({
 
   methods: [
     function file(path) {
-      /** { text, models: [ { id, refines, type, node, at, members } ] } of a file, or null. */
+      /** { models } of a file on disk, or of the open one, or null. Only what member() and place() read is kept. */
       if ( this.opened && this.opened.path === path ) return this.opened;
       var fs_ = require('fs'), stat;
       try { stat = fs_.statSync(path); } catch ( e ) { return null; }
       var hit = this.files_.get(path);
-      if ( ! hit || hit.mtime !== stat.mtimeMs ) {
-        hit = this.readText(fs_.readFileSync(path, 'utf8'));
-        hit.mtime = stat.mtimeMs;
-        hit.path  = path;
+      if ( ! hit || hit.mtime !== stat.mtimeMs || hit.size !== stat.size ) {
+        var models = this.readText(fs_.readFileSync(path, 'utf8')).models;
+        models.forEach(function(m) { delete m.node; });
+        hit = { path: path, mtime: stat.mtimeMs, size: stat.size, models: models };
         this.files_.set(path, hit);
       }
       return hit;
     },
 
     function readText(text) {
+      /** { text, root, models: [ { id, refines, type, node, line, members } ] } of a file's text. */
       var tree = require('../lib/read/tree'), decl = require('../lib/read/declarations');
       var root = tree.parse(text).tree;
-      var self = this, models = [];
-      decl.calls(root).forEach(function(c) { self.readModel_(c.type, c.model, c.at, '', models); });
+      var self = this, models = [], starts = [ 0 ];
+      for ( var i = text.indexOf('\n') ; i !== -1 ; i = text.indexOf('\n', i + 1) ) starts.push(i + 1);
+      // Where a name written at or after offset `at` stands.
+      var placeOf = function(at, name) {
+        var lo = 0, hi = starts.length - 1;
+        while ( lo < hi ) {
+          var mid = ( lo + hi + 1 ) >> 1;
+          if ( starts[mid] <= at ) lo = mid; else hi = mid - 1;
+        }
+        var end = lo + 1 < starts.length ? starts[lo + 1] : text.length;
+        var named = name ? text.slice(at, end).indexOf(name) : -1;
+        return { line: lo, column: at - starts[lo] + Math.max(0, named) };
+      };
+      decl.calls(root).forEach(function(c) { self.readModel_(c.type, c.model, c.at, '', models, placeOf); });
       return { text: text, root: root, models: models };
     },
 
-    function readModel_(type, node, at, outer, out) {
+    function readModel_(type, node, at, outer, out, placeOf) {
       var decl    = require('../lib/read/declarations');
       var keys    = decl.keys(node);
       var str     = function(key) { var p = keys.get(key); return p && decl.str(p.value) || ''; };
@@ -65,7 +78,7 @@ foam.CLASS({
       if ( refines ) refines = this.index.fullIdOf(refines);
       var name = str('name'), pkg = str('package');
       var id   = outer ? outer + '.' + name : ( pkg && type !== 'LIB' ? pkg + '.' + name : name );
-      var m    = { id: refines ? '' : id, refines: refines, type: type, node: node, at: at, members: new Map() };
+      var m    = { id: refines ? '' : id, refines: refines, type: type, node: node, line: placeOf(at).line, members: new Map() };
       out.push(m);
 
       if ( str('extends') ) m.extends = str('extends');
@@ -80,7 +93,7 @@ foam.CLASS({
       m.implements = listed('implements');
 
       var add = function(name, kind, at, extra) {
-        if ( ! m.members.has(name) ) m.members.set(name, Object.assign({ name: name, kind: kind, at: at }, extra));
+        if ( ! m.members.has(name) ) m.members.set(name, Object.assign({ name: name, kind: kind, at: at }, placeOf(at, name), extra));
       };
       this.MEMBER_LISTS.forEach(function(list) {
         var p = keys.get(list);
@@ -112,29 +125,30 @@ foam.CLASS({
       if ( inner && ! refines ) {
         var self = this;
         decl.items(inner.value).forEach(function(el) {
-          if ( el.type === 'ObjectExpression' ) self.readModel_('CLASS', el, el.start, id, out);
+          if ( el.type === 'ObjectExpression' ) self.readModel_('CLASS', el, el.start, id, out, placeOf);
         });
       }
     },
 
     function modelsOf(id) {
-      /** [ { file, model } ] that declare or refine the class, the refinements first. */
-      var self = this, out = [], seen = {};
+      /** [ { file, model } ] that declare the class, then that refine it, in the order FOAM installs them. */
+      var self = this, out = [];
       var add = function(path, refines) {
         var f = path && self.file(path);
         if ( f ) f.models.forEach(function(m) {
           if ( ( refines ? m.refines : m.id ) === id ) out.push({ file: f, model: m });
         });
       };
-      this.index.getRefinements(id).reverse().forEach(function(r) {
-        if ( ! seen[r.path] ) { seen[r.path] = true; add(r.path, true); }
-      });
       var own = this.index.getDeclaringFile(id);
       // An inner class has no file of its own.
       if ( ! own && id.indexOf('.') !== -1 ) own = this.index.getDeclaringFile(id.slice(0, id.lastIndexOf('.')));
       add(own, false);
-      // A class that no pom lists yet is in the open file only.
-      if ( this.opened && this.opened.path !== own ) add(this.opened.path, false);
+      // A class that no pom lists yet is in the open file only, and so may a refinement be.
+      var open = this.opened && this.opened.path;
+      if ( open && open !== own ) add(open, false);
+      var paths = new Set(this.index.getRefinements(id).map(function(r) { return r.path; }));
+      if ( open ) paths.add(open);
+      paths.forEach(function(path) { add(path, true); });
       return out;
     },
 
@@ -149,46 +163,39 @@ foam.CLASS({
 
     function sources(id) {
       /**
-       * Where `id` takes its members from, the one that wins first, as { id, models }.
-       * FOAM installs a model's mixins after its own members (foam3 src/foam/lang/Mixin.js,
-       * priority 19) and a refinement after the class; then come the interfaces, the last
-       * listed first, then the superclass. `unread` is set when one of them is neither
-       * loaded nor in a file.
+       * Where `id` takes its members from (lib/memberOrder.js), its rows as { file, model }.
+       * `unread` is set when one of those classes is neither loaded nor in a file.
        */
-      var self = this, out = [], seen = new Set();
-      var add = function(c, whole) {
-        if ( seen.has(c) ) return;
-        seen.add(c);
-        var cls    = self.index.classExists(c) && self.index.getClass(c);
-        var models = self.modelsOf(c);
-        if ( ! models.length && ! cls ) { out.unread = true; return; }
-        // A class made by code has no model in a file: the registry's lists stand in.
-        var lists = models.length ? models.map(function(d) { return d.model; }) :
-          [ { mixins: cls.model_.mixins || [], implements: cls.model_.implements || [] } ];
-        var last = function(rows, key) {
-          [].concat.apply([], rows.map(function(m) { return m[key] || []; })).reverse().forEach(function(n) {
-            var p = n.path || n;
-            var to = self.classId(p) || self.classId('foam.lang.' + p);
-            if ( to ) add(to, false); else out.unread = true;
-          });
-        };
-        var own = models.find(function(d) { return ! d.model.refines; });
-        if ( own && own.model.type === 'INTERFACE' ) {
-          out.push({ id: c, models: models, isInterface: true });
-          last(lists, 'mixins');
-        } else {
-          models.forEach(function(d) {
-            last([ d.model ], 'mixins');
-            out.push({ id: c, models: [ d ] });
-          });
-          if ( ! models.length ) { last(lists, 'mixins'); out.push({ id: c, models: [] }); }
-        }
-        last(lists, 'implements');
-        if ( ! whole || c === 'foam.lang.FObject' ) return;
-        var up = cls ? cls.model_.extends : own && own.model.extends;
-        add(self.classId(up) || self.classId('foam.lang.' + up) || 'foam.lang.FObject', true);
+      var self = this, unread = false;
+      var toId = function(n) {
+        var p = n.path || n;
+        return self.classId(p) || self.classId('foam.lang.' + p);
       };
-      add(id, true);
+      var out = require('../lib/memberOrder').sources(id, function(c) {
+        var cls  = self.index.classExists(c) && self.index.getClass(c);
+        var rows = self.modelsOf(c);
+        if ( ! rows.length && ! cls ) { unread = true; return null; }
+        var own = rows.find(function(d) { return ! d.model.refines; });
+        // A class made by code has no model in a file: the registry's lists stand in.
+        if ( ! rows.length ) rows = [ { model: { members: new Map(), mixins: cls.model_.mixins, implements: cls.model_.implements } } ];
+        return {
+          rows: rows,
+          isInterface: !! own && own.model.type === 'INTERFACE',
+          listed: function(from, key) {
+            var names = from.flatMap(function(d) { return d.model[key === 'mix' ? 'mixins' : 'implements'] || []; });
+            return names.map(function(n) {
+              var to = toId(n);
+              if ( ! to ) unread = true;
+              return to;
+            }).filter(Boolean);
+          },
+          superId: function() {
+            var up = cls ? cls.model_.extends : own && own.model.extends;
+            return c === 'foam.lang.FObject' ? null : up && toId(up) || 'foam.lang.FObject';
+          }
+        };
+      });
+      out.unread = unread;
       return out;
     },
 
@@ -202,33 +209,28 @@ foam.CLASS({
         if ( ! hit && constant ) d.model.members.forEach(function(e) {
           if ( ! hit && ( e.kind === 'properties' || e.kind === 'actions' || e.kind === 'constants' || e.kind === 'values' ) && decl.constantize(e.name) === name ) hit = e;
         });
-        if ( hit ) found.push({ state: 'yes', kind: hit.kind, target: hit.target, of: hit.of, file: d.file, at: hit.at });
+        if ( hit ) found.push(Object.assign({ state: 'yes', file: d.file, isMethod: hit.kind === 'methods' }, hit));
       });
       return found;
     },
 
     function member(id, name) {
       /**
-       * The member `name` of a class: { state: 'yes', owner, kind, target, file, at },
+       * The member `name` of a class: { state: 'yes', owner, kind, target, file, name, line, column },
        * or state 'no' (no file writes it) or 'not loaded' (a class it extends is
        * neither loaded nor in a file).
        */
-      var from = this.sources(id), declared = null;
-      for ( var i = 0 ; i < from.length ; i++ ) {
-        var c = from[i].id, found = this.declared_(from[i].models, name);
-        if ( ! found.length ) continue;
+      var self = this, from = this.sources(id);
+      var hit = require('../lib/memberOrder').first(id, from, function(s) {
+        var found = self.declared_(s.rows, name);
+        if ( ! found.length ) return null;
         // A class may declare a method twice: the first may not be the one that runs.
-        var all = this.declared_(this.modelsOf(c), name);
-        var hit = all.length > 1 && this.running_(all, c, name) || found[0];
-        hit.owner = c;
-        // An interface's method has no code, so a superclass's own stays; FObject's does not
-        // (foam3 src/foam/lang/Interface.js, InterfaceMethod).
-        if ( c !== id && from[i].isInterface && hit.kind === 'methods' ) { declared = declared || hit; continue; }
-        if ( declared && c === 'foam.lang.FObject' ) break;
-        return hit;
-      }
-      if ( declared ) return declared;
-      return { state: from.unread ? 'not loaded' : 'no' };
+        var all = self.declared_(self.modelsOf(s.id), name);
+        var one = all.length > 1 && self.running_(all, s.id, name) || found[found.length - 1];
+        one.owner = s.id;
+        return one;
+      });
+      return hit || { state: from.unread ? 'not loaded' : 'no' };
     },
 
     function running_(found, id, name) {
@@ -237,7 +239,12 @@ foam.CLASS({
       var code = cls && cls.getAxiomByName(name);
       code = code && typeof code.code === 'function' && String(code.code);
       return code && found.find(function(f) {
-        var from = f.file.text.indexOf(code, f.at);
+        var text = f.file.text;
+        if ( text === undefined ) {
+          try { text = require('fs').readFileSync(f.file.path, 'utf8'); }
+          catch ( e ) { require('./logError').logLspError('running_ ' + f.file.path, e); return false; }
+        }
+        var from = text.indexOf(code, f.at);
         return from !== -1 && from - f.at < 2000;
       });
     },

@@ -207,9 +207,9 @@ foam.CLASS({
         return undefined;
       }
       if ( ! row ) return undefined;
-      // Only where `this` is not fixed is the current class's member of the same word
-      // right more often than wrong (bench/definition.js).
-      if ( ! row.sure ) return row.why === 'this unknown' ? undefined : null;
+      // Only where `this` is not fixed, or the name is a class's, is the current class's
+      // member of the same word right more often than wrong (bench/definition.js).
+      if ( ! row.sure ) return row.why === 'this unknown' || row.why === 'class name' ? undefined : null;
       var at = this.binder.place(row.symbol);
       return at ? {
         uri: 'file://' + at.path,

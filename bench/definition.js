@@ -300,7 +300,7 @@ function judge(row, a, lines) {
 }
 
 function score(rows, old, now, outDir) {
-  const lines = new Map(), table = new Map(), why = new Map(), misses = [];
+  const lines = new Map(), table = new Map(), why = new Map(), lost = new Map(), misses = [];
   const cell = function(key) {
     if ( ! table.has(key) ) table.set(key, { n: 0, old: { right: 0, wrong: 0, none: 0 }, now: { right: 0, wrong: 0, none: 0 }, unsure: 0, lost: 0 });
     return table.get(key);
@@ -313,6 +313,10 @@ function score(rows, old, now, outDir) {
       if ( now[i].unsure ) c.unsure++;
       if ( o === 'right' && n !== 'right' ) c.lost++;
     });
+    if ( o === 'right' && n !== 'right' ) {
+      const k = set + ' | ' + row.what + ' | ' + ( now[i].unsure || ( n === 'wrong' ? 'sure, another place' : 'no answer' ) );
+      lost.set(k, ( lost.get(k) || 0 ) + 1);
+    }
     if ( now[i].unsure ) {
       const k = set + ' | ' + now[i].unsure;
       if ( ! why.has(k) ) why.set(k, { right: 0, wrong: 0, none: 0 });
@@ -331,6 +335,8 @@ function score(rows, old, now, outDir) {
   });
   console.log('\nunsure rows of the new one, and what the answer then was (today\'s code):');
   Array.from(why.keys()).sort().forEach(function(k) { const c = why.get(k); console.log('  ' + k.padEnd(36) + 'right ' + c.right + '  wrong ' + c.wrong + '  none ' + c.none); });
+  console.log('\nright in the old one and not in the new one:');
+  Array.from(lost.keys()).sort().forEach(function(k) { console.log('  ' + k.padEnd(56) + lost.get(k)); });
   console.log('\none warm definition call, ms: median / 95th');
   [ [ 'old', old ], [ 'new', now ] ].forEach(function(a) {
     const ms = a[1].map(function(x) { return x.ms; }).sort(function(x, y) { return x - y; });

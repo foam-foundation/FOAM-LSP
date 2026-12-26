@@ -35,6 +35,8 @@ foam.CLASS({
   methods: [
     function at(text, offset, path) {
       /** The row of the name at `offset` of the file at `path`, or null when there is no FOAM name there. */
+      // A request with no file has a name of its own, so the text's classes are still read.
+      path = path || '(open file)';
       if ( ! this.last_ || this.last_.text !== text || this.last_.path !== path ) {
         this.last_ = this.world.readText(text);
         this.last_.path = path;
@@ -68,25 +70,38 @@ foam.CLASS({
 
     function memberAccess_(path) {
       var node = path[path.length - 1], expr = path[path.length - 2];
-      var dotted = this.dotted_(expr);
-      // A dotted name from `foam` that is no class is a package or a LIB, which is not a member.
-      if ( dotted ) {
-        var whole = this.world.classId(dotted);
-        if ( whole ) return this.row_(node, { id: whole }, 'ref');
-      }
+      var dotted = this.dotted_(expr, path);
+      var whole  = dotted && this.world.classId(dotted);
+      if ( whole ) return this.row_(node, { id: whole }, 'ref');
       var t = this.typeOf_(expr.object, path.slice(0, -2));
       if ( t ) return this.memberRow_(node, t.inst || t.cls, node.name, 'ref');
-      if ( dotted ) return null;
+      // What else starts with a package's name is a package or a LIB, which is no member.
+      if ( dotted && this.isPackageRoot_(dotted.slice(0, dotted.indexOf('.'))) ) return null;
       var own = expr.object.type === 'ThisExpression' || expr.object.name === 'self';
-      return this.row_(node, { member: node.name }, 'ref', own ? 'this unknown' : 'receiver unknown');
+      // `view.Foo`: a capitalized name with lower case letters is a short name of requires:.
+      var why = own ? 'this unknown' : /^[A-Z].*[a-z]/.test(node.name) ? 'class name' : 'receiver unknown';
+      return this.row_(node, { member: node.name }, 'ref', why);
     },
 
-    function dotted_(expr) {
-      /** 'foam.a.B' of an expression written so from `foam` or `com`, else null. */
+    function dotted_(expr, path) {
+      /** 'a.b.C' of an expression written so from a name that no enclosing function declares, else null. */
       var parts = [];
       for ( ; expr.type === 'MemberExpression' && ! expr.computed ; expr = expr.object ) parts.unshift(expr.property.name);
-      if ( expr.type !== 'Identifier' || ( expr.name !== 'foam' && expr.name !== 'com' ) ) return null;
-      return [ expr.name ].concat(parts).join('.');
+      if ( expr.type !== 'Identifier' ) return null;
+      var name = expr.name, self = this;
+      var local = path.some(function(fn) {
+        return /Function/.test(fn.type) &&
+          ( fn.params.some(function(p) { return p.name === name; }) || !! self.declared_(fn, name) );
+      });
+      return local ? null : [ name ].concat(parts).join('.');
+    },
+
+    function isPackageRoot_(name) {
+      if ( ! this.roots_ ) {
+        this.roots_ = new Set(this.index.getAllClassIds().concat(this.index.getAllLibNames())
+          .map(function(id) { return id.split('.')[0]; }));
+      }
+      return this.roots_.has(name);
     },
 
     function string_(path) {
@@ -174,7 +189,7 @@ foam.CLASS({
         case 'Identifier':     return this.local_(expr, path, seen);
         case 'MemberExpression': {
           if ( expr.computed ) return null;
-          var dotted = this.dotted_(expr), id = dotted && this.world.classId(dotted);
+          var dotted = this.dotted_(expr, path), id = dotted && this.world.classId(dotted);
           if ( id ) return { cls: id };
           var t = this.typeOf_(expr.object, path, seen);
           if ( ! t ) return null;
@@ -258,21 +273,12 @@ foam.CLASS({
 
     function place(symbol) {
       /** { path, line, character, length } where a symbol is written, or null. */
-      var file, at, name;
       if ( symbol.member ) {
         var m = this.world.member(symbol.id, symbol.member);
-        if ( m.state !== 'yes' ) return null;
-        file = m.file; at = m.at; name = symbol.member;
-      } else {
-        var found = this.world.modelsOf(symbol.id).find(function(d) { return ! d.model.refines; });
-        if ( ! found ) return null;
-        file = found.file; at = found.model.at; name = '';
+        return m.state === 'yes' ? { path: m.file.path, line: m.line, character: m.column, length: m.name.length } : null;
       }
-      var before = file.text.slice(0, at), line = before.split('\n').length - 1;
-      var text = file.text.split('\n')[line], column = at - before.lastIndexOf('\n') - 1;
-      var named = name ? text.indexOf(name, column) : -1;
-      if ( ! name ) return { path: file.path, line: line, character: 0, length: 0 };
-      return { path: file.path, line: line, character: named === -1 ? column : named, length: name.length };
+      var found = this.world.modelsOf(symbol.id).find(function(d) { return ! d.model.refines; });
+      return found ? { path: found.file.path, line: found.model.line, character: 0, length: 0 } : null;
     }
   ]
 });

@@ -1183,6 +1183,48 @@ section('DefinitionHandler — what a name means where it stands');
   is(go(inFile, 'ix.mixed', 3), 'Bound.js', "name: 'mixed' }", "an interface's own method comes before its mixin's");
   is(go(inFile, 'this.toString', 5), 'Bound.js', "name: 'toString'", "an interface's method does replace FObject's");
 
+  var order = [
+    "foam.CLASS({ package: 'x', name: 'Deep', methods: [ function deep() {} ] });",
+    "foam.CLASS({ package: 'x', name: 'Blend', mixins: [ 'x.Deep' ], methods: [ function own() {}, function both() {} ] });",
+    "foam.CLASS({ package: 'x', name: 'Up', methods: [ function deep() {}, function fromUp() {} ] });",
+    "foam.INTERFACE({ package: 'x', name: 'Iy', methods: [ { name: 'fromUp' } ] });",
+    "foam.CLASS({ package: 'x', name: 'Kid', extends: 'x.Up', mixins: [ 'x.Blend' ], implements: [ 'x.Iy' ],",
+    "  methods: [ function own() {}, function f() { this.deep(); this.own(); this.both(); this.fromUp(); } ] });",
+    "foam.CLASS({ refines: 'x.Kid', methods: [ function both() {} ] });"
+  ].join('\n');
+  is(go(order, 'this.deep', 5), 'Bound.js', "name: 'Deep'", "a mixin's own mixin comes before the superclass");
+  is(go(order, 'this.own', 5), 'Bound.js', "name: 'Blend'", "a mixin's member wins over the class's own");
+  is(go(order, 'this.both', 5), 'Bound.js', "refines: 'x.Kid'", "a refinement's member wins over the mixin's");
+  is(go(order, 'this.fromUp', 5), 'Bound.js', "name: 'Up'", "a superclass's method stays over an interface's");
+
+  var apps = "foam.CLASS({ package: 'org.example', name: 'App', methods: [ function go() {}, function f() { org.example.App.create().go(); } ] });";
+  is(go(apps, 'create().go', 9), 'Bound.js', 'function go', 'a class id of any package root');
+  var local = "foam.CLASS({ package: 'x', name: 'L', methods: [ function f(foam) { foam.core.auth.User.create().firstName; } ] });";
+  test(go(local, 'firstName', 0) === null, 'a parameter named like a package root is not the package');
+
+  var short = "foam.CLASS({ package: 'x', name: 'S', requires: [ 'foam.core.auth.User' ], methods: [ function f(view) { view.User; } ] });";
+  is(go(short, 'view.User', 5), 'foam/core/auth/User.js', 'foam.', 'a capitalized name on an unknown receiver is looked up in requires:');
+
+  var noUri = "foam.CLASS({ package: 'x', name: 'NoUri', methods: [ function a() {}, function f() { this.a(); } ] });";
+  var nr = defHandler.handle(noUri, { line: 0, character: noUri.indexOf('this.a') + 5 });
+  test(nr && nr.range.start.character === noUri.indexOf('function a') + 9, 'a request with no uri still reads the classes of its text');
+
+  // A class FOAM did not load, whose file changes between two requests.
+  var changing = path.join(require('os').tmpdir(), 'lsp-changing-' + process.pid + '.js');
+  var body = "foam.CLASS({ package: 'x', name: 'Disk', methods: [\n  function go() {}\n] });";
+  var world = foam.parse.lsp.World.create({ index: {
+    classExists: function() { return false; },
+    getDeclaringFile: function() { return changing; },
+    getRefinements: function() { return []; },
+    getFilePath: function() { return null; }
+  } });
+  fs.writeFileSync(changing, body);
+  var before = world.member('x.Disk', 'go').line;
+  fs.writeFileSync(changing, '\n\n' + body);
+  var after = world.member('x.Disk', 'go').line;
+  fs.unlinkSync(changing);
+  test(before === 1 && after === 3, 'a changed file is read again (got lines ' + before + ', ' + after + ')');
+
   var row = function(code, needle) { var r = defHandler.binder.at(code, code.indexOf(needle) + 1); return r && r.sure && r.symbol.id; };
   test(row("x({ of: 'foam.core.auth.User' });", 'foam.core') === 'foam.core.auth.User', 'a class id in a string is a row');
   test(row('foam.core.auth.User.create();', 'User') === 'foam.core.auth.User', 'a class id in code is a row');
