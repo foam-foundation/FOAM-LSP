@@ -23,6 +23,8 @@ var FeatureConfig = require('../src/FeatureConfig');
 foam.CLASS({ package: 'test.codelens.hier', name: 'HierBase' });
 foam.CLASS({ package: 'test.codelens.hier', name: 'HierSubA', extends: 'test.codelens.hier.HierBase' });
 foam.CLASS({ package: 'test.codelens.hier', name: 'HierSubB', extends: 'test.codelens.hier.HierBase' });
+// Registered past reregisterModels, so the index's reverse maps have to be told.
+h.index.invalidate('test.codelens.hier.HierBase');
 
 function config(overrides) {
   return FeatureConfig.load({ initOptions: { features: overrides || {} } });
@@ -151,6 +153,17 @@ var SUB_A_SRC = [
 var singleSubLenses = singleSubHandler.handle(SUB_A_SRC, 'file:///t/HierSubA.js');
 test(!! singleSubLenses[0] && singleSubLenses[0].command.title === '0 subclasses',
   'a leaf class (no subclasses of its own) reads "0 subclasses", not "0 subclass"');
+
+var MDAO_SRC = "foam.CLASS({\n  package: 'foam.dao',\n  name: 'MDAO'\n});\n";
+var mdaoLens = singleSubHandler.handle(MDAO_SRC, 'file:///t/MDAO.js').filter(function(l) { return / subclass/.test(l.command.title); });
+var mdaoJava = index.getDirectSubtypes('foam.dao.MDAO').length;
+test(mdaoJava > index.getSubclasses('foam.dao.MDAO').length && mdaoLens.length === 1 && parseInt(mdaoLens[0].command.title) === mdaoJava,
+  'subclasses only a .java file declares are counted');
+
+var CA_SRC = "foam.INTERFACE({\n  package: 'foam.lang',\n  name: 'ContextAware'\n});\n";
+var caLens = singleSubHandler.handle(CA_SRC, 'file:///t/ContextAware.js').filter(function(l) { return / subclass/.test(l.command.title); });
+test(caLens.length === 1 && parseInt(caLens[0].command.title) < index.getImplementors('foam.lang.ContextAware').length,
+  'an interface\'s implementors are not counted as subclasses (got ' + JSON.stringify(caLens.map(function(l) { return l.command.title; })) + ')');
 
 section('CodeLensHandler — multi-model file → no lenses');
 

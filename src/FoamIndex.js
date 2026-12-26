@@ -11,6 +11,9 @@ foam.CLASS({
   documentation: 'Query layer over the FOAM runtime class registry for LSP handlers.',
 
   constants: {
+    // A java type's keyword -> its LSP SymbolKind; any other is a class (5).
+    JAVA_SYMBOL_KINDS: { 'interface': 11, 'enum': 10 },
+
     // What the usage index harvests from each file's grammar parse.
     USAGE_GRAMMAR_KINDS: ['memberRef', 'instCreateReceiver', 'instTagClass', 'instClassRef'],
     JAVA_EMBED_KEYS_: {
@@ -32,12 +35,17 @@ foam.CLASS({
       factory: function() { return {}; }
     },
     {
+      name: 'unbuilt_',
+      documentation: 'Class ID → declared model, for the classes reregisterModels registered and those FOAM had not built when reverseMaps_ went to build them. A failed build takes a class out of foam.UNUSED for good, so this is what is left of it.',
+      factory: function() { return Object.create(null); }
+    },
+    {
       name: 'fileIndex_',
       documentation: 'Class ID to file path mapping built from foam.poms.'
     },
     {
       name: 'javaMethodCache_',
-      documentation: 'Class ID → array of { name, sig, doc } for Java-only methods.',
+      documentation: '.java path → { mtimeMs, size, methods }: what JavaParser reads from it, behind scanJavaFile_. A file is parsed again only when its mtime or size changes.',
       factory: function() { return {}; }
     },
     {
@@ -264,8 +272,6 @@ foam.CLASS({
        * Includes methods from the full inheritance chain.
        * Returns array of { name, sig, doc }.
        */
-      if ( this.javaMethodCache_[classId] ) return this.javaMethodCache_[classId];
-
       var result = [];
       var seen = {};
       var chain = this.getInheritanceChain(classId);
@@ -286,7 +292,6 @@ foam.CLASS({
         }
       }
 
-      this.javaMethodCache_[classId] = result;
       return result;
     },
 
@@ -304,24 +309,24 @@ foam.CLASS({
 
       var javaPath = jsPath.replace(/\.js$/, '.java');
       var fs_ = require('fs');
-      if ( ! fs_.existsSync(javaPath) ) return [];
 
       try {
-        var content = fs_.readFileSync(javaPath, 'utf8');
-        var parser = foam.parse.lsp.JavaParser.create();
-        var parsed = parser.parseFile(content);
-        var simpleName = classId.split('.').pop();
-        var result = [];
-        for ( var i = 0 ; i < parsed.methods.length ; i++ ) {
-          var m = parsed.methods[i];
-          // Skip MethodInfo boilerplate
-          if ( m.name === 'getName' || m.name === 'call' ) continue;
-          // Skip constructors (return type matches class name)
-          if ( m.name === simpleName && m.returnType === simpleName ) continue;
-          result.push(m);
+        var st = fs_.statSync(javaPath, { throwIfNoEntry: false });
+        if ( ! st ) return [];
+        var cached = this.javaMethodCache_[javaPath];
+        if ( ! cached || cached.mtimeMs !== st.mtimeMs || cached.size !== st.size ) {
+          var parsed = foam.parse.lsp.JavaParser.create().parseFile(fs_.readFileSync(javaPath, 'utf8'));
+          cached = this.javaMethodCache_[javaPath] = { mtimeMs: st.mtimeMs, size: st.size, methods: parsed.methods };
         }
-        return result;
+        var simpleName = classId.split('.').pop();
+        return cached.methods.filter(function(m) {
+          // Skip MethodInfo boilerplate
+          if ( m.name === 'getName' || m.name === 'call' ) return false;
+          // Skip constructors (return type matches class name)
+          return ! ( m.name === simpleName && m.returnType === simpleName );
+        });
       } catch (e) {
+        require('./logError').logLspError('scanJavaFile_ ' + javaPath, e);
         return [];
       }
     },
@@ -345,6 +350,16 @@ foam.CLASS({
       return source ? { path: source, line: 1 } : null;
     },
 
+    function getDeclaringFile(classId) {
+      /** The file that declares a class, or null. A class that `proxy: true` makes is
+       *  not in the file index, but its source is known. */
+      var filePath = this.getFilePath(classId);
+      if ( filePath ) return filePath;
+      var source = this.getSourceLocation(classId);
+      // A relationship's class names foam.dao.Relationship's file, not the one that declares it.
+      return source && source.path !== this.getFilePath('foam.dao.Relationship') ? source.path : null;
+    },
+
     function getInheritanceChain(classId) {
       /** Returns [classId, parentId, ..., 'foam.lang.FObject']. */
       var chain = [];
@@ -359,15 +374,98 @@ foam.CLASS({
       return chain;
     },
 
-    function getSubclasses(classId) {
-      /** Returns all direct subclasses of a class. */
-      var subs = [];
+    function reverseMaps_() {
+      /**
+       * { sub, req, of, impl }: target class id → ids of the classes that extend,
+       * require, type a property with or implement it, in getAllClassIds order.
+       * One pass over the registry, kept until invalidate() or invalidateAll().
+       */
+      if ( this.cache_.reverseMaps ) return this.cache_.reverseMaps;
+
+      var maps = {
+        sub:  Object.create(null),
+        req:  Object.create(null),
+        of:   Object.create(null),
+        impl: Object.create(null)
+      };
+      // One class's entries arrive together, so checking the last one is enough.
+      var add = function(map, target, id) {
+        if ( ! target ) return;
+        var list = map[target] || ( map[target] = [] );
+        if ( list[list.length - 1] !== id ) list.push(id);
+      };
+      var addRequires = function(model, id) {
+        ( model.requires || [] ).forEach(function(r) {
+          add(maps.req, typeof r === 'string' ? r.split(/\s+as\s+/)[0].trim() : (r.path || ''), id);
+        });
+      };
+
+      var lookup = function(id) {
+        // FOAM has printed why a class does not build.
+        try { return foam.maybeLookup(id); } catch (e) { return null; }
+      };
+      Object.assign(this.unbuilt_, foam.UNUSED);
+      // Building a class registers its inner classes, so build them all before listing.
+      this.getAllClassIds().forEach(lookup);
+
       var ids = this.getAllClassIds();
       for ( var i = 0 ; i < ids.length ; i++ ) {
-        var m = foam.USED[ids[i]] || foam.UNUSED[ids[i]];
-        if ( m && m.extends === classId ) subs.push(ids[i]);
+        var id = ids[i];
+        var cls = lookup(id);
+        // Read after the lookup: a re-registered class replaces its old model
+        // in foam.USED only once it is built.
+        var declared = this.declared_(id);
+        // FOAM did not build this one, so nothing else notices its file is gone.
+        if ( declared && declared !== foam.USED[id] && declared.source &&
+             ! require('fs').existsSync(declared.source) ) declared = null;
+        if ( declared ) add(maps.sub, declared.extends, id);
+        if ( ! cls || ! cls.model_ ) continue;
+        try {
+          addRequires(cls.model_, id);
+          ( cls.model_.implements || [] ).forEach(function(x) {
+            add(maps.impl, typeof x === 'string' ? x : (x.path || ''), id);
+          });
+          ( cls.model_.properties || [] ).forEach(function(p) {
+            if ( ! p || typeof p !== 'object' ) return;
+            // `of` may be the declared string OR an adapted class object
+            // whose id carries the dotted name.
+            add(maps.of, typeof p.of === 'string' ? p.of : ( p.of && p.of.id ), id);
+          });
+        } catch (e) {
+          require('./logError').logLspError('reverseMaps_ ' + id, e);
+        }
       }
-      return subs;
+
+      // A `refines:` model never reaches `getAllClassIds` above: `foam.CLASS`
+      // returns right after calling `registerFactory` for a normal class, but
+      // for a refinement it calls `CLASS(m)` and returns BEFORE that call
+      // (`EndBoot.js`), so the refinement's id never lands in
+      // `foam.__context__.__cache__`, which `getAllClassIds` walks. Its own
+      // `requires:` is real — the refined class's `model_` is untouched — so
+      // walk `foam.USED`, which carries every refinement model by its own id.
+      for ( var refId in foam.USED ) {
+        var refModel = foam.USED[refId];
+        // Nameless refinements can only occur pre-boot, before EndBoot.js's
+        // override (which throws on a missing name) starts populating
+        // `foam.USED` — so this is defensive, not reachable today.
+        if ( ! refModel || ! refModel.refines || ! refModel.name ) continue;
+        addRequires(refModel, refId);
+      }
+
+      return this.cache_.reverseMaps = maps;
+    },
+
+    function declared_(id) {
+      /**
+       * The last model FOAM was given for a class, built or not; undefined for one it
+       * never got. foam.USED keeps the last one that built, so a later one that failed wins.
+       */
+      return foam.UNUSED[id] || this.unbuilt_[id] || foam.USED[id];
+    },
+
+    function getSubclasses(classId) {
+      /** Returns all direct subclasses of a class. */
+      return ( this.reverseMaps_().sub[classId] || [] ).slice();
     },
 
     function getAffectedFiles(classIds) {
@@ -428,106 +526,24 @@ foam.CLASS({
     },
 
     function getImplementors(interfaceId) {
-      /**
-       * Returns class IDs of all classes that implement the given interface.
-       * Scans the FOAM registry — cached after first call per interface.
-       */
-      if ( this.cache_['impl_' + interfaceId] ) return this.cache_['impl_' + interfaceId];
-      var result = [];
-      var ids = this.getAllClassIds();
-      for ( var i = 0 ; i < ids.length ; i++ ) {
-        try {
-          var cls = foam.maybeLookup(ids[i]);
-          if ( ! cls || ! cls.model_ || ! cls.model_.implements ) continue;
-          var impls = cls.model_.implements;
-          for ( var j = 0 ; j < impls.length ; j++ ) {
-            var implId = typeof impls[j] === 'string' ? impls[j] : (impls[j].path || '');
-            if ( implId === interfaceId ) {
-              result.push(ids[i]);
-              break;
-            }
-          }
-        } catch (e) {}
-      }
-      this.cache_['impl_' + interfaceId] = result;
-      return result;
+      /** Returns class IDs of all classes that implement the given interface. */
+      return ( this.reverseMaps_().impl[interfaceId] || [] ).slice();
     },
 
     function getRequirers(classId) {
       /**
-       * Return class IDs of all classes whose `requires: [...]` array
-       * contains the given class. Cached.
+       * Return class IDs of all classes, refinements included, whose
+       * `requires: [...]` array contains the given class.
        */
-      if ( this.cache_['req_' + classId] ) return this.cache_['req_' + classId];
-      var result = [];
-      var ids = this.getAllClassIds();
-      for ( var i = 0 ; i < ids.length ; i++ ) {
-        try {
-          var cls = foam.maybeLookup(ids[i]);
-          if ( ! cls || ! cls.model_ ) continue;
-          var reqs = cls.model_.requires || [];
-          for ( var j = 0 ; j < reqs.length ; j++ ) {
-            var r = reqs[j];
-            var path = typeof r === 'string' ? r.split(/\s+as\s+/)[0].trim() : (r.path || '');
-            if ( path === classId ) { result.push(ids[i]); break; }
-          }
-        } catch ( e ) {}
-      }
-
-      // A `refines:` model never reaches `getAllClassIds` above: `foam.CLASS`
-      // returns right after calling `registerFactory` for a normal class, but
-      // for a refinement it calls `CLASS(m)` and returns BEFORE that call
-      // (`EndBoot.js`), so the refinement's id never lands in
-      // `foam.__context__.__cache__`, which `getAllClassIds` walks. Its own
-      // `requires:` is real — the refined class's `model_` is untouched — so
-      // a refiner-only requirer was invisible here. `foam.USED` still carries
-      // every refinement model keyed by its own id, so walk that directly.
-      for ( var refId in foam.USED ) {
-        var refModel = foam.USED[refId];
-        // Nameless refinements can only occur pre-boot, before EndBoot.js's
-        // override (which throws on a missing name) starts populating
-        // `foam.USED` — so this is defensive, not reachable today.
-        if ( ! refModel || ! refModel.refines || ! refModel.name ) continue;
-        var refReqs = refModel.requires || [];
-        for ( var k = 0 ; k < refReqs.length ; k++ ) {
-          var rr = refReqs[k];
-          var rpath = typeof rr === 'string' ? rr.split(/\s+as\s+/)[0].trim() : (rr.path || '');
-          if ( rpath === classId ) { result.push(refId); break; }
-        }
-      }
-
-      this.cache_['req_' + classId] = result;
-      return result;
+      return ( this.reverseMaps_().req[classId] || [] ).slice();
     },
 
     function getOfUsers(classId) {
       /**
        * Return class IDs of classes that have at least one property with
-       * `of: classId`. Cached.
+       * `of: classId`.
        */
-      if ( this.cache_['of_' + classId] ) return this.cache_['of_' + classId];
-      var result = [];
-      var ids = this.getAllClassIds();
-      for ( var i = 0 ; i < ids.length ; i++ ) {
-        try {
-          var cls = foam.maybeLookup(ids[i]);
-          if ( ! cls || ! cls.model_ || ! cls.model_.properties ) continue;
-          var props = cls.model_.properties;
-          for ( var j = 0 ; j < props.length ; j++ ) {
-            var p = props[j];
-            if ( ! p || typeof p !== 'object' ) continue;
-            // `of` may be the declared string OR an adapted class object
-            // whose id carries the dotted name — match either.
-            var ofId = typeof p.of === 'string' ? p.of : ( p.of && p.of.id );
-            if ( ofId === classId ) {
-              result.push(ids[i]);
-              break;
-            }
-          }
-        } catch ( e ) {}
-      }
-      this.cache_['of_' + classId] = result;
-      return result;
+      return ( this.reverseMaps_().of[classId] || [] ).slice();
     },
 
     function getImports(classId) {
@@ -1127,13 +1143,8 @@ foam.CLASS({
       delete this.cache_.propertyTypes;
       delete this.cache_.interfaceIds;
 
-      // getImplementors, getRequirers and getOfUsers cache one registry scan
-      // per target id under impl_/req_/of_. A save can add or drop a class
-      // that implements, requires or types any target, so every such entry
-      // is stale, not only the saved class's own.
-      for ( var key of Object.keys(this.cache_) ) {
-        if ( key.startsWith('impl_') || key.startsWith('req_') || key.startsWith('of_') ) delete this.cache_[key];
-      }
+      // A save can add or drop a class under any target of the reverse maps.
+      delete this.cache_.reverseMaps;
       this.invalidateSymbolIndex_();
     },
 
@@ -2012,7 +2023,8 @@ foam.CLASS({
        * so handlers never special-case null — falls back to the class line.
        */
       var filePath = this.getFilePath(classId);
-      var uri      = filePath ? 'file://' + filePath : '';
+      var declared = this.getDeclaringFile(classId);
+      var uri      = declared ? 'file://' + declared : '';
       var line     = this.getClassLine(classId);
       var character = 0;
 
@@ -2153,15 +2165,28 @@ foam.CLASS({
        *   - a short class name         ("DetailView")
        *   - Class.member               ("DetailView.data", "DAO.find")
        *   - FullId.member              ("foam.u2.DetailView.data")
-       *   - a class only a hand-written .java file declares, by id or short name
-       *     (not its members): the answer is the first such class, and its javaOnly
-       *     lists all of them, since two packages may each have one of that name.
-       *     The registry can say nothing more about it
-       * Returns { classId, memberName?, uri, line, character, kind, javaOnly? } or null.
+       *   - a class only a hand-written .java file declares, by id or short name,
+       *     or a member class by id (not its methods): the answer is the first such
+       *     class, and its javaOnly lists all of them, since two packages may each
+       *     have one of that name. The registry can say nothing more about it
+       *   - a class in the file index that this process did not load (a test build's),
+       *     by full id: notLoaded is set, and only its place is known
+       *   - a refinement, by the full id of its own name: refines has the class it
+       *     refines, which is the one the registry knows
+       * Returns { classId, memberName?, uri, line, character, kind, javaOnly?, notLoaded?, refines? } or null.
        */
       if ( ! name ) return null;
 
       var classId = null, memberName = null;
+      var self = this;
+      function javaOnly() {
+        var java = self.findJavaOnlyTypes(name).map(function(c) {
+          return { classId: c.id, uri: 'file://' + c.file, line: c.line, character: 0, kind: c.kind };
+        });
+        if ( java.length ) return Object.assign({ javaOnly: java }, java[0]);
+        var file = self.getFilePath(name), loaded = foam.USED[name] || foam.UNUSED[name];
+        return file ? { classId: name, uri: 'file://' + file, line: self.getClassLine(name), character: 0, kind: 5, notLoaded: ! loaded, refines: loaded && loaded.refines } : null;
+      }
 
       if ( this.classExists(name) ) {
         classId = name;
@@ -2181,17 +2206,13 @@ foam.CLASS({
           classId = this.findClassByShortName_(name);
         }
       }
-      if ( ! classId ) {
-        var java = this.getJavaOnlyClasses().filter(function(c) { return c.id === name || c.name === name; }).map(function(c) {
-          return { classId: c.id, uri: 'file://' + c.file, line: c.line, character: 0, kind: c.kind };
-        });
-        return java.length ? Object.assign({ javaOnly: java }, java[0]) : null;
-      }
+      if ( ! classId ) return javaOnly();
 
       var kind;
       if ( memberName ) {
         kind = this.memberKind_(classId, memberName);
-        if ( ! kind ) return null;
+        // `Model.Name` is also how a member class of the model's java is named.
+        if ( ! kind ) return javaOnly();
       } else {
         kind = this.isInterface(classId) ? 11 :
           ( this.getClass(classId) && this.getClass(classId).VALUES ) ? 10 : 5;
@@ -2629,22 +2650,29 @@ foam.CLASS({
       return j === Q.length;
     },
 
-    function reregisterModels(models, filePath) {
+    function reregisterModels(models, filePath, partial) {
       /**
        * Register a file's models again through the real foam.CLASS / ENUM /
        * INTERFACE, so the registry answers for the file's current text, and
        * drop the caches keyed on them. Each model is tried alone, so one bad
        * block does not skip the rest. Returns the class ids it registered.
+       * partial: models is only some of the blocks in the file.
        */
       var prev = foam.sourceFile, ids = [], refined = [];
       var asked = this.registeredModels_ || ( this.registeredModels_ = {} );
       foam.sourceFile = filePath;
+      // The file's text replaces what it declared: a class it no longer has is gone.
+      if ( ! partial ) {
+        for ( var u in this.unbuilt_ ) if ( this.unbuilt_[u].source === filePath ) delete this.unbuilt_[u];
+      }
       try {
         for ( var i = 0 ; i < models.length ; i++ ) {
           var m = models[i];
           if ( m.type_ === 'LIB' ) continue;
           try {
             ( m.type_ === 'ENUM' ? foam.ENUM : m.type_ === 'INTERFACE' ? foam.INTERFACE : foam.CLASS )(m);
+            // Whoever looks the class up first builds it, not always reverseMaps_.
+            if ( ! m.refines ) this.unbuilt_[m.id] = m;
           } catch ( e ) {
             console.error('[LSP] re-register failed for ' + ( m.package ? m.package + '.' : '' ) + m.name + ': ' + e.message);
           }
@@ -2743,7 +2771,8 @@ foam.CLASS({
         if ( stamp(pom) !== this.registeredPoms_[pom] ) return 'pom changed: ' + pom;
       }
       // A class this boot flagged out (a test, swift or node file) is not registered.
-      var registered = function(id) { return foam.USED[id] || foam.UNUSED[id]; };
+      var self = this;
+      var registered = function(id) { return self.declared_(id); };
       for ( var p in snap ) {
         var s = stamp(p);
         if ( s === snap[p] ) continue;
@@ -2798,7 +2827,7 @@ foam.CLASS({
           var models = foam.parse.lsp.FileModelCache.create().parseFileModels(fs_.readFileSync(p, 'utf8'));
           var loaded = models.some(function(m) {
             var id = m.name && ( m.package ? m.package + '.' : '' ) + m.name;
-            return id && ( foam.USED[id] || foam.UNUSED[id] );
+            return id && self.declared_(id);
           });
           if ( ! loaded ) continue;
           this.reregisterModels(models, p).forEach(function(id) { changed[id] = true; });
@@ -2823,7 +2852,7 @@ foam.CLASS({
       for ( var p in byFile ) {
         try {
           var models = foam.parse.lsp.FileModelCache.create().parseFileModels(fs_.readFileSync(p, 'utf8'));
-          this.reregisterModels(models.filter(function(m) { return m.refines && byFile[p][m.refines]; }), p);
+          this.reregisterModels(models.filter(function(m) { return m.refines && byFile[p][m.refines]; }), p, true);
         } catch ( e ) { require('./logError').logLspError('re-apply refinements from ' + p, e); }
       }
     },
@@ -3823,11 +3852,49 @@ foam.CLASS({
        * `extends` / `implements` clauses naming classId in hand-written .java
        * files (a pom's `javaFiles:`, no .js sibling). Those classes are not in
        * the registry, so getSubclasses / getImplementors never list them.
-       * Returns [{ file, line, character, length, sourceClassId, kind }].
+       * Returns [{ file, line, character, length, sourceClassId, sourceLine,
+       * sourceKind (SymbolKind), kind }].
        */
       this.refreshJavaFiles_();
       if ( ! this.javaOnlyRefIndex_ ) this.javaOnlyRefIndex_ = this.resolveJavaOnlyRefs_();
       return this.javaOnlyRefIndex_[classId] || [];
+    },
+
+    function getDirectSubtypes(classId) {
+      /**
+       * The direct subclasses of a class, and the implementors of an interface:
+       * models first, then the classes only a hand-written .java file declares.
+       * Returns [{ id, file (null when not known), line, kind (SymbolKind),
+       * via: 'extends' | 'implements' }], each class once.
+       */
+      var self = this, out = [], listed = {};
+      var implementors = this.isInterface(classId) ? this.getImplementors(classId) : [];
+
+      function addModel(id, via) {
+        if ( listed[id] ) return;
+        listed[id] = true;
+        out.push({ id: id, file: self.getFilePath(id), line: self.getClassLine(id), kind: self.isInterface(id) ? 11 : 5, via: via });
+      }
+
+      this.getSubclasses(classId).forEach(function(id) { addModel(id, implementors.indexOf(id) === -1 ? 'extends' : 'implements'); });
+      implementors.forEach(function(id) { addModel(id, 'implements'); });
+      this.getJavaOnlySupertypeRefs(classId).forEach(function(r) {
+        var id = r.sourceClassId, via = r.kind === 'javaExtends' ? 'extends' : 'implements';
+        if ( self.getFilePath(id) ) { addModel(id, via); return; }
+        if ( listed[id] ) return;
+        listed[id] = true;
+        out.push({ id: id, file: r.file, line: r.sourceLine, kind: r.sourceKind, via: via });
+      });
+      return out;
+    },
+
+    function getJavaOnlySuperclasses(classId) {
+      /** What a class or interface only a .java file declares extends: an interface may name several. */
+      this.getJavaOnlySupertypeRefs(classId);   // brings javaOnlyRefIndex_ up to date
+      var refs = this.javaOnlyRefIndex_;
+      return Object.keys(refs).filter(function(target) {
+        return refs[target].some(function(r) { return r.sourceClassId === classId && r.kind === 'javaExtends'; });
+      });
     },
 
     function refreshJavaFiles_() {
@@ -3879,7 +3946,6 @@ foam.CLASS({
        * They are not in the registry, so a lookup by name asks here last.
        */
       var cache = this.javaTypesCache_;
-      var kinds = { 'interface': 11, 'enum': 10 };
       var out   = [];
       this.refreshJavaFiles_();
       for ( var file in cache ) {
@@ -3887,36 +3953,68 @@ foam.CLASS({
         for ( var i = 0 ; i < types.length ; i++ ) {
           var id = types[i].id;
           if ( this.classExists(id) || this.getFilePath(id) ) continue;
-          out.push({ id: id, name: id.split('.').pop(), file: file, line: types[i].line - 1, kind: kinds[types[i].kind] || 5 });
+          out.push({ id: id, name: id.split('.').pop(), file: file, line: types[i].line - 1, kind: this.JAVA_SYMBOL_KINDS[types[i].kind] || 5 });
         }
       }
       return out;
     },
 
+    function findJavaOnlyTypes(name) {
+      /**
+       * What getJavaOnlyClasses has under this id or short name; else the member
+       * class of this id.
+       */
+      var found = this.getJavaOnlyClasses().filter(function(c) { return c.id === name || c.name === name; });
+      if ( found.length ) return found;
+      for ( var file in this.javaTypesCache_ ) {
+        var parsed = this.javaTypesCache_[file].parsed;
+        var member = parsed && parsed.members.find(function(t) { return t.id === name; });
+        if ( member ) found.push({ id: name, name: name.split('.').pop(), file: file, line: member.line - 1, kind: this.JAVA_SYMBOL_KINDS[member.kind] || 5 });
+      }
+      return found;
+    },
+
     function resolveJavaOnlyRefs_() {
       /**
        * Class id → the spans that name it as a supertype, from javaTypesCache_.
-       * A name with no import is a class of the file's own package, else of one
-       * it imports whole; a name that is neither (java.lang's) is left out.
+       * A name is a member of a class around the type that writes it, else what an
+       * import names, else a class of the file's package, else of one it imports
+       * whole; a name that is none of these (java.lang's) is left out.
+       * `Outer.Member` is resolved by `Outer`.
        */
       var byTarget = {};
       var self     = this;
+      var scanned  = {};   // a file's second type has no file of its name for classDeclared to find
 
-      function resolve(name, parsed) {
-        if ( name.indexOf('.') !== -1 ) return name;
-        return [ parsed.package ].concat(parsed.wild).filter(Boolean)
-          .map(function(pkg) { return pkg + '.' + name; })
-          .find(function(id) { return self.classDeclared(id); });
+      function known(id) { return scanned[id] || self.classDeclared(id); }
+
+      // `s` is one of parsed.supers.
+      function resolve(s, parsed) {
+        // A member of a class around the type hides an import of its name, so `written` goes first.
+        for ( var outer = s.of.split('.').slice(0, -1) ; outer.length ; outer.pop() ) {
+          var scope = outer.join('.');
+          if ( scanned[scope] && scanned[scope + '.' + s.written.split('.')[0]] ) return scope + '.' + s.written;
+        }
+        var head = s.name.split('.')[0], rest = s.name.slice(head.length);
+        var found = [ parsed.package ].concat(parsed.wild).filter(Boolean)
+          .map(function(scope) { return scope + '.' + head; })
+          .find(known);
+        // A dotted name whose first word is no class here is a full one.
+        return found ? found + rest : rest ? s.name : undefined;
       }
 
+      Object.values(this.javaTypesCache_).forEach(function(c) {
+        if ( c.parsed ) c.parsed.types.concat(c.parsed.members).forEach(function(t) { scanned[t.id] = true; });
+      });
       Object.keys(this.javaTypesCache_).forEach(function(file) {
         var parsed = self.javaTypesCache_[file].parsed;
         ( parsed ? parsed.supers : [] ).forEach(function(s) {
-          var target = resolve(s.name, parsed);
+          var target = resolve(s, parsed);
           if ( ! target ) return;
           ( byTarget[target] || ( byTarget[target] = [] ) ).push({
             file: file, line: s.line - 1, character: s.col - 1, length: s.written.length,
-            sourceClassId: s.of, kind: s.clause === 'extends' ? 'javaExtends' : 'javaImplements'
+            sourceClassId: s.of, sourceLine: s.ofLine - 1, sourceKind: self.JAVA_SYMBOL_KINDS[s.ofKind] || 5,
+            kind: s.clause === 'extends' ? 'javaExtends' : 'javaImplements'
           });
         });
       });
