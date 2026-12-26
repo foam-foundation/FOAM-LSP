@@ -1115,7 +1115,9 @@ section('Go to definition in Java (JavaBinder)');
   check(go(model('User[] all = null;\nall[0].^getFirstName();')), 'User.js', 'firstName', 'an array element');
   check(go(model('Object o = null;\n((User) o).^getFirstName();')), 'User.js', 'firstName', 'a cast');
   check(go(model('new User().^getFirstName();')), 'User.js', 'firstName', 'a new expression');
-  check(go(model('for ( User u : users ) u.^getFirstName();')), 'User.js', 'firstName', 'a for-each variable');
+  check(go(model('User[] all = null;\nfor ( var u : all ) u.^getFirstName();')), 'User.js', 'firstName', 'a for-each var has the element class');
+  check(go(model('new SafetyUtil() { void f() { ^isEmpty(""); } };')), 'SafetyUtil.java', 'isEmpty(', 'an anonymous class has what its type has');
+  check(go('class Hand {\n  void g(int a) {}\n  void g(int a, int b) {}\n  void f() { ^g(1, 2); }\n}', '/nowhere/jb/Hand.java'), 'Hand.java', 'int a, int b', 'the overload with as many arguments');
   check(go(model('java.util.function.Consumer<User> c = title -> ^title.toString();')), 'Fix.js', 'title ->',
     'a lambda parameter hides the property of its name');
   check(go(model('^who.getFirstName();')), 'Fix.js', "args: 'foam.core.auth.User who", 'a parameter goes to where args: writes it');
@@ -1182,7 +1184,7 @@ section('Go to definition in Java (JavaBinder)');
   check(go(postSet('val.^getFirstName();')), 'User.js', 'firstName', 'javaPostSet: val is of the property type');
   check(go(postSet('oldVal.^getFirstName();')), 'User.js', 'firstName', 'javaPostSet: oldVal too');
   check(go(postSet('^DAO d = null;')), 'DAO.js', 'foam.', 'where only a type stands, the constant DAO is not meant');
-  check(go(model('new User().getTickets(x).^inX(x);')), 'DAO.js', 'inX', 'a relationship getter the files do not write is a DAO');
+  check(go(model('new User().getTickets(x).^where(null);')), 'DAO.js', 'where', 'a relationship getter the files do not write is a DAO');
   check(go(model('foam.core.crunch.^UserCapabilityJunction j;')), 'UserCapabilityJunctionRefine.js', 'foam.',
     'a class written only as refinements is found there');
   check(go(model('java.util.List<User> list; String s = ^SafetyUtil.class.getName();')), 'SafetyUtil.java', 'class SafetyUtil', 'a class literal');

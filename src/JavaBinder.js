@@ -510,8 +510,6 @@ foam.CLASS({
       var kind = axiom && axiom.cls_ ? axiom.cls_.id : h.propClass || '';
       if ( /Reference$/.test(kind) ) return { jdk: 'Object' };
       if ( /DAOProperty$/.test(kind) ) return { id: 'foam.dao.DAO' };
-      // A relationship's getter returns a DAO or a ManyToManyRelationship, not its `of`.
-      if ( /RelationshipProperty$/.test(kind) ) return this.typeFromString_(ctx, written);
       var byClass = of && this.typeFromString_(ctx, /Array$/.test(kind) ? of + '[]' : of);
       return byClass || this.typeFromString_(ctx, written) || ( written ? null : { jdk: 'Object' } );
     },
@@ -551,8 +549,6 @@ foam.CLASS({
       var hit = this.lookup_(id, name, call, argc, new Set()) || this.liveMember_(id, name, call);
       if ( hit && /^(f|deep)[cC]lone$/.test(name) ) hit.type = as({ id: id });
       if ( hit ) return hit;
-      // FOAM generates these on every class.
-      if ( call && name === 'getOwnClassInfo' ) return { isClass: id, type: as({ id: 'foam.lang.ClassInfo' }) };
       if ( ! this.known_(id) ) return { why: 'class not found' };
       return { why: 'no such member' };
     },
