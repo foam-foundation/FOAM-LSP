@@ -6,10 +6,10 @@
 
 // Inference through a real lsp-start.js child on a small project of its own: a
 // definition only inference can answer, before and after a saved edit, and with the
-// inference child failing.
+// inference child failing. Then a daemon: one inference client for its sessions.
 
 var h  = require('./_harness');
-var cp = require('child_process'), os = require('os');
+var cp = require('child_process'), os = require('os'), net = require('net');
 var test = h.test, section = h.section, fs = h.fs, path = h.path;
 
 // The run covers all of foam3, on a machine the other groups are loading.
@@ -85,6 +85,64 @@ function server(cache, preload) {
   return self;
 }
 
+// A daemon whose inference children only note their pid and stay.
+async function daemonCases() {
+  section('infer - the sessions of a daemon share one client');
+  var spawned = path.join(out, 'spawned'), staying = path.join(out, 'staying.js'), sock = path.join(out, 'd', 's.sock');
+  fs.writeFileSync(staying,
+    "var cp = require('child_process'), spawn = cp.spawn;\n" +
+    "cp.spawn = function(cmd, args, opt) {\n" +
+    "  var ours = args && args.some(function(a) { return /lib.infer.child\\.js$/.test(a); });\n" +
+    "  var c = spawn.call(this, cmd, ours ? [ '-e', 'setTimeout(function() {}, 600000)' ] : args, opt);\n" +
+    "  if ( ours ) require('fs').appendFileSync(" + JSON.stringify(spawned) + ", c.pid + '\\n');\n" +
+    "  return c;\n" +
+    "};\n");
+  var env = Object.assign({}, process.env, { FOAM_LSP_CACHE_DIR: path.join(out, 'daemon-cache'), FOAM_LSP_DAEMON: sock });
+  delete env.FOAM3_ROOT;
+  delete env.FOAM_LSP_NO_INFER;
+  delete env.FOAM_LSP_NO_CACHE;
+  delete env.FOAM_LSP_EXIT_ON_HEAD_CHANGE;
+  var daemon = cp.spawn(process.execPath, [ '--require', staying, path.join(__dirname, '..', 'bin', 'lsp-start.js'), path.join(root, 'pom') ],
+    { cwd: root, env: env, stdio: [ 'pipe', 'ignore', 'pipe' ] });
+  var err = '';
+  daemon.stderr.on('data', function(c) { err += c; });
+  var pids = function() { return fs.existsSync(spawned) ? fs.readFileSync(spawned, 'utf8').trim().split('\n').map(Number) : []; };
+  var alive = function(pid) { try { process.kill(pid, 0); return true; } catch ( e ) { if ( e.code === 'ESRCH' ) return false; throw e; } };
+  var sleep = function(ms) { return new Promise(function(r) { setTimeout(r, ms); }); };
+  // A session that has initialized; destroy() drops it without a shutdown.
+  var session = async function() {
+    var c = net.connect(sock);
+    var body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { rootUri: 'file://' + root, capabilities: {} } });
+    c.write('Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body);
+    await new Promise(function(done, fail) { c.once('data', done); c.once('error', fail); });
+    return c;
+  };
+  try {
+    await until(async function() { return err.indexOf('daemon listening') !== -1; }, 150000);
+    var sessions = [ await session(), await session(), await session() ];
+    await until(async function() { return pids().length; }, 60000);
+    await sleep(1000);
+    test(pids().length === 1, 'three sessions start one child: ' + pids().length);
+    sessions.forEach(function(c) { c.destroy(); });
+    var none = await until(async function() { return ! pids().some(alive); }, 30000);
+    test(none, 'and leave none running when the last has gone');
+
+    put('src/inf/Second.js', model('Second', ",\n  properties: [ 'inferredName', 'more' ]"));
+    cp.execFileSync('git', [ '-C', root, 'commit', '-aqm', 'more' ], { stdio: 'ignore' });
+    // Two of the client's looks at git.
+    await sleep(11000);
+    test(pids().length === 1, 'a commit with nobody connected starts none: ' + pids().length);
+    var again = await session();
+    await until(async function() { return pids().length > 1; }, 60000);
+    test(pids().length === 2, 'the next session starts one: ' + pids().length);
+    again.destroy();
+    test(await until(async function() { return ! pids().some(alive); }, 30000), 'and it ends with it');
+  } finally {
+    daemon.kill('SIGKILL');
+    pids().filter(alive).forEach(function(pid) { process.kill(pid, 'SIGKILL'); });
+  }
+}
+
 var helperUri = 'file://' + path.join(root, 'src/inf/Helper.js');
 var callerFile = path.join(root, 'src/inf/Caller.js'), callerUri = 'file://' + callerFile;
 
@@ -131,6 +189,8 @@ module.exports.done = (async function() {
     var said = await until(async function() { return /\[LSP\] infer: run exited 1\s+boom/.test(broken.err); }, 150000);
     test(said, 'a server whose inference child dies logs it' + ( said ? '' : '\n' + broken.err.slice(-800) ));
     test(await opens(broken) === '', 'and opens nothing where only inference could');
+
+    await daemonCases();
   } catch ( e ) {
     test(false, 'infer server threw - ' + ( e && e.stack ? e.stack : e ));
   } finally {

@@ -10,6 +10,25 @@
 // Per process, not per server: a daemon starts one server per client.
 var headWatched = false;
 
+// One inference client per process, for as long as a server uses it.
+var infer = null, inferUsers = 0;
+function joinInfer_() {
+  if ( infer ) setImmediate(infer.refresh);
+  else {
+    infer = require('../lib/infer/client')({ root: globalThis.__foamLSPRoots__.project });
+    setImmediate(infer.start);
+  }
+  inferUsers++;
+  return infer;
+}
+function leaveInfer_(binder) {
+  if ( ! binder.infer ) return;
+  binder.infer = null;
+  if ( --inferUsers ) return;
+  infer.stop();
+  infer = null;
+}
+
 // One FTypechecks watcher per process: the first server that wants one owns it,
 // and when that server stops the next one in line takes it over.
 var ftcLine = [];
@@ -777,8 +796,7 @@ function start(opts) {
         // leaves nowhere for it to put its result.
         if ( ! process.env.FOAM_LSP_NO_INFER && ! process.env.FOAM_LSP_NO_CACHE && ! definitionHandler.binder.infer ) {
           try {
-            definitionHandler.binder.infer = require('../lib/infer/client')({ root: globalThis.__foamLSPRoots__.project });
-            setImmediate(definitionHandler.binder.infer.start);
+            definitionHandler.binder.infer = joinInfer_();
           } catch ( e ) {
             require('./logError').logLspError('infer: not started', e);
           }
@@ -1014,7 +1032,7 @@ function start(opts) {
         break;
 
       case 'shutdown':
-        if ( definitionHandler.binder.infer ) definitionHandler.binder.infer.stop();
+        leaveInfer_(definitionHandler.binder);
         respond(id, null);
         break;
 
@@ -1515,6 +1533,7 @@ function start(opts) {
 
   // Stops what this server keeps running, so a client that left holds nothing.
   function stop() {
+    leaveInfer_(definitionHandler.binder);
     clearInterval(clientWatchTimer);
     clearTimeout(affectedReanalyzeTimer_);
     clearImmediate(affectedReanalyzeTurn_);
