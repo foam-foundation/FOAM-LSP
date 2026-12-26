@@ -1560,7 +1560,7 @@ foam.CLASS({
         return [];
       }
       var lineOf = decl.lines(text);
-      return decl.calls(root).map(function(c) {
+      return decl.calls(root, true).map(function(c) {
         var keys = decl.keys(c.model);
         var str  = function(k) { return keys.has(k) ? decl.str(keys.get(k).value) : undefined; };
         var names = function(k, strings) {
