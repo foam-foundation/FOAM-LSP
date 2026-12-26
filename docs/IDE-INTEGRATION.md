@@ -12,7 +12,7 @@ Zed, or any LSP-compatible editor.
   ─────────────────          ────────────────────────────────
   VS Code extension          server.js  (JSON-RPC main loop)
   Emacs eglot/lsp-mode           │
-  Zed extension                  ├── FileModelCache.js  (eval-intercept model extraction)
+  Zed extension                  ├── FileModelCache.js  (models of a file, from its tree)
   Neovim lspconfig               ├── FoamIndex.js       (class registry queries)
   Any LSP client                 ├── FoamClassGrammar.js (grammar parser for completions)
                                  ├── CursorAnalyzer.js   (shared text/position utilities)

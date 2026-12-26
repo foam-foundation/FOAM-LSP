@@ -11,13 +11,6 @@ foam.CLASS({
   documentation: 'Shared text analysis utilities for LSP handlers.',
 
   methods: [
-    function classIdOf(model) {
-      /** Mirror of FileModelCache.getClassId — for use where cache isn't injected. */
-      if ( ! model ) return null;
-      if ( model.refines ) return model.refines;
-      return model.package ? model.package + '.' + model.name : model.name;
-    },
-
     function offsetToPosition(text, offset) {
       /** Convert a character offset to { line, character } position. */
       var line = 0;
