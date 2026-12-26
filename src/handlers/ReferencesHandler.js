@@ -584,7 +584,7 @@ foam.CLASS({
        * line-0 fallback is returned so the user can still navigate (e.g.
        * the referencer uses an `as` alias and the literal id never appears).
        */
-      var filePath = this.index.getFilePath(refClassId);
+      var filePath = this.index.getDeclaringFile(refClassId);
       if ( ! filePath ) return [];
 
       var fs_ = require('fs');

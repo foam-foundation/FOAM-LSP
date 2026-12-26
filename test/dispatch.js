@@ -465,6 +465,11 @@ module.exports.done = (async function() {
   var unloadedTypes = await request('foam/byName', { name: 'foam.core.test.Test', op: 'typeHierarchy' });
   test(!! unloadedTypes.result && unloadedTypes.result.supertypes[0].detail === 'foam.core.script.Script' &&
     unloadedTypes.result.subtypes.length > 0, 'and its hierarchy, from its files, got: ' + JSON.stringify(unloadedTypes.result).slice(0, 300));
+  var unloadedHover = await request('foam/byName', { name: 'foam.core.test.Test.passed', op: 'hover' });
+  test(!! unloadedHover.result && /foam\.core\.test\.Test\.passed/.test(unloadedHover.result.contents.value),
+    'and a hover of its member, got: ' + JSON.stringify(unloadedHover.result));
+  var unloadedCalls = await request('foam/byName', { name: 'foam.core.test.Test.passed', op: 'callHierarchy' });
+  test(!! unloadedCalls.result && /not loaded/.test(unloadedCalls.result.unresolved), 'call hierarchy says it is not loaded, got: ' + JSON.stringify(unloadedCalls.result));
   var refinement = 'foam.layout.PropertySectionRefine';
   var refDef = await request('foam/byName', { name: refinement, op: 'definition' });
   test(!! refDef.result && refDef.result.length === 1, 'a refinement has its definition, got: ' + JSON.stringify(refDef.result));
