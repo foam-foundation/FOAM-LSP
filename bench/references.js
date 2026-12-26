@@ -45,10 +45,16 @@ function sample(root, corpus, positions, per, out) {
   };
   const symbols = new Map(), places = [];
   load(corpus, root, positions).forEach(function(row) {
-    const classes = Array.from(new Set(classesOf(row))).filter(function(c) { return world.classId(c); });
+    let classes = Array.from(new Set(classesOf(row))).filter(function(c) { return world.classId(c); });
     if ( ! classes.length || corpus === 'java' && row.what.startsWith('JDK') ) return;
     const isClass = corpus === 'java' ? row.kind === 'T' : row.places.every(function(p) { return ! p.name; });
-    const member = isClass ? null : memberOf(classes[0], row.places && row.places[0].name || row.name);
+    const written = row.places && row.places[0].name || row.name;
+    const member = isClass ? null : memberOf(classes[0], written);
+    // The classes that declare what the recorded ones have.
+    if ( ! isClass ) classes = Array.from(new Set(classes.map(function(c) {
+      const m = world.member(c, member);
+      return m.state === 'yes' ? m.owner : c;
+    })));
     const name = member || classes[0].slice(classes[0].lastIndexOf('.') + 1);
     places.push({ path: row.path, at: row.at, name: name, isClass: isClass, classes: classes, held: /held/.test(row.set), what: row.what });
     if ( classes.length === 1 ) symbols.set(classes[0] + ' ' + ( member || '' ), { id: classes[0], member: member, name: name });
@@ -59,6 +65,7 @@ function sample(root, corpus, positions, per, out) {
   const common = COMMON.map(function(n) { return all.find(function(s) { return s.member === n; }); }).filter(Boolean)
     .map(function(s) { return Object.assign({ common: true }, s); });
   const asked = classes.concat(members, common);
+  // One declares the member over the other's.
   const related = function(a, b) {
     return world.sources(a).some(function(s) { return s.id === b; }) || world.sources(b).some(function(s) { return s.id === a; });
   };
@@ -192,7 +199,7 @@ function report(outDir, corpora, held) {
       });
     });
     console.log('\n' + which + ': ' + count + ' answers, ' + unsure + ' unsure, ' + errors + ' errors, peak rss ' + ( rss / 1e6 ).toFixed(0) + ' MB');
-    console.log('set'.padEnd(24) + 'places  found (recall)   unsure  others  wrong  wrong sub/super');
+    console.log('set'.padEnd(24) + 'places  found (recall)   unsure  others  wrong  override/overridden');
     Object.keys(t).sort().forEach(function(k) {
       const c = t[k];
       console.log(k.padEnd(24) + String(c.truth).padStart(6) + String(c.found).padStart(7) + pct(c.found, c.truth).padStart(8) +
