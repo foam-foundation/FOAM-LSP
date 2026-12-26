@@ -995,6 +995,8 @@ section('SignatureHelpHandler — the call under the cursor');
   var file = "class A extends foam.dao.ProxyDAO {\n  void go(foam.core.logger.LogMessageDAO d) {\n    run(() -> { d.put_(x, ";
   var inFile = foam.parse.lsp.handlers.SignatureHelpHandler.create({ index: index, cache: cache }).handle(file, { line: 2, character: 26 }, 'file:///tmp/A.java');
   test(inFile && inFile.signatures[0].label === 'put_(x, obj)' && inFile.activeParameter === 1, 'SignatureHelp: a .java file (got ' + JSON.stringify(inFile) + ')');
+  var quoted = foam.parse.lsp.handlers.SignatureHelpHandler.create({ index: index, cache: cache }).handle("class A { void go(foam.core.logger.LogMessageDAO d) {\n    d.put_(\"say \\\"(\", ", { line: 1, character: 22 }, 'file:///tmp/A.java');
+  test(quoted && quoted.activeParameter === 1, 'SignatureHelp: an escaped quote in a .java string does not end it (got ' + JSON.stringify(quoted) + ')');
   var lambda = foam.parse.lsp.handlers.SignatureHelpHandler.create({ index: index, cache: cache }).handle("class A { void go(foam.core.logger.LogMessageDAO d) {\n    d.put_(x, () -> { ", { line: 1, character: 22 }, 'file:///tmp/A.java');
   test(lambda === null, 'SignatureHelp: the body of a Java lambda is no argument');
   var dao = help('this.dao.where(');
