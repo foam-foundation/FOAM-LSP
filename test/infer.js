@@ -241,6 +241,33 @@ r = run({ 'b.js': `foam.CLASS({ package: 't', name: 'P', properties: [ 'p' ] });
   'a.js': `foam.CLASS({ package: 't', name: 'A', methods: [ ${many.map(function(i) { return `function m${i}() { this.f(t.K${i}.create()); }`; }).join(',')}, function f(k) { k.p; } ] });` });
 is(r, 'a.js', 'k.p', 'guess t.P', 'more classes than are kept apart become their parent, not sure');
 
+section('infer — the order of the files');
+
+// Every order of `files` gives `classes` at the end of `snippet` of a.js.
+function inAnyOrder(files, snippet, classes, message) {
+  var orders = function(list) {
+    return list.length < 2 ? [ list ] : list.flatMap(function(x) {
+      return orders(list.filter(function(y) { return y !== x; })).map(function(o) { return [ x ].concat(o); });
+    });
+  };
+  var got = new Set(orders(Object.keys(files)).map(function(names) {
+    var listed = {};
+    names.forEach(function(n) { listed[n] = files[n]; });
+    return ( run(listed).at('a.js', snippet) || [] ).slice(1).join();
+  }));
+  test(got.size === 1 && got.has(classes), message + ': ' + Array.from(got).join(' | '));
+}
+
+inAnyOrder({ 'b.js': B, 'a.js': methods(`function f() { this.B.create().next.bName; }`),
+  '0.js': `foam.CLASS({ refines: 't.B', properties: [ { class: 'FObjectProperty', of: 't.B', name: 'next' } ] });` },
+  'next.bName', 't.B', 'a refinement counts after its class, though its file comes first');
+inAnyOrder({ 'b.js': B,
+  'a.js': a(`properties: [ 'x' ], methods: [ function f() { this.x = t.L.create().make(); }, function g() { this.x.go; } ]`),
+  'l.js': `foam.CLASS({ package: 't', name: 'L', methods: [ function make() { return t.B.create(); } ] });`,
+  'm.js': `foam.CLASS({ package: 't', name: 'M', extends: 't.L', methods: [ function make() { return t.C.create(); } ] });
+foam.CLASS({ refines: 't.C', methods: [ function go() {} ] });` },
+  'x.go', 't.B', 'one set of files has one answer');
+
 section('infer — a changed file');
 
 r = run({ 'b.js': B, 'a.js': methods(`function f() { this.helper(this.B.create()); }, function helper(p) { p.bName; }`) });
