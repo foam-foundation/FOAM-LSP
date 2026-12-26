@@ -677,8 +677,10 @@ foam.CLASS({
        * block, which is specific to where IT inserts and isn't part of this
        * shared check.
        */
-      var classMatches = text.match(/foam\.CLASS\s*\(/g);
-      if ( ! classMatches || classMatches.length !== 1 ) return true;
+      // An ENUM or INTERFACE beside the one CLASS is no second place to edit:
+      // the messages: count below refuses the file when both have messages.
+      var count = function(re) { return ( text.match(re) || [] ).length; };
+      if ( ( count(/foam\.CLASS\s*\(/g) || count(/foam\.(?:ENUM|INTERFACE)\s*\(/g) ) !== 1 ) return true;
       if ( /\bclasses\s*:\s*\[/.test(text) ) return true;
       if ( ( text.match(/\bmessages\s*:\s*\[/g) || [] ).length > 1 ) return true;
       return false;
@@ -725,11 +727,8 @@ foam.CLASS({
           if ( ch === '}' && depth === 2 ) entries.push({ start: entryStart, end: i + 1 });
           depth--;
           if ( depth === 0 ) break;   // array closed
-        } else if ( ch === "'" || ch === '"' || ch === '`' ) {
-          for ( i++ ; i < text.length ; i++ ) {
-            if ( text[i] === '\\' ) { i++; continue; }
-            if ( text[i] === ch ) break;
-          }
+        } else {
+          i = this.skipQuoted_(text, i);
         }
       }
 
@@ -740,6 +739,26 @@ foam.CLASS({
       }
       if ( matches.length !== 1 ) return null;   // not found, or ambiguous
       return matches[0];
+    },
+
+    function skipQuoted_(text, i) {
+      /** The last offset of the string or comment opening at i, else i. An
+       *  apostrophe in a comment opens no string. */
+      var ch = text[i];
+      if ( ch === '/' && text[i + 1] === '/' ) {
+        var eol = text.indexOf('\n', i);
+        return eol === -1 ? text.length : eol;
+      }
+      if ( ch === '/' && text[i + 1] === '*' ) {
+        var end = text.indexOf('*/', i + 2);
+        return end === -1 ? text.length : end + 1;
+      }
+      if ( ch !== "'" && ch !== '"' && ch !== '`' ) return i;
+      for ( i++ ; i < text.length ; i++ ) {
+        if ( text[i] === '\\' ) i++;
+        else if ( text[i] === ch ) break;
+      }
+      return i;
     },
 
     function stripStrings_(s) {
@@ -756,6 +775,13 @@ foam.CLASS({
             if ( s[i] === ch ) { out += ch; i++; break; }
             out += ' '; i++;
           }
+          continue;
+        }
+        var end = this.skipQuoted_(s, i);
+        if ( end > i ) {
+          // A comment: blank all of it, so it holds no key.
+          out += ' '.repeat(Math.min(end + 1, n) - i);
+          i = end + 1;
           continue;
         }
         out += ch; i++;
@@ -844,12 +870,7 @@ foam.CLASS({
           var ch = entrySpan[j];
           if ( ch === '{' ) depth++;
           else if ( ch === '}' ) { depth--; if ( depth === 0 ) { mapEndRel = j; break; } }
-          else if ( ch === "'" || ch === '"' || ch === '`' ) {
-            for ( j++ ; j < entrySpan.length ; j++ ) {
-              if ( entrySpan[j] === '\\' ) { j++; continue; }
-              if ( entrySpan[j] === ch ) break;
-            }
-          }
+          else j = this.skipQuoted_(entrySpan, j);
         }
         if ( mapEndRel === -1 ) return null;
         var mapContent = entrySpan.substring(mapOpenRel + 1, mapEndRel);

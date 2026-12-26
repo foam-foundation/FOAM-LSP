@@ -108,8 +108,15 @@ foam.CLASS({
     },
 
     function getClass(id) {
-      /** Resolves a class by ID, returns null if not found. */
-      return id in Object.prototype ? null : foam.maybeLookup(id);
+      /** Resolves a class by ID, returns null if not found. FOAM throws on the
+       *  first lookup of a class it cannot build (its parent is not loaded)
+       *  and answers null from then on: null both times here. */
+      try {
+        return this.classExists(id) ? foam.maybeLookup(id) : null;
+      } catch ( e ) {
+        require('./logError').logLspError('getClass ' + id, e);
+        return null;
+      }
     },
 
     function getGrammar() {
@@ -132,12 +139,16 @@ foam.CLASS({
       /**
        * Whether the class exists anywhere the server can run it, loaded here
        * or not: registered, in the POM file index (test and other flagged
-       * classes), or a hand-written .java file under a src/ folder (a pom's
-       * javaFiles). A journal row may name any of these; the registry alone
+       * classes), declared by a .js file under a src/ folder that no walked
+       * POM lists (another deployment's), or a hand-written .java file under
+       * one (a pom's javaFiles). A journal row may name any of these; the registry alone
        * knows only what this process loaded, which called 219 of foam3's
        * journal classes unknown.
        */
       if ( this.classExists(id) || this.getFilePath(id) != null ) return true;
+      // Once a save puts a file in the index, the index answers for it.
+      var listed = this.pathIndex_ || {}, fs_ = require('fs');
+      if ( ( this.unlistedClasses_()[id] || [] ).some(function(f) { return ! listed[f] && fs_.existsSync(f); }) ) return true;
       var memo = this.cache_.javaOnly || ( this.cache_.javaOnly = Object.create(null) );
       if ( ! ( id in memo ) ) {
         var roots = globalThis.__foamLSPRoots__ || {};
@@ -147,6 +158,68 @@ foam.CLASS({
         });
       }
       return memo[id];
+    },
+
+    function unlistedClasses_() {
+      /** Class id -> the files that declare it, for the .js files under src/
+       *  that the file index did not read. Built on the first id nothing else
+       *  knows. */
+      if ( this.cache_.unlisted ) return this.cache_.unlisted;
+      var ids   = this.cache_.unlisted = Object.create(null);
+      var fs_   = require('fs');
+      var path_ = require('path');
+      var roots = globalThis.__foamLSPRoots__ || {};
+      var walk  = function(dir) {
+        var entries;
+        try { entries = fs_.readdirSync(dir, { withFileTypes: true }); } catch ( e ) { return; }
+        for ( var i = 0 ; i < entries.length ; i++ ) {
+          var e    = entries[i];
+          var file = path_.join(dir, e.name);
+          if ( e.isDirectory() ) {
+            if ( e.name !== 'node_modules' && e.name.charAt(0) !== '.' ) walk(file);
+            continue;
+          }
+          if ( ! e.name.endsWith('.js') || ( this.pathIndex_ && this.pathIndex_[file] ) ) continue;
+          try {
+            // Only a file with a foam.X( call is worth evaluating. Any X: an
+            // app declares classes with calls of its own (foam.FSM).
+            if ( ! /foam\.(?!(?:POM|SCRIPT|LIB)\b)[A-Z][A-Z0-9_]*\s*\(/.test(fs_.readFileSync(file, 'utf8')) ) continue;
+            var models = this.fileModelSummary_(file, fs_);
+            for ( var m = 0 ; m < models.length ; m++ ) {
+              var model = models[m];
+              if ( ! model.name || model.type_ === 'LIB' ) continue;
+              var id = model.package ? model.package + '.' + model.name : model.name;
+              ( ids[id] || ( ids[id] = [] ) ).push(file);
+            }
+          } catch ( x ) {
+            require('./logError').logLspError('unlistedClasses ' + file, x);
+          }
+        }
+      }.bind(this);
+      [ roots.project, roots.foam3 ].filter(function(r, i, a) { return r && a.indexOf(r) === i; }).
+        forEach(function(r) { walk(path_.join(r, 'src')); });
+      this.saveDiskCaches_();
+      return ids;
+    },
+
+    function membersUnknown(classId, opt_model) {
+      /** True when the class, or one it takes members from, is declared in a
+       *  file but not loaded here, or cannot be built because a class above it
+       *  is not: what it has cannot be known, so nothing is reported missing
+       *  from it. With the class's own model at hand, only what that takes
+       *  members from counts (memberSources). */
+      var self = this;
+      return ( opt_model ? this.memberSources(classId, opt_model) : [ classId ] ).some(function(id) {
+        return self.classExists(id) ? ! self.getClass(id) : self.classDeclared(id);
+      });
+    },
+
+    function memberSources(classId, model) {
+      /** Ids of the classes whose members a file's model has besides its own:
+       *  the class itself when it is loaded, and what the model names. */
+      return ( this.classExists(classId) ? [ classId ] : [] ).concat(
+        model.extends || [], model.refines || [], model.implements || [], model.mixins || []).
+        map(function(id) { return typeof id === 'string' ? id : id && id.path; }).filter(Boolean);
     },
 
     function getPropertyTypes() {
@@ -382,10 +455,8 @@ foam.CLASS({
     function fullIdOf(name) {
       /** The full id of a class, also for the short name FOAM registers a foam.lang class under. */
       if ( name.indexOf('.') !== -1 ) return name;
-      try {
-        var cls = this.getClass(name);
-        return cls && cls.id || name;
-      } catch (e) { return name; }   // a class that does not build
+      var cls = this.getClass(name);   // null for a class that does not build
+      return cls && cls.id || name;
     },
 
     function registeredNamesOf(classId) {
@@ -399,8 +470,8 @@ foam.CLASS({
 
     function reverseMaps_() {
       /**
-       * { sub, req, of, impl }: target class id → ids of the classes that extend,
-       * require, type a property with or implement it, in getAllClassIds order.
+       * { sub, mix, req, of, impl }: target class id → ids of the classes that extend,
+       * mix in, require, type a property with or implement it, in getAllClassIds order.
        * One pass over the registry, kept until invalidate() or invalidateAll().
        */
       if ( this.cache_.reverseMaps ) return this.cache_.reverseMaps;
@@ -408,6 +479,7 @@ foam.CLASS({
       var self = this;
       var maps = {
         sub:  Object.create(null),
+        mix:  Object.create(null),
         req:  Object.create(null),
         of:   Object.create(null),
         impl: Object.create(null)
@@ -443,7 +515,10 @@ foam.CLASS({
         // FOAM did not build this one, so nothing else notices its file is gone.
         if ( declared && declared !== foam.USED[id] && declared.source &&
              ! require('fs').existsSync(declared.source) ) declared = null;
-        if ( declared ) add(maps.sub, declared.extends, id);
+        if ( declared ) {
+          add(maps.sub, declared.extends, id);
+          ( declared.mixins || [] ).forEach(function(x) { add(maps.mix, x.path || x, id); });
+        }
         if ( ! cls || ! cls.model_ ) continue;
         try {
           addRequires(cls.model_, id);
@@ -488,9 +563,15 @@ foam.CLASS({
       return foam.UNUSED[id] || this.unbuilt_[id] || foam.USED[id];
     },
 
-    function getSubclasses(classId) {
-      /** Returns all direct subclasses of a class. */
-      return ( this.reverseMaps_().sub[this.fullIdOf(classId)] || [] ).slice();
+    function getSubclasses(classId, opt_mixins) {
+      /** Returns all direct subclasses of a class, with opt_mixins also the
+       *  classes that mix it in. */
+      classId  = this.fullIdOf(classId);
+      var maps = this.reverseMaps_(), subs = ( maps.sub[classId] || [] ).slice();
+      if ( opt_mixins ) ( maps.mix[classId] || [] ).forEach(function(id) {
+        if ( subs.indexOf(id) === -1 ) subs.push(id);
+      });
+      return subs;
     },
 
     function getAffectedFiles(classIds) {
