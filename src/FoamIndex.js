@@ -3287,19 +3287,66 @@ foam.CLASS({
         snap[p] = stamp;
         this.registeredIds_[p] = Object.keys(this.fileIndex_).filter(function(id) { return self.fileIndex_[id].path === p; });
         try {
-          var models = foam.parse.lsp.FileModelCache.create().parseFileModels(fs_.readFileSync(p, 'utf8'));
-          // A renamed class is known by its old id only.
-          var loaded = this.registeredIds_[p].some(function(id) { return self.latestModel_(id); }) || models.some(function(m) {
-            var id = m.name && ( m.package ? m.package + '.' : '' ) + m.name;
-            return id && self.latestModel_(id);
-          });
-          if ( ! loaded ) continue;
-          saves.push({ models: models, filePath: p });
+          var save = this.diskSave_(p, this.registeredIds_[p]);
+          if ( save ) saves.push(save);
         } catch ( e ) { require('./logError').logLspError('re-register ' + p, e); }
       }
       // One rebuild for all of them: a pass per file costs seconds after a checkout.
       if ( saves.length ) this.reregisterFiles(saves);
       return saves.length;
+    },
+
+    function diskSave_(p, ids, added) {
+      /**
+       * What reregisterFiles takes for a file as it is on disk now; null when no class
+       * of an edited file is registered (flagged out of this boot), as it stays in a
+       * fresh process. A file that is gone declares nothing.
+       */
+      var fs_ = require('fs'), self = this, text = '';
+      try { text = fs_.readFileSync(p, 'utf8'); }
+      catch ( e ) {
+        if ( e.code !== 'ENOENT' ) throw e;
+        return { models: [], filePath: p };
+      }
+      var models = foam.parse.lsp.FileModelCache.create().parseFileModels(text);
+      // A renamed class is known by its old id only.
+      var loaded = added || ids.some(function(id) { return self.latestModel_(id); }) || models.some(function(m) {
+        var id = m.name && ( m.package ? m.package + '.' : '' ) + m.name;
+        return id && self.latestModel_(id);
+      });
+      return loaded ? { models: models, filePath: p } : null;
+    },
+
+    function catchUp(changes) {
+      /**
+       * Register the files that changed between the boot's read of them and now
+       * (lib/manifest.js changes), as a save would. The LSP's own files are left
+       * out, as in snapshotRegistered. Returns the .js files registered.
+       */
+      var path_ = require('path'), self = this, saves = [];
+      var own = path_.dirname(__dirname) + path_.sep;
+      // Poms first: a file added with its pom entry is owned by that pom.
+      var isPom = function(c) { return path_.basename(c.abs) === 'pom.js'; };
+      changes.filter(isPom).concat(changes.filter(function(c) { return ! isPom(c); })).forEach(function(c) {
+        var p = c.abs;
+        if ( p.indexOf(own) === 0 ) return;
+        try {
+          if ( /\.jrl$/.test(p) ) return self.invalidateJrlUsageIndex(p);
+          if ( ! /\.js$/.test(p) ) return;
+          if ( isPom(c) ) {
+            self.invalidatePomCache(p);
+            if ( ! c.deleted ) self.reindexPath(p, 'pom');
+            return;
+          }
+          var ids = Object.keys(self.fileIndex_).filter(function(id) { return self.fileIndex_[id].path === p; });
+          if ( ! c.deleted ) self.reindexPath(p, 'class');
+          var save = self.diskSave_(p, ids, c.added);
+          if ( save ) saves.push(save);
+        } catch ( e ) { require('./logError').logLspError('catch up ' + p, e); }
+      });
+      if ( saves.length ) this.reregisterFiles(saves);
+      if ( changes.length ) this.invalidateSymbolIndex_();
+      return saves.map(function(s) { return s.filePath; });
     },
 
     function invalidateSymbolIndex_() {
