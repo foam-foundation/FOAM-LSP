@@ -1009,7 +1009,7 @@ try {
   var stalled = runHarvestFull('models', [ stallFile ], { workers: 1, deadlineMs: 1000 });
   test(Date.now() - t0H < 60000, 'a stalled worker does not hold the coordinator past its deadline');
   test(! ( stallFile in stalled.results ), 'the stalled file is left for the LSP');
-  test(stalled.failed.length === 1 && /was killed with 1 files/.test(stalled.failed[0]),
+  test(stalled.failed.length === 1 && /over 1000 ms and was killed with 1 files/.test(stalled.failed[0]),
     'the result says the worker was killed holding the stalled file: ' + JSON.stringify(stalled.failed));
 
   // The LSP's blocking wait sees only the result file, so a coordinator stopped mid-run must still write one.
