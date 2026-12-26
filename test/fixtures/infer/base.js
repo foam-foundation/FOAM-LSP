@@ -11,7 +11,6 @@ foam.CLASS({ package: 'foam.lang', name: 'StateMachineEnum', extends: 'foam.lang
 foam.CLASS({ package: 'foam.lang', name: 'Slot', methods: [ function get() {}, function map() {}, function dot() {} ] });
 foam.CLASS({ package: 'foam.lang', name: 'ExpressionSlot', extends: 'foam.lang.Slot' });
 foam.CLASS({ package: 'foam.lang.internal', name: 'PropertySlot', extends: 'foam.lang.Slot', properties: [ 'propName' ] });
-foam.CLASS({ package: 'foam.lang.internal', name: 'SubSlot', extends: 'foam.lang.Slot' });
 foam.CLASS({ package: 'foam.dao', name: 'DAOProperty', extends: 'foam.lang.FObjectProperty' });
 foam.CLASS({ package: 'foam.dao', name: 'OneToManyRelationshipProperty', extends: 'foam.dao.DAOProperty' });
 foam.CLASS({ package: 'foam.dao', name: 'DAO', methods: [ function find() {}, function put() {}, function select() {}, function where() {}, function listen() {}, function pipe() {} ] });

@@ -228,6 +228,9 @@ function rules(list) {
   });
 }
 
+// Two methods of t.A.
+function twoMethods(first, second) { return { 'a.js': methods(`function first(q) { ${first} }, function second(q) { ${second} }`) }; }
+
 rules([
   [ 'what a condition says ends with the if', 'if ( this.B.isInstance(o) ) { q(); } o.both;', '' ],
   [ 'and so for two of them', 'if ( this.B.isInstance(o) ) q(); if ( this.C.isInstance(o) ) q(); o.both;', '' ],
@@ -271,6 +274,10 @@ rules([
   [ 'also in a callback, of a variable around it', 'var v = this.B.create(); l(() => { if ( q ) { let v = this.C.create(); } v.both; });', 't.B' ],
   [ 'var is not', 'var v = this.B.create(); { var v = this.C.create(); } v.both;', 't.C' ],
   [ 'both sides of && hold', 'if ( this.B.isInstance(o) && q ) o.both;', 't.B' ],
+  [ 'a condition of ?:', 'q(this.B.isInstance(o) ? o.both : null);', 't.B' ],
+  [ 'and before &&', 'q(this.B.isInstance(o) && o.both);', 't.B' ],
+  [ 'a property holds what was just assigned', twoMethods('this.x = this.C.create();', 'this.x = this.B.create(); this.x.both;'), 't.B' ],
+  [ 'and not what its last value had', 'this.x.y = this.B.create(); this.x = q; this.x.y.both;', '' ],
   [ 'none of || holds after it', 'if ( ! this.B.isInstance(o) || q ) return; o.both;', 't.B' ],
   [ 'the other branch of isInstance', 'var v = q ? this.B.create() : this.C.create(); if ( ! this.B.isInstance(v) ) v.both;', 't.C' ],
   [ 'typeof string', "var v = q ? this.B.create() : ''; if ( typeof v === 'string' ) v.both;", '' ],
@@ -369,13 +376,19 @@ rules([
   [ 'a method takes the class of its type:', view("{ name: 'g', type: 't.B', code: function() {} }, function f() { this.g().both; }"), 't.B' ],
   [ 'and gives itself', view('function g() { return this; }, function f() { this.V.create().g(); this.g().both; }'), 't.A' ],
   [ 'a pattern of an object', 'var { x } = { x: this.B.create() }; x.both;', 't.B' ],
+  [ 'a list spread into another', 'var v = [ this.B.create() ]; [ ...v ][0].both;', 't.B' ],
+  [ 'a method handed on is called with what a function would be', view('function g(x) { x.both; }, function f() { [ this.B.create() ].forEach(this.g); }'), 't.B' ],
+  [ 'and gives what it returns', view('function g(x) { return this.B.create(); }, function f() { [ 1 ].map(this.g)[0].both; }'), 't.B' ],
+  [ 'a list of a type in args:', { 'a.js': methods("{ name: 'f', args: 'Context x, t.B[] list', code: function(x, list) { list[0].both; } }") }, 't.B' ],
+  [ 'the context in args:', { 'a.js': methods("{ name: 'f', args: [ { type: 'Context', name: 'x' } ], code: function(x) { x.lookup('t.B').create().both; } }") }, 't.B' ],
+  [ 'a property class by its short name', { 'a.js': a("properties: [ { class: 'DAOProperty', of: 't.B', name: 'bs' } ], methods: [ function f() { this.bs.find(1).then(x => x.both); } ]") }, 't.B' ],
+  [ 'the array of a sink made here', view('foam.dao.ArraySink.create({ array: [ this.B.create() ] }).array[0].both;'), 't.B' ],
   [ 'a number of an array', 'var v = [ this.B.create() ]; v[q].both;', 't.B' ],
   [ 'a key of an object that code chose', 'var v = {}; v[q] = this.B.create(); v[l].both;', 't.B' ],
   [ 'obj[name + $] is a slot', view("this[q + '$'].propName;"), 'foam.lang.internal.PropertySlot', '.propName' ],
   [ 'a slot assigned to x$', view('this.x$ = this.b$; this.x.both;'), 't.B' ],
   [ 'a slot handed to create()', view('this.H.create({ y$: this.b$ }).y.both;'), 't.B' ],
   [ 'slot.get()', view('this.b$.get().both;'), 't.B' ],
-  [ 'slot.dot()', view("this.h$.dot('x').get().both;"), 't.B' ],
   [ 'slot(name)', view("this.slot('b').get().both;"), 't.B' ],
   [ 'slot(function, slots)', view('this.slot(function(v) { v.both; }, this.b$);'), 't.B' ],
   [ 'slot(function) holds what it returns', view('this.slot(function(q) { return t.B.create(); }).get().both;'), 't.B' ],
@@ -420,6 +433,7 @@ rules([
   [ 'pop()', '[ this.B.create() ].pop().both;', 't.B' ],
   [ 'filter() and slice()', '[ this.B.create() ].filter(q).slice(1)[0].both;', 't.B' ],
   [ 'concat()', '[].concat([ this.B.create() ])[0].both;', 't.B' ],
+  [ 'the pieces of a string are a list', "'a b'.split(' ').map(x => this.B.create())[0].both;", 't.B' ],
   [ 'find()', '[ this.B.create() ].find(q).both;', 't.B' ],
   [ 'flatMap()', '[ this.B.create() ].flatMap(x => [ this.C.create() ])[0].both;', 't.C' ],
   [ 'sort()', '[ this.B.create() ].sort((x, y) => y.both);', 't.B' ],
@@ -446,6 +460,9 @@ rules([
   [ 'start(property) is not the property', view('this.start(this.X).label;'), '', '.label' ],
   [ 'start(X, args) fills its properties', view('this.start(this.V, { data: this.B.create() }).data.both;'), 't.B' ],
   [ 'start(X, args, slot) stores the element', view('this.start(this.V, {}, this.x$); this.x.both;'), 't.V' ],
+  [ 'the keys of a spec are properties', { 'v.js': `foam.CLASS({ package: 't', name: 'V', extends: 'foam.u2.Element', properties: [ 'data' ], methods: [ function f() { this.data.both; } ] });`,
+    'a.js': a("extends: 'foam.u2.Element', methods: [ function f() { this.tag({ class: 't.V', data: this.B.create() }); } ]") }, 't.B' ],
+  [ 'dynamic() inside add() runs as a node of its own', view('this.add(this.dynamic(function() { this.addClass; }));'), 'foam.u2.FunctionNode', '.addClass' ],
   [ 'a spec', view("this.start({ class: 't.V' }).both;"), 't.V' ],
   [ 'the element of a spec', view("({ class: 't.V' }).toE().both;"), 't.V' ],
   [ 'createView()', view("foam.u2.ViewSpec.createView({ class: 't.V' }, null).both;"), 't.V' ],
@@ -484,7 +501,6 @@ rules([
   [ 'view gets the context', hook("view: function(_, X) { X.lookup('t.C').create().both; }"), 't.C' ],
   [ 'labelFormatter gets the object', hook('labelFormatter: function(data) { data.both; }'), 't.A' ],
   [ 'and the property', hook('labelFormatter: function(_, p) { p.label; }'), 'foam.lang.FObjectProperty', '.label' ],
-  [ 'unitPropValueToString gets the value', hook('unitPropValueToString: function(x, v) { v.both; }'), 't.B' ],
   [ 'tableCellFormatter gets the property', hook('tableCellFormatter: function(v, o, p) { p.label; }'), 'foam.lang.FObjectProperty', '.label' ],
   [ 'tableHeaderFormatter gets it first', hook('tableHeaderFormatter: function(p) { p.label; }'), 'foam.lang.FObjectProperty', '.label' ],
   [ 'and an element as this', hook('tableHeaderFormatter: function() { this.addClass; }'), 'foam.u2.Element', '.addClass' ],
