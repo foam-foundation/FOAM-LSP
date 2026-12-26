@@ -195,7 +195,8 @@ foam.CLASS({
 
     function parseRequires(text) {
       /** FALLBACK: parse the requires: array via regex when no model is available. */
-      var map = {};
+      // No prototype: a name from source may be `toString`.
+      var map = Object.create(null);
       var requiresMatch = text.match(/requires\s*:\s*\[([\s\S]*?)\]/);
       if ( ! requiresMatch ) return map;
       var regex = /['"]([a-zA-Z][\w.]+\.(\w+))(?:\s+as\s+(\w+))?['"]/g;

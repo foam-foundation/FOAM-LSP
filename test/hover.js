@@ -814,6 +814,47 @@ section('Hover, type definition and parameter help name what definition opens');
   test(r && /getFirstName/.test(r.contents.value), 'names: a .java file is hovered too (got ' + JSON.stringify(r && r.contents.value.slice(0, 60)) + ')');
 })();
 
+// === Names FOAM fills that no file writes there ===
+section('HoverHandler — members FOAM fills by name');
+(function() {
+  foam.CLASS({ package: 'foam.parse.lsp.test', name: 'Mixed', properties: [ 'mixedIn' ] });
+  foam.CLASS({ package: 'foam.parse.lsp.test', name: 'Filled', extends: 'foam.dao.ProxyDAO', mixins: [ 'foam.parse.lsp.test.Mixed' ],
+    properties: [ { class: 'String', name: 'label' } ] });
+  foam.ENUM({ package: 'foam.parse.lsp.test', name: 'Colored', properties: [ { class: 'String', name: 'background' } ], values: [ { name: 'A' } ] });
+  // `|` marks the cursor.
+  var hover = function(body, handler) {
+    var src = "foam.CLASS({\n  package: 'foam.parse.lsp.test', name: 'Filled', extends: 'foam.dao.ProxyDAO',\n" + body + "\n});";
+    var p = src.split('|')[0].split('\n');
+    var r = ( handler || hoverHandler ).handle(src.replace('|', ''), { line: p.length - 1, character: p[p.length - 1].length }, 'file:///tmp/Filled.js');
+    return r ? r.contents.value : null;
+  };
+  var has = function(got, name, msg) { test(!! got && got.indexOf(name) !== -1, msg + ' (got ' + JSON.stringify(got && got.slice(0, 60)) + ')'); };
+  var props = "  properties: [ { class: 'String', name: 'label', ";
+  has(hover(props + "validateObj: function(la|bel) {} } ]"), '**label**', 'filled: validateObj');
+  has(hover(props + "visibility: function(la|bel) {} } ]"), '**label**', 'filled: visibility');
+  has(hover(props + "createVisibility: function(la|bel) {} } ]"), '**label**', 'filled: createVisibility');
+  has(hover(props.replace('[ {', "[ 'ok', {") + "} ],\n  actions: [ { name: 'go', isAvailable: async function(la|bel) {} } ]"), '**label**', 'filled: isAvailable');
+  has(hover(props + "} ],\n  actions: [ { name: 'go', isEnabled: function(dele|gate) {} } ]"), '**delegate**', 'filled: a member only the loaded class writes');
+  test(hover(props + "validateObj: function(noSuch|Name) {} } ]") === null, 'filled: a name that is no member says nothing');
+  has(hover("  methods: [ function f() { this.dele|gate; } ]"), '**delegate**', 'this.x of a member the class inherits');
+
+  has(hover("  mixins: [ 'foam.parse.lsp.test.Mixed' ],\n  methods: [ function f() { this.mixed|In; } ]"), 'mixedIn', 'this.x of a member a mixin adds');
+  [ 'constructor', 'valueOf', '__proto__' ].forEach(function(name) {
+    test(hover("  methods: [ function f() { this.nope." + name.slice(0, 2) + "|" + name.slice(2) + "; } ]") === null, 'a name of Object is no member: ' + name);
+    var got;
+    try { got = hover("  methods: [ function f() { var o = function() { this." + name.slice(0, 2) + "|" + name.slice(2) + "(); }; } ]"); } catch ( e ) { got = e.message; }
+    test(got === null, 'nor a short name of requires: ' + name + ' (got ' + got + ')');
+  });
+  var sig = foam.parse.lsp.handlers.SignatureHelpHandler.create({ index: index, cache: cache });
+  var call = "foam.CLASS({\n  package: 'foam.parse.lsp.test', name: 'Filled',\n  methods: [ function f() { var o = function() { this.hasOwnProperty(); }; } ]\n});";
+  var help = sig.handle(call, { line: 2, character: call.split('\n')[2].indexOf('hasOwnProperty(') + 15 }, 'file:///tmp/Filled.js');
+  test(help && help.signatures[0].label.indexOf('hasOwnProperty(') === 0, 'signature help of this.hasOwnProperty, where `this` is not fixed (got ' + JSON.stringify(help) + ')');
+
+  var en = "foam.ENUM({\n  package: 'foam.parse.lsp.test', name: 'Colored',\n  properties: [ { class: 'String', name: 'background' } ],\n  values: [ { name: 'A', background: 'red' } ]\n});";
+  var r = hoverHandler.handle(en, { line: 3, character: en.split('\n')[3].indexOf('background') + 1 }, 'file:///tmp/Colored.js');
+  test(r && r.contents.value.indexOf('**background**') === 0, 'a key of an enum value is the property (got ' + JSON.stringify(r && r.contents.value.slice(0, 60)) + ')');
+})();
+
 // === Key hover reads no comment ===
 section('HoverHandler — key scope past a comment');
 (function() {
