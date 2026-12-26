@@ -394,6 +394,10 @@ function start(opts) {
     return !! doc && fileClassifier.classify(uri, doc.text) === 'class';
   }
 
+  function isJavaDoc(uri, doc) {
+    return !! doc && /\.java$/.test(uri);
+  }
+
   function isJrlFile(uri) {
     return uri && uri.endsWith('.jrl');
   }
@@ -632,6 +636,7 @@ function start(opts) {
   //
   //   list:   true  -> the empty answer is a fresh [], otherwise null
   //   anyDoc: true  -> any open document will do; the default demands a class
+  //   java: true    -> a .java file is answered too
   var DOC_REQUESTS = {
     'textDocument/documentSymbol':       { list: true,
       run: function(doc, p) { return symbolHandler.handle(doc.text, p.textDocument.uri); } },
@@ -649,7 +654,7 @@ function start(opts) {
       run: function(doc, p) { return codeActionHandler.handle(doc.text, p.range, p.context, p.textDocument.uri); } },
     'textDocument/documentHighlight':    { list: true, anyDoc: true,
       run: function(doc, p) { return documentHighlightHandler.handle(doc.text, p.position); } },
-    'textDocument/signatureHelp':        {
+    'textDocument/signatureHelp':        { java: true,
       run: function(doc, p) { return signatureHelpHandler.handle(doc.text, p.position, p.textDocument.uri); } },
     'textDocument/prepareRename':        {
       run: function(doc, p) { return renameHandler.prepare(doc.text, p.position); } },
@@ -657,7 +662,7 @@ function start(opts) {
       run: function(doc, p) { return renameHandler.handle(doc.text, p.position, p.newName, documents); } },
     'textDocument/prepareTypeHierarchy': {
       run: function(doc, p) { return typeHierarchyHandler.prepare(doc.text, p.position, p.textDocument.uri); } },
-    'textDocument/typeDefinition':       {
+    'textDocument/typeDefinition':       { java: true,
       run: function(doc, p) { return typeDefinitionHandler.handle(doc.text, p.position, p.textDocument.uri); } },
     'textDocument/prepareCallHierarchy': {
       run: function(doc, p) { return callHierarchyHandler.prepare(doc.text, p.position, p.textDocument.uri); } },
@@ -680,7 +685,7 @@ function start(opts) {
     // to happen.
     var empty = route.list ? [] : null;
 
-    if ( ! ( route.anyDoc ? !! doc : isClassDoc(uri, doc) ) ) { respond(id, empty); return; }
+    if ( ! ( route.anyDoc ? !! doc : isClassDoc(uri, doc) || route.java && isJavaDoc(uri, doc) ) ) { respond(id, empty); return; }
     try {
       respond(id, route.run(doc, params));
     } catch (e) {
@@ -1106,7 +1111,7 @@ function start(opts) {
           }
           break;
         }
-        if ( ! isClassDoc(params.textDocument.uri, doc) ) { respond(id, null); break; }
+        if ( ! isClassDoc(params.textDocument.uri, doc) && ! isJavaDoc(params.textDocument.uri, doc) ) { respond(id, null); break; }
         try {
           var result = hoverHandler.handle(doc.text, params.position, params.textDocument.uri);
           console.error('[LSP] hover: success');
