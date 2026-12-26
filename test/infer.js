@@ -197,6 +197,29 @@ r = run({ 'b.js': B, 'a.js': a(`properties: [ 'el' ], methods: [ function f(e) {
 is(r, 'a.js', 'this.bName', 'guess t.B', 'this of a plain nested function is unknown: at most a guess');
 is(r, 'a.js', 'self.el', 't.A', 'self is the object');
 
+r = run({ 'b.js': B + `
+foam.ENUM({ package: 't', name: 'E', values: [ 'ON', 'OFF' ] });
+foam.INTERFACE({ package: 't', name: 'I', methods: [ function make() {} ] });
+foam.CLASS({ package: 't', name: 'K', implements: [ 't.I' ], requires: [ 't.C' ], methods: [ function make() { return this.C.create(); } ] });
+foam.CLASS({ package: 't', name: 'Holds', properties: [ { class: 'FObjectProperty', of: 't.I', name: 'maker' } ] });`,
+  'a.js': `foam.CLASS({ package: 't', name: 'A', extends: 'foam.u2.Element', requires: [ 't.B', 't.C', 't.E', 't.Holds' ], methods: [ function f() {
+    var on = this.E.ON;
+    on.OFF.label;
+    this.Holds.create().maker.make().cName;
+    var empty = [];
+    empty.push(this.B.create());
+    empty[0].go;
+    var later = null;
+    this.g(() => later.cName);
+    later = this.C.create();
+    this.start(this.B).next;
+  } ] });` });
+is(r, 'a.js', 'on.OFF.label', 't.E', 'a value of an enum is read on a value too');
+is(r, 'a.js', 'make().cName', 't.C', 'a method of an interface returns what those that implement it do');
+is(r, 'a.js', 'empty[0].go', 't.B', 'push() adds to what a list holds');
+is(r, 'a.js', 'later.cName', 't.C', 'a closure sees what is assigned after it is written');
+is(r, 'a.js', 'this.start(this.B).next', 't.B', 'start() gives the element of its spec');
+
 section('infer — flow and conditions');
 
 r = run({ 'b.js': B, 'a.js': methods(`function f(o, p, q) {
@@ -332,6 +355,11 @@ async function childCases() {
     test(second.runs() === 0, 'a second start with nothing changed starts no run');
     is_(ask(second, root), 't.B', 'and answers from the stored result');
 
+    var stored = fs.statSync(store.fileOf(root, 'rows')).mtimeMs;
+    var child = cp.spawnSync(process.execPath, [ require.resolve('../lib/infer/child'), root, '60000' ], { encoding: 'utf8' });
+    test(child.status === 0 && fs.statSync(store.fileOf(root, 'rows')).mtimeMs === stored,
+      'a child whose result another session has just stored makes none');
+
     section('infer — edits');
     is_(ask(second, root, '// a comment\n' + HELPER), 't.B', 'an unsaved text has its own rows at once');
 
@@ -356,18 +384,31 @@ async function childCases() {
     await second.changed(path.join(root, 'src/more.js'));
     await second.idle();
     is_(ask(second, root), 't.B', 'a new file is read');
+    var runs = second.runs();
+    write(root, 'src/more.js', `// a comment\n` + fs.readFileSync(path.join(root, 'src/more.js'), 'utf8'));
+    await second.changed(path.join(root, 'src/more.js'));
+    test(second.runs() === runs, 'a comment in a file git has no text of changes nothing either');
     fs.rmSync(path.join(root, 'src/more.js'));
     await second.changed(path.join(root, 'src/more.js'));
     await second.idle();
     is_(ask(second, root), 'a guess: t.B', 'and a deleted one is forgotten');
 
+    // A child that stores its result and only then exits: the save comes in between.
+    var slow = path.join(tmp(), 'child.js');
+    roots.push(path.dirname(slow));
+    fs.writeFileSync(slow, 'require(' + JSON.stringify(require.resolve('../lib/infer/child')) + '); setTimeout(function() {}, 4000);');
+    var third = start(root, { child: slow });
+    await third.start();
+    await third.idle();
+    var written = function() { return fs.statSync(store.fileOf(root, 'rows')).mtimeMs; };
+    var was = written();
     write(root, 'src/caller.js', caller(CALL));
-    var saving = second.changed(path.join(root, 'src/caller.js'));
-    write(root, 'src/caller.js', caller(CALL + ' 1;'));
-    await saving;
-    await second.changed(path.join(root, 'src/caller.js'));
-    await second.idle();
-    is_(ask(second, root), 't.B', 'a save during a run is followed by one more');
+    await third.changed(path.join(root, 'src/caller.js'));
+    while ( written() === was ) await new Promise(function(done) { setTimeout(done, 100); });
+    write(root, 'src/caller.js', caller(''));
+    await third.changed(path.join(root, 'src/caller.js'));
+    await third.idle();
+    is_(ask(third, root), 'a guess: t.B', 'a save during a run is followed by one more');
 
     section('infer — two sessions at once');
     root = project_();
