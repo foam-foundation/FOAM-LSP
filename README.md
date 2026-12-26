@@ -180,7 +180,7 @@ File text ──► FileModelCache.parseFileModels()
 - 4310 files indexed from POM tree
 
 ### Diagnostics
-- Unknown class in `extends:` / `requires:` (checks runtime + file index)
+- Unknown class in `extends:` / `requires:` (checks runtime, file index and every `.js` / `.java` under `src/`)
 - Unknown property type (both short and full names)
 - Wrong Java imports (`foam.nanos.*` → suggests correct package)
 - Invalid getter/setter in `javaCode` (bare calls on `this`)

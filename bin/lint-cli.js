@@ -36,6 +36,33 @@ try {
 }
 globalThis.__foamLSPRoots__ = roots;
 
+// Read the diff before the boot: a bad ref then fails at once.
+var params = {};
+if ( arg('--checks') )           params.checks = arg('--checks').split(',');
+if ( arg('--strategy-targets') ) params.strategyTargets = arg('--strategy-targets').split(',');
+if ( arg('--diff') != null ) {
+  var ref = arg('--diff');
+  if ( ! ref || ref.charAt(0) === '-' ) ref = 'HEAD';
+  // --relative makes the paths cwd-relative (and drops files outside cwd), the
+  // same base as `git ls-files --others` and as LintHandler.root. Without it
+  // they are relative to the git top level and match nothing when the project
+  // is a repo subdirectory. execFileSync takes no shell, so a ref is never
+  // interpreted; `--` stops a ref from being read as a path.
+  var out, untracked;
+  try {
+    out = cp.execFileSync('git', [ 'diff', '--name-only', '--relative', ref, '--' ],
+        { encoding: 'utf8', stdio: [ 'ignore', 'pipe', 'pipe' ] });
+    untracked = cp.execFileSync('git', [ 'ls-files', '--others', '--exclude-standard' ],
+        { encoding: 'utf8', stdio: [ 'ignore', 'pipe', 'pipe' ] });
+  } catch (e) {
+    console.error('lint-cli: git failed for --diff ' + ref + ': ' + ( e.stderr ? e.stderr.toString().trim() : e.message ));
+    process.exit(2);
+  }
+  var changed = out.split('\n').concat(untracked.split('\n')).filter(Boolean);
+  params.scope = 'paths';
+  params.paths = changed.filter(function(p, i) { return changed.indexOf(p) === i; });
+}
+
 var pmake    = require(path.join(roots.foam3, 'tools', 'pmake'));
 var buildlib = require(path.join(roots.foam3, 'tools', 'buildlib'));
 buildlib.error = function() {};
@@ -65,32 +92,6 @@ var index = foam.parse.lsp.FoamIndex.create();
 index.buildFileIndex();
 var validator = foam.parse.lsp.handlers.PomValidator.create({ index: index });
 var handler   = foam.parse.lsp.handlers.LintHandler.create({ index: index, pomValidator: validator });
-
-var params = {};
-if ( arg('--checks') )           params.checks = arg('--checks').split(',');
-if ( arg('--strategy-targets') ) params.strategyTargets = arg('--strategy-targets').split(',');
-if ( arg('--diff') != null ) {
-  var ref = arg('--diff');
-  if ( ! ref || ref.charAt(0) === '-' ) ref = 'HEAD';
-  // --relative makes the paths cwd-relative (and drops files outside cwd), the
-  // same base as `git ls-files --others` and as LintHandler.root. Without it
-  // they are relative to the git top level and match nothing when the project
-  // is a repo subdirectory. execFileSync takes no shell, so a ref is never
-  // interpreted; `--` stops a ref from being read as a path.
-  var out, untracked;
-  try {
-    out = cp.execFileSync('git', [ 'diff', '--name-only', '--relative', ref, '--' ],
-        { encoding: 'utf8', stdio: [ 'ignore', 'pipe', 'pipe' ] });
-    untracked = cp.execFileSync('git', [ 'ls-files', '--others', '--exclude-standard' ],
-        { encoding: 'utf8', stdio: [ 'ignore', 'pipe', 'pipe' ] });
-  } catch (e) {
-    console.error('lint-cli: git failed for --diff ' + ref + ': ' + ( e.stderr ? e.stderr.toString().trim() : e.message ));
-    process.exit(2);
-  }
-  var changed = out.split('\n').concat(untracked.split('\n')).filter(Boolean);
-  params.scope = 'paths';
-  params.paths = changed.filter(function(p, i) { return changed.indexOf(p) === i; });
-}
 
 handler.lint(params).then(report, function(e) {
   console.error('lint-cli: ' + e.message);

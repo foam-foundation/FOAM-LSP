@@ -5,8 +5,8 @@
  */
 
 // bin/lint-cli.js run as a child process: exit codes, piped output, and
-// --diff from a project that is a subdirectory of its git repo. Each run
-// boots pmake (~8s), so the cases share as few runs as possible.
+// --diff from a project that is a subdirectory of its git repo. A run
+// that gets past its arguments boots pmake (~8s), so the cases share runs.
 
 var h = require('./_harness');
 var test = h.test, section = h.section;
