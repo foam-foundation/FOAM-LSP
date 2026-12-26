@@ -200,10 +200,10 @@ module.exports.done = (async function() {
         if ( f === at('time.js') ) throw Object.assign(new Error('EIO'), { code: 'EIO' });
         return lstat.apply(this, arguments);
       };
-      said = [];
-      try { await find(); }
+      var unread = '';
+      try { await find(); } catch ( e ) { unread = e.code; }
       finally { fsR.lstatSync = lstat; }
-      test(/EIO/.test(said.join()), 'candidates: a file that cannot be looked at is logged (got ' + said.join() + ')');
+      test(unread === 'EIO', 'candidates: only a gone file is passed over (got ' + unread + ')');
 
       answer = function(args, done) { if ( args[2] === 'ls-files' ) { done({ code: 1 }, ''); return true; } };
       said = [];
