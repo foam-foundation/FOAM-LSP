@@ -55,8 +55,8 @@ function endIfStuck(ms) {
     "var d = require('worker_threads').workerData;" +
     "setInterval(function() {" +
     "  if ( Atomics.add(d.ticks, 0, 1) < 10 ) return;" +
-    "  try { require('fs').writeSync(2, '[LSP] daemon stuck - ending\\n'); } catch ( e ) {}" +   // a full disk
-    "  process.kill(process.pid, 'SIGKILL');" +
+    "  try { require('fs').writeSync(2, '[LSP] daemon stuck - ending\\n'); }" +
+    "  finally { process.kill(process.pid, 'SIGKILL'); }" +   // also when the disk is full
     "}, d.every);", { eval: true, workerData: { ticks: ticks, every: every } }).unref();
   setInterval(function() { Atomics.store(ticks, 0, 0); }, every).unref();
 }
