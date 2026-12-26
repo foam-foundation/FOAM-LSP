@@ -51,7 +51,7 @@ foam.CLASS({
 
       var at = this.analyzer.offsetToPosition(text, start + call.at);
       var name = this.resolver.at(text, at, opt_uri);
-      var classId = name && name.member === methodName ? name.id : null;
+      var classId = name && name.id || null;
       var guess = classId ? name.guess : null;
       if ( ! classId ) return null;
 

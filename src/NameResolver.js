@@ -80,8 +80,6 @@ foam.CLASS({
     function js_(row, text, position, uri) {
       var s = row.symbol;
       if ( row.sure ) return { id: s.id, member: s.member };
-      // `Foo.create` is no member a file writes.
-      if ( s.id && s.member === 'create' ) return { id: s.id, member: s.member };
       var model = this.cache.getModelAt(uri, text, position.line);
       var required = model && ( row.why === 'this unknown' || row.why === 'class name' ) && this.cache.buildRequiresMap(model)[s.member];
       if ( required ) return { id: required, guess: 'the receiver is not known; this is what requires: names' };

@@ -756,6 +756,45 @@ section('Hover, type definition and parameter help name what definition opens');
   h1 = help('run(');
   test(h1 === null, 'names: none for a bare call of the same name (got ' + h1 + ')');
 
+  h1 = help('this.start().addClass(');
+  test(/^addClass\(.*\(guess\)$/.test(h1), 'names: parameter help in a view builder chain says it is a guess (got ' + h1 + ')');
+
+  // A class only the registry has, as one a program makes; a field written in javaCode.
+  foam.CLASS({ package: 'foam.parse.lsp.test', name: 'MadeByCode', flags: [ 'js', 'java' ], properties: [ { class: 'String', name: 'label' } ] });
+  var made = [
+    "foam.CLASS({",
+    "  package: 'foam.core.auth', name: 'Group',",
+    "  javaCode: `",
+    "    protected foam.dao.DAO cache_;",
+    "  `,",
+    "  methods: [",
+    "    { name: 'go', javaCode: `",
+    "      foam.parse.lsp.test.MadeByCode m = null;",
+    "      m.getLabel(); m.setLabel(\"a\");",
+    "      foam.core.auth.GroupPermissionJunction j = null;",
+    "      j.getSourceId(); cache_.put(null);",
+    "    ` }",
+    "  ]",
+    "});"
+  ].join('\n');
+  var on = function(needle, off, handler) {
+    var p = made.slice(0, made.indexOf(needle) + off).split('\n');
+    var r = handler.handle(made, { line: p.length - 1, character: p[p.length - 1].length }, 'file:///tmp/Made.js');
+    return r ? r.uri ? r.uri.replace(/.*\/src\//, '') : r.contents.value : null;
+  };
+  var got = on('MadeByCode m', 1, hoverHandler);
+  test(/^```foam\nfoam\.parse\.lsp\.test\.MadeByCode\n/.test(got), 'names: a class no file writes (got ' + JSON.stringify(got && got.slice(0, 60)) + ')');
+  got = on('m.getLabel', 3, hoverHandler);
+  test(/getLabel\(\)/.test(got), 'names: its getter (got ' + JSON.stringify(got) + ')');
+  got = on('m.setLabel', 3, hoverHandler);
+  test(/setLabel\(String val\)/.test(got), 'names: and its setter (got ' + JSON.stringify(got) + ')');
+  got = on('j.getSourceId', 3, hoverHandler);
+  test(/getSourceId\(\)[^]*GroupPermissionJunction/.test(got), 'names: a member with no written place (got ' + JSON.stringify(got && got.slice(0, 60)) + ')');
+  got = on('cache_.put', 1, hoverHandler);
+  test(/^```foam\nfoam\.dao\.DAO\n/.test(got), 'names: a Java field shows the class it holds (got ' + JSON.stringify(got && got.slice(0, 60)) + ')');
+  got = on('cache_.put', 1, typeHandler);
+  test(got === 'foam/dao/DAO.js', 'names: and type definition goes there (got ' + got + ')');
+
   var java = "package x;\nimport foam.core.auth.User;\nclass Hand {\n  void go(User u) { u.getFirstName(); }\n}";
   var r = hoverHandler.handle(java, { line: 3, character: 22 }, 'file:///tmp/x/Hand.java');
   test(r && /getFirstName/.test(r.contents.value), 'names: a .java file is hovered too (got ' + JSON.stringify(r && r.contents.value.slice(0, 60)) + ')');

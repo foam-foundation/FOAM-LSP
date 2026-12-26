@@ -69,10 +69,7 @@ foam.CLASS({
       if ( node.type !== 'Identifier' || ! parent ) return { kind: 'other' };
       if ( parent.type === 'MemberExpression' && parent.property === node && ! parent.computed ) return { kind: 'other' };
       var model = this.modelAt_(nodes);
-      if ( parent.type === 'Property' && parent.key === node ) {
-        var method = model && /Function/.test(parent.value.type) && this.isMemberFunction_(nodes.slice(0, -1).concat(parent.value), nodes.length - 1, model);
-        return { kind: method ? 'declared' : 'key' };
-      }
+      if ( parent.type === 'Property' && parent.key === node ) return { kind: 'key' };
       if ( /Function/.test(parent.type) && parent.id === node )
         return { kind: model && this.isMemberFunction_(nodes, nodes.length - 2, model) ? 'declared' : 'other' };
       for ( var i = nodes.length - 2 ; i >= 0 ; i-- ) {
