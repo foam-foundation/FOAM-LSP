@@ -1340,6 +1340,7 @@ section('DefinitionHandler — what a name means where it stands');
     classExists: function() { return false; },
     getDeclaringFile: function() { return changing; },
     getRefinements: function() { return []; },
+    declaredClass: function() { return null; },
     getFilePath: function() { return null; }
   } });
   test(world.classId('x.Disk') === null, 'a class no file declares has no id');
