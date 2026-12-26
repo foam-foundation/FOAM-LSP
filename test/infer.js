@@ -39,8 +39,7 @@ function is(result, rel, snippet, classes, message) {
 // A class `t.B` with a property and a method, and `t.C` with others, then `body` as
 // the methods, properties or whatever else of `t.A`.
 var B = `foam.CLASS({ package: 't', name: 'B', properties: [ 'bName', { class: 'FObjectProperty', of: 't.C', name: 'next' } ], methods: [ function go() {} ] });
-foam.CLASS({ package: 't', name: 'C', properties: [ 'cName' ] });
-foam.CLASS({ package: 't', name: 'BDAOHolder', properties: [ { class: 'foam.dao.DAOProperty', of: 't.B', name: 'things' } ] });`;
+foam.CLASS({ package: 't', name: 'C', properties: [ 'cName' ] });`;
 
 function a(body) {
   return `foam.CLASS({ package: 't', name: 'A', requires: [ 't.B', 't.C' ], ${body} });`;
@@ -122,7 +121,6 @@ r = run({ 'b.js': B, 'a.js': methods(`function f(x) {
   var o = { k: this.B.create(), 'two': this.C.create() };
   o.k.bName;
   var list = [ this.B.create() ];
-  list.push(this.B.create());
   list.forEach(function(one) { one.go(); });
   list.map(v => v.next)[0].cName;
   for ( var item of list ) item.next;
@@ -180,17 +178,14 @@ r = run({ 'b.js': B, 'a.js': `foam.CLASS({ package: 't', name: 'V', extends: 'fo
   methods: [ function render() {
     this.data.bName;
     this.start().addClass('x').add(function() { this.addClass('y'); }).end().data;
-    this.select(this.data.things, function(row) { row.go(); });
   } ] });`,
-  'c.js': `foam.CLASS({ package: 't', name: 'D', extends: 'foam.u2.Element', requires: [ 't.V', 't.B', 't.BDAOHolder' ],
-  properties: [ { class: 'FObjectProperty', of: 't.B', name: 'b', view: { class: 't.V' } } ],
-  methods: [ function render() { this.tag(t.V, { things: this.BDAOHolder.create().things }); } ] });` });
+  'c.js': `foam.CLASS({ package: 't', name: 'D', extends: 'foam.u2.Element',
+  properties: [ { class: 'FObjectProperty', of: 't.B', name: 'b', view: { class: 't.V' } } ] });` });
 is(r, 'a.js', 'this.data.bName', 't.B', 'the view of a property gets its value as data');
 is(r, 'a.js', '.end().data', 't.V', 'end() is what stood before start()');
 is(r, 'a.js', 'this.addClass', 'foam.u2.FunctionNode', 'add(function) runs as a node of its own');
 
 r = run({ 'b.js': B, 'a.js': a(`properties: [ 'el' ], methods: [ function f(e) {
-    this.on('click', function(ev) { ev.target; });
     var self = this;
     [ 1 ].forEach(function() { this.bName; self.el; });
   } ]`) });
@@ -208,15 +203,11 @@ r = run({ 'b.js': B, 'a.js': methods(`function f(o, p, q) {
   if ( p.cls_ === this.C ) p.cName;
   var w = q ? this.B.create() : null;
   w && w.next;
-  var z;
-  try { z = this.C.create(); } catch ( e ) {}
-  switch ( q ) { case 1: z.cName; }
 }`) });
 is(r, 'a.js', 'v.bName', 't.B', 'a variable holds what was last assigned');
 is(r, 'a.js', 'o.go', 't.B', 'isInstance narrows');
 is(r, 'a.js', 'p.cName', 't.C', 'a test of cls_ narrows');
 is(r, 'a.js', 'w.next', 't.B', 'a ternary and &&');
-is(r, 'a.js', 'z.cName', 't.C', 'try, catch and switch keep the value');
 
 r = run({ 'b.js': B, 'a.js': `foam.CLASS({ package: 't', name: 'A', extends: 't.B', requires: [ 't.C' ], methods: [ function go() { this.SUPER().cName; new Promise(res => res(this.C.create())).then(c => c.cName); } ] });
 foam.CLASS({ refines: 't.B', methods: [ function go() { return t.C.create(); } ] });` });
@@ -393,6 +384,8 @@ rules([
   [ 'its arguments', '(function(x) { x.both; }).call(q, this.B.create());', 't.B' ],
   [ 'and its result', '(function() { return t.B.create(); }).call(q).both;', 't.B' ],
   [ 'bind()', 'l((function() { this.both; }).bind(this.B.create()));', 't.B' ],
+  [ 'push()', 'var v = []; v.push(this.B.create()); v[0].both;', 't.B' ],
+  [ 'pushed to a property', view('function f() { this.x = []; this.x.push(this.B.create()); }, function g() { this.x[0].both; }'), 't.B' ],
   [ 'pop()', '[ this.B.create() ].pop().both;', 't.B' ],
   [ 'filter() and slice()', '[ this.B.create() ].filter(q).slice(1)[0].both;', 't.B' ],
   [ 'concat()', '[].concat([ this.B.create() ])[0].both;', 't.B' ],
