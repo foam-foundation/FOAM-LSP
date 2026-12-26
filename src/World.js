@@ -14,7 +14,7 @@ foam.CLASS({
 
   constants: {
     // The lists of a model whose entries are members of the class.
-    MEMBER_LISTS: [ 'properties', 'methods', 'actions', 'listeners', 'constants', 'messages', 'values', 'imports', 'requires', 'topics', 'classes', 'templates' ]
+    MEMBER_LISTS: [ 'properties', 'methods', 'actions', 'listeners', 'constants', 'messages', 'values', 'imports', 'requires', 'topics', 'classes', 'templates', 'static' ]
   },
 
   properties: [
@@ -237,7 +237,11 @@ foam.CLASS({
     function classId(name) {
       /** The full id of a class FOAM loaded or a file declares, else null. */
       if ( ! name ) return null;
-      if ( this.index.classExists(name) ) return this.index.fullIdOf(name);
+      if ( this.index.classExists(name) ) {
+        // A class registered under a second name (foam.net.BaseHTTPRequest) is written under its own.
+        var cls = this.index.getClass(name);
+        return cls && cls.id || this.index.fullIdOf(name);
+      }
       // A class of the open file that no pom lists.
       if ( this.opened && this.opened.models.some(function(m) { return m.id === name; }) ) return name;
       return this.index.getFilePath(name) || this.index.declaredClass(name) ? name : null;
@@ -293,7 +297,7 @@ foam.CLASS({
           if ( ! hit && ( e.kind === 'properties' || e.kind === 'actions' || e.kind === 'constants' || e.kind === 'values' ) && decl.constantize(e.name) === name ) hit = e;
         });
         if ( ! hit ) hit = self.copied_(d.model.copies || [], name);
-        if ( hit ) found.push(Object.assign({ state: 'yes', file: d.file, isMethod: hit.kind === 'methods' || hit.kind === 'templates' }, hit));
+        if ( hit ) found.push(Object.assign({ state: 'yes', file: d.file, isMethod: [ 'methods', 'templates', 'static' ].indexOf(hit.kind) !== -1 }, hit));
       });
       return found;
     },
