@@ -44,6 +44,7 @@ foam.CLASS({
       documentation: 'Java file path → { mtime, size, ctx }.',
       factory: function() { return new Map(); }
     },
+    { name: 'lines_', documentation: 'The line starts of the last text a place was made in.' },
     {
       name: 'poms_',
       documentation: 'What readPoms_ made of the loaded poms, read again when their count changes.'
@@ -945,8 +946,18 @@ foam.CLASS({
     // ---- the answer -------------------------------------------------------------------
 
     function place_(path, text, offset, length) {
-      var before = text.slice(0, offset).split('\n');
-      return { path: path, line: before.length - 1, character: before[before.length - 1].length, length: length };
+      // Splitting all that stands before each place takes the most of a large file.
+      if ( ! this.lines_ || this.lines_.text !== text ) {
+        var starts = [ 0 ];
+        for ( var i = text.indexOf('\n') ; i !== -1 ; i = text.indexOf('\n', i + 1) ) starts.push(i + 1);
+        this.lines_ = { text: text, starts: starts };
+      }
+      var lines = this.lines_.starts, lo = 0, hi = lines.length - 1;
+      while ( lo < hi ) {
+        var mid = ( lo + hi + 1 ) >> 1;
+        if ( lines[mid] <= offset ) lo = mid; else hi = mid - 1;
+      }
+      return { path: path, line: lo, character: offset - lines[lo], length: length };
     },
 
     function declPlace_(ctx, token) {
