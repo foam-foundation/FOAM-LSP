@@ -299,7 +299,9 @@ foam.CLASS({
       // x is always the FOAM context, which no file writes these for.
       var lines = text.split('\n'), line = lines[position.line] || '';
       var word = this.analyzer.getSegmentAtPosition(text, position);
-      var x = /\bx\s*\.\s*$/.test(line.substring(0, line.lastIndexOf(word, position.character))) && this.JAVA_X_METHODS_[word];
+      var context = name.id === 'foam.lang.X' ||
+        /\bx\s*\.\s*$/.test(line.substring(0, line.lastIndexOf(word, position.character)));
+      var x = context && this.JAVA_X_METHODS_.hasOwnProperty(word) && this.JAVA_X_METHODS_[word];
       return x ? { contents: { kind: 'markdown', value: '```java\n' + x.sig + '\n```\n*foam.lang.X*\n\n' + x.doc } } : null;
     },
 

@@ -685,6 +685,7 @@ section('Hover, type definition and parameter help name what definition opens');
     "      thing.getFirstName();",
     "      new foam.core.auth.User.Builder(x).setFirstName(\"b\");",
     "      x.get(\"userDAO\");",
+    "      getX().put(\"k\", user);",
     "      foam.log.LogLevel.INFO.getName();",
     "    ` }",
     "  ]",
@@ -727,6 +728,7 @@ section('Hover, type definition and parameter help name what definition opens');
   is('thing.getFirstName', 6, null, 'an unknown Java receiver says nothing');
   is('user = null', 0, user, 'a Java local shows its class');
   is('x.get(', 2, /Object get\(String key\)/, 'x.get is described');
+  is('getX().put(', 7, /X put\(String key, Object value\)/, 'and so is put on any context');
   is('LogLevel.INFO', 9, /LogLevel\.INFO\*\*\n\nEnum value/, 'a Java enum constant');
   is('INFO.getName', 5, /getName\(\)/, 'an accessor the loaded class has');
 

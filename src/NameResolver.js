@@ -70,6 +70,8 @@ foam.CLASS({
       if ( s.local ) return { java: true, local: true, id: type() };
       // The class is known, and the loaded class may have what no file writes.
       var loaded = row.why === 'no written place' || row.why === 'no such member' && s.id;
+      // A class the registry has but no file the binder reads.
+      if ( row.why === 'class not found' && ! s.member && this.index.classExists(s.id) ) return { java: true, id: s.id };
       if ( ! row.sure && ! loaded ) return { java: true, unknown: true };
       var builder = function() { var t = row.type && row.type(); return !! ( t && t.builder ); };
       return { java: true, id: s.id, member: s.member, type: type, builder: builder };
