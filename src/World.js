@@ -92,6 +92,7 @@ foam.CLASS({
       m.mixins     = listed('mixins');
       m.implements = listed('implements');
       m.javaImports = listed('javaImports');
+      m.javaSupers  = [ str('javaExtends') ].filter(Boolean).concat(listed('javaExtends'), listed('javaImplements'));
       var code = keys.get('javaCode');
       if ( code ) m.javaCode = code.value.start;
 

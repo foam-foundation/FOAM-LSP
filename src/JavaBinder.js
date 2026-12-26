@@ -52,7 +52,7 @@ foam.CLASS({
       var javaScan = require('../lib/javaScan');
       path = path || '(open file)';
       // Lasts one request: the classes of the text being asked about, and the file paths.
-      this.req_ = { open: new Map(), paths: null, names: new Map() };
+      this.req_ = { open: new Map(), paths: null, names: new Map(), code: new Map() };
       var ctx;
       if ( /\.java$/.test(path) ) {
         this.world.opened = null;
@@ -128,6 +128,7 @@ foam.CLASS({
 
     function blockCtx_(text, offset, path) {
       /** The ctx of the javaCode template or string that holds `offset`, else null. */
+      var self = this;
       if ( ! this.last_ || this.last_.text !== text || this.last_.path !== path ) {
         this.last_ = this.world.readText(text);
         this.last_.path = path;
@@ -159,6 +160,8 @@ foam.CLASS({
       ctx.u = require('../lib/javaScan').scan(text.slice(ctx.base, code.end - 1), classBody, true);
       this.nameTypes_(ctx, id);
       this.register_(ctx);
+      // The class's other javaCode may declare the types this one names.
+      this.world.modelsOf(id).forEach(function(d) { if ( d.model.javaCode !== undefined ) self.classCode_(id, d); });
       if ( ! classBody ) this.params_(ctx, holder, key);
       return ctx;
     },
@@ -294,11 +297,13 @@ foam.CLASS({
       var full = ctx.one[name];
       if ( full ) return this.resolveFull_(full);
       if ( ctx.self && this.known_(ctx.self + '.' + name) ) return { id: ctx.self + '.' + name };
-      if ( ctx.pkg && this.known_(ctx.pkg + '.' + name) ) return { id: ctx.pkg + '.' + name };
-      for ( var i = 0 ; i < ctx.wild.length ; i++ ) {
-        if ( this.known_(ctx.wild[i] + '.' + name) ) return { id: ctx.wild[i] + '.' + name };
+      var jdk = this.JDK_NAMES.indexOf(name) !== -1;
+      var from = ( ctx.pkg ? [ ctx.pkg ] : [] ).concat(ctx.wild);
+      for ( var i = 0 ; i < from.length ; i++ ) {
+        // foam.lang.String and its like are property classes with no Java of their own.
+        if ( ! ( jdk && from[i] === 'foam.lang' ) && this.known_(from[i] + '.' + name) ) return { id: from[i] + '.' + name };
       }
-      if ( this.JDK_NAMES.indexOf(name) !== -1 ) return { jdk: name };
+      if ( jdk ) return { jdk: name };
       return this.known_('foam.lang.' + name) ? { id: 'foam.lang.' + name } : null;
     },
 
@@ -350,14 +355,17 @@ foam.CLASS({
         var m = d.model;
         if ( m.extends ) extended = true;
         if ( ! m.refines ) type = m.type;
-        var listed = ( m.extends ? [ m.extends ] : [] ).concat(m.implements || [], m.mixins || []);
+        var listed = ( m.extends ? [ m.extends ] : [] ).concat(m.implements || [], m.mixins || [], m.javaSupers || []);
         listed.forEach(function(n) {
           var to = self.world.classId(n) || self.world.classId('foam.lang.' + n);
           if ( to && to !== id ) out.push(to);
         });
       });
       // What FOAM's generated class gets without writing it.
-      if ( models.length && ! extended && id !== 'foam.lang.FObject' ) out.push(type === 'ENUM' ? 'foam.lang.FEnum' : 'foam.lang.FObject');
+      if ( models.length && ! extended && id !== 'foam.lang.FObject' ) {
+        if ( type === 'ENUM' ) out.push('foam.lang.AbstractEnum', 'foam.lang.FEnum');
+        else out.push('foam.lang.FObject');
+      }
       return out;
     },
 
@@ -378,7 +386,13 @@ foam.CLASS({
       var found = direct.find(function(h) {
         return call ? /^(methods|actions|listeners)$/.test(h.kind) : h.kind !== 'methods';
       });
-      if ( found ) return this.modelHit_(id, found);
+      if ( found ) {
+        var named = this.modelHit_(id, found);
+        // FOO_BAR is the PropertyInfo of fooBar, not its value.
+        if ( found.kind === 'properties' && found.name !== name ) named.type = function() { return { id: 'foam.lang.PropertyInfo' }; };
+        return named;
+      }
+      // A forwarded method no line names is found where the interface declares it.
       var made = call && this.madeMethod_(id, name);
       if ( made ) return made;
       var accessor = call && this.ACCESSOR.exec(name);
@@ -406,24 +420,36 @@ foam.CLASS({
     },
 
     function madeMethod_(id, name) {
-      /** A method the class has that no file writes, as proxy: makes one: it is at its class. */
+      /** A method the class has that only forwards: names, at that name. */
       var cls = this.index.classExists(id) && this.index.getClass(id);
       var axiom = cls && Object.prototype.hasOwnProperty.call(cls.axiomMap_, name) && cls.axiomMap_[name];
       if ( ! axiom || ! foam.lang.Method.isInstance(axiom) || axiom.sourceCls_ && axiom.sourceCls_.id !== id ) return null;
-      var self = this, place = this.classPlace_(id);
+      var self = this, place = this.namedPlace_(id, name);
       return place && {
         id: id, name: name, place: place,
         type: function() { return self.typeFromString_(self.modelCtx_(id), axiom.javaType || axiom.type); }
       };
     },
 
+    function namedPlace_(id, name) {
+      var model = this.world.modelsOf(id).find(function(d) { return ! d.model.refines; });
+      var text = model && this.textOf_(model.file);
+      var at = text ? text.indexOf("'" + name + "'") : -1;
+      return at < 0 ? null : this.place_(model.file.path, text, at + 1, name.length);
+    },
+
+    function textOf_(file) {
+      if ( file.text !== undefined ) return file.text;
+      try { return require('fs').readFileSync(file.path, 'utf8'); }
+      catch ( e ) { require('./logError').logLspError('Java definition: ' + file.path, e); return null; }
+    },
+
     function classCode_(id, d) {
       /** The ctx of a model's class-level javaCode. */
-      var path = d.file.path, text = d.file.text;
-      if ( text === undefined ) {
-        try { text = require('fs').readFileSync(path, 'utf8'); }
-        catch ( e ) { require('./logError').logLspError('javaCode of ' + path, e); return null; }
-      }
+      var key = id + ' ' + d.file.path + ' ' + d.model.javaCode, done = this.req_.code.get(key);
+      if ( done !== undefined ) return done;
+      var path = d.file.path, text = this.textOf_(d.file);
+      if ( text === null ) return null;
       var start = d.model.javaCode + 1, quote = text[d.model.javaCode], end = start;
       while ( end < text.length && text[end] !== quote ) end += text[end] === '\\' ? 2 : 1;
       var ctx = this.modelCtx_(id);
@@ -433,6 +459,7 @@ foam.CLASS({
       ctx.u = require('../lib/javaScan').scan(text.slice(start, end), true, true);
       this.nameTypes_(ctx, id);
       this.register_(ctx);
+      this.req_.code.set(key, ctx);
       return ctx;
     },
 
@@ -516,7 +543,8 @@ foam.CLASS({
         if ( name === 'build' ) return { isClass: id, type: as({ id: id }) };
         var set = this.lookup_(id, name, true, argc, new Set());
         if ( set && /^set/.test(name) ) set.type = as(type);
-        return set || { why: 'no such member' };
+        // A setter no file writes still returns the builder.
+        return set || { why: 'no such member', type: /^set/.test(name) ? as(type) : null };
       }
       var hit = this.lookup_(id, name, call, argc, new Set());
       if ( hit && /^(f|deep)[cC]lone$/.test(name) ) hit.type = as({ id: id });
@@ -723,6 +751,18 @@ foam.CLASS({
       return this.classRow_(ctx, i, type.id);
     },
 
+    function typePosition_(ctx, i) {
+      var toks = ctx.u.toks, next = toks[i + 1], prev = toks[i - 1];
+      if ( next && require('../lib/javaScan').word(next) && next.v !== 'instanceof' ) return true;
+      if ( prev && prev.v === 'instanceof' ) return true;
+      // (Type) value
+      var after = toks[i + 2];
+      if ( prev && next && after && prev.v === '(' && next.v === ')' && ( after.word && after.v !== 'instanceof' || after.v === '(' ) ) {
+        return ! ( toks[i - 2] && toks[i - 2].word );
+      }
+      return ctx.u.decls.some(function(d) { return d.type && d.type[0] <= i && i <= d.type[1]; });
+    },
+
     function answer_(ctx, i, found, name) {
       /** The row for what variable_, member_ or ownMethod_ found. */
       if ( found.isClass ) return this.classRow_(ctx, i, found.isClass);
@@ -749,6 +789,9 @@ foam.CLASS({
         var end = require('../lib/javaScan').chainEnd(toks, i);
         if ( end === i ) return this.typeRow_(ctx, i, this.resolveName_(ctx, name));
       }
+
+      // Where only a type can stand, a variable or constant of the name is not meant.
+      if ( prev !== '.' && this.typePosition_(ctx, i) ) return this.typeRow_(ctx, i, this.resolveName_(ctx, name));
 
       // Any word of a class name written in full means that class.
       var whole = this.packageClass_(ctx, i);
