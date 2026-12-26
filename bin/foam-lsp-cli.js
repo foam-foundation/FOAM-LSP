@@ -11,7 +11,9 @@
 //
 //   foam-lsp-cli.js [--root <dir>] [--text] [--limit N] [--subtypes] <command> [args]
 //
-//   def <Class | Class.member>     where it is declared. A top-level class of a hand-written
+//   def <Class | Class.member>     where it is declared, and for a class also where it is
+//                                  refined (`refinedIn`). A refinement with a name of its own is
+//                                  found by that name. A top-level class of a hand-written
 //                                  .java file is found too (kind `java class`), not its members
 //   refs <Class>                   every place its id is written, outside comments, and its short
 //                                  name in .java files that import it or see its package;
@@ -103,7 +105,10 @@ function render(result) {
     console.error(arg + ' names ' + Math.max(classes.length, defs.length) + ' ' + ( classes.length ? 'classes' : 'members' ) + ': ask again with one of the ids above.');
     process.exit(2);
   }
-  if ( cmd === 'def' ) out = idx.definition(arg);
+  if ( cmd === 'def' ) {
+    out = idx.definition(arg);
+    if ( ! out.length ) out = idx.refinementsNamed(arg);
+  }
   else if ( cmd === 'refs' ) {
     out = defs.length ? idx.memberReferences(arg) : idx.references(arg, { subtypes: subtypes });
     // Nothing found for a member of a known class this index does not record, or a lowercase name nothing declares.
