@@ -50,7 +50,7 @@ foam.CLASS({
     },
 
     function resolveClassId_(text, position, word, opt_uri) {
-      if ( this.index.classExists(word) ) return word;
+      if ( this.index.classExists(word) || this.index.declaredClass(word) ) return word;
       if ( this.cache ) {
         var resolved = this.cache.resolveShortName(opt_uri, text, word.split('.').pop(), position.line);
         if ( resolved ) return resolved;

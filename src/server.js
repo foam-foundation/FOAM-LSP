@@ -287,13 +287,16 @@ function start(opts) {
     // and subtypes; any other lookup stays unresolved, since an empty answer would read
     // as one. The definition lists every java class of that name, so a name two of them
     // share has no one hierarchy.
-    if ( info.notLoaded || info.refines ) {
+    if ( info.refines ) {
       if ( op === 'definition' || op === 'typeDefinition' ) return [ locationOf(info) ];
-      return { unresolved: classId + ( info.refines ? ' is a refinement, so only its definition is known: ask for ' + info.refines :
-        ' is declared but not loaded (a test, node or swift build file), so only its definition is known' ) };
+      return { unresolved: classId + ' is a refinement, so only its definition is known: ask for ' + info.refines };
+    }
+    // Permissions and calls are read off the live class.
+    if ( ( op === 'permissions' || op === 'callHierarchy' ) && ! info.javaOnly && ! index.getClass(classId) ) {
+      return { unresolved: classId + ' is not loaded (a test, node or swift build file), so it has no ' + op };
     }
     if ( info.javaOnly ) {
-      if ( op === 'definition' || op === 'typeDefinition' ) return info.javaOnly.map(locationOf);
+      if ( op === 'definition' || op === 'typeDefinition' ) return ( info.all || info.javaOnly ).map(locationOf);
       if ( info.javaOnly.length > 1 || ( op !== 'implementation' && op !== 'typeHierarchy' ) ) return null;
     }
     switch ( op ) {
@@ -312,6 +315,7 @@ function start(opts) {
         // Each lookup below identifies its own axiom kind and returns null
         // otherwise, so the order is a preference, not a gate: an action or
         // an enum member still reaches buildClassHover as before.
+        if ( info.memberName && ! index.getClass(classId) ) return hoverHandler.buildDeclaredHover(classId, info.memberName);
         if ( info.memberName ) {
           var propMd = index.getPropertyDoc(classId, info.memberName);
           if ( propMd ) return { contents: { kind: 'markdown', value: propMd } };

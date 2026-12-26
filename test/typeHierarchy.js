@@ -141,7 +141,9 @@ section('Subtypes that only a .java file declares');
     // `proxy: true` makes ProxyParser: a class outside the file index.
     var proxyParents = tyHandler.supertypes({ data: { classId: 'foam.lib.json.AnyParser' } }).map(function(s) { return s.detail; });
     test(proxyParents[0] === 'foam.lib.parse.ProxyParser', 'a direct parent made by proxy: true is listed (got ' + proxyParents + ')');
-    test(tyHandler.itemFor_('foam.core.menu.MenuMenuChildrenRelationship') === null, 'a class made by a relationship has no known place');
+    var relationship = tyHandler.itemFor_('foam.core.menu.MenuMenuChildrenRelationship');
+    test(!! relationship && /\/menu\/Menu\.js$/.test(relationship.uri) && relationship.range.start.line > 0,
+      'a class made by a relationship is at its declaration (got ' + JSON.stringify(relationship && [ relationship.uri, relationship.range.start.line ]) + ')');
     // FObject's model names no supertype; FObject.java extends Freezable.
     var viaJava = tyHandler.subtypes(tyHandler.itemFor_('foam.lang.Freezable')).filter(function(s) { return s.detail === 'foam.lang.FObject'; });
     test(viaJava.length === 1 && /\/FObject\.js$/.test(viaJava[0].uri), 'a model that only its .java file puts here is listed at its model');
@@ -163,8 +165,9 @@ section('Subtypes that only a .java file declares');
     var PARSER = 'foam.lib.parse.Parser';
     var listedAt = tyHandler.subtypes(tyHandler.itemFor_(PARSER)).map(function(s) { return s.uri; })
       .concat(implHandler.locationsForClassId(PARSER).map(function(l) { return l.uri; }));
-    test(index.getDirectSubtypes(PARSER).some(function(s) { return ! s.file; }) && listedAt.length > 0 &&
-      listedAt.every(function(u) { return u !== 'file://null'; }), 'a subtype with no known file is not listed with an empty place');
+    var proxy = index.getDirectSubtypes(PARSER).find(function(s) { return s.id === 'foam.lib.parse.ProxyParser'; });
+    test(!! proxy && /\/Parser\.js$/.test(proxy.file) && listedAt.every(function(u) { return u !== 'file://null'; }),
+      'a class FOAM makes from an interface is at the interface (got ' + JSON.stringify(proxy) + ')');
     var BASE = 'foam.lang.ProbeOuter.Base';
     var users = index.getDirectSubtypes(BASE).map(function(s) { return s.id.replace('foam.lang.', ''); }).sort().join();
     test(users === 'ProbeOuter.Deep.Sib2,ProbeOuter.Sib,ProbeUses', 'a member class is found as a parent, written short or as Outer.Member (got ' + users + ')');

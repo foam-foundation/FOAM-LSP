@@ -1479,7 +1479,7 @@ section('Diagnostics: no warning for what cannot be known');
   });
   fs.writeFileSync(path.join(dir, 'src', 'pom.js'), "foam.POM({ name: 'p', files: [] });\n");
   roots.project = dir;
-  delete index.cache_.unlisted;
+  index.declFiles_ = index.declIndex_ = null;
   function messages(text) {
     return diagHandler.handle(text).map(function(d) { return d.message; });
   }
@@ -1541,7 +1541,7 @@ section('Diagnostics: no warning for what cannot be known');
       'findings are not kept from the last call for the same text');
   } finally {
     roots.project = saved;
-    delete index.cache_.unlisted;
+    index.declFiles_ = index.declIndex_ = null;
     fs.rmSync(dir, { recursive: true, force: true });
   }
 })();
