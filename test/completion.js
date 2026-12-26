@@ -1009,23 +1009,24 @@ arOut = arIt ? arApply(arMixed, arIt.additionalTextEdits) : '';
 test(!! arIt && arOut.indexOf("'" + AR_ID + "',\n    'foam.u2.DetailView'") !== -1,
   'mixed endings: insert on an LF line uses LF');
 
-// 20. A foam.CLASS inside a method never runs at load time, so
-// parseFileModels pairs each later model with the previous call's line
-// (src/foam/dao/Relationship.js:329). The cursor sits in Second, which
-// already requires AR_ID; getModelAt answers Third, whose requires lack it.
-// Offering AR_ID would add it to Second a second time — nothing is offered.
+// 20. A foam.CLASS inside a method never runs at load time
+// (src/foam/dao/Relationship.js:329), so it takes no line from the models
+// after it. The cursor sits in Second, which already requires AR_ID.
 var arShift = "foam.CLASS({\n  package: 'test',\n  name: 'First',\n  methods: [\n" +
   "    function later() {\n      foam.CLASS({ package: 'test', name: 'NeverRuns' });\n    }\n  ]\n});\n\n" +
   "foam.CLASS({\n  package: 'test',\n  name: 'Second',\n  requires: [\n    '" + AR_ID + "'\n  ],\n" + arMethod('  ') + "});\n\n" +
   "foam.CLASS({\n  package: 'test',\n  name: 'Third'\n});";
 var arShiftModels = foam.parse.lsp.FileModelCache.create().parseFileModels(arShift);
 test(arShiftModels.length === 3 && arShiftModels[1].name === 'Second' &&
-     arShiftModels[1].sourceLine_ !== arShift.split('\n').indexOf("  name: 'Second',") - 2,
-  'fixture reproduces the shifted sourceLine_ (known parseFileModels issue)');
+     arShiftModels[1].sourceLine_ === arShift.split('\n').indexOf("  name: 'Second',") - 2,
+  'a foam.CLASS inside a method does not shift the line of the next model');
 var arShiftRes = arComplete(arShift);
 test(! arShiftRes.items.some(function(i) {
     return ( i.additionalTextEdits || [] ).some(function(e) { return e.newText.indexOf(AR_ID) !== -1; }); }),
-  'shifted model lines: no edit adds a require the cursor model already has');
+  'after a nested foam.CLASS: no edit adds a require the cursor model already has');
+var arAfter = arShift.replace("    '" + AR_ID + "'\n", "    'foam.u2.View'\n");
+arIt = arItem(arComplete(arAfter));
+test(!! arIt && ( arIt.additionalTextEdits || [] ).length > 0, 'after a nested foam.CLASS: a missing require is offered');
 
 // === labelDetails, gated on the client's completionItem capability ===
 section('Completion — labelDetails only for clients that declared labelDetailsSupport');
@@ -1172,6 +1173,10 @@ section('CompletionHandler — after a closed requires');
   test(closed.indexOf('foam.lang.FObject') === -1, 'no class ids at name: under a closed requires (got ' + closed.length + ')');
   var open = labels([ "foam.CLASS({", "  requires: [", "    'foam.dao.ArraySink',", "    'foam.lang.FObj" ]);
   test(open.indexOf('foam.lang.FObject') !== -1, 'class ids inside an open requires');
+  [ '/* ] */', "// don't use [x]" ].forEach(function(comment) {
+    var after = labels([ "foam.CLASS({", "  requires: [", "    'foam.dao.ArraySink', " + comment, "    'foam.lang.FObj" ]);
+    test(after.indexOf('foam.lang.FObject') !== -1, 'class ids inside an open requires after ' + comment);
+  });
 
   var src = "foam.CLASS({\n  properties: [\n    {\n      class: 'String',\n      // don't\n      ";
   test(completionHandler.findEnclosingBracePos_(src, src.length) === src.indexOf('{\n      class'),

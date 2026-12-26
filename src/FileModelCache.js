@@ -214,12 +214,13 @@ foam.CLASS({
       var libOffs    = [];
       for ( var ci = 0 ; ci < calls.length ; ci++ ) {
         var callName = calls[ci].name;
-        // POM and SCRIPT never enter `models` (their overrides are no-ops) and
-        // LIB is counted separately, so neither may shift the class index.
+        // POM and SCRIPT never enter `models` (their overrides are no-ops), a
+        // call inside another one does not run, and LIB is counted separately,
+        // so none of them may shift the class index.
         if ( callName === 'LIB' ) {
           libLines.push(calls[ci].line);
           libOffs.push(calls[ci].offset);
-        } else if ( callName !== 'POM' && callName !== 'SCRIPT' ) {
+        } else if ( callName !== 'POM' && callName !== 'SCRIPT' && ! calls[ci].nested ) {
           classLines.push(calls[ci].line);
           classOffs.push(calls[ci].offset);
         }
@@ -233,10 +234,10 @@ foam.CLASS({
       // real model behind it.
       //
       // sourceOffset_ rides along with sourceLine_, with the same caveat: it
-      // is the Nth significant call for the Nth captured model, so a call
-      // eval never captures (a foam.CLASS inside a method) shifts every later
-      // model's offset. FoamClassGrammar.modelEntryFor therefore pairs models
-      // with extents by name and uses the offset only to break ties.
+      // is the Nth top-level call for the Nth captured model, so one call that
+      // runs in a loop shifts every later model's offset.
+      // FoamClassGrammar.modelEntryFor therefore pairs models with extents by
+      // name and uses the offset only to break ties.
       var evalState = { forcedLine: -1, forcedOffset: -1 };
 
       var captureClass = function(m) {

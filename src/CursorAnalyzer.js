@@ -438,22 +438,46 @@ foam.CLASS({
 
     function blankCode(text) {
       /** `text` with comments and the insides of strings and regex literals
-       *  as spaces, so a bracket or a dot in them is not read as code. */
+       *  as spaces, so a bracket or a dot in them is not read as code. The
+       *  code of a template's `${ }` stays. */
       if ( ! this.classifier_ ) this.classifier_ = foam.parse.lsp.FileClassifier.create();
       var out = text.split('');
       var blank = function(from, to) {
         for ( var j = from ; j < to ; j++ ) if ( out[j] !== '\n' ) out[j] = ' ';
       };
+      // For each `${` still open, the '{' open inside it.
+      var open = [];
+      var template = function(from) {
+        for ( var j = from ; j < text.length && text[j] !== '`' ; j++ ) {
+          if ( text[j] === '\\' ) j++;
+          else if ( text[j] === '$' && text[j + 1] === '{' ) {
+            blank(from, j);
+            open.push(0);
+            return j + 2;
+          }
+        }
+        blank(from, Math.min(j, text.length));
+        return j + 1;
+      };
       for ( var i = 0 ; i < text.length ; i++ ) {
         var c = text[i], next = text[i + 1], end;
-        if ( c === '/' && next === '/' ) {
+        if ( open.length && c === '{' ) {
+          open[open.length - 1]++;
+          continue;
+        } else if ( open.length && c === '}' ) {
+          if ( open[open.length - 1]-- ) continue;
+          open.pop();
+          end = template(i + 1);
+        } else if ( c === '`' ) {
+          end = template(i + 1);
+        } else if ( c === '/' && next === '/' ) {
           end = text.indexOf('\n', i);
           blank(i, end = end === -1 ? text.length : end);
         } else if ( c === '/' && next === '*' ) {
           end = text.indexOf('*/', i + 2);
           blank(i, end = end === -1 ? text.length : end + 2);
-        } else if ( c === '"' || c === "'" || c === '`' ) {
-          for ( end = i + 1 ; end < text.length && text[end] !== c && ( c === '`' || text[end] !== '\n' ) ; end++ ) {
+        } else if ( c === '"' || c === "'" ) {
+          for ( end = i + 1 ; end < text.length && text[end] !== c && text[end] !== '\n' ; end++ ) {
             if ( text[end] === '\\' ) end++;
           }
           blank(i + 1, Math.min(end, text.length));
@@ -467,6 +491,14 @@ foam.CLASS({
         i = end - 1;
       }
       return out.join('');
+    },
+
+    function blankJava(source) {
+      /** blankCode() of the Java in a JS string, given as the file has it: a
+       *  quote inside a Java string is written `\\"` there. */
+      return this.blankCode(source.replace(/\\{4}|\\([^])/g, function(m, c) {
+        return ! c ? '    ' : /[nrt]/.test(c) ? ' \n' : ' ' + c;
+      }));
     },
 
     function receiverBefore(code, offset) {
@@ -520,7 +552,7 @@ foam.CLASS({
       /** receiverBefore() for the name under the cursor, inside a Java block. */
       var at = this.positionToOffset(text, position) - blockCtx.blockOffset;
       while ( at > 0 && /[\w$]/.test(blockCtx.blockContent[at - 1]) ) at--;
-      return this.receiverBefore(this.blankCode(blockCtx.blockContent), at);
+      return this.receiverBefore(this.blankJava(blockCtx.blockContent), at);
     },
 
     function resolveJavaExpressionType(text, position, expr, model, index) {

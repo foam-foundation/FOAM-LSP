@@ -112,7 +112,7 @@ foam.CLASS({
        *  first lookup of a class it cannot build (its parent is not loaded)
        *  and answers null from then on: null both times here. */
       try {
-        return foam.maybeLookup(id);
+        return this.classExists(id) ? foam.maybeLookup(id) : null;
       } catch ( e ) {
         require('./logError').logLspError('getClass ' + id, e);
         return null;
@@ -131,7 +131,8 @@ foam.CLASS({
 
     function classExists(id) {
       /** Returns true if the class ID is registered. */
-      return foam.isRegistered(id);
+      // The registry is a plain object, so it answers for 'toString' too.
+      return ! ( id in Object.prototype ) && foam.isRegistered(id);
     },
 
     function classDeclared(id) {
@@ -2162,7 +2163,7 @@ foam.CLASS({
           var cls     = this.getClass(classId);
           var definer = cls && ( kind === 6 || kind === 7 ) &&
             this.findDefiner(cls, memberName, kind === 6 ? 'methods' : 'properties');
-          if ( definer && definer !== classId ) return this.getSymbolPosition(definer, memberName, kind);
+          if ( definer && definer !== classId && this.getFilePath(definer) ) return this.getSymbolPosition(definer, memberName, kind);
         }
       }
       return { uri: uri, line: line, character: character };

@@ -345,8 +345,8 @@ foam.CLASS({
       // reference any class id (e.g., StringFilterView implements
       // foam.mlang.Expressions, which is a class).
       // Only an array still open at the cursor counts.
-      var before = lineContext.substring(0, lineContext.lastIndexOf('\n', lineContext.length - 2) + 1) + prefix;
-      before = before.replace(/\/\/[^\n'"]*$/gm, '');
+      var before = this.analyzer.blankCode(text.substring(0, this.analyzer.positionToOffset(text, position)))
+        .split('\n').slice(-11).join('\n');
       var inImplementsContext = ( /implements\s*:\s*\[[^\]]*$/.test(before)
                                   && /['"][^'"]*$/.test(prefix) );
       var inClassRefContext =

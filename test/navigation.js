@@ -29,6 +29,15 @@ var foldingRangeHandler_  = foam.parse.lsp.handlers.FoldingRangeHandler.create()
 var signatureHelpHandler_ = foam.parse.lsp.handlers.SignatureHelpHandler.create({ index: index, cache: cache });
 var codeActionHandler_    = foam.parse.lsp.handlers.CodeActionHandler.create({ index: index, cssTokenResolver: cssTokenResolver, i18nHandler: i18nHandler });
 
+section('getSymbolPosition — an inherited member');
+(function() {
+  var where = index.getSymbolPosition('foam.dao.ProxyDAO', 'where', 6);
+  test(/\/foam\/dao\/AbstractDAO\.js$/.test(where.uri) && where.line > 0, 'it opens the class that declares it (got ' + where.uri + ')');
+  // foam.box.ProxyBox is made from an interface: no file declares it.
+  where = index.getSymbolPosition('foam.box.TimeoutBox', 'delegate', 7);
+  test(/\/foam\/box\/TimeoutBox\.js$/.test(where.uri), 'a declaring class with no file: the class itself (got ' + where.uri + ')');
+})();
+
 // === LSP #4993 Fix 1: go-to-definition follows FObjectProperty of: ===
 section('DefinitionHandler — property-chain navigation (issue #4993)');
 // Uses existing indexed classes: FObjectProperty with of: is pervasive in foam3.
@@ -986,15 +995,16 @@ section('RenameHandler — the class\'s own declaration');
   test(/package: 'rn\.z',\n  name: 'New'/.test(out[0]), 'rename: package: and name: of the class (got ' + out[0] + ')');
   test(/javaImports: \[ 'rn\.z\.New' \]/.test(out[1]), 'rename: a class that only imports it in Java');
   test(/New o = new New\(\); \/\/ Old\n    String s = "Old"; other\.Old\(\);/.test(out[1]), 'rename: its short name in Java code, not in a comment, a string or after a dot (got ' + out[1] + ')');
-  test(/new New\(\);[^]*'rn\.c\.Old' \],\n.*new Old\(\);/.test(out[2]), 'rename: Java in its own package, unless another class of that name is imported (got ' + out[2] + ')');
+  test(/new rn\.z\.New\(\);[^]*'rn\.c\.Old' \],\n.*new Old\(\);/.test(out[2]), 'rename: Java in its own package gets the full id of another one, unless another class of that name is imported (got ' + out[2] + ')');
+  test(/new New\(\);/.test(( renamed('New') || [] )[2]), 'rename: Java in its own package keeps the short name when the package stays');
   test(/this\.New\.create\(\); rn\.z\.New\.create\(\)/.test(out[3]), 'rename: this.Old and the id before a dot');
   test(/requires: \[ 'rn\.c\.Old' \],\n.*this\.Old\.create/.test(out[3]), 'rename: another class of the same short name is left');
   test(/'rn\.z\.New as Old' \],\n.*this\.Old\.create/.test(out[3]), 'rename: a use through an alias is left');
 
   // The places a wrong or a missing edit breaks code.
-  var last = function(lines, opt_docs) {
+  var last = function(lines, opt_docs, opt_newName) {
     files[4] = put('Last.js', lines);
-    var all = renamed('rn.z.New', null, opt_docs);
+    var all = renamed(opt_newName || 'rn.z.New', null, opt_docs);
     return all && all[4];
   };
   var f = "methods: [ function f() { this.Old.create(); } ]", got;
@@ -1011,13 +1021,43 @@ section('RenameHandler — the class\'s own declaration');
     'rename: Java types and args, and Java under other keys, not documentation (got ' + got + ')');
   got = last([ "foam.CLASS({ package: 'rn.a', name: 'OR', refines: 'rn.q.Q', methods: [ { name: 'f', javaCode: 'new Old();' } ] });",
     "foam.CLASS({ package: 'rn.b', name: 'QR', refines: 'rn.a.Q', methods: [ { name: 'f', javaCode: 'new Old();' } ] });" ]);
-  test(/new Old[^]*new New/.test(got), 'rename: a refinement\'s Java is in the package of the class it refines (got ' + got + ')');
+  test(/new Old[^]*new rn\.z\.New/.test(got), 'rename: a refinement\'s Java is in the package of the class it refines (got ' + got + ')');
   got = last([ "foam.CLASS({ // package: 'rn.a'", "  package: 'rn.a', name: 'Old' });" ]);
   test(/\/\/ package: 'rn\.a'\n  package: 'rn\.z', name: 'New'/.test(got), 'rename: a second file that declares the class, its comment left (got ' + got + ')');
   got = last([ "foam.CLASS({ package: 'rn.b', name: 'O', requires: [ 'rn.a.Old', 'rn.c.New' ], " + f + " });" ]);
   test(got === null, 'rename: refused when this.New is another class in a file');
   got = last([ "foam.CLASS({ package: 'rn.b', name: 'O', javaImports: [ 'rn.a.Old', 'rn.c.New' ], methods: [ { name: 'f', javaCode: 'Old o;' } ] });" ]);
   test(got === null, 'rename: refused when New is another class in its Java code');
+  got = last([ "foam.CLASS({ package: 'rn.b', name: 'O', requires: [ 'rn.a.Old', 'rn.c.New' ] });" ]);
+  test(got === null, 'rename: refused when this.New would be two classes, used or not');
+  got = last([ "foam.CLASS({ package: 'rn.b', name: 'O', requires: [ 'rn.a.Old as A', 'rn.c.New' ] });" ]);
+  test(/'rn\.z\.New as A', 'rn\.c\.New'/.test(got), 'rename: an alias keeps the two apart (got ' + got + ')');
+  got = last([ "foam.CLASS({ package: 'rn.b', name: 'O', javaImports: [ 'rn.a.Old', 'rn.c.New' ] });" ]);
+  test(got === null, 'rename: refused when two Java imports would have one name');
+  var wild = "foam.CLASS({ package: 'rn.b', name: 'O', javaImports: [ 'rn.a.*' ], methods: [ { name: 'f', javaCode: 'new Old();' } ] });";
+  got = last([ wild ], null, 'New');
+  test(/new New\(\)/.test(got), 'rename: Java under a wildcard import (got ' + got + ')');
+  got = last([ wild ]);
+  test(/new rn\.z\.New\(\)/.test(got), 'rename: the wildcard does not reach another package (got ' + got + ')');
+  var exists = stub.classExists;
+  stub.classExists = function(id) { return id === 'rn.b.Old' || exists(id); };
+  got = last([ wild ], null, 'New');
+  test(/new Old\(\)/.test(got), 'rename: a class of the model\'s own package wins over a wildcard (got ' + got + ')');
+  stub.classExists = exists;
+  got = last([ "foam.CLASS({ package: 'rn.b', name: 'O', javaImports: [ 'rn.a.Old' ], methods: [ { name: 'f', javaThrows: [ 'X', 'Old' ], javaCode: '' } ],",
+    "  javaExtends: [ 'Old' ], javaImplements: [ 'Old' ], topics: [ 'Old' ] });" ]);
+  test(/javaThrows: \[ 'X', 'New' \][^]*javaExtends: \[ 'New' \], javaImplements: \[ 'New' \], topics: \[ 'Old' \]/.test(got),
+    'rename: every type of a Java list (got ' + got + ')');
+  got = last([ "foam.CLASS({ package: 'rn.b', name: 'O', javaImports: [ 'rn.a.Old' ], methods: [ { name: 'f', javaCode: `",
+    '  log("say \\\\"Old\\\\" again");', '  String q = "\\\\""; Old o = new Old(); String b = "\\\\\\\\"; Old p;', "` } ] });" ]);
+  test(/say \\\\"Old\\\\" again[^]*; New o = new New\(\);.*; New p;/.test(got), 'rename: an escaped quote in a Java string does not end it (got ' + got + ')');
+  got = last([ "foam.CLASS({ package: 'rn.b', name: 'O', javaImports: [ 'rn.a.Old' ], methods: [ { name: 'f', javaCode: '// a\\nOld o;' } ] });" ]);
+  test(/a\\nNew o;/.test(got), 'rename: Java after a line break written as an escape (got ' + got + ')');
+  got = last([ "foam.CLASS({ package: 'rn.b', name: 'Fst', methods: [ function f() { foam.CLASS({ package: 'rn.b', name: 'Late' }); } ] });",
+    "foam.CLASS({ package: 'rn.b', name: 'Snd', requires: [ 'rn.a.Old' ], " + f + " });",
+    "foam.CLASS({ package: 'rn.b', name: 'Trd', requires: [ 'rn.c.Old' ], " + f + " });" ]);
+  test(/'Snd'.*this\.New\.create.*\n.*'Trd'.*this\.Old\.create/.test(got), 'rename: a foam.CLASS inside a method does not shift the models after it (got ' + got + ')');
+  test(renamed('foam.core.auth.UserUserJunction') === null, 'rename: refused onto the class a relationship makes');
   got = last([ "// name: 'Old'", "foam.CLASS({ package: 'rn.a', name: 'Ol' + 'd' });" ]);
   test(got === null, 'rename: refused when a second declaration cannot be edited');
   files[4] = put('Last.js', [ "[ 1, 2 ].forEach(function(i) {", "  foam.CLASS({ package: 'rn.b', name: 'L' + i, requires: [ 'rn.a.Old' ], " + f + " });", "});" ]);

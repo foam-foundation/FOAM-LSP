@@ -490,15 +490,10 @@ foam.CLASS({
        * is the model whose text `layout` is about to edit.
        *
        * Problem: FileModelCache.parseFileModels gives the k-th evaluated
-       * model the line of the k-th significant foam.X( call. A call that
-       * never runs at load time breaks that pairing for every model after
-       * it: src/foam/dao/Relationship.js:329 declares a foam.CLASS inside a
-       * method, so each later model carries the previous call's line, and
-       * getModelAt inside ManyToManyRelationshipImpl answers the model AFTER
-       * it. `this.StackB` then added foam.u2.stack.StackBlock a second time,
-       * because the wrong model's requires said it was missing. The same
-       * happens in the other direction when one call runs several times
-       * (`[...].forEach(M => foam.CLASS(...))`).
+       * model the line of the k-th top-level foam.X( call. One call that runs
+       * several times (`[...].forEach(M => foam.CLASS(...))`) breaks that
+       * pairing for every model after it, so getModelAt answers another model
+       * than the one the cursor is in, whose requires say nothing about this one.
        *
        * Fix (a guard, not a repair of parseFileModels): the model's
        * sourceLine_ must be the line of the call being edited, and the count
@@ -508,7 +503,7 @@ foam.CLASS({
        * when the file has a single call, so there is nothing to mispair.
        */
       var calls = this.fileClassifier.significantCalls(text).filter(function(c) {
-        return c.name !== 'LIB' && c.name !== 'POM' && c.name !== 'SCRIPT';
+        return ! c.nested && c.name !== 'LIB' && c.name !== 'POM' && c.name !== 'SCRIPT';
       });
       if ( ! model ) return calls.length <= 1;
       var callLine = this.analyzer.offsetToPosition(text, layout.callOffset).line;

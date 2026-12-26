@@ -664,12 +664,9 @@ foam.CLASS({
        * model's, and its package and refines must agree wherever either side
        * has one.
        *
-       * Pairing by call offset was wrong whenever the model cache's count of
-       * calls drifted from the text: a foam.CLASS run at runtime inside a
-       * method (src/foam/dao/Relationship.js:329) is captured as a model but
-       * is no top-level call, so every later model took the offset of the
-       * one before it. The offset now only breaks ties — classes stamped out
-       * in a loop share one call (src/foam/demos/m0/M0.js).
+       * The call offset only breaks ties: classes stamped out in a loop share
+       * one call (src/foam/demos/m0/M0.js), so every model after the loop has
+       * the offset of another call.
        */
       var extents = this.collectModelExtents(text);
       var hits = extents.filter(function(e) {

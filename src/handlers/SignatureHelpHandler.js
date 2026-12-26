@@ -37,7 +37,13 @@ foam.CLASS({
       var offset   = this.analyzer.positionToOffset(text, position);
       var blockCtx = this.analyzer.getBacktickBlockContext(text, position);
       var java     = blockCtx && blockCtx.blockKey !== 'css';
-      var code     = this.analyzer.blankCode(text.substring(java ? blockCtx.blockOffset : 0, offset));
+      var start    = java ? blockCtx.blockOffset : 0;
+      if ( ! blockCtx ) {
+        // Java in a one-line string: javaCode: 'return getDelegate().put_(x, obj);'
+        var quoted = /\bjava\w*\s*:\s*(['"])((?:\\.|(?!\1)[^\\\n])*)$/.exec(text.substring(text.lastIndexOf('\n', offset - 1) + 1, offset));
+        if ( quoted ) { java = true; start = offset - quoted[2].length; }
+      }
+      var code     = java ? this.analyzer.blankJava(text.substring(start, offset)) : this.analyzer.blankCode(text.substring(0, offset));
 
       var call = this.openCall_(code);
       if ( ! call ) return null;
