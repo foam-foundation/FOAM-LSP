@@ -96,8 +96,8 @@ foam.CLASS({
       var self = this;
       var all  = got.classes.map(function(id) { return self.memberRow_(node, id, node.name, 'ref'); });
       var rows = all.filter(function(r) { return r.sure; });
-      // A class that is not loaded may declare the name as well: what is left is a guess.
-      var unread = all.some(function(r) { return r.why === 'class not loaded'; });
+      // A class that is not loaded may declare the name itself: what is left is a guess.
+      var unread = ! got.one && all.some(function(r) { return r.why === 'class not loaded'; });
       if ( rows.length > 1 ) rows = this.declarers_(rows);
       if ( got.sure && rows.length === 1 && ! unread ) return rows[0];
       // Only an unknown receiver says more with this: the others have a fallback of their own.

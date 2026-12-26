@@ -10,10 +10,11 @@
 // Per process, not per server: a daemon starts one server per client.
 var headWatched = false;
 
-// One inference client per process, for as long as a server uses it.
+// One inference client per process, shared by the servers that use it. When the last
+// leaves, a run going on keeps the client until it ends.
 var infer = null, inferUsers = 0;
 function joinInfer_() {
-  if ( infer ) setImmediate(infer.refresh);
+  if ( infer && ! infer.stopped() ) infer.join();
   else {
     infer = require('../lib/infer/client')({ root: globalThis.__foamLSPRoots__.project });
     setImmediate(infer.start);
@@ -24,9 +25,7 @@ function joinInfer_() {
 function leaveInfer_(binder) {
   if ( ! binder.infer ) return;
   binder.infer = null;
-  if ( --inferUsers ) return;
-  infer.stop();
-  infer = null;
+  if ( ! --inferUsers ) infer.leave();
 }
 
 // One FTypechecks watcher per process: the first server that wants one owns it,

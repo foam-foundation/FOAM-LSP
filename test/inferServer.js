@@ -85,15 +85,17 @@ function server(cache, preload) {
   return self;
 }
 
-// A daemon whose inference children only note their pid and stay.
+// A daemon whose inference children note their pid and stay until told to end.
 async function daemonCases() {
   section('infer - the sessions of a daemon share one client');
   var spawned = path.join(out, 'spawned'), staying = path.join(out, 'staying.js'), sock = path.join(out, 'd', 's.sock');
+  var finish = path.join(out, 'finish');
+  var stay = "setInterval(function() { if ( require('fs').existsSync(" + JSON.stringify(finish) + ") ) process.exit(0); }, 100)";
   fs.writeFileSync(staying,
     "var cp = require('child_process'), spawn = cp.spawn;\n" +
     "cp.spawn = function(cmd, args, opt) {\n" +
     "  var ours = args && args.some(function(a) { return /lib.infer.child\\.js$/.test(a); });\n" +
-    "  var c = spawn.call(this, cmd, ours ? [ '-e', 'setTimeout(function() {}, 600000)' ] : args, opt);\n" +
+    "  var c = spawn.call(this, cmd, ours ? [ '-e', " + JSON.stringify(stay) + " ] : args, opt);\n" +
     "  if ( ours ) require('fs').appendFileSync(" + JSON.stringify(spawned) + ", c.pid + '\\n');\n" +
     "  return c;\n" +
     "};\n");
@@ -124,8 +126,16 @@ async function daemonCases() {
     await sleep(1000);
     test(pids().length === 1, 'three sessions start one child: ' + pids().length);
     sessions.forEach(function(c) { c.destroy(); });
+    await sleep(1000);
+    test(pids().filter(alive).length === 1, 'the run goes on when the last has gone');
+    var meanwhile = await session();
+    await sleep(2000);
+    test(pids().length === 1, 'a session that joins then uses it: ' + pids().length);
+    meanwhile.destroy();
+    fs.writeFileSync(finish, '');
     var none = await until(async function() { return ! pids().some(alive); }, 30000);
-    test(none, 'and leave none running when the last has gone');
+    test(none, 'and none runs once it has ended');
+    fs.rmSync(finish);
 
     put('src/inf/Second.js', model('Second', ",\n  properties: [ 'inferredName', 'more' ]"));
     cp.execFileSync('git', [ '-C', root, 'commit', '-aqm', 'more' ], { stdio: 'ignore' });
@@ -136,6 +146,7 @@ async function daemonCases() {
     await until(async function() { return pids().length > 1; }, 60000);
     test(pids().length === 2, 'the next session starts one: ' + pids().length);
     again.destroy();
+    fs.writeFileSync(finish, '');
     test(await until(async function() { return ! pids().some(alive); }, 30000), 'and it ends with it');
   } finally {
     daemon.kill('SIGKILL');
