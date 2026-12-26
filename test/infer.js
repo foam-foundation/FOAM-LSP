@@ -223,6 +223,63 @@ foam.CLASS({ refines: 't.B', methods: [ function go() { return t.C.create(); } ]
 is(r, 'a.js', 'SUPER().cName', 't.C', 'SUPER() returns what the parent method does');
 is(r, 'a.js', 'c.cName', 't.C', 'a promise resolves to what its resolve gets');
 
+// One small project per rule: [ the rule, the project, the classes at its only `.both` ].
+// A project is the body of a method of t.A, or the files, where B and C have `both`.
+var BOTH = `foam.CLASS({ package: 't', name: 'B', properties: [ 'both' ] });
+foam.CLASS({ package: 't', name: 'C', properties: [ 'both' ] });`;
+
+function rules(list) {
+  list.forEach(function(rule) {
+    var files = typeof rule[1] === 'string' ? { 'a.js': methods(`function f(q, o, l) { ${rule[1]} }`) } : rule[1];
+    var rel = Object.keys(files).find(function(f) { return files[f].indexOf('.both') !== -1; });
+    is(run(Object.assign({ 'b.js': BOTH }, files)), rel, '.both', rule[2], rule[0]);
+  });
+}
+
+rules([
+  [ 'what a condition says ends with the if', 'if ( this.B.isInstance(o) ) { q(); } o.both;', '' ],
+  [ 'and so for two of them', 'if ( this.B.isInstance(o) ) q(); if ( this.C.isInstance(o) ) q(); o.both;', '' ],
+  [ 'and for a property', 'if ( this.B.isInstance(this.x) ) q(); this.x.both;', '' ],
+  [ 'and for a loop', 'while ( this.B.isInstance(o) ) q(); o.both;', '' ],
+  [ 'and after && and ?:', 'this.B.isInstance(o) && q(); this.C.isInstance(o) ? q() : l(); o.both;', '' ],
+  [ 'it holds on where the other branch left', 'if ( ! this.B.isInstance(o) ) return; if ( q ) l(); o.both;', 't.B' ],
+  [ 'an assignment outlives what a condition said', 'if ( ! this.B.isInstance(o) ) o = this.B.create(); o.both;', 't.B' ],
+  [ 'one that follows the condition too', 'if ( this.B.isInstance(o) ) { o = this.C.create(); } o.both;', 't.C' ],
+  [ 'a condition on a variable assigned in the branch', 'if ( q ) { o = this.C.create(); if ( ! this.C.isInstance(o) ) return; } o.both;', 't.C' ],
+  [ 'both branches of an if', 'if ( q ) o = this.B.create(); else o = this.C.create(); o.both;', 't.B,t.C' ],
+  [ 'a branch that returns does not count after it', 'o = this.B.create(); if ( q ) { o = this.C.create(); return; } o.both;', 't.B' ],
+  [ 'a property holds what both branches know', 'this.x = this.C.create(); if ( q ) { this.x = this.B.create(); } this.x.both;', 't.B,t.C' ],
+  [ 'a loop may not run', 'var v = this.B.create(); while ( q ) { v = this.C.create(); } v.both;', 't.B,t.C' ],
+  [ 'a loop runs again', 'var v = this.B.create(); for ( ; q ; ) { v.both; v = this.C.create(); }', 't.B,t.C' ],
+  [ 'break takes along what was assigned', 'var v = null; for ( var i = 0 ; i < q ; i++ ) { if ( q[i] ) { v = this.B.create(); break; } } v.both;', 't.B' ],
+  [ 'and what was there before the loop', 'var v = this.B.create(); while ( q ) { if ( q ) { v = this.C.create(); break; } } v.both;', 't.B,t.C' ],
+  [ 'continue goes past the switch to its loop', 'var v = this.B.create(); while ( q ) { v = this.B.create(); switch ( q ) { case 1: v = this.C.create(); continue; } v.both; }', 't.B' ],
+  [ 'break ends a case', 'switch ( q ) { case 1: o = this.B.create(); break; case 2: o = this.C.create(); o.both; }', 't.C' ],
+  [ 'a case without one goes on into the next', 'switch ( q ) { case 1: o = this.B.create(); case 2: o.both; }', 't.B' ],
+  [ 'each case may be the one', 'switch ( q ) { case 1: o = this.B.create(); break; default: o = this.C.create(); } o.both;', 't.B,t.C' ],
+  [ 'no case may be', 'o = this.B.create(); switch ( q ) { case 1: o = this.C.create(); } o.both;', 't.B,t.C' ],
+  [ 'catch comes after a part of the block', 'o = this.B.create(); try { o = this.C.create(); } catch ( e ) { o.both; }', 't.B,t.C' ],
+  [ 'a try that went through', 'o = this.B.create(); try { o = this.C.create(); } catch ( e ) { return; } o.both;', 't.C' ],
+  [ 'or did not', 'try { q(); } catch ( e ) { o = this.C.create(); } o.both;', 't.C' ],
+  [ 'finally runs last', 'try { o = this.B.create(); } finally { o = this.C.create(); } o.both;', 't.C' ],
+  [ 'a callback assigns a variable', 'var v = this.B.create(); l.forEach(function(x) { v = t.C.create(); }); v.both;', 't.B,t.C' ],
+  [ 'also from a list', 'var v = null; l.forEach(function(x) { [ v ] = [ t.C.create() ]; }); v.both;', 't.C' ],
+  [ 'a callback sees what is assigned after it', 'var v = null; var g = function() { v.both; }; v = this.C.create();', 't.C' ],
+  [ 'an assignment after && may have run', 'var v = this.B.create(); q && ( v = this.C.create() ); v.both;', 't.B,t.C' ],
+  [ 'in the test of an if', 'var v = null; if ( q && ( v = this.C.create() ) ) v.both;', 't.C' ],
+  [ 'in ?:', 'q ? ( o = this.B.create() ) : ( o = this.C.create() ); o.both;', 't.B,t.C' ],
+  [ '||= keeps or takes', 'var v = this.B.create(); v ||= this.C.create(); v.both;', 't.B,t.C' ],
+  [ '+= on a string is a string', "var v = ''; v += this.B.create(); v.both;", '' ],
+  [ '-= is a number', 'var v = this.B.create(); v -= this.B.create(); v.both;', '' ],
+  [ 'let is of its block', 'let v = this.B.create(); { let v = this.C.create(); } v.both;', 't.B' ],
+  [ 'and of its for', 'var v = this.B.create(); for ( let v of [ this.C.create() ] ) q(); for ( let v = this.C.create() ; q ; ) q(); v.both;', 't.B' ],
+  [ 'var is not', 'var v = this.B.create(); { var v = this.C.create(); } v.both;', 't.C' ],
+  [ 'the rest of a list is a list', 'var [ x, ...rest ] = [ this.B.create() ]; rest[0].both;', 't.B' ],
+  [ 'a pattern assigns a property', '[ this.x ] = [ this.B.create() ]; this.x.both;', 't.B' ],
+  [ 'a list no variable holds', 'q().push(this.B.create()); this.B.create().both;', 't.B' ],
+  [ 'a new value has none of the old members', 'o.x = this.B.create(); o = q; o.x.both;', '' ]
+]);
+
 section('infer — sure and not sure');
 
 r = run({ 'b.js': B, 'a.js': methods(`function f(unknown) { unknown.bName; unknown.go(); }`) });
