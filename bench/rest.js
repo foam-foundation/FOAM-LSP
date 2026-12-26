@@ -10,7 +10,7 @@
 // tracks under a project and its foam3, and how long each takes.
 //
 //   node bench/rest.js rows   <root> <out.json> [--checkout <dir>] [--shard i/n] [--cut 300] [--only a,b]
-//   node bench/rest.js rename <root> <out.json> [--checkout <dir>] [--classes 300]
+//   node bench/rest.js rename <root> <out.json> [--checkout <dir>] [--classes 300] [--ids <rename.json>]
 //   node bench/rest.js diff   <before.json,...> <after.json,...> [--show 40] [--only feature]
 //
 // --checkout is the FOAM-LSP to measure, this one by default.
@@ -153,7 +153,9 @@ function rename(root, out, checkout) {
   const ids = s.index.getAllClassIds().concat(s.index.getIndexedClassIds()).sort()
     .filter(function(id, i, all) { return all[i - 1] !== id && id.indexOf('.') !== -1; });
   const next = random(5);
-  const sample = ids.map(function(id) { return [ next(), id ]; }).sort().slice(0, +opt('--classes', 300))
+  // --ids asks the classes of an earlier run again, so two checkouts are compared on the same ones.
+  const asked = opt('--ids', '');
+  const sample = asked ? Object.keys(JSON.parse(fs.readFileSync(asked)).rows) : ids.map(function(id) { return [ next(), id ]; }).sort().slice(0, +opt('--classes', 300))
     .map(function(x) { return x[1]; });
   const real = fs.realpathSync(root), result = {}, time = { rename: [] }, failed = {};
   sample.forEach(function(id) {
