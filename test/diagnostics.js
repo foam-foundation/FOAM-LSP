@@ -1551,11 +1551,27 @@ section('Diagnostics: no warning for what cannot be known');
   });
   fs.writeFileSync(path.join(dir, 'src', 'pom.js'), "foam.POM({ name: 'p', files: [] });\n");
   roots.project = dir;
-  delete index.cache_.unlisted;
+  index.declFiles_ = index.declIndex_ = index.unlisted_ = null;
   function messages(text) {
     return diagHandler.handle(text).map(function(d) { return d.message; });
   }
   try {
+    var listedFile = index.getFilePath('foam.u2.DetailView'), readOne = index.readDeclarations_, readListed = false;
+    index.readDeclarations_ = function(f) {
+      if ( f === listedFile ) readListed = true;
+      return readOne.apply(this, arguments);
+    };
+    try {
+      test(! index.classDeclared('test.unlisted.Nowhere') && index.classDeclared('test.unlisted.Elsewhere') &&
+        ! readListed && ! index.declFiles_, 'whether a class is declared is told without reading the files a POM lists');
+    } finally {
+      index.readDeclarations_ = readOne;
+    }
+    var added = path.join(dir, 'src', 'Added.js');
+    fs.writeFileSync(added, "foam.CLASS({ package: 'test.unlisted', name: 'Added' });\n");
+    index.reindexPath(added, 'class');
+    test(index.classDeclared('test.unlisted.Added') && ! index.declFiles_, 'a save after that read shows its class');
+
     var uses = messages("foam.CLASS({\n  package: 'test.unlisted', name: 'User',\n" +
       "  extends: 'test.unlisted.Elsewhere',\n  requires: [ 'test.unlisted.Nowhere', 'test.unlisted.Life' ],\n" +
       "  tableColumns: [ 'fromParent' ],\n  properties: [\n" +
@@ -1613,7 +1629,7 @@ section('Diagnostics: no warning for what cannot be known');
       'findings are not kept from the last call for the same text');
   } finally {
     roots.project = saved;
-    delete index.cache_.unlisted;
+    index.declFiles_ = index.declIndex_ = index.unlisted_ = null;
     fs.rmSync(dir, { recursive: true, force: true });
   }
 })();

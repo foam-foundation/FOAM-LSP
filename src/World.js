@@ -14,7 +14,7 @@ foam.CLASS({
 
   constants: {
     // The lists of a model whose entries are members of the class.
-    MEMBER_LISTS: [ 'properties', 'methods', 'actions', 'listeners', 'constants', 'messages', 'values', 'imports', 'requires', 'topics', 'classes' ]
+    MEMBER_LISTS: [ 'properties', 'methods', 'actions', 'listeners', 'constants', 'messages', 'values', 'imports', 'requires', 'topics', 'classes', 'templates', 'static' ]
   },
 
   properties: [
@@ -30,6 +30,11 @@ foam.CLASS({
     {
       name: 'files_',
       factory: function() { return new Map(); }
+    },
+    {
+      name: 'copying_',
+      documentation: 'The __copyFrom__ paths being resolved: an entry may copy itself.',
+      factory: function() { return new Set(); }
     }
   ],
 
@@ -82,6 +87,19 @@ foam.CLASS({
       if ( outer ) m.outer = outer;
       out.push(m);
 
+      // Its two names are members of the classes it joins, not of itself.
+      if ( type === 'RELATIONSHIP' ) {
+        var side = function(key) {
+          var p = keys.get(key), n = p && decl.str(p.value);
+          return n ? Object.assign({ name: n, kind: 'properties' }, placeOf(p.value.start, n)) : null;
+        };
+        m.relationship = {
+          id: name ? id : decl.relationshipId(pkg, str('sourceModel'), str('targetModel'), str('forwardName')),
+          forward: side('forwardName'),
+          inverse: side('inverseName')
+        };
+      }
+
       if ( str('extends') ) m.extends = str('extends');
       var listed = function(k) {
         var p = keys.get(k);
@@ -130,6 +148,14 @@ foam.CLASS({
       });
       // ids: makes the property id, but [ 'id' ] keeps the one the class has.
       if ( keys.get('ids') && listed('ids').join() !== 'id' ) add('id', 'properties', keys.get('ids').start);
+
+      // { __copyFrom__: 'a.B.SOME_NAME' } has the name of what it copies, which is read when asked.
+      var listedProps = keys.get('properties');
+      m.copies = ( listedProps ? decl.items(listedProps.value) : [] ).map(function(el) {
+        var k = el.type === 'ObjectExpression' && decl.keys(el);
+        var from = k && ! k.get('name') && k.get('__copyFrom__');
+        return from && decl.str(from.value) && Object.assign({ from: decl.str(from.value) }, placeOf(from.value.start));
+      }).filter(Boolean);
 
       // What a member writes about its type, which Java needs for a class FOAM did not load.
       [ 'properties', 'methods', 'actions', 'listeners', 'constants' ].forEach(function(list) {
@@ -193,16 +219,45 @@ foam.CLASS({
       var paths = new Set(this.index.getRefinements(id).map(function(r) { return r.path; }));
       if ( open ) paths.add(open);
       paths.forEach(function(path) { add(path, true); });
-      return out;
+      return out.concat(this.relationshipRows_(id));
+    },
+
+    function relationshipRows_(id) {
+      /**
+       * A row for each relationship that gives the class a member, at the name the
+       * foam.RELATIONSHIP call writes. FOAM installs them on the class after its own.
+       */
+      var self = this, cls = this.index.classExists(id) && this.index.getClass(id);
+      if ( ! cls || ! cls.getOwnAxiomsByClass || ! foam.dao.Relationship ) return [];
+      return cls.getOwnAxiomsByClass(foam.dao.Relationship).flatMap(function(r) {
+        var f, written;
+        self.index.relationshipFiles(r.id).some(function(path) {
+          f = self.file(path);
+          return written = f && f.models.find(function(m) { return m.relationship && m.relationship.id === r.id; });
+        });
+        if ( ! written ) return [];
+        var members = new Map(), rel = written.relationship;
+        var add = function(end, model) {
+          if ( end && self.index.fullIdOf(model) === id ) members.set(end.name, end);
+        };
+        add(rel.forward, r.sourceModel);
+        if ( ! r.oneWay ) add(rel.inverse, r.targetModel);
+        return [ { file: f, model: { refines: id, fromRelationship: true, members: members, copies: [], mixins: [], implements: [], javaImports: [], javaSupers: [] } } ];
+      });
     },
 
     function classId(name) {
       /** The full id of a class FOAM loaded or a file declares, else null. */
       if ( ! name ) return null;
-      if ( this.index.classExists(name) ) return this.index.fullIdOf(name);
+      if ( this.index.classExists(name) ) {
+        // A class registered under a second name (foam.net.BaseHTTPRequest) is written under its own.
+        var cls = this.index.getClass(name);
+        return cls && cls.id || this.index.fullIdOf(name);
+      }
       // A class of the open file that no pom lists.
       if ( this.opened && this.opened.models.some(function(m) { return m.id === name; }) ) return name;
-      return this.index.getFilePath(name) ? name : null;
+      // A bare name is a short one here, not a demo file's class with no package.
+      return this.index.getFilePath(name) || name.indexOf('.') !== -1 && this.index.unlistedClasses_()[name] ? name : null;
     },
 
     function sources(id) {
@@ -221,8 +276,8 @@ foam.CLASS({
         if ( ! rows.length && ! cls ) { unread = true; return null; }
         var own = rows.find(function(d) { return ! d.model.refines; });
         // A class made by code has no model in a file: the registry's lists stand in.
-        if ( ! rows.length ) rows = [ { model: { members: new Map(), mixins: cls.model_.mixins, implements: cls.model_.implements,
-          earlyMixins: ( cls.model_.mixins || [] ).filter(function(x) { return x.priority > 100; }) } } ];
+        if ( cls && rows.every(function(d) { return d.model.fromRelationship; }) ) rows.unshift({ model: { members: new Map(), mixins: cls.model_.mixins, implements: cls.model_.implements,
+          earlyMixins: ( cls.model_.mixins || [] ).filter(function(x) { return x.priority > 100; }) } });
         return {
           rows: rows,
           isInterface: !! own && own.model.type === 'INTERFACE',
@@ -247,16 +302,49 @@ foam.CLASS({
     function declared_(models, name) {
       /** The declarations of `name` in these models of a class. */
       var decl = require('../lib/read/declarations');
-      var constant = /^[A-Z][A-Z0-9_]*$/.test(name), found = [];
+      var constant = /^[A-Z][A-Z0-9_]*$/.test(name), found = [], self = this;
       models.forEach(function(d) {
         var hit = d.model.members.get(name);
         // FOO_BAR is the constant of the property or action fooBar.
         if ( ! hit && constant ) d.model.members.forEach(function(e) {
           if ( ! hit && ( e.kind === 'properties' || e.kind === 'actions' || e.kind === 'constants' || e.kind === 'values' ) && decl.constantize(e.name) === name ) hit = e;
         });
-        if ( hit ) found.push(Object.assign({ state: 'yes', file: d.file, isMethod: hit.kind === 'methods' }, hit));
+        if ( ! hit ) hit = self.copied_(d.model.copies || [], name);
+        if ( hit ) found.push(Object.assign({ state: 'yes', file: d.file, isMethod: [ 'methods', 'templates', 'static' ].indexOf(hit.kind) !== -1 }, hit));
       });
       return found;
+    },
+
+    function copied_(copies, name) {
+      /** The entry among these __copyFrom__ ones whose name, or its constant, is `name`, else null. */
+      var decl = require('../lib/read/declarations'), constant = decl.constantize(name);
+      for ( var i = 0 ; i < copies.length ; i++ ) {
+        var c = copies[i], dot = c.from.lastIndexOf('.'), written = c.from.slice(dot + 1);
+        // The path ends in the constant of the copied property, or in its name.
+        if ( written !== name && written !== constant || this.copying_.has(c.from) ) continue;
+        var owner = this.classId(c.from.slice(0, dot));
+        if ( ! owner ) continue;
+        this.copying_.add(c.from);
+        try { var m = this.member(owner, written); }
+        finally { this.copying_.delete(c.from); }
+        if ( m.state === 'yes' && ( m.name === name || decl.constantize(m.name) === name ) )
+          return { name: m.name, kind: 'properties', line: c.line, column: c.column, at: c.at };
+      }
+      return null;
+    },
+
+    function constantType(id, name) {
+      /**
+       * { inst: class id } when `name` is the constant of a property or an action of
+       * the class, `OWNER` of `owner`: the property itself, not its value. Else null.
+       */
+      var m = this.member(id, name);
+      if ( m.state !== 'yes' || m.name === name || m.kind !== 'properties' && m.kind !== 'actions' ) return null;
+      var cls   = this.index.classExists(id) && this.index.getClass(id);
+      var axiom = cls && cls.getAxiomByName(m.name);
+      var type  = axiom && axiom.cls_ ? axiom.cls_.id :
+        m.propClass && ( this.classId(m.propClass) || this.classId('foam.lang.' + m.propClass) );
+      return { inst: type || ( m.kind === 'actions' ? 'foam.lang.Action' : 'foam.lang.Property' ) };
     },
 
     function member(id, name) {
@@ -299,6 +387,8 @@ foam.CLASS({
        * What the class writes about the value of a member: { inst: class id } or
        * { cls: class id }, or null when nothing is written.
        */
+      var property = this.constantType(id, name);
+      if ( property ) return property;
       var m = this.member(id, name);
       if ( m.state === 'yes' && m.kind === 'requires' ) { var r = this.classId(m.target); return r && { cls: r }; }
       if ( m.state === 'yes' && m.kind === 'classes' ) return { cls: m.owner + '.' + name };

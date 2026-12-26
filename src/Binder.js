@@ -261,7 +261,7 @@ foam.CLASS({
           var name = expr.property.name;
           if ( t.inst ) return this.world.valueType(t.inst, name);
           var m = this.world.member(t.cls, name);
-          return m.state === 'yes' && m.kind === 'values' ? { inst: t.cls } : null;
+          return m.state === 'yes' && m.kind === 'values' ? { inst: t.cls } : this.world.constantType(t.cls, name);
         }
         case 'CallExpression': {
           var c = expr.callee;

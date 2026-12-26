@@ -98,6 +98,7 @@ function listen(sockPath) {
     try {
       var changes = index.fileChanges_;
       index.buildFileIndex();
+      index.refreshDeclarations();
       var changed = index.fileChanges_ !== changes;
       if ( changed ) index.invalidateSymbolIndex_();
       var stale = index.registryStaleReason();

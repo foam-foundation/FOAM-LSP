@@ -1185,6 +1185,28 @@ section('resident daemon — what listen and the server start');
   test(dropped.child === next, 'and its exit leaves the next server running');
 }
 
+section('resident daemon — a new client reads the changed files');
+(function() {
+  var path = require('path'), os = require('os'), cp = require('child_process');
+  var dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lsp-refresh-')));
+  var script = "var p = require.resolve(" + JSON.stringify(path.join(__dirname, '..', 'src', 'server.js')) + ");" +
+    "require.cache[p] = { id: p, filename: p, loaded: true, exports: { start: function() { return { stop: function() {} }; } } };" +
+    "var nop = function() {}, said = false;" +
+    "globalThis.__foamLSPIndex__ = { snapshotRegistered: nop, buildFileIndex: nop, registryStaleReason: nop," +
+    "  reregisterChanged: nop, refreshJournals: nop, refreshDeclarations: function() { said = true; } };" +
+    "require(" + JSON.stringify(require.resolve('../src/daemon')) + ").listen(process.argv[1]);" +
+    "var net = require('net'), tries = 0;" +
+    "(function connect() {" +
+    "  var c = net.connect(process.argv[1]);" +
+    "  c.on('error', function() { if ( ++tries < 200 ) setTimeout(connect, 25); else process.exit(1); });" +
+    "  c.on('connect', function() { setTimeout(function() { process.stdout.write(String(said), function() { process.exit(0); }); }, 200); });" +
+    "})();";
+  try {
+    var said = cp.spawnSync(process.execPath, [ '-e', script, path.join(dir, 's.sock') ], { timeout: 20000, encoding: 'utf8' }).stdout;
+    test(said === 'true', 'each client of the daemon brings the declarations up to date (got ' + said + ')');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+})();
+
 section('gitWatch — which git commands move files');
 (function() {
   var os = require('os'), path = require('path'), cp = require('child_process');

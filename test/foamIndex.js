@@ -348,10 +348,14 @@ if ( index.classExists(POS_CLASS) && index.getFilePath(POS_CLASS) ) {
   test(index.resolveSymbol('String.width') && index.resolveSymbol('String.width').classId === 'foam.lang.String' && idsOf(index.resolveSymbol('String.width')).indexOf('foam.parse.String') === -1,
     'resolveSymbol: Class.member by short name leaves out the classes without that member');
   var parsed = index.resolveSymbol('String.parse');
-  test(! index.resolveSymbol('FObject').all, 'resolveSymbol: FObject is listed once, not by its short name and its id');
+  var objects = idsOf(index.resolveSymbol('FObject'));
+  test(objects.join() === 'foam.lang.FObject,foam.swift.type.FObject',
+    'resolveSymbol: foam.lang.FObject is listed once, before a class of the name that is not loaded (got ' + objects + ')');
   test(index.resolveSymbol('DetailView.noSuchMember') === null, 'resolveSymbol: a member no class of the name has gives null');
   test(index.resolveSymbol('clearProperty') === null, 'resolveSymbol: a member name alone is not a class');
-  test(! index.resolveSymbol('ProxyLogger').all, 'resolveSymbol: all leaves out a class with no known file');
+  var loggers = idsOf(index.resolveSymbol('ProxyLogger'));
+  test(loggers.join() === 'foam.core.logger.ProxyLogger,foam.log.ProxyLogger',
+    'resolveSymbol: all has the class that is not loaded too (got ' + loggers + ')');
   test(( index.resolveSymbol('AuthService') || {} ).kind === 11 && ( index.resolveSymbol('LifecycleState') || {} ).kind === 10,
     'resolveSymbol: an interface and an enum resolve by short name');
   test(index.resolveSymbol('Box.clearProperty') && ! index.resolveSymbol('Box.clearProperty').all,
@@ -1681,6 +1685,21 @@ section('FoamIndex — a save that rebuilds, repeated, broken or declared twice'
     fs.rmSync(tmpDir, { recursive: true, force: true });
     index.buildFileIndex();
   }
+})();
+
+section('FoamIndex — a POM entry whose file makes its classes in a loop');
+(function() {
+  var fsx = require('fs');
+  var dir = fsx.mkdtempSync(path.join(require('os').tmpdir(), 'foam-lsp-loop-'));
+  var file = path.join(dir, 'loop.js');
+  fsx.writeFileSync(file, "// one\n// two\n[ 'LoopA', 'LoopB' ].forEach(n => foam.CLASS({\n  package: 'lsptest.loop', name: n\n}));\n");
+  try {
+    var idx = foam.parse.lsp.FoamIndex.create();
+    idx.fileIndex_ = {}; idx.pathIndex_ = {};
+    idx.indexFileClasses_(file, [ 'js' ], path.join(dir, 'pom.js'), 'loop', fsx);
+    var id = idx.getClassForPomEntry(path.join(dir, 'pom.js'), 'loop');
+    test(id === 'lsptest.loop.LoopA' && idx.getClassLine(id) === 2, 'opens at the call, not at line 0 (got ' + id + ':' + idx.getClassLine(id) + ')');
+  } finally { fsx.rmSync(dir, { recursive: true, force: true }); }
 })();
 
 section('FoamIndex — a services.jrl edit reaches symbol search');
