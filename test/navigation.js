@@ -1269,3 +1269,54 @@ section('DefinitionHandler — a mixin installs after the class\'s own members')
   r = r && [].concat(r)[0];
   test(r && /SubDSL\.js$/.test(r.uri), 'Predicated.end is the mixin SubDSL\'s (got ' + ( r && r.uri ) + ')');
 })();
+
+// === Semantic tokens: a name is what its receiver's class says ===
+section('Semantic tokens — the receiver decides');
+(function() {
+  var text = [
+    "foam.CLASS({",
+    "  package: 'mc', name: 'Fix',",
+    "  requires: [ 'foam.parse.Suggestion' ],",
+    "  imports: [ 'userDAO' ],",
+    "  properties: [ 'title' ],",
+    "  constants: { LIMIT: 1 },",
+    "  methods: [",
+    "    function f(q) {",
+    "      var s = this.Suggestion.create();",
+    "      s.category; s.toString(); q.category;",
+    "      this.LIMIT; this.userDAO; this.TITLE;",
+    "      [ 1 ].forEach(function() { this.title; });",
+    "    },",
+    "    { name: 'g', javaCode: `",
+    "      var n = new foam.core.auth.User.Builder(x).setEmail(\"a\").build(); // note",
+    "      other.run(n);",
+    "    ` }",
+    "  ]",
+    "});"
+  ].join('\n');
+  var lines = text.split('\n');
+  var tokens = decodeTokens(foam.parse.lsp.handlers.SemanticTokenHandler.create({ index: index }).handle(text, 'file:///nowhere/mc/Fix.js').data);
+  // The token on `word` as it first stands after `before` on a line.
+  var on = function(before, word) {
+    var line = lines.findIndex(function(l) { return l.indexOf(before + word) !== -1; });
+    var col = lines[line].indexOf(before + word) + before.length;
+    var t = tokens.find(function(t) { return t.line === line && t.char === col; });
+    return t ? t.type + '/' + t.modifiers : 'none';
+  };
+  var is = function(before, word, want, label) { var got = on(before, word); test(got === want, label + ' (got ' + got + ')'); };
+  is('this.', 'Suggestion', '0/0', 'a required class');
+  is('var ', 's', '2/1', 'a variable of a written class, declared');
+  is('      ', 's', '2/2', 'and read');
+  is('s.', 'category', '2/0', 'a property of another class than the current');
+  is('s.', 'toString', '8/0', 'a method of it');
+  is('q.', 'category', 'none', 'nothing on an unknown receiver');
+  is('this.', 'LIMIT', '2/0', 'a constant');
+  is('this.', 'userDAO', '2/2', 'an import is readonly');
+  is('this.', 'TITLE', '2/0', 'the property object');
+  is('{ this.', 'title', '2/0', 'where `this` is not fixed, the current class');
+  is('new foam.core.auth.User.', 'Builder', '0/0', 'Java: a class after new is no method');
+  is(').', 'setEmail', '8/0', 'Java: a setter');
+  is(').', 'build', '8/0', 'Java: build() is a method');
+  is('other.', 'run', '8/0', 'Java: a call on an unknown receiver is a method');
+  is('; ', '// note', '5/0', 'Java: a comment');
+})();

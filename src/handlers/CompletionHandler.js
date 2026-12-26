@@ -1021,17 +1021,21 @@ foam.CLASS({
       if ( ! r.dot && prefix.trim() && ! written[1] ) return null;
       var verb = r.dot ? '' : written[1] || '', partial = written[0].toLowerCase();
       var found = this.resolver.javaBinder.membersOf(r.type);
+      // A Builder takes setters, which the class's own members name, and build().
+      var builder = r.type.builder;
       var items = [];
       var add = function(label, detail, insert, sort, kind) {
         if ( partial && label.toLowerCase().indexOf(partial) === -1 ) return;
         items.push({ label: label, kind: kind, detail: detail, documentation: detail, insertText: insert, sortText: sort });
       };
+      if ( builder ) add('build()', r.type.id, 'build()', '!build', 2);
       for ( var i = 0 ; i < found.length ; i++ ) {
         var m = found[i];
+        if ( builder && ! m.property ) continue;
         if ( m.property ) {
           var cap  = m.name.charAt(0).toUpperCase() + m.name.substring(1);
           var type = this.index.getPropertyJavaType(m.owner, m.name) || 'Object';
-          if ( verb !== 'set' ) add('get' + cap + '()', type + ' — ' + m.name, 'get' + cap + '()', '!' + m.name, 2);
+          if ( ! builder && verb !== 'set' ) add('get' + cap + '()', type + ' — ' + m.name, 'get' + cap + '()', '!' + m.name, 2);
           if ( verb !== 'get' && verb !== 'is' ) add('set' + cap + '(' + type + ')', 'void — ' + m.name, 'set' + cap + '(', '!' + m.name, 2);
         } else if ( r.dot ) {
           var call = m.kind === 'method';
