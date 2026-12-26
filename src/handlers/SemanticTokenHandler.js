@@ -20,10 +20,18 @@ foam.CLASS({
     // server.js advertises both lists as the semanticTokens legend, so a
     // token's type and modifier bits are positions in these arrays.
     TOKEN_TYPES: ['type', 'class', 'variable', 'keyword', 'string', 'comment', 'number', 'operator', 'method'],
-    // The u2 modifiers are the intents of FoamClassGrammar.U2_BUILDER_CALLS.
     // `permissioned` marks a `this.<property>` whose property needs a
     // permission to be read, written or listed (FoamIndex.isPermissioned).
-    TOKEN_MODIFIERS: ['declaration', 'readonly', 'u2Pair', 'u2Content', 'u2Styling', 'u2Reactive', 'permissioned']
+    TOKEN_MODIFIERS: ['declaration', 'readonly', 'u2Pair', 'u2Content', 'u2Styling', 'u2Reactive', 'permissioned'],
+    // The foam.u2.Element builder calls, each with the intent a reader skims for:
+    // u2Pair opens and closes a child element, u2Content puts something inside it,
+    // u2Styling changes the element itself and u2Reactive re-renders when a slot changes.
+    U2_BUILDER_CALLS: {
+      start: 'u2Pair', end: 'u2Pair',
+      add: 'u2Content', tag: 'u2Content',
+      addClass: 'u2Styling', enableClass: 'u2Styling', style: 'u2Styling', attrs: 'u2Styling',
+      dynamic: 'u2Reactive'
+    }
   },
 
   properties: [
@@ -172,27 +180,32 @@ foam.CLASS({
       /**
        * u2 builder calls in u2 view code are hard to skim: `start()` and
        * `end()` read like any other call, so where a child element opens and
-       * closes is lost among the `add()`s. Each call the grammar finds
-       * (FoamClassGrammar.collectU2Calls) becomes a method token whose
-       * modifier names its intent, so `.start(` and `.end(` share u2Pair
-       * while `.add(` gets u2Content and `.dynamic(` u2Reactive. A `this.start`
-       * that collectNameTokens_ already marked as a plain method gives way
-       * to the u2 token, since two tokens on one span are invalid.
+       * closes is lost among the `add()`s. Each of those calls becomes a method
+       * token whose modifier names its intent. A `this.start` that
+       * collectNameTokens_ already marked as a plain method gives way to the u2
+       * token, since two tokens on one span are invalid.
        */
-      var grammar = this.index.getGrammar && this.index.getGrammar();
-      if ( ! grammar ) return tokens;
-      var calls = grammar.collectU2Calls(text);
+      var calls = [], intents = this.U2_BUILDER_CALLS;
+      require('../../lib/read/outline').each(require('../../lib/read/models').read(text).root, function(node) {
+        var c = node.type === 'CallExpression' && node.callee;
+        if ( c && c.type === 'MemberExpression' && ! c.computed && Object.prototype.hasOwnProperty.call(intents, c.property.name) ) {
+          calls.push(c.property);
+        }
+      });
       if ( ! calls.length ) return tokens;
+      var lineOf = require('../../lib/read/declarations').lines(text), starts = [ 0 ];
+      for ( var i = text.indexOf('\n') ; i !== -1 ; i = text.indexOf('\n', i + 1) ) starts.push(i + 1);
       var taken = {};
-      for ( var i = 0 ; i < calls.length ; i++ ) taken[calls[i].line + ':' + calls[i].col] = true;
-      var out = tokens.filter(function(t) { return ! taken[t.line + ':' + t.char]; });
-      for ( var i = 0 ; i < calls.length ; i++ ) {
-        var c = calls[i];
-        out.push({ line: c.line, char: c.col, length: c.endPos - c.startPos,
-          type: this.TOKEN_TYPES.indexOf('method'),
-          modifiers: 1 << this.TOKEN_MODIFIERS.indexOf(c.intent) });
+      var out = calls.map(function(p) {
+        var line = lineOf(p.start);
+        taken[line + ':' + ( p.start - starts[line] )] = true;
+        return { line: line, char: p.start - starts[line], length: p.end - p.start, name: p.name };
+      });
+      for ( var i = 0 ; i < out.length ; i++ ) {
+        out[i].type      = this.TOKEN_TYPES.indexOf('method');
+        out[i].modifiers = 1 << this.TOKEN_MODIFIERS.indexOf(intents[out[i].name]);
       }
-      return out;
+      return tokens.filter(function(t) { return ! taken[t.line + ':' + t.char]; }).concat(out);
     },
 
     function collectCSSTokens_(text, model, tokens) {
@@ -213,13 +226,10 @@ foam.CLASS({
        * - !important         → operator (7)
        * - Selectors (.class) → class (1)
        */
-      var cssStr = model.css;
-      if ( ! cssStr || typeof cssStr !== 'string' ) return;
-
-      var grammar  = this.index.getGrammar && this.index.getGrammar();
-      var block    = grammar && grammar.cssBlockFor(text, model);
+      var block = require('../../lib/read/outline').stringSpan(model, 'css');
       if ( ! block ) return;
-      var cssIndex = block.startPos;
+      var cssStr   = text.substring(block.start, block.end);
+      var cssIndex = block.start;
 
       // Pre-compute line offsets
       var lineOffsets = [0];
@@ -339,11 +349,8 @@ foam.CLASS({
 
     function filterNonCodeTokens_(text, tokens) {
       /** Remove non-comment tokens (type !== 5) whose offset lands in a
-       *  comment or documentation-value span. Grammar-driven detection. */
-      var grammar = this.index.getGrammar && this.index.getGrammar();
-      if ( ! grammar || ! grammar.collectRanges ) return tokens;
-      var ranges = grammar.collectRanges(text);
-      var spans = ranges.comment.concat(ranges.documentation);
+       *  comment or documentation-value span. */
+      var spans = require('../../lib/read/outline').quietSpans(text);
       if ( spans.length === 0 ) return tokens;
       var lineOffsets = [0];
       for ( var i = 0 ; i < text.length ; i++ ) if ( text[i] === '\n' ) lineOffsets.push(i + 1);

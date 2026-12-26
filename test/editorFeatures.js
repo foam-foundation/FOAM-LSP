@@ -203,6 +203,15 @@ test(selfTypes.indexOf('4:13') !== -1 && selfTypes.indexOf('5:4') !== -1,
   'Semantic tokens: <<popup-title and ^old are each one type token (got ' + selfTypes.join(', ') + ')');
 
 
+// An interpolated css: block keeps its swatches and tokens, after a value that is code.
+var mixedCss = "foam.CLASS({\n  name: 'MixedCss',\n  constants: { T: new Date(0) },\n  css: `\n    ^ { width: ${W}px; color: #ff0000; }\n  `\n});";
+var mixedColors = foam.parse.lsp.handlers.DocumentColorHandler.create({ index: index, cssTokenResolver: cssTokenResolver, cache: cache })
+  .handle(mixedCss, 'file:///tmp/lsp-color/MixedCss.js');
+var mixedTokens = tokenLines(semanticHandler.handle(mixedCss, 'file:///tmp/lsp-color/MixedCss.js').data);
+test(mixedColors.length === 1 && mixedColors[0].range.start.line === 4 && mixedTokens.indexOf(4) !== -1,
+  'an interpolated css: block gets its swatch and its tokens: ' + JSON.stringify(mixedColors));
+
+
 // === Semantic tokens — u2 builder calls by intent (#8) ===
 //
 // In u2 view code start() and end() read like any other call, so where a
