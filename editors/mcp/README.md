@@ -110,6 +110,11 @@ MCP agent ──NDJSON──► server.js ──Content-Length JSON-RPC──►
   socket in `$TMPDIR/foam-lsp-<uid>/`, with its log beside it. Other
   `FOAM_LSP_*` variables are read by the session that starts it.
   `FOAM_LSP_NO_DAEMON=1` spawns a private LSP per session instead.
+- Diagnostics are asked for (`textDocument/diagnostic`), not waited for. A
+  request with no answer in 5 minutes (`FOAM_LSP_REQUEST_TIMEOUT_MS`; 12
+  times as long for a translation) fails,
+  the connection is dropped (a resident LSP's socket removed, so a new one
+  starts) and the next call starts over.
 - `install.sh` — resolves the project root, then writes or merges the
   chosen agent's project-scoped MCP config. JSON-config agents (Claude
   Code, Gemini, Cursor, Pi) share one merge path; Codex gets a

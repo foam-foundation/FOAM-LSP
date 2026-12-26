@@ -770,7 +770,7 @@ var done = (async function() {
     await new Promise(function(res) { dieMock.listen(0, '127.0.0.1', res); });
     var dieBase = 'http://127.0.0.1:' + dieMock.address().port;
     var dieProv = foam.parse.lsp.HttpChatProvider.create({
-      endpoints: [ dieBase ], model: 'translategemma:4b', timeoutMs: 2000 });
+      endpoints: [ dieBase ], model: 'translategemma:4b' });
     var dieDet1 = await dieProv.detect();
     test(dieDet1.available === true, 'provider death: detect() is positive while the server is up');
     if ( dieMock.closeAllConnections ) dieMock.closeAllConnections();
@@ -790,7 +790,7 @@ var done = (async function() {
     // pointless re-probe of a server known to be alive.
     await new Promise(function(res) { errMock.listen(0, '127.0.0.1', res); });
     var errProv = foam.parse.lsp.HttpChatProvider.create({
-      endpoints: [ 'http://127.0.0.1:' + errMock.address().port ], model: 'translategemma:4b', timeoutMs: 2000 });
+      endpoints: [ 'http://127.0.0.1:' + errMock.address().port ], model: 'translategemma:4b' });
     await errProv.detect();
     var errErr = null;
     try { await errProv.translate(['hi'], 'fr', 'test UI'); } catch (e) { errErr = e; }
@@ -806,7 +806,7 @@ var done = (async function() {
     await new Promise(function(res) { bodyDieMock.listen(0, '127.0.0.1', res); });
     var bodyDieProv = foam.parse.lsp.HttpChatProvider.create({
       endpoints: [ 'http://127.0.0.1:' + bodyDieMock.address().port ],
-      model: 'translategemma:4b', timeoutMs: 2000 });
+      model: 'translategemma:4b' });
     var bodyDieDet1 = await bodyDieProv.detect();
     test(bodyDieDet1.available === true, 'body-read death: detect() is positive while the server is up');
     var bodyDieErr = null;

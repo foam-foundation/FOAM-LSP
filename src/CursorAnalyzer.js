@@ -195,7 +195,8 @@ foam.CLASS({
 
     function parseRequires(text) {
       /** FALLBACK: parse the requires: array via regex when no model is available. */
-      var map = {};
+      // No prototype: a name from source may be `toString`.
+      var map = Object.create(null);
       var requiresMatch = text.match(/requires\s*:\s*\[([\s\S]*?)\]/);
       if ( ! requiresMatch ) return map;
       var regex = /['"]([a-zA-Z][\w.]+\.(\w+))(?:\s+as\s+(\w+))?['"]/g;
@@ -213,11 +214,10 @@ foam.CLASS({
       var names = [];
       var importsMatch = text.match(/imports\s*:\s*\[([\s\S]*?)\]/);
       if ( ! importsMatch ) return names;
-      var regex = /['"](\w[\w?]*)(?:\s+as\s+(\w+))?['"]/g;
+      var regex = /['"]((?:[\w.]+\s+)?\w[\w?]*(?:\s+as\s+\w+)?)['"]/g;
       var m;
       while ( ( m = regex.exec(importsMatch[1]) ) !== null ) {
-        var name = m[2] || m[1];
-        names.push(name.replace(/\?$/, ''));
+        names.push(require('../lib/importEntry')(m[1]).name);
       }
       return names;
     },
