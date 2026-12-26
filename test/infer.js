@@ -639,3 +639,15 @@ is(r, 'a.js', 'w.p', 't.L,t.M', 'two classes that inherit a name are both listed
 r = run({ 'b.js': FAMILY + [ 1, 2, 3, 4, 5 ].map(function(i) { return `foam.CLASS({ package: 't', name: 'N${i}', extends: 't.P' });`; }).join(''),
   'a.js': methods('function f(q) { var v = null; switch ( q ) { ' + [ 1, 2, 3, 4, 5 ].map(function(i) { return `case ${i}: v = t.N${i}.create(); break;`; }).join(' ') + ' } v.p; }') });
 is(r, 'a.js', 'v.p', 't.N1,t.N2,t.N3,t.N4,t.N5', 'the limit counts the classes that declare the name, here one');
+
+section('infer — names of Object.prototype');
+
+r = run({ 'b.js': B, 'a.js': a(`properties: [ { class: 'FObjectProperty', of: 't.B', name: 'b',
+    toString: function() { return ''; }, valueOf: function() { return 1; } } ],
+  methods: [ function f(o) { this.b.bName; if ( typeof o === 'constructor' ) return; this.b.go(); } ]`) });
+is(r, 'a.js', 'this.b.bName', 't.B', 'a property with a toString of its own');
+is(r, 'a.js', 'this.b.go', 't.B', 'typeof compared with such a name');
+
+r = run({ 'b.js': B, 'services.jrl': 'p({ name: "constructor", of: "t.B" })',
+  'a.js': a("imports: [ 'constructor as held' ], methods: [ function f() { this.held.find(1).then(x => x.bName); } ]") });
+is(r, 'a.js', 'x.bName', 't.B', 'a service of such a name');
