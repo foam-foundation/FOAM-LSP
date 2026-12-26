@@ -219,7 +219,7 @@ foam.CLASS({
        * foam.RELATIONSHIP call writes. FOAM installs them on the class after its own.
        */
       var self = this, cls = this.index.classExists(id) && this.index.getClass(id);
-      if ( ! cls || ! foam.dao.Relationship ) return [];
+      if ( ! cls || ! cls.getOwnAxiomsByClass || ! foam.dao.Relationship ) return [];
       return cls.getOwnAxiomsByClass(foam.dao.Relationship).flatMap(function(r) {
         var at = self.index.declaredClass(r.id), f = at && self.file(at.file);
         var written = f && f.models.find(function(m) { return m.relationship && m.relationship.id === r.id; });
