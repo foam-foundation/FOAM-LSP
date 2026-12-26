@@ -1194,7 +1194,7 @@ section('Go to definition in Java (JavaBinder)');
   check(go(forwards('Kept k = null; k.user.^getFirstName();')), 'User.js', 'firstName', "a type the class's other javaCode declares");
   check(go(model('foam.log.LogLevel.INFO.^getOrdinal();')), 'Enum.js', 'ordinal', 'an enum has what AbstractEnum has');
   check(go(model('User.^FIRST_NAME.get(who);')), 'User.js', 'firstName', 'a constant is the property');
-  check(go(model('User.FIRST_NAME.^getName();')), 'Axiom.js', 'getName', 'and its value in Java is the PropertyInfo');
+  check(go(model('User.FIRST_NAME.^getName();')), 'PropertyInfo.js', 'String getName()', 'and its value in Java is the PropertyInfo');
   check(go(model('new User.Builder(x).setNothing(1).^setFirstName("");')), 'User.js', 'firstName', 'a setter no file writes keeps the builder');
 
   var hook = "foam.CLASS({ package: 'jb', name: 'H', javaImports: [ 'foam.core.auth.User', 'foam.dao.DAO' ],\n  properties: [ { class: 'String', name: 'dao' },\n    { class: 'FObjectProperty', of: 'foam.core.auth.User', name: 'boss', javaPostSet: `CODE` } ] });";
@@ -1215,6 +1215,18 @@ section('Go to definition in Java (JavaBinder)');
 
   none(model('^return;'), 'a keyword of Java is looked up nowhere');
   none(model('x.get("^localUserDAO");'), 'a string of Java that is no class');
+  check(go(model('log("^foam.core.auth.User");')), 'User.js', 'foam.CLASS', 'a class id that is the whole string');
+  check(go(model('log("p({class:foam.core.^auth.User,id:1})");')), 'User.js', 'foam.CLASS', 'a class id inside a longer string');
+  check(go(model('log("Eq(foam.core.auth.^User.firstName, x)");')), 'User.js', 'foam.CLASS', 'and with a property after it');
+  none(model('log("Eq(foam.core.auth.User.^firstName, x)");'), 'that property is not the class');
+  none(model('log("^foam.core of User");'), 'a package in a string is no class');
+
+  // foam.INTERFACE takes a method as a signature.
+  check(go(model('foam.lang.PropertyInfo p = null;\np.^get(this);')), 'PropertyInfo.js', "'Object get(Object obj)'", 'a method written as a signature');
+  check(go(model('foam.lang.PropertyInfo p = null;\np.^compare(this, this);')), 'PropertyInfo.js', "signature: 'int compare(", 'and under signature:');
+  var signed = "foam.INTERFACE({ package: 'jb', name: 'Hands', methods: [ 'foam.core.auth.User owner(int n) throws Exception { return null; }' ] });\n";
+  check(go(signed + model('jb.Hands h = null;\nh.owner(1).^getFirstName();')), 'User.js', 'firstName', 'whose type it has');
+  check(go(model('new foam.core.app.Health().^getId();')), 'Health.js', "ids: ['hostname', 'appName']", 'ids: makes the property id');
 
   // `requires:` names a class for JavaScript; in Java the name is the class itself.
   check(go(model('^User.create();', "  requires: [ 'foam.core.auth.User' ],\n")), 'User.js', 'foam.CLASS', 'an entry of requires: does not hide the class');
