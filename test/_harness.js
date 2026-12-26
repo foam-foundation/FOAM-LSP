@@ -50,6 +50,9 @@ process.on('uncaughtException', function(e) {
   test(false, 'uncaught exception — ' + ( e && e.stack ? e.stack : e ));
 });
 
+// A server a test starts runs no inference over the checkout; test/infer.js runs its own.
+process.env.FOAM_LSP_NO_INFER = '1';
+
 var path = require('path');
 var fs = require('fs');
 var resolveFoam = require('../lib/resolveFoam');

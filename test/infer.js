@@ -247,3 +247,226 @@ r = run({ 'b.js': B, 'a.js': methods(`function f() { this.helper(this.B.create()
 is(r, 'a.js', 'p.bName', 't.B', 'with the call, the parameter has a class');
 r = run({ 'b.js': B, 'a.js': methods(`function f() { }, function helper(p) { p.bName; }`) });
 is(r, 'a.js', 'p.bName', 'guess t.B', 'with the call gone, nothing is sure any more');
+
+// ---- the run in a child process -------------------------------------------------------
+
+var cp    = require('child_process');
+var os    = require('os');
+var store = require('../lib/infer/store');
+var client = require('../lib/infer/client');
+
+function tmp() { return fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'foam-lsp-infer-test-')); }
+
+function write(root, rel, text) {
+  fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+  fs.writeFileSync(path.join(root, rel), text);
+}
+
+function git(dir, args) { cp.execFileSync('git', [ '-C', dir ].concat(args), { stdio: 'pipe' }); }
+
+// The line that hands `helper` a B stands in caller.js; its class is seen in helper.js.
+var HELPER = `foam.CLASS({ package: 't', name: 'H', methods: [ function helper(p) { p.bName; } ] });`;
+function caller(body) { return `foam.CLASS({ package: 't', name: 'A', requires: [ 't.B', 't.H' ], methods: [ function f() { ${body} } ] });`; }
+var CALL = 'this.H.create().helper(this.B.create());';
+
+function makeProject() {
+  var root = tmp();
+  write(root, 'src/foam.js', '');
+  write(root, 'src/base.js', BASE);
+  write(root, 'src/b.js', B);
+  write(root, 'src/helper.js', HELPER);
+  write(root, 'src/caller.js', caller(CALL));
+  git(root, [ 'init', '-q', '-b', 'main' ]);
+  git(root, [ 'add', '-A' ]);
+  git(root, [ '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'c' ]);
+  return root;
+}
+
+// What the client says about `p.bName` of helper.js, or of another text of it.
+function ask(c, root, text) {
+  text = text || HELPER;
+  return c.receiver(path.join(root, 'src/helper.js'), text, text.indexOf('p.bName') + 'p.bName'.length);
+}
+
+function said(answer) { return answer ? ( answer.sure ? '' : answer.why + ': ' ) + answer.classes.join() : 'nothing'; }
+
+function is_(answer, expected, message) {
+  test(said(answer) === expected, message + ( said(answer) === expected ? '' : ': ' + said(answer) ));
+}
+
+async function childCases() {
+  // These change the cache variables while their own cases run.
+  for ( var other of [ './cli', './textStore' ] ) {
+    var loaded = require.cache[require.resolve(other)];
+    if ( loaded && loaded.exports.done ) await loaded.exports.done;
+  }
+  var before = process.env.FOAM_LSP_CACHE_DIR, noCache = process.env.FOAM_LSP_NO_CACHE;
+  delete process.env.FOAM_LSP_NO_CACHE;
+  var clients = [], logs = [], roots = [];
+  var start = function(root, opt) {
+    var c = client(Object.assign({ root: root, retryMs: 100, log: function(t) { logs.push(t); } }, opt));
+    clients.push(c);
+    return c;
+  };
+  var project_ = function() {
+    process.env.FOAM_LSP_CACHE_DIR = tmp();
+    var root = makeProject();
+    roots.push(root, process.env.FOAM_LSP_CACHE_DIR);
+    return root;
+  };
+  // Node may exit while only an unref'd child is left to wait for.
+  var alive = setInterval(function() {}, 1000);
+
+  try {
+    section('infer — a run, and what a second start does');
+    var root = project_(), c = start(root);
+    var started = c.start();
+    await started;
+    await c.idle();
+    is_(ask(c, root), 't.B', 'the run in the child gives the answer');
+    test(c.runs() === 1, 'it took one run');
+
+    var second = start(root);
+    await second.start();
+    await second.idle();
+    test(second.runs() === 0, 'a second start with nothing changed starts no run');
+    is_(ask(second, root), 't.B', 'and answers from the stored result');
+
+    section('infer — edits');
+    is_(ask(second, root, '// a comment\n' + HELPER), 't.B', 'an unsaved text has its own rows at once');
+
+    write(root, 'src/caller.js', '// a comment\n' + caller(CALL));
+    await second.changed(path.join(root, 'src/caller.js'));
+    test(second.runs() === 0, 'a saved comment changes no fact and starts no run');
+
+    write(root, 'src/caller.js', caller(''));
+    await second.changed(path.join(root, 'src/caller.js'));
+    is_(ask(second, root), 'still computing: t.B', 'a deleted call leaves the other file unsure');
+    await second.idle();
+    is_(ask(second, root), 'a guess: t.B', 'after the run the class it gave is gone');
+
+    write(root, 'src/caller.js', caller('this.H.create().helper(this.B.create().next);'));
+    await second.changed(path.join(root, 'src/caller.js'));
+    await second.idle();
+    is_(ask(second, root), 'nothing', 'a changed call is followed: a C has no bName');
+    write(root, 'src/caller.js', caller(''));
+    await second.changed(path.join(root, 'src/caller.js'));
+    await second.idle();
+    write(root, 'src/more.js', `foam.CLASS({ package: 't', name: 'M', requires: [ 't.B', 't.H' ], methods: [ function f() { ${CALL} } ] });`);
+    await second.changed(path.join(root, 'src/more.js'));
+    await second.idle();
+    is_(ask(second, root), 't.B', 'a new file is read');
+    fs.rmSync(path.join(root, 'src/more.js'));
+    await second.changed(path.join(root, 'src/more.js'));
+    await second.idle();
+    is_(ask(second, root), 'a guess: t.B', 'and a deleted one is forgotten');
+
+    write(root, 'src/caller.js', caller(CALL));
+    var saving = second.changed(path.join(root, 'src/caller.js'));
+    write(root, 'src/caller.js', caller(CALL + ' 1;'));
+    await saving;
+    await second.changed(path.join(root, 'src/caller.js'));
+    await second.idle();
+    is_(ask(second, root), 't.B', 'a save during a run is followed by one more');
+
+    section('infer — two sessions at once');
+    root = project_();
+    var one = start(root), two = start(root);
+    await Promise.all([ one.start(), two.start() ]);
+    await Promise.all([ one.idle(), two.idle() ]);
+    is_(ask(one, root), 't.B', 'the session that ran has the answer');
+    is_(ask(two, root), 't.B', 'the one that found the lock taken has it too');
+
+    section('infer — what goes wrong');
+    root = project_();
+    var script = path.join(root, '..', path.basename(root) + '-child.js');
+    roots.push(script);
+    var broken = async function(body, opt) {
+      fs.writeFileSync(script, body);
+      logs.length = 0;
+      var c = start(root, Object.assign({ child: script }, opt));
+      await c.start();
+      await c.idle();
+      return c;
+    };
+    c = await broken('console.error("boom"); process.exit(1);');
+    test(/run exited 1\nboom/.test(logs.join()) && ask(c, root) === null, 'a child that dies leaves a log line and no answer');
+    c = await broken('process.kill(process.pid, "SIGKILL");');
+    test(/run ended by SIGKILL/.test(logs.join()), 'so does one that is killed');
+    c = await broken('setInterval(function() {}, 1000);', { deadlineMs: 100, graceMs: 100 });
+    test(/run killed, not done in 100 ms/.test(logs.join()), 'a child that hangs is killed at the deadline');
+    c = await broken(`require('fs').writeFileSync(${JSON.stringify(store.fileOf(root, 'rows'))}, '{ half');`);
+    test(/left no result/.test(logs.join()) && ask(c, root) === null, 'a result that cannot be read is not used');
+    c = start(root);
+    await c.start();
+    await c.idle();
+    is_(ask(c, root), 't.B', 'and the next run replaces it');
+
+    var rows = store.fileOf(root, 'rows'), data = JSON.parse(fs.readFileSync(rows));
+    data.version = 'older';
+    data.rows = {};
+    fs.writeFileSync(rows, JSON.stringify(data));
+    c = start(root);
+    await c.start();
+    await c.idle();
+    test(c.runs() === 1, 'a result of other code is not read');
+    is_(ask(c, root), 't.B', 'and is made again');
+
+    fs.writeFileSync(store.fileOf(root, 'facts'), '{ half');
+    c = start(root);
+    await c.start();
+    is_(ask(c, root, '//\n' + HELPER), 'nothing', 'broken facts leave an edited file without an answer');
+    write(root, 'src/caller.js', caller(''));
+    await c.changed(path.join(root, 'src/caller.js'));
+    await c.idle();
+    is_(ask(c, root), 'a guess: t.B', 'and a save makes them again');
+
+    // A lock whose holder is gone.
+    var gone = cp.spawnSync(process.execPath, [ '-e', '' ]).pid;
+    fs.writeFileSync(store.lockFile(), JSON.stringify({ pid: gone, until: Date.now() + 60000 }));
+    test(store.lock(1000), 'the lock of a dead process is taken over');
+    test(! store.lock(1000), 'the lock of a live one is not');
+    store.unlock();
+    fs.writeFileSync(store.lockFile(), JSON.stringify({ pid: process.pid, until: Date.now() - 1 }));
+    test(store.lock(1000), 'nor kept past its deadline');
+    store.unlock();
+  } finally {
+    clearInterval(alive);
+    clients.forEach(function(c) { c.stop(); });
+    roots.forEach(function(r) { fs.rmSync(r, { recursive: true, force: true }); });
+    if ( before === undefined ) delete process.env.FOAM_LSP_CACHE_DIR; else process.env.FOAM_LSP_CACHE_DIR = before;
+    if ( noCache !== undefined ) process.env.FOAM_LSP_NO_CACHE = noCache;
+  }
+}
+
+// ---- definition asks it -----------------------------------------------------------------
+
+function definitionCases() {
+  section('infer — definition asks for a receiver no class is written for');
+  var handler = h.defHandler, binder = handler.binder;
+  var text = `foam.CLASS({ package: 't', name: 'Z', methods: [ function f(sink) { sink.array; this.g(function() { this.array; }); } ] });`;
+  var row = function(answer, snippet) {
+    binder.infer = { receiver: function() { return answer; } };
+    return binder.at(text, text.indexOf(snippet) + snippet.length - 1, '/tmp/z.js');
+  };
+  var sure = function(classes) { return { classes: classes, sure: true, why: null }; };
+  var r = row(sure([ 'foam.dao.ArraySink' ]), 'sink.array');
+  test(r.sure && r.symbol.id === 'foam.dao.ArraySink' && !! binder.place(r.symbol), 'a sure class opens its member');
+  r = row({ classes: [ 'foam.dao.ArraySink' ], sure: false, why: 'a guess' }, 'sink.array');
+  test(! r.sure && r.why === 'a guess', 'a guess is never sure');
+  r = row({ classes: [], sure: false, why: 'still computing' }, 'sink.array');
+  test(! r.sure && r.why === 'still computing', 'a run going on is said');
+  r = row(sure([ 'foam.dao.ArraySink', 'foam.lang.FObjectArray' ]), 'sink.array');
+  test(r.sure && r.symbol.id === 'foam.dao.ArraySink', 'a class without the member does not count');
+  r = row(sure([ 'foam.lang.FObject' ]), 'sink.array');
+  test(! r.sure && r.why === 'receiver unknown', 'no class with the member leaves the receiver unknown');
+  r = row({ classes: [ 'foam.dao.ArraySink' ], sure: false, why: 'a guess' }, 'this.array');
+  test(r.why === 'this unknown', 'a guess leaves an unknown this to the word rules');
+  r = row(sure([ 'foam.dao.ArraySink' ]), 'this.array');
+  test(r.sure, 'a sure answer does not');
+  binder.infer = null;
+}
+
+definitionCases();
+
+module.exports = { done: childCases() };
