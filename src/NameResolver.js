@@ -148,6 +148,7 @@ foam.CLASS({
       if ( name.kind === 'key' ) return null;
       if ( name.kind === 'other' ) return { rules: true };
       var answer = this.current_(text, position, uri) || {};
+      if ( name.kind === 'filled' && ! ( answer.id && this.binder.hasMember(answer.id, answer.member.split('$')[0]) ) ) return { local: true, id: null };
       answer.rules = true;
       return answer;
     },

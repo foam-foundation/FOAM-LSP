@@ -891,7 +891,9 @@ foam.CLASS({
       if ( ctx.self ) ids.push(ctx.self);
       for ( var k = 0 ; k < ids.length ; k++ ) {
         var hit = this.lookup_(ids[k], name, true, argc, new Set()) || this.liveMember_(ids[k], name, true);
-        if ( hit ) return { symbol: { id: hit.id, member: hit.name }, place: hit.place, type: hit.type };
+        // A function only JavaScript has gives way to the static import Java calls.
+        var brought = hit && ! hit.place && this.static_(ctx, name, true, argc);
+        if ( hit ) return brought || { symbol: { id: hit.id, member: hit.name }, place: hit.place, type: hit.type };
       }
       return this.static_(ctx, name, true, argc);
     },

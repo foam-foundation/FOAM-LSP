@@ -314,7 +314,7 @@ foam.CLASS({
 
     function memberHover_(name, text, position) {
       var id = name.id, member = name.member;
-      if ( member.length > 1 && member.endsWith('$') ) member = member.slice(0, -1);
+      if ( member.length > 1 && member.endsWith('$') && ! this.index.getMethods(id).some(function(m) { return m.name === member; }) ) member = member.slice(0, -1);
       var markdown = function(value) { return { contents: { kind: 'markdown', value: value } }; };
       var line = text.split('\n')[position.line] || '';
       var word = this.analyzer.getSegmentAtPosition(text, position) || member;

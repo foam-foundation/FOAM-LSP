@@ -531,6 +531,10 @@ test(relPropHover(7, 6).indexOf('Property docstring') !== -1,
 var relArg = relPropHover(8, 27);
 test(relArg.indexOf('**firstName**') !== -1 && relArg.indexOf('String') !== -1,
   'targetProperty: an expression argument hovers as the target model\'s property');
+var relFilled = hoverHandler.handle(relHoverSrc.replace('expression: function(firstName) { return firstName; }', 'visibility: function(firstName) {}'),
+  { line: 8, character: 27 }, 'file:///rel/HoverRel.js');
+test(!! relFilled && relFilled.contents.value.indexOf('**firstName**') !== -1,
+  'targetProperty: a filled argument hovers as the target model\'s property');
 
 
 // === byName hover answers about the member, not the whole class ===
@@ -819,7 +823,7 @@ section('HoverHandler — members FOAM fills by name');
 (function() {
   foam.CLASS({ package: 'foam.parse.lsp.test', name: 'Mixed', properties: [ 'mixedIn' ] });
   foam.CLASS({ package: 'foam.parse.lsp.test', name: 'Filled', extends: 'foam.dao.ProxyDAO', mixins: [ 'foam.parse.lsp.test.Mixed' ],
-    properties: [ { class: 'String', name: 'label' } ] });
+    properties: [ { class: 'String', name: 'label' } ], methods: [ function getTitle$() {} ] });
   foam.ENUM({ package: 'foam.parse.lsp.test', name: 'Colored', properties: [ { class: 'String', name: 'background' } ], values: [ { name: 'A' } ] });
   // `|` marks the cursor.
   var hover = function(body, handler) {
@@ -836,7 +840,14 @@ section('HoverHandler — members FOAM fills by name');
   has(hover(props.replace('[ {', "[ 'ok', {") + "} ],\n  actions: [ { name: 'go', isAvailable: async function(la|bel) {} } ]"), '**label**', 'filled: isAvailable');
   has(hover(props + "} ],\n  actions: [ { name: 'go', isEnabled: function(dele|gate) {} } ]"), '**delegate**', 'filled: a member only the loaded class writes');
   test(hover(props + "validateObj: function(noSuch|Name) {} } ]") === null, 'filled: a name that is no member says nothing');
+  [ 'internalIsAvailable', 'internalIsEnabled' ].forEach(function(key) {
+    has(hover(props + "} ],\n  actions: [ { name: 'go', " + key + ": function(la|bel) {} } ]"), '**label**', 'filled: ' + key);
+  });
   has(hover("  methods: [ function f() { this.dele|gate; } ]"), '**delegate**', 'this.x of a member the class inherits');
+  has(hover("  mixins: [ 'foam.parse.lsp.test.Mixed', 'foam.parse.lsp.test.Gone' ],\n  methods: [ function f() { this.mixed|In; } ]"), 'mixedIn', 'this.x where another mixin is not loaded');
+  has(hover("  methods: [ function getTitle$() {}, function f() { this.getTi|tle$(); } ]"), 'getTitle$(', 'a method whose name ends in $');
+  has(hover(props + "} ],\n  methods: [ function f() { this.la|bel$.sub(null); } ]"), '**label**', 'x$ is the property x');
+  test(hover("  requires: [ 'foam.core.auth.User' ],\n  methods: [ function f() { this.User.i|d; } ]") === null, 'a property of instances is no member of the class');
 
   has(hover("  mixins: [ 'foam.parse.lsp.test.Mixed' ],\n  methods: [ function f() { this.mixed|In; } ]"), 'mixedIn', 'this.x of a member a mixin adds');
   [ 'constructor', 'valueOf', '__proto__' ].forEach(function(name) {
@@ -845,6 +856,11 @@ section('HoverHandler — members FOAM fills by name');
     try { got = hover("  methods: [ function f() { var o = function() { this." + name.slice(0, 2) + "|" + name.slice(2) + "(); }; } ]"); } catch ( e ) { got = e.message; }
     test(got === null, 'nor a short name of requires: ' + name + ' (got ' + got + ')');
   });
+  var binder = foam.parse.lsp.Binder.create({ index: index });
+  [ 'valueOf', 'constructor' ].forEach(function(name) {
+    test(binder.hasMember('foam.core.auth.User', name) === false, 'hasMember: ' + name + ' of Object is no member');
+  });
+  test(binder.hasMember('foam.core.auth.User', 'email') === true, 'hasMember: email is one');
   var sig = foam.parse.lsp.handlers.SignatureHelpHandler.create({ index: index, cache: cache });
   var call = "foam.CLASS({\n  package: 'foam.parse.lsp.test', name: 'Filled',\n  methods: [ function f() { var o = function() { this.hasOwnProperty(); }; } ]\n});";
   var help = sig.handle(call, { line: 2, character: call.split('\n')[2].indexOf('hasOwnProperty(') + 15 }, 'file:///tmp/Filled.js');

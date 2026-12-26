@@ -816,6 +816,35 @@ section('Go to definition in Java (JavaBinder)');
     "  { name: 'run', javaCode: `^only(null);` } ] });", 'nor a method declared with args and no javaCode');
   check(go(mixed('new User().^toString();')), 'refinements.js', "name: 'toString'", 'toString is where Java declares it');
 
+  // Only a loaded class has the functions Expressions gives it.
+  var loaded = "foam.CLASS({ package: 'foam.core.auth', name: 'Group', javaImports: [ 'static foam.mlang.MLang.EQ' ], methods: [ { name: 'run', javaCode: `^EQ(null, null);` } ] });";
+  check(go(loaded), 'MLang.java', 'EQ(Object', 'the static import is meant, not the JavaScript function of that name');
+
+  // ids: [ 'id' ] keeps the id the class has.
+  check(go(model('^getId();', "  extends: 'foam.core.auth.User',\n  ids: [ 'id' ],\n")), 'User.js', "name: 'id'", 'an inherited id is not on the ids: line');
+
+  // A method that implements a signature takes its parameters from it.
+  var greets = "foam.INTERFACE({ package: 'jb', name: 'Greets', methods: [ 'void greet(foam.core.auth.User u)', 'void ping()' ] });\n" +
+    "foam.CLASS({ package: 'jb', name: 'Fix', implements: [ 'jb.Greets' ], methods: [ { name: 'greet', javaCode: `u.^getFirstName();` } ] });";
+  check(go(greets), 'User.js', 'firstName', 'a parameter has the type the signature writes');
+  test(defHandler.binder.world.readArgs(undefined).length === 0, 'no written args are none');
+
+  // Members that only one rule finds.
+  var beside = function(decl, code) { return decl + '\n' + model(code); };
+  check(go(beside("foam.INTERFACE({ package: 'jb', name: 'Bare', methods: [ { name: 'ping' } ] });", 'jb.Bare b = null;\nb.^ping();')),
+    'Fix.js', "name: 'ping'", "an interface's method need say nothing for Java");
+  var written = "foam.CLASS({ package: 'jb', name: 'Written', methods: [ { name: 'coded', javaCode: '' }, { name: 'open', abstract: true } ] });";
+  [ 'coded', 'open' ].forEach(function(name) {
+    check(go(beside(written, 'jb.Written w = null;\nw.^' + name + '();')), 'Fix.js', "name: '" + name + "'",
+      'javaCode: and abstract: say a method is in Java: ' + name);
+  });
+  check(go(model('new User().^getNotificationSettings(x);')), 'Relationships.js', "forwardName: 'notificationSettings'",
+    "the source side of a relationship is its forwardName");
+  var siblings = "  classes: [ { name: 'One', methods: [ { name: 'go', javaCode: `^Two t = null;` } ] }, { name: 'Two' } ],\n";
+  check(go(model('', siblings)), 'Fix.js', "name: 'Two'", 'a class under classes: names its siblings');
+  var boss = "  imports: [ { key: 'boss', name: 'boss', type: 'foam.core.auth.User' } ],\n";
+  check(go(model('getBoss().^getFirstName();', boss)), 'User.js', 'firstName', 'an import written as an object has its type');
+
   // Declarations.
   check(go(model('Object o = null;\nif ( o instanceof User title && ^title.getId() > 0 ) return;')), 'Fix.js', 'instanceof User title', 'a pattern variable');
   check(go(model('Object o = null;\nif ( ! ( o instanceof final User title ) ) return;\n^title.getId();')), 'Fix.js', 'User title', 'and after a negated test');
@@ -823,6 +852,13 @@ section('Go to definition in Java (JavaBinder)');
   check(go(model('for ( int i = 0, title = 2 ; i < ^title ; i++ ) ;')), 'Fix.js', 'int i = 0, title', 'the same in a for');
   check(go(model('int i = new java.util.HashMap<String, User, Object>().size();\nObject o = ^User.FIRST_NAME;')), 'User.js', 'foam.CLASS', 'a comma between type arguments starts no name');
   check(go(model('switch ( 1 ) { case ^title -> run(); }')), 'Fix.js', "name: 'title'", 'a switch label is no lambda parameter');
+  [ '"a"', "'a'", '1', '-1' ].forEach(function(label) {
+    check(go(model('switch ( x ) { case ' + label + ', ^title -> run(); }')), 'Fix.js', "name: 'title'",
+      'a label after ' + label + ' is no lambda parameter');
+  });
+  var compared = 'int n = 0, m = 1, limit = 2;\nif ( n < m && n > ';
+  check(go(model(compared + '^limit ) return;')), 'Fix.js', 'int n = 0', 'two comparisons joined by && are no generic type');
+  check(go(model(compared + '(who).^getFirstName().length() ) return;')), 'User.js', 'firstName', 'and what follows them is read');
   check(go(model('{ User title = null; }\n^title.toString();')), 'Fix.js', "name: 'title'", 'a local ends with its block');
 
   var refined = "foam.CLASS({ package: 'jb', name: 'Fix', methods: [ { name: 'run', javaCode: `^User u;` } ] });\n" +

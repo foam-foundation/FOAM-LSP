@@ -1732,3 +1732,19 @@ test(diagHandler.handle("foam.CLASS({\n  package: 'test.css', name: 'Tags',\n  c
   "  methods: [ function render() { this.start('tr').addClass('label').end(); } ]\n});")
   .filter(function(d) { return /Unused CSS class/.test(d.message); }).length === 2,
   'CSS: a tag name or a plain addClass() is not a use');
+
+// An import written with its type, on a class FOAM did not load.
+(function() {
+  var src = "foam.CLASS({\n  package: 'test.imp', name: 'Typed',\n  imports: [ 'foam.core.auth.AuthService auth?' ],\n" +
+    "  properties: [ { name: 'can', expression: function(auth) { return !! auth; } } ],\n" +
+    "  methods: [ function f() { this.auth; } ]\n});";
+  test(! diagHandler.handle(src).some(function(d) { return d.message.indexOf("'auth' does not exist") !== -1; }),
+    'a typed import is a name an expression may take');
+  var data = semanticHandler.handle(src).data, line = 0, column = 0, found = false;
+  for ( var i = 0 ; i < data.length ; i += 5 ) {
+    column = data[i] ? data[i + 1] : column + data[i + 1];
+    line += data[i];
+    if ( line === 4 && column === src.split('\n')[4].indexOf('auth') && data[i + 2] === 4 && data[i + 4] === 2 ) found = true;
+  }
+  test(found, 'this.<typed import> is coloured as an import');
+})();
