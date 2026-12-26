@@ -958,7 +958,9 @@ section('SignatureHelpHandler — the call under the cursor');
         classExists: function(id) { return index.classExists(id); },
         resolvePropertyTypeClassId: function(c, n) { return c === 'x.Y' && n === 'dao' ? 'foam.dao.DAO' : null; },
         getMethodReturnType: function(c, n) { return index.getMethodReturnType(c, n); } },
-      cache: cache });
+      cache: cache,
+      // The names are read by the real classes; the fake index above has the methods.
+      resolver: foam.parse.lsp.NameResolver.create({ index: index, cache: cache }) });
     var r = handler.handle(src.replace('▮', ''), { line: p.length - 1, character: p[p.length - 1].length });
     return r ? r.signatures[0].label + ' @' + r.activeParameter : null;
   };

@@ -836,7 +836,9 @@ foam.CLASS({
       if ( found.isClass ) return this.classRow_(ctx, i, found.isClass);
       if ( found.why ) return this.row_(ctx, i, { member: name }, null, found.why);
       var symbol = found.symbol || { id: found.id, member: found.name };
-      return this.row_(ctx, i, symbol, found.place, found.place ? undefined : 'no written place');
+      var row = this.row_(ctx, i, symbol, found.place, found.place ? undefined : 'no written place');
+      row.type = found.type;
+      return row;
     },
 
     function resolve_(ctx, i) {
@@ -848,7 +850,9 @@ foam.CLASS({
       if ( declared ) {
         var cls = declared.cls ? ctx.ids.get(declared.cls) : ctx.self;
         var local = declared.kind === 'local' || declared.kind === 'param';
-        return this.row_(ctx, i, local ? { id: cls, local: name } : { id: cls, member: name }, this.declPlace_(ctx, i));
+        var row = this.row_(ctx, i, local ? { id: cls, local: name } : { id: cls, member: name }, this.declPlace_(ctx, i));
+        if ( declared.kind !== 'method' ) row.type = this.declType_.bind(this, ctx, declared);
+        return row;
       }
       var own = ctx.u.types.find(function(t) { return t.at === i; });
       if ( own ) return this.row_(ctx, i, { id: ctx.ids.get(own) }, this.declPlace_(ctx, i));

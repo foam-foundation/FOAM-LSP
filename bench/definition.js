@@ -347,7 +347,7 @@ function score(rows, old, now, outDir) {
 
 // ----
 
-if ( require.main !== module ) module.exports = { boot: boot, hash: hash };
+if ( require.main !== module ) module.exports = { boot: boot, hash: hash, judge: judge };
 else {
   const argv = process.argv.slice(2);
   if ( argv[0] === '--positions' ) positions(argv[1], argv[2], +argv[3], argv[4]);

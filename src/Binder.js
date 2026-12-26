@@ -35,6 +35,16 @@ foam.CLASS({
   methods: [
     function at(text, offset, path) {
       /** The row of the name at `offset` of the file at `path`, or null when there is no FOAM name there. */
+      var nodes = this.nodesAt_(text, offset, path);
+      var node = nodes[nodes.length - 1], parent = nodes[nodes.length - 2];
+      if ( node.type === 'Literal' && typeof node.value === 'string' ) return this.string_(nodes);
+      if ( node.type !== 'Identifier' || ! parent ) return null;
+      if ( parent.type === 'MemberExpression' && parent.property === node && ! parent.computed ) return this.memberAccess_(nodes);
+      if ( parent.type === 'Property' && parent.key === node ) return this.key_(nodes);
+      return null;
+    },
+
+    function nodesAt_(text, offset, path) {
       // A request with no file has a name of its own, so the text's classes are still read.
       path = path || '(open file)';
       if ( ! this.last_ || this.last_.text !== text || this.last_.path !== path ) {
@@ -42,13 +52,41 @@ foam.CLASS({
         this.last_.path = path;
       }
       this.world.opened = this.last_;
-      var nodes = require('../lib/read/tree').at(this.last_.root, offset);
+      return require('../lib/read/tree').at(this.last_.root, offset);
+    },
+
+    function nameAt(text, offset, path) {
+      /**
+       * What a name that at() gives no row is, as { kind, id }:
+       * 'local' a variable or parameter, with the class written for it in `id` or null;
+       * 'bound' a parameter FOAM fills with the property of that name;
+       * 'declared' a member being written, or a string;
+       * 'key' a key of some other object; 'other' anything else.
+       */
+      var nodes = this.nodesAt_(text, offset, path);
       var node = nodes[nodes.length - 1], parent = nodes[nodes.length - 2];
-      if ( node.type === 'Literal' && typeof node.value === 'string' ) return this.string_(nodes);
-      if ( node.type !== 'Identifier' || ! parent ) return null;
-      if ( parent.type === 'MemberExpression' && parent.property === node && ! parent.computed ) return this.memberAccess_(nodes);
-      if ( parent.type === 'Property' && parent.key === node ) return this.key_(nodes);
-      return null;
+      if ( node.type === 'Literal' && typeof node.value === 'string' ) return { kind: 'declared' };
+      if ( node.type !== 'Identifier' || ! parent ) return { kind: 'other' };
+      if ( parent.type === 'MemberExpression' && parent.property === node && ! parent.computed ) return { kind: 'other' };
+      var model = this.modelAt_(nodes);
+      if ( parent.type === 'Property' && parent.key === node ) {
+        var method = model && /Function/.test(parent.value.type) && this.isMemberFunction_(nodes.slice(0, -1).concat(parent.value), nodes.length - 1, model);
+        return { kind: method ? 'declared' : 'key' };
+      }
+      if ( /Function/.test(parent.type) && parent.id === node )
+        return { kind: model && this.isMemberFunction_(nodes, nodes.length - 2, model) ? 'declared' : 'other' };
+      for ( var i = nodes.length - 2 ; i >= 0 ; i-- ) {
+        var fn = nodes[i];
+        if ( ! /Function|Program/.test(fn.type) ) continue;
+        var param = ( fn.params || [] ).some(function(p) { return p.type === 'Identifier' && p.name === node.name; });
+        if ( ! param && ! this.declared_(fn, node.name) ) continue;
+        var up = nodes[i - 1], call = up && up.type === 'CallExpression' && up.callee.property;
+        if ( param && up && ( up.type === 'Property' && up.key.name === 'expression' || call && this.SAME_THIS_CALLS.indexOf(call.name) !== -1 ) )
+          return { kind: 'bound' };
+        var t = this.local_(node, nodes, new Set());
+        return { kind: 'local', id: t && ( t.inst || t.cls ) || null };
+      }
+      return { kind: 'other' };
     },
 
     function row_(node, symbol, role, why) {

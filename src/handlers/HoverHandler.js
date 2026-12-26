@@ -13,7 +13,7 @@ foam.CLASS({
     'foam.parse.lsp.FoamIndex',
     'foam.parse.lsp.FileModelCache',
     'foam.parse.lsp.CursorAnalyzer',
-    'foam.parse.lsp.TypeTracker'
+    'foam.parse.lsp.NameResolver'
   ],
 
   constants: {
@@ -53,8 +53,9 @@ foam.CLASS({
     },
     {
       class: 'FObjectProperty',
-      of: 'foam.parse.lsp.TypeTracker',
-      name: 'typeTracker'
+      of: 'foam.parse.lsp.NameResolver',
+      name: 'resolver',
+      factory: function() { return this.NameResolver.create({ index: this.index, cache: this.cache }); }
     },
     {
       class: 'FObjectProperty',
@@ -71,7 +72,9 @@ foam.CLASS({
 
   methods: [
     function handle(text, position, opt_uri) {
-      if ( this.fileClassifier.classify(opt_uri || '', text) !== 'class' ) return null;
+      // A .java file is no FOAM class file, and every name in it is Java's.
+      var isJava = /\.java$/.test(opt_uri || '');
+      if ( ! isJava && this.fileClassifier.classify(opt_uri || '', text) !== 'class' ) return null;
 
       var word = this.analyzer.getDottedWordAtPosition(text, position);
       if ( ! word ) return null;
@@ -79,7 +82,7 @@ foam.CLASS({
       // F1: suppress hover inside comments and documentation values. Detection
       // is grammar-driven via collectRanges (no regex). The documentation KEY
       // sits before its value span, so axiom-key hover is unaffected.
-      var grammar = this.index.getGrammar && this.index.getGrammar();
+      var grammar = ! isJava && this.index.getGrammar && this.index.getGrammar();
       if ( grammar && grammar.collectRanges ) {
         var hoverOffset = this.analyzer.positionToOffset(text, position);
         var ncRanges = grammar.collectRanges(text);
@@ -88,6 +91,9 @@ foam.CLASS({
           return null;
         }
       }
+
+      var name = this.resolver.at(text, position, opt_uri);
+      if ( isJava || name && name.java ) return name ? this.javaHover_(name, text, position) : null;
 
       // Inside a string literal, only the WHOLE string may be a reference. A
       // sub-word of a label like 'Reset Password' must not resolve to a type
@@ -115,10 +121,6 @@ foam.CLASS({
       var axiomKeyHover = this.axiomKeyHover_(text, position);
       if ( axiomKeyHover ) return axiomKeyHover;
 
-      // Try Java block hover — getters, variables, type references inside javaCode
-      var javaHover = this.javaBlockHover_(text, position, opt_uri);
-      if ( javaHover ) return javaHover;
-
       // Try CSS block hover — $tokens and ^myClass references
       var cssHover = this.cssBlockHover_(text, position, opt_uri);
       if ( cssHover ) return cssHover;
@@ -129,6 +131,10 @@ foam.CLASS({
       // selector or Java identifier is a coincidence, not a reference.
       var blockCtx = this.analyzer.getBacktickBlockContext(text, position);
       if ( blockCtx ) return null;
+
+      // What is left is what the binders say the name is.
+      if ( ! name ) return null;
+      if ( ! name.rules ) return this.nameHover_(name, text, position);
 
       // Try as class ID (full path like foam.lang.FObject)
       if ( this.index.classExists(word) ) {
@@ -149,95 +155,12 @@ foam.CLASS({
         }
       }
 
-      // Get the specific segment under cursor (not the full dotted chain)
-      var segment = this.analyzer.getSegmentAtPosition(text, position);
-
       // Try as short name from requires via model
-      if ( segment ) {
-        var resolved = this.resolveFromModel_(text, position, segment, opt_uri);
-        if ( resolved ) {
-          return this.buildClassHover(resolved);
-        }
-        // No regex fallback — resolveFromModel_ already consults the cached
-        // model's requires axiom. If that misses, there's nothing left to try.
-      }
+      var segment = this.analyzer.getSegmentAtPosition(text, position);
+      var resolved = segment && this.resolveFromModel_(text, position, segment, opt_uri);
+      if ( resolved ) return this.buildClassHover(resolved);
 
-      // Try as typed variable (var x = this.Foo.create())
-      if ( segment && this.typeTracker ) {
-        var model = this.cache.getModelAt(opt_uri || '', text, position.line);
-        var varType = this.typeTracker.resolveVariableType(text, position, segment, model, this.index);
-        if ( varType ) {
-          return this.buildClassHover(varType);
-        }
-      }
-
-      // Try as property on a typed variable: testvar.breadcrumbTitle
-      // word = 'testvar.breadcrumbTitle', segment = 'breadcrumbTitle'
-      if ( segment && word && word.indexOf('.') !== -1 && this.typeTracker ) {
-        var parts = word.split('.');
-        var varName = parts[0];
-        var propName = parts[parts.length - 1];
-        if ( varName !== 'this' && varName !== 'foam' ) {
-          var model = this.cache.getModelAt(opt_uri || '', text, position.line);
-          var varType = this.typeTracker.resolveVariableType(text, position, varName, model, this.index);
-          if ( varType ) {
-            var propDoc = this.index.getPropertyDoc(varType, propName);
-            if ( propDoc ) {
-              return { contents: { kind: 'markdown', value: propDoc } };
-            }
-          }
-        }
-      }
-
-      // Try 'create' — show info about the class being created
-      if ( segment === 'create' ) {
-        var createHover = this.buildCreateHover_(text, position, opt_uri);
-        if ( createHover ) return createHover;
-      }
-
-      // Try as property inside .create({}) block — resolve the target class
-      var lookupName = segment || word;
-      var createClassId = this.resolveCreateContext_(text, position, opt_uri);
-      if ( createClassId ) {
-        var createPropDoc = this.index.getPropertyDoc(createClassId, lookupName);
-        if ( createPropDoc ) {
-          return { contents: { kind: 'markdown', value: createPropDoc } };
-        }
-      }
-
-      // Try segment as property or method name — resolve the current class
-      var currentClassId = this.resolveCurrentClass_(text, position, opt_uri);
-      if ( currentClassId ) {
-        // Property hover
-        var propDoc = this.index.getPropertyDoc(currentClassId, lookupName);
-        if ( propDoc ) {
-          return { contents: { kind: 'markdown', value: propDoc } };
-        }
-
-        // Method hover — show signature and documentation + return type
-        var methods = this.index.getMethods(currentClassId);
-        for ( var i = 0 ; i < methods.length ; i++ ) {
-          if ( methods[i].name === lookupName ) {
-            var md = this.buildMethodHover_(methods[i], currentClassId);
-            var retType = this.index.getMethodReturnType(currentClassId, lookupName);
-            if ( retType ) md += '\n\n**Returns:** `' + retType + '`';
-            return { contents: { kind: 'markdown', value: md } };
-          }
-        }
-
-        // Message axiom hover — `this.LABEL_X` → show the message text.
-        var msg = this.index.findMessage(currentClassId, lookupName);
-        if ( msg ) {
-          var mmd = '**' + msg.name + '** — message\n\n' +
-                    '```\n' + (msg.message || '') + '\n```\n';
-          if ( msg.definerId && msg.definerId !== currentClassId ) {
-            mmd += '\n*Defined on `' + msg.definerId + '`.*';
-          }
-          return { contents: { kind: 'markdown', value: mmd } };
-        }
-      }
-
-      return null;
+      return name.member ? this.nameHover_(name, text, position) : null;
     },
 
     function resolveFromModel_(text, position, shortName, opt_uri) {
@@ -368,154 +291,79 @@ foam.CLASS({
       return 'topKey';
     },
 
-    function resolveCurrentClass_(text, position, opt_uri) {
-      /** Get the class ID of the model at the cursor position. Inside a
-       *  foam.RELATIONSHIP's `targetProperty: { ... }` that is the target
-       *  model, the class the property is installed on: `firstName` in its
-       *  `expression: function(firstName)` is the target's property. */
-      var model = this.cache.getModelAt(opt_uri || '', text, position.line);
-      if ( ! model ) return null;
-      var grammar = this.index.getGrammar && this.index.getGrammar();
-      var rel = grammar && grammar.relationshipPropertyAt(text,
-        this.analyzer.positionToOffset(text, position));
-      var spec = rel && this.index.getRelationshipProperty(model, rel.side);
-      if ( spec && spec.hostClassId ) return spec.hostClassId;
-      return this.cache.getClassId(model);
+    function javaHover_(name, text, position) {
+      if ( ! name.unknown ) return this.nameHover_(name, text, position);
+      // x is always the FOAM context, which no file writes these for.
+      var lines = text.split('\n'), line = lines[position.line] || '';
+      var word = this.analyzer.getSegmentAtPosition(text, position);
+      var x = /\bx\s*\.\s*$/.test(line.substring(0, line.lastIndexOf(word, position.character))) && this.JAVA_X_METHODS_[word];
+      return x ? { contents: { kind: 'markdown', value: '```java\n' + x.sig + '\n```\n*foam.lang.X*\n\n' + x.doc } } : null;
     },
 
-    function javaBlockHover_(text, position, opt_uri) {
-      /** Hover inside Java code blocks — resolve getters, variables, types. */
-      var blockCtx = this.analyzer.getBacktickBlockContext(text, position);
-      if ( ! blockCtx || blockCtx.blockKey === 'css' ) return null;
-      // blockCtx.blockKey is javaCode/javaPreSet/javaPostSet/javaFactory/javaGetter
+    function nameHover_(name, text, position) {
+      /** The hover of a NameResolver answer: a class, or a member of one. */
+      var hover = ! name.id ? null : name.member ? this.memberHover_(name, text, position) : this.buildClassHover(name.id);
+      if ( hover && name.guess ) hover.contents.value += '\n\n*Guess: ' + name.guess + '.*';
+      return hover;
+    },
 
-      var segment = this.analyzer.getSegmentAtPosition(text, position);
-      if ( ! segment ) return null;
+    function memberHover_(name, text, position) {
+      var id = name.id, member = name.member;
+      if ( member.length > 1 && member.endsWith('$') ) member = member.slice(0, -1);
+      var markdown = function(value) { return { contents: { kind: 'markdown', value: value } }; };
+      var line = text.split('\n')[position.line] || '';
+      var word = this.analyzer.getSegmentAtPosition(text, position) || member;
+      var at = line.lastIndexOf(word, position.character);
 
-      var model = this.cache.getModelAt(opt_uri || '', text, position.line);
-
-      // Hover on getX/setX → show property type
-      // Resolves from: (1) cast on same line, (2) current model's class
-      var getSetMatch = segment.match(/^(get|set)([A-Z]\w*)$/);
-      var receiver = this.analyzer.javaReceiver(text, position, blockCtx);
-      var other    = receiver && receiver !== 'this';
-      if ( getSetMatch && ! other ) {
-        var propName = getSetMatch[2].charAt(0).toLowerCase() + getSetMatch[2].substring(1);
-
-        // Try cast resolution first: ((TypeName) expr).getX()
-        var lines = text.split('\n');
-        var castInfo = this.analyzer.resolveJavaCastType(lines[position.line] || '', model, this.index);
-        var classId = castInfo && castInfo.classId ? castInfo.classId : null;
-
-        // Fall back to current model's class
-        if ( ! classId ) {
-          classId = this.cache.getClassId(model);
-        }
-
-        if ( classId ) {
-          var javaType = this.index.getPropertyJavaType(classId, propName);
-          if ( javaType ) {
-            var md = getSetMatch[1] === 'get'
-              ? '**' + javaType + '** get' + getSetMatch[2] + '()\n\nGetter for `' + propName + '` on `' + classId + '`'
-              : '**void** set' + getSetMatch[2] + '(' + javaType + ' val)\n\nSetter for `' + propName + '` on `' + classId + '`';
-            return { contents: { kind: 'markdown', value: md } };
-          }
-        }
+      // Java names a property by its getter and setter.
+      var accessor = name.java && word !== member && /^(get|set)([A-Z]\w*)$/.exec(word);
+      var javaType = accessor && this.index.getPropertyJavaType(id, member);
+      if ( javaType ) {
+        var sig = accessor[1] === 'get' ? javaType + ' get' + accessor[2] + '()' : 'void set' + accessor[2] + '(' + javaType + ' val)';
+        var what = ( accessor[1] === 'get' ? 'Getter' : 'Setter' ) + ' for `' + member + '`';
+        var before = line.substring(0, at);
+        if ( /\.\s*$/.test(before) && ! /\bthis\s*\.\s*$/.test(before) )
+          return markdown('```java\n' + sig + '\n```\n*' + id + '*\n\n' + what);
+        return markdown(( accessor[1] === 'get' ? '**' + javaType + '** get' + accessor[2] + '()' : '**void** set' + accessor[2] + '(' + javaType + ' val)' ) +
+          '\n\n' + what + ' on `' + id + '`');
       }
 
-      // Hover on enum value: PRIVATE, SHARED, etc. — check if preceded by ClassName.
-      if ( /^[A-Z][A-Z0-9_]+$/.test(segment) ) {
-        var word = this.analyzer.getDottedWordAtPosition(text, position);
-        var dotParts = word ? word.split('.') : [];
-        if ( dotParts.length >= 2 ) {
-          var enumClassName = dotParts[dotParts.length - 2];
-          var enumValue = dotParts[dotParts.length - 1];
-          var enumClassId = this.analyzer.resolveJavaTypeName(enumClassName, model, this.index);
-          if ( enumClassId ) {
-            var enumValues = this.index.getEnumValues(enumClassId);
-            for ( var i = 0 ; i < enumValues.length ; i++ ) {
-              if ( enumValues[i].name === enumValue ) {
-                var md = '**' + enumClassId + '.' + enumValue + '**\n\n';
-                md += 'Enum value (ordinal: ' + enumValues[i].ordinal + ')';
-                if ( enumValues[i].label ) md += '\n\nLabel: ' + enumValues[i].label;
-                return { contents: { kind: 'markdown', value: md } };
-              }
-            }
-          }
-        }
+      var values = this.index.getEnumValues(id);
+      for ( var i = 0 ; i < values.length ; i++ ) {
+        if ( values[i].name !== member ) continue;
+        var md = '**' + id + '.' + member + '**\n\nEnum value (ordinal: ' + values[i].ordinal + ')';
+        if ( values[i].label ) md += '\n\nLabel: ' + values[i].label;
+        return markdown(md);
       }
 
-      // Hover on variable.method() — resolve the receiver's type, then find method
-      if ( other ) {
-        var varName = receiver;
-        var methodName = segment;
+      var propDoc = this.index.getPropertyDoc(id, member);
+      if ( propDoc ) return markdown(propDoc);
 
-        // Skip ClassName.ENUM_VALUE (handled above)
-        if ( ! /^[A-Z][A-Z0-9_]+$/.test(methodName) ) {
-          // Special: x is always foam.lang.X (the FOAM context)
-          if ( varName === 'x' ) {
-            var xMethodDoc = this.JAVA_X_METHODS_[methodName];
-            if ( xMethodDoc ) {
-              return { contents: { kind: 'markdown', value: '```java\n' + xMethodDoc.sig + '\n```\n*foam.lang.X*\n\n' + xMethodDoc.doc } };
-            }
-          }
-
-          // Resolve the receiver's type
-          var varClassId = this.analyzer.resolveJavaExpressionType(text, position, receiver, model, this.index);
-          if ( varClassId ) {
-            // Check if it's a getter/setter
-            var gsMatch = methodName.match(/^(get|set)([A-Z]\w*)$/);
-            if ( gsMatch ) {
-              var propName = gsMatch[2].charAt(0).toLowerCase() + gsMatch[2].substring(1);
-              var javaType = this.index.getPropertyJavaType(varClassId, propName);
-              if ( javaType ) {
-                var md = gsMatch[1] === 'get'
-                  ? '```java\n' + javaType + ' get' + gsMatch[2] + '()\n```\n*' + varClassId + '*\n\nGetter for `' + propName + '`'
-                  : '```java\nvoid set' + gsMatch[2] + '(' + javaType + ' val)\n```\n*' + varClassId + '*\n\nSetter for `' + propName + '`';
-                return { contents: { kind: 'markdown', value: md } };
-              }
-            }
-
-            // Check if it's a FOAM method
-            var methods = this.index.getMethods(varClassId);
-            for ( var i = 0 ; i < methods.length ; i++ ) {
-              if ( methods[i].name === methodName ) {
-                return { contents: { kind: 'markdown', value: this.buildMethodHover_(methods[i], varClassId) } };
-              }
-            }
-
-            // Fallback: Java-only methods scanned from .java files
-            var javaMethods = this.index.getJavaMethods(varClassId);
-            for ( var i = 0 ; i < javaMethods.length ; i++ ) {
-              if ( javaMethods[i].name === methodName ) {
-                var jm = javaMethods[i];
-                return { contents: { kind: 'markdown', value: '```java\n' + jm.sig + '\n```\n*' + varClassId + '* (Java)\n\n' + (jm.doc || '') } };
-              }
-            }
-
-
-            // Show the variable's type at minimum
-            var propDoc = this.index.getPropertyDoc(varClassId, methodName);
-            if ( propDoc ) {
-              return { contents: { kind: 'markdown', value: propDoc } };
-            }
-          }
-        }
+      var method = this.index.getMethods(id).find(function(m) { return m.name === member; });
+      if ( method ) {
+        var md = this.buildMethodHover_(method, id);
+        var retType = ! name.java && this.index.getMethodReturnType(id, member);
+        if ( retType ) md += '\n\n**Returns:** `' + retType + '`';
+        return markdown(md);
       }
 
-      // Hover on a variable name → resolve its Java type
-      var varType = this.analyzer.resolveJavaVariableType(text, position, segment, model, this.index);
-      if ( varType ) {
-        return this.buildClassHover(varType);
+      if ( name.java ) {
+        var jm = this.index.getJavaMethods(id).find(function(m) { return m.name === member; });
+        if ( jm ) return markdown('```java\n' + jm.sig + '\n```\n*' + id + '* (Java)\n\n' + (jm.doc || ''));
       }
 
-      // Hover on a type name (e.g., FlowAccess, Subject) → resolve to FOAM class
-      var typeClassId = this.analyzer.javaTypeAt(text, position, model, this.index);
-      if ( typeClassId ) {
-        return this.buildClassHover(typeClassId);
+      var msg = this.index.findMessage(id, member);
+      if ( msg ) {
+        var mmd = '**' + msg.name + '** — message\n\n```\n' + (msg.message || '') + '\n```\n';
+        if ( msg.definerId && msg.definerId !== id ) mmd += '\n*Defined on `' + msg.definerId + '`.*';
+        return markdown(mmd);
       }
 
-      return null;
+      if ( member === 'create' ) return this.buildCreateHover_(id);
+
+      // A Java field FOAM knows nothing about: the class of what it holds.
+      var type = name.type && ! /^\s*\(/.test(line.substring(at + word.length)) && name.type();
+      return type ? this.buildClassHover(type) : null;
     },
 
     function cssBlockHover_(text, position, opt_uri) {
@@ -786,22 +634,8 @@ foam.CLASS({
       return first.replace(/\|/g, '\\|');
     },
 
-    function resolveCreateContext_(text, position, opt_uri) {
-      /** Find if cursor is inside a .create({}) block, return the target class ID. */
-      return this.analyzer.findCreateContext(text, position.line, this.cache, this.index, opt_uri);
-    },
-
-    function buildCreateHover_(text, position, opt_uri) {
-      /** When hovering on 'create', resolve the class and show its info. */
-      var lines = text.split('\n');
-      var line = lines[position.line] || '';
-      var match = line.match(/(?:this\.)?(\w[\w.]*)\.create/);
-      if ( ! match ) return null;
-      var name = match[1];
-      var resolved = this.cache.resolveShortName(opt_uri, text, name, position.line);
-      if ( ! resolved && this.index.classExists(name) ) resolved = name;
-      if ( ! resolved ) return null;
-
+    function buildCreateHover_(resolved) {
+      /** Hovering on 'create' shows what is being created. */
       var cls = this.index.getClass(resolved);
       if ( ! cls ) return null;
       var md = '```foam\n' + resolved + '.create()\n```\n';

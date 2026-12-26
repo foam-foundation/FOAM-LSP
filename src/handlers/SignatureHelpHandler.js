@@ -12,7 +12,7 @@ foam.CLASS({
 
   requires: [
     'foam.parse.lsp.CursorAnalyzer',
-    'foam.parse.lsp.TypeTracker'
+    'foam.parse.lsp.NameResolver'
   ],
 
   properties: [
@@ -26,9 +26,9 @@ foam.CLASS({
     },
     {
       class: 'FObjectProperty',
-      of: 'foam.parse.lsp.TypeTracker',
-      name: 'typeTracker',
-      factory: function() { return this.TypeTracker.create({ cache: this.cache }); }
+      of: 'foam.parse.lsp.NameResolver',
+      name: 'resolver',
+      factory: function() { return this.NameResolver.create({ index: this.index, cache: this.cache }); }
     }
   ],
 
@@ -49,20 +49,15 @@ foam.CLASS({
       if ( ! call ) return null;
       var methodName = call.name;
 
-      var model = this.cache.getModelAt(opt_uri || '', text, position.line);
-      if ( ! this.cache.getClassId(model) ) {
-        // A call still being typed rarely parses: read the models without its lines.
-        var lines = text.split('\n');
-        for ( var i = position.line - code.substring(call.at).split('\n').length + 1 ; i <= position.line ; i++ ) lines[i] = '';
-        model = this.cache.getModelAt('', lines.join('\n'), position.line);
+      var at = this.analyzer.offsetToPosition(text, start + call.at);
+      var name = this.resolver.at(text, at, opt_uri);
+      var classId = name && name.member === methodName ? name.id : null;
+      var guess = classId ? name.guess : null;
+      // A view builder chain (`this.start().addClass(`) stays an Element.
+      if ( ! classId && ! java && /(^|\.)(start|startContext|end|tag|add|addClass|enableClass|style|attrs|E)\(/.test(this.analyzer.receiverBefore(code, call.at) || '') ) {
+        classId = 'foam.u2.Element';
+        guess = 'the chain is taken to build an Element';
       }
-      if ( ! model ) return null;
-      var receiver = this.analyzer.receiverBefore(code, call.at);
-      var classId  = ! receiver || receiver === 'this' || receiver === 'self' ? this.cache.getClassId(model) :
-        java ? this.analyzer.resolveJavaExpressionType(text, position, receiver, model, this.index) :
-        this.receiverClass_(text, position, receiver, model) ||
-          // A view builder chain (`this.start().addClass(`) stays an Element.
-          ( /(^|\.)(start|startContext|end|tag|add|addClass|enableClass|style|attrs|E)\(/.test(receiver) ? 'foam.u2.Element' : null );
       if ( ! classId ) return null;
 
       var methods = this.index.getMethods(classId);
@@ -97,7 +92,7 @@ foam.CLASS({
       return {
         signatures: [{
           label:         sig,
-          documentation: method.documentation || '',
+          documentation: ( guess ? 'Guess: ' + guess + '.\n\n' : '' ) + ( method.documentation || '' ),
           parameters:    params
         }],
         activeSignature: 0,
@@ -130,21 +125,6 @@ foam.CLASS({
         }
       }
       return null;
-    },
-
-    function receiverClass_(text, position, receiver, model) {
-      /** Class id of a JS receiver expression, or null. */
-      var classId  = this.cache.getClassId(model);
-      var requires = this.cache.buildRequiresMap(model);
-      var name     = receiver.replace(/^(this|self)\./, '');
-      var created  = name.match(/^([\w.]+)\.create\s*\([^]*\)$/);
-      if ( created ) name = created[1];
-      if ( requires[name] ) return requires[name];
-      if ( this.index.classExists(name) ) return name;
-      if ( ! /^[\w$]+$/.test(name) ) return null;
-      return name === receiver ?
-        this.typeTracker.resolveVariableType(text, position, name, model, this.index) :
-        this.index.resolvePropertyTypeClassId(classId, name);
     }
   ]
 });
