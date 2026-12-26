@@ -168,7 +168,7 @@ foam.CLASS({
           if ( filePath ) return this.buildLocation(filePath, resolved);
         }
 
-        var known = segment === word && foam.maybeLookup(word);
+        var known = segment === word && this.index.getClass(word);
         filePath = known && this.index.getFilePath(known.id);
         if ( filePath ) return this.buildLocation(filePath, known.id);
       }

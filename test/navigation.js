@@ -29,6 +29,13 @@ var foldingRangeHandler_  = foam.parse.lsp.handlers.FoldingRangeHandler.create()
 var signatureHelpHandler_ = foam.parse.lsp.handlers.SignatureHelpHandler.create({ index: index, cache: cache });
 var codeActionHandler_    = foam.parse.lsp.handlers.CodeActionHandler.create({ index: index, cssTokenResolver: cssTokenResolver, i18nHandler: i18nHandler });
 
+section('DefinitionHandler — a method named like one every JS object has');
+[ 'valueOf', 'hasOwnProperty', 'toString' ].forEach(function(name) {
+  var src = "foam.CLASS({ package: 'x', name: 'Y', methods: [ function " + name + '() {} ] });', got;
+  try { got = defHandler.handle(src, { line: 0, character: src.indexOf(name) + 1 }, 'file:///tmp/Y.js'); } catch ( e ) { got = e.message; }
+  test(got === null, 'definition on ' + name + ' does not throw (got ' + JSON.stringify(got) + ')');
+});
+
 section('getSymbolPosition — an inherited member');
 (function() {
   var where = index.getSymbolPosition('foam.dao.ProxyDAO', 'where', 6);
