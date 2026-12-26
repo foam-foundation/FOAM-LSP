@@ -1164,6 +1164,19 @@ section('Go to definition in Java (JavaBinder)');
   check(go(hand('SafetyUtil.^isEmpty("");'), javaPath), 'SafetyUtil.java', 'isEmpty(', '.java: a class of the same package');
   none(hand('^String s;'), '.java: the JDK', javaPath);
 
+  // What FOAM generates.
+  var forwards = function(code) {
+    return "foam.CLASS({ package: 'jb', name: 'Log', extends: 'foam.dao.ProxyDAO', javaImports: [ 'foam.core.auth.User' ],\n  javaCode: `\n    static class Kept { User user; }\n  `,\n  methods: [ { name: 'put_', javaCode: `\n" + code + "\n  ` } ] });";
+  };
+  check(go(forwards('return super.^put_(x, obj);')), 'ProxyDAO.js', "'put_'", 'a method forwards: names is found at that name');
+  check(go(model('^SafetyUtil.this.toString();')), 'SafetyUtil.java', 'class SafetyUtil', 'Outer in Outer.this is the class');
+  check(go(forwards('new Thread() { public void run() { Log.this.^getDelegate(); } };')), 'ProxyDAO.js', 'delegate', 'Outer.this is the outer class, not the anonymous one');
+  check(go(forwards('Kept k = null; k.user.^getFirstName();')), 'User.js', 'firstName', "a type the class's other javaCode declares");
+  check(go(model('foam.log.LogLevel.INFO.^getOrdinal();')), 'Enum.js', 'ordinal', 'an enum has what AbstractEnum has');
+  check(go(model('User.^FIRST_NAME.get(who);')), 'User.js', 'firstName', 'a constant is the property');
+  check(go(model('User.FIRST_NAME.^getName();')), 'Axiom.js', 'getName', 'and its value in Java is the PropertyInfo');
+  check(go(model('new User.Builder(x).setNothing(1).^setFirstName("");')), 'User.js', 'firstName', 'a setter no file writes keeps the builder');
+
   // Text cut off at the cursor.
   [ 'who.^', 'who.getFirstName(^', '((User) ^', 'new User.Builder(x).^set', 'foam.mlang.^' ].forEach(function(code) {
     var src = model(code), end = src.indexOf('^') + 4;

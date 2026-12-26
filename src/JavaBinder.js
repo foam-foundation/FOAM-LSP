@@ -363,7 +363,7 @@ foam.CLASS({
       });
       // What FOAM's generated class gets without writing it.
       if ( models.length && ! extended && id !== 'foam.lang.FObject' ) {
-        if ( type === 'ENUM' ) out.push('foam.lang.AbstractEnum', 'foam.lang.FEnum');
+        if ( type === 'ENUM' || type === 'FSM' ) out.push('foam.lang.AbstractEnum', 'foam.lang.FEnum');
         else out.push('foam.lang.FObject');
       }
       return out;
@@ -546,7 +546,7 @@ foam.CLASS({
         // A setter no file writes still returns the builder.
         return set || { why: 'no such member', type: /^set/.test(name) ? as(type) : null };
       }
-      var hit = this.lookup_(id, name, call, argc, new Set());
+      var hit = this.lookup_(id, name, call, argc, new Set()) || this.liveMember_(id, name, call);
       if ( hit && /^(f|deep)[cC]lone$/.test(name) ) hit.type = as({ id: id });
       if ( hit ) return hit;
       // FOAM generates these on every class.
@@ -556,6 +556,23 @@ foam.CLASS({
     },
 
     // ---- what an expression is --------------------------------------------------------
+
+    function liveMember_(id, name, call) {
+      /**
+       * A member only the loaded class has, as one of a class that proxy: or a relationship
+       * made: it has no written place, but a type to go on from.
+       */
+      var cls = this.index.classExists(id) && this.index.getClass(id);
+      if ( ! cls ) return null;
+      var accessor = call && this.ACCESSOR.exec(name);
+      var names = accessor ? [ accessor[2].charAt(0).toLowerCase() + accessor[2].slice(1), accessor[2] ] : [ name ];
+      var axiom = null;
+      for ( var i = 0 ; i < names.length && ! axiom ; i++ ) axiom = cls.getAxiomByName(names[i]);
+      var kind = axiom && ( foam.lang.Property.isInstance(axiom) ? 'properties' : foam.lang.Method.isInstance(axiom) && 'methods' );
+      if ( ! kind || kind === 'properties' && accessor && accessor[1] !== 'get' ) return null;
+      var self = this;
+      return { id: id, name: axiom.name, place: null, type: function() { return self.memberType_({ name: axiom.name, kind: kind }, id); } };
+    },
 
     function thisId_(ctx, i) {
       var inner = this.enclosing_(ctx, i)[0];
@@ -661,7 +678,11 @@ foam.CLASS({
         var inner = this.exprType_(ctx, j - 1);
         return inner && as(inner.t, o);
       }
-      if ( v === 'this' ) return as({ id: this.thisId_(ctx, j) }, j);
+      if ( v === 'this' ) {
+        // Outer.this
+        if ( j >= 2 && toks[j - 1].v === '.' ) return as(this.resolveName_(ctx, toks[j - 2].v), j - 2);
+        return as({ id: this.thisId_(ctx, j) }, j);
+      }
       if ( v === 'super' ) return as(this.superType_(ctx, j), j);
       if ( ! javaScan.word(toks[j]) && v !== 'class' ) return null;
       if ( j >= 2 && toks[j - 1].v === '.' ) {
@@ -728,7 +749,9 @@ foam.CLASS({
     },
 
     function classPlace_(id) {
-      var model = this.world.modelsOf(id).find(function(d) { return ! d.model.refines; });
+      var models = this.world.modelsOf(id);
+      // A relationship's class is written only as refinements of it.
+      var model = models.find(function(d) { return ! d.model.refines; }) || models[0];
       if ( model ) return { path: model.file.path, line: model.model.line, character: 0, length: 0 };
       var java = this.javaFile_(id);
       return java ? this.declPlace_(java.ctx, java.type.at >= 0 ? java.type.at : java.type.open) : null;
