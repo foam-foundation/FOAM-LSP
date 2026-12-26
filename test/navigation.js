@@ -1367,7 +1367,7 @@ section('Semantic tokens — the receiver decides');
     "      var s = this.Suggestion.create();",
     "      s.category; s.toString(); q.category;",
     "      this.LIMIT; this.userDAO; this.TITLE; this.GO; this.go(); this.MAKE_IT();",
-    "      [ 1 ].forEach(function() { this.title; this.hasOwnProperty(); });",
+    "      [ 1 ].forEach(function() { this.title; this.valueOf(); });",
     "    },",
     "    { name: 'g', javaCode: `",
     "      var n = new foam.core.auth.User.Builder(x).setEmail(\"a\").build(); // note",
@@ -1399,7 +1399,7 @@ section('Semantic tokens — the receiver decides');
   is('this.', 'go', '8/0', 'an action');
   is('this.', 'MAKE_IT', '8/0', 'a method written in capitals');
   is('{ this.', 'title', '2/0', 'where `this` is not fixed, the current class');
-  is('this.', 'hasOwnProperty', 'none', 'a name every object has is no required class');
+  is('this.', 'valueOf', 'none', 'a name every object has is no required class');
   is('new foam.core.auth.User.', 'Builder', '0/0', 'Java: a class after new is no method');
   is(').', 'setEmail', '8/0', 'Java: a setter');
   is(').', 'build', '8/0', 'Java: build() is a method');
