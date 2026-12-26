@@ -246,6 +246,7 @@ rules([
   [ 'break takes along what was assigned', 'var v = null; for ( var i = 0 ; i < q ; i++ ) { if ( q[i] ) { v = this.B.create(); break; } } v.both;', 't.B' ],
   [ 'and what was there before the loop', 'var v = this.B.create(); while ( q ) { if ( q ) { v = this.C.create(); break; } } v.both;', 't.B,t.C' ],
   [ 'continue goes past the switch to its loop', 'var v = this.B.create(); while ( q ) { v = this.B.create(); switch ( q ) { case 1: v = this.C.create(); continue; } v.both; }', 't.B' ],
+  [ 'continue goes on to the update', 'var v = null, w = null; for ( ; q ; v = w ) { if ( q ) { w = this.B.create(); continue; } w = null; } v.both;', 't.B' ],
   [ 'break ends a case', 'switch ( q ) { case 1: o = this.B.create(); break; case 2: o = this.C.create(); o.both; }', 't.C' ],
   [ 'a case without one goes on into the next', 'switch ( q ) { case 1: o = this.B.create(); case 2: o.both; }', 't.B' ],
   [ 'each case may be the one', 'switch ( q ) { case 1: o = this.B.create(); break; default: o = this.C.create(); } o.both;', 't.B,t.C' ],
@@ -282,6 +283,32 @@ rules([
   [ 'a list no variable holds', 'q().push(this.B.create()); this.B.create().both;', 't.B' ],
   [ 'a new value has none of the old members', 'o.x = this.B.create(); o = q; o.x.both;', '' ]
 ]);
+
+section('infer — random programs, run for real');
+
+var programs = require('./fixtures/infer/programs');
+
+(function() {
+  var rnd = programs.random(1), reads = 0, silent = 0, missed = [];
+  var declared = programs.CLASSES.map(function(c) {
+    return `foam.CLASS({ package: 't', name: '${c}', properties: ${JSON.stringify(programs.NAMES)} });`;
+  }).join('\n');
+  for ( var i = 0 ; i < +( process.env.PROGRAMS || 150 ) ; i++ ) {
+    var body = programs.program(rnd), seen = programs.seen(body, rnd, 60);
+    var text = `foam.CLASS({ package: 't', name: 'A', requires: [ 't.B', 't.C', 't.D' ], methods: [ function f(q, one, more, fail) { ${body} } ] });`;
+    var rows = run({ 'b.js': declared, 'a.js': text }).rows['a.js'];
+    for ( var name in seen ) {
+      var row = rows[text.search(new RegExp('\\?\\.' + name + '\\b')) + 2 + name.length] || [];
+      reads++;
+      if ( row[0] !== 1 ) silent++;
+      else if ( Array.from(seen[name]).some(function(c) { return row.indexOf(c) === -1; }) ) {
+        missed.push(name + ' saw ' + Array.from(seen[name]) + ', answered ' + row.slice(1) + ' in ' + body);
+      }
+    }
+  }
+  test(reads > 0 && ! missed.length, reads + ' reads: every class seen is among the sure ones' + ( missed.length ? ', but ' + missed.length + ': ' + missed[0] : '' ));
+  test(silent < reads / 100, 'and nearly every read has a sure answer: ' + silent + ' have none');
+})();
 
 section('infer — which member a class has');
 
