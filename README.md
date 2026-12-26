@@ -183,8 +183,8 @@ File text ──► FileModelCache.parseFileModels()
 - Flag-aware: test/swift/node classes known but not flagged
 
 ### Find References
-- Find all subclasses of a class (`extends:`)
-- Find all implementors of an interface (`implements:`)
+- Every place that means the class or member, read from the syntax tree and types: JS, `javaCode`, `.java` files and, for a class, journals
+- A member's subclass overrides count; a row whose receiver is unknown is left out (the MCP tool lists those apart)
 - Results shown in VS Code References panel
 
 ### Signature Help
@@ -540,7 +540,7 @@ cd <foam3 or app root> && node <FOAM-LSP>/test/run.js
 - Java block hover (getter types, class name resolution)
 - `bench/hover.js`: hover and signature help judged against the classes a running app and a compiler saw
 - `bench/completion.js`: member completion and semantic tokens judged the same way
-- ReferencesHandler (subclasses, implementors)
+- ReferencesHandler and call hierarchy
 
 ### FOAM Test Framework
 The `foam.parse.lsp.test.*` JSTests in `src/test/` run as an opt-in category
