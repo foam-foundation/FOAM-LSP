@@ -1417,6 +1417,12 @@ section('DefinitionHandler — members that stand in no members list');
   test(go(copies, 'this.itself', 5) === null, '... none for an entry that copies itself');
   is(go(copies, 'GROUP_ID.label', 9), 'lang/types.js', 'label', 'the constant of a copied property is a property');
 
+  var self = foam.parse.lsp.World.create({ index: index }), found;
+  self.opened = self.readText(copies);
+  self.opened.path = '(copies)';
+  try { found = self.member('x.Copy', 'itself').state; } catch ( e ) { found = e.message; }
+  test(found === 'no', 'an entry that copies itself ends (got ' + found + ')');
+
   var dollar = "foam.CLASS({ package: 'x', name: 'D', properties: [ 'title' ], methods: [ function getTitle$() {}, function f() { this.getTitle$; this.title$; } ] });";
   is(go(dollar, 'this.getTitle$;', 5), 'Made.js', 'function getTitle$', 'a member named with a $ of its own');
   is(go(dollar, 'this.title$', 5), 'Made.js', "'title'", '... else $ is the slot');
@@ -1444,9 +1450,9 @@ section('DefinitionHandler — members that stand in no members list');
   test(go(owned, 'OWNER.firstName', 6) === null, '... not its value');
   is(go(owned, 'FIRST_NAME.label', 11), 'lang/types.js', 'label', '... also from the class');
 
-  var named = "foam.CLASS({ package: 'x', name: 'N', methods: [ function f() { foam.core.menu.MenuMenuChildrenRelationship.forwardName; } ] });";
+  var named = "foam.CLASS({ package: 'x', name: 'N', methods: [ function f() { foam.core.menu.MenuMenuChildrenRelationship; } ] });";
   var threw = null;
-  try { go(named, 'forwardName', 0); } catch ( e ) { threw = e.message; }
+  try { go(named, 'MenuMenuChildren', 1); } catch ( e ) { threw = e.message; }
   test(! threw, 'a relationship id, which is registered but is no class, does not throw (got ' + threw + ')');
 
   var rels = foam.parse.lsp.World.create({ index: index }).readText(
