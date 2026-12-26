@@ -13,7 +13,7 @@ foam.CLASS({
     know it. Off unless the project asks (diagnostics.typing; a
     foam-check.config.json turns it on, see FeatureConfig projectDefaults).
 
-    Reads the model as written (the FileModelCache model): only what this file
+    Reads the model as written (lib/read/models): only what this file
     declares is checked. The live class then has the last word where FOAM
     fills a type in: a property with no class that overrides a parent's gets
     the parent's class, and a method override inherits its parent's args.
@@ -54,7 +54,6 @@ foam.CLASS({
 
   properties: [
     { name: 'index' },
-    { name: 'grammar' },
     {
       class: 'FObjectProperty',
       of: 'foam.parse.lsp.CursorAnalyzer',
@@ -71,46 +70,60 @@ foam.CLASS({
        * there is none) of { title, offset, insert }.
        */
       if ( ! m || m.type_ === 'LIB' ) return [];
-      var entry = this.grammar && this.grammar.modelEntryFor(text, m);
+      var decl  = require('../../lib/read/declarations');
+      var keys  = decl.keys(m.node_);
       var live  = this.liveAxiom_(m);
       var out = [];
-      var at = function(list, name) {
-        var e = entry && ( entry[list] || [] ).filter(function(x) { return x.name === name; })[0];
-        return e || null;
+      // name -> { node: the member, nameStart, nameEnd: its name without the quotes }
+      var spans = function(list) {
+        var p = keys.get(list), out = new Map();
+        ( p ? decl.elements(p.value, true, false) : [] ).forEach(function(e) {
+          var named = e.node.type === 'ObjectExpression' ? decl.keys(e.node).get('name').value :
+            e.node.type === 'FunctionExpression' ? e.node.id : e.node.type === 'ArrayExpression' ? e.node.elements[0] : e.node;
+          var quoted = named.type === 'Identifier' ? 0 : 1;
+          out.set(e.name, { node: e.node, nameStart: named.start + quoted, nameEnd: named.end - quoted });
+        });
+        return out;
       };
+      var properties = spans('properties'), methods = spans('methods');
       var add = function(code, name, span, opt_fixes) {
         out.push({ code: code, name: name, start: span[0], end: span[1], fixes: opt_fixes || [] });
       };
-      var fallback = entry ? [ entry.nameStart || entry.startPos, entry.nameEnd || entry.startPos ] : [ 0, 0 ];
+      var named = keys.get('name') || keys.get('refines');
+      var fallback = named ? [ named.value.start + 1, named.value.end - 1 ] : [ m.node_.start, m.node_.start ];
 
       ( m.properties || [] ).forEach(function(p) {
         var name = typeof p === 'string' ? p : Array.isArray(p) ? p[0] : p && p.name;
         if ( ! name || ( p && typeof p === 'object' && ! Array.isArray(p) && p['class'] ) ) return;
         var ax = live(name);
         if ( ax && ax.cls_ && ax.cls_.id !== 'foam.lang.Property' ) return;   // a class FOAM gave it
-        var e = at('properties', name);
+        var e = properties.get(name);
         add('typing-property-no-class', name, e ? [ e.nameStart, e.nameEnd ] : fallback,
-          e && typeof p === 'object' && ! Array.isArray(p) ? this.classFixes_(p, e, text) : null);
+          e && typeof p === 'object' && ! Array.isArray(p) ? this.classFixes_(p, e.node.start) : null);
       }, this);
 
       ( m.methods || [] ).forEach(function(f) {
         var name = typeof f === 'function' ? f.name : f && f.name;
         var code = typeof f === 'function' ? f : f && f.code;
-        if ( ! name || typeof code !== 'function' || ! code.length ) return;
-        if ( typeof f === 'object' && this.argsTyped_(f.args, code.length) ) return;
+        if ( ! name ) return;
         var ax = live(name);
+        // `code: foam.mmethod({...})` is a function only FOAM can tell.
+        if ( typeof code !== 'function' && f && 'code' in f ) code = ax && ax.code;
+        if ( typeof code !== 'function' || ! code.length ) return;
+        if ( typeof f === 'object' && this.argsTyped_(f.args, code.length) ) return;
         if ( ax && this.argsTyped_(ax.args, code.length) ) return;            // args it inherits
-        var e = at('methods', name);
+        var e = methods.get(name);
         add('typing-untyped-args', name, e ? [ e.nameStart, e.nameEnd ] : fallback);
       }, this);
 
+      var imports = decl.items(keys.get('imports') && keys.get('imports').value);
       ( m.imports || [] ).forEach(function(im) {
         // 'key? as name': the class's member is the name; the text to find is the key.
         var parts = typeof im === 'string' ? im.split(/\s+as\s+/) : null;
         var key   = parts ? parts[0].replace(/\?$/, '') : im && ( im.key || im.name );
         var name  = parts ? ( parts[1] || key ) : im && im.name;
         if ( ! name ) return;
-        var span = this.importSpan_(text, entry, key) || this.importSpan_(text, entry, name) || fallback;
+        var span = this.importSpan_(imports, key) || this.importSpan_(imports, name) || fallback;
         if ( typeof im === 'string' || ( typeof im.type !== 'string' && typeof im.of !== 'string' ) ) {
           add('typing-import-no-type', name, span);
         } else if ( im.type === 'foam.dao.DAO' && typeof im.of !== 'string' ) {
@@ -176,10 +189,10 @@ foam.CLASS({
       });
     },
 
-    function classFixes_(p, e, text) {
+    function classFixes_(p, open) {
       /**
        * The classes a property's value allows, each as an insert after its
-       * '{': one when the value says (a string, a boolean, a decimal, an
+       * '{' at offset `open`: one when the value says (a string, a boolean, a decimal, an
        * array), NUMBER_CLASSES for a whole number, none when the value does
        * not say (no value, null, an object, a factory).
        */
@@ -189,22 +202,26 @@ foam.CLASS({
                 typeof v === 'boolean' ? [ 'Boolean' ] :
                 typeof v === 'number'  ? ( Number.isInteger(v) ? this.NUMBER_CLASSES : [ 'Float' ] ) :
                 Array.isArray(v)       ? [ 'Array' ] : [];
-      if ( text.charAt(e.startPos) !== '{' ) return [];
       return cls.map(function(c) {
-        return { title: "Add class: '" + c + "'" + ( cls.length > 1 ? '' : ' (from its value)' ), offset: e.startPos + 1, insert: " class: '" + c + "'," };
+        return { title: "Add class: '" + c + "'" + ( cls.length > 1 ? '' : ' (from its value)' ), offset: open + 1, insert: " class: '" + c + "'," };
       });
     },
 
-    function importSpan_(text, entry, name) {
-      /** Offsets of the import's name inside the model's imports: list, or null. */
-      if ( ! entry ) return null;
-      var body = text.slice(entry.startPos, entry.endPos);
-      var list = /\bimports\s*:\s*\[/.exec(body);
-      if ( ! list ) return null;
-      var re = new RegExp('[\'"`]' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?=[\\s?\'"`])', 'g');
-      re.lastIndex = list.index;
-      var hit = re.exec(body);
-      return hit ? [ entry.startPos + hit.index + 1, entry.startPos + hit.index + 1 + name.length ] : null;
+    function importSpan_(nodes, name) {
+      /** Offsets of the import's name in its string or object among the imports: nodes, or null. */
+      var decl = require('../../lib/read/declarations');
+      for ( var i = 0 ; i < nodes.length ; i++ ) {
+        var node = nodes[i];
+        if ( node.type === 'ObjectExpression' ) {
+          var p = decl.keys(node).get('key') || decl.keys(node).get('name');
+          node = p && p.value;
+        }
+        var written = node && decl.str(node);
+        if ( written === name || written && written.indexOf(name) === 0 && /^[\s?]/.test(written.slice(name.length)) ) {
+          return [ node.start + 1, node.start + 1 + name.length ];
+        }
+      }
+      return null;
     }
   ]
 });

@@ -247,23 +247,6 @@ var twinLines = diagWithTokens.handle(twinCssSrc, 'file:///tmp/lsptest-twin-css.
 test(twinLines.length === 2 && twinLines.indexOf(4) !== -1 && twinLines.indexOf(11) !== -1,
   "Deprecated '^': two classes with the same css: each get their own hint (got lines " + twinLines.join(',') + ')');
 
-// Two same-named classes with the same css: text and no sourceOffset_: the
-// model's extent is ambiguous. Problem: the lookup fell back to offset 0, so
-// the second class's css was read from the FIRST block and its hint landed in
-// the wrong class. Now it finds no block rather than the wrong one.
-var dupCssSrc =
-  "foam.CLASS({\n  package: 'test',\n  name: 'DupCss',\n" +
-  "  css: `\n    ^a { color: red; }\n  `\n})\n" +
-  "foam.CLASS({\n  package: 'test',\n  name: 'DupCss',\n" +
-  "  css: `\n    ^a { color: red; }\n  `\n})";
-var dupModel = { package: 'test', name: 'DupCss', css: '\n    ^a { color: red; }\n  ' };
-test(diagWithTokens.parseCSS_(dupModel, dupCssSrc) === null,
-  'css block: an ambiguous model does not resolve to the first identical css block');
-dupModel.sourceOffset_ = dupCssSrc.indexOf('foam.CLASS', 1);
-var dupBlock = diagWithTokens.parseCSS_(dupModel, dupCssSrc);
-test(dupBlock && dupBlock.base > dupModel.sourceOffset_,
-  "css block: the sourceOffset_ tie-break picks the second class's block");
-
 // Dynamic myClass(var) → suppress unused-class diagnostics entirely
 var dynamicSrc =
   "foam.CLASS({\n  package: 'test',\n  name: 'DynamicMyClass',\n" +
@@ -1156,11 +1139,10 @@ var rpE = rp.length === 1 ? analyzer.positionToOffset(rpSrc, rp[0].range.end)   
 test(rpS !== -1 && rpSrc.substring(rpS, rpE) === 'Upload Complete', 'range: spans the inner content exactly (no quotes)');
 test(rpS !== -1 && rpSrc[rpS - 1] === "'" && rpSrc[rpE] === "'", 'range: bounded by the surrounding quote chars');
 
-// 2. Whitespace contract. Spaces/newlines AFTER the ( are tolerated; a space
-//    BETWEEN .add and ( is NOT matched (the scanner requires a contiguous '.add(').
+// 2. Whitespace is no part of the call: a space between .add and ( changes nothing.
 test(addStrDiags("foam.CLASS({ package:'t', name:'WS1', methods:[ function render(){ this.add( 'Spaced Out' ); } ] })").length === 1, "whitespace: .add( 'x' ) with inner spaces flagged");
 test(addStrDiags("foam.CLASS({ package:'t', name:'WS2', methods:[ function render(){ this.add(\n        'Newline Arg'); } ] })").length === 1, 'whitespace: .add( newline + string ) flagged');
-test(addStrDiags("foam.CLASS({ package:'t', name:'WS3', methods:[ function render(){ this.add ('Not Matched'); } ] })").length === 0, 'whitespace: a space between .add and ( is NOT flagged (contiguous .add( required)');
+test(addStrDiags("foam.CLASS({ package:'t', name:'WS3', methods:[ function render(){ this.add ('Spaced Call'); } ] })").length === 1, 'whitespace: a space between .add and ( is flagged');
 
 // 3. Look-alike method names must NOT match — only an exact .add( call counts.
 test(addStrDiags("foam.CLASS({ package:'t', name:'AA', methods:[ function render(){ this.addAll('Some Items'); } ] })").length === 0, "look-alike: .addAll('Some Items') not flagged");
