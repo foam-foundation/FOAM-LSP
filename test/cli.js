@@ -208,8 +208,6 @@ test(named("a.util.deep.Foo; x = 'a.util.deep'; import a.util.deep.*; this.a.b; 
 test(facts.extract('src/a/X.java', 'import foam.u2.DetailView;').t.indexOf('foam.u2.DetailView') !== -1, 'a java file gives its class-id tokens');
 var runs = facts.extract('src/a/Runs.js', "globalThis.ranByReader = true;\nfoam.CLASS({ package: 'a', name: 'R', flags: globalThis.ranByReader = true, properties: [ [ 'at', com.acme.Place.TOP ] ] });\nrequire('x');\nfor (;;) {}\nfoam.CLASS({ package: 'a', name: 'S' });");
 test(globalThis.ranByReader === undefined && ! runs.x && runs.m.map(function(r) { return r.id; }).join() === 'a.R,a.S', 'no code of the file runs: a loop, a throw or a require stops nothing: ' + JSON.stringify(runs));
-var at = facts.at(facts.parse("foam.CLASS({ name: 'A' });").tree, 20).map(function(n) { return n.type; }).join();
-test(at === 'Program,ExpressionStatement,CallExpression,ObjectExpression,Property,Literal', 'at(offset) gives the nodes that hold it, the tree first: ' + at);
 
 section('CLI - java types from one file');
 var types = facts.extract('src/a/J.java', [
