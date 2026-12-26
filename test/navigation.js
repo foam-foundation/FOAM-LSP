@@ -1440,6 +1440,10 @@ section('DefinitionHandler — members that stand in no members list');
   is(go(statics, 'DateUtil.format', 9), 'util/DateUtil.js', "name: 'format'", 'an entry of static: is a member');
   is(go(statics, 'create().send', 9), 'web/HTTPRequest.js', 'function send', 'a class registered under a second name');
 
+  // foam.lang.Static installs on the prototype too, so this.x() of an instance runs the static.
+  var shadow = "foam.CLASS({ package: 'x', name: 'Sh', static: [ function toString() {} ], methods: [ function f() { this.toString(); } ] });";
+  is(go(shadow, 'this.toString', 5), 'Made.js', 'function toString', 'a static: entry is what this. runs, not FObject\'s method');
+
   var boot = "foam.CLASS({ package: 'x', name: 'P', methods: [ { name: 'f', args: 'foam.lang.Property p', code: function(p) { p.transient; p.networkTransient; } } ] });";
   is(go(boot, 'p.transient', 2), 'lang/EndBoot.js', "name: 'transient'", "a boot file's refinement");
   is(go(boot, 'p.networkTransient', 2), 'lang/EndBoot.js', "name: 'networkTransient'", '... its second property');

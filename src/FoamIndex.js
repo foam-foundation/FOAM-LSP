@@ -1678,13 +1678,14 @@ foam.CLASS({
        * throws before it refines Property.
        */
       var parsed = require('../lib/read/tree').parse(text), lines = new Set(rows.map(function(r) { return r.sourceLine_ || 0; }));
+      // Appended, not sorted: the first row is the class a POM entry opens, and an eval may give a later one no line.
       return rows.concat(require('../lib/read/declarations').declarations(parsed.tree, text, parsed.broken).filter(function(d) {
         return ( d.refines || d.k === 'RELATIONSHIP' ) && ! lines.has(d.ln - 1);
       }).map(function(d) {
         var dot = d.id.lastIndexOf('.');
         return d.refines ? { type_: d.k, refines: d.refines, sourceLine_: d.ln - 1 } :
           { type_: d.k, package: d.id.slice(0, Math.max(0, dot)), name: d.id.slice(dot + 1), sourceLine_: d.ln - 1 };
-      })).sort(function(a, b) { return ( a.sourceLine_ || 0 ) - ( b.sourceLine_ || 0 ); });
+      }));
     },
 
     function isWhole_(text, rows) {
