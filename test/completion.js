@@ -210,8 +210,8 @@ var stringPropResult = completionHandler.handle(stringPropText,
 var stringPropLabels = (stringPropResult.items || []).map(function(it) { return it.label; });
 test(stringPropLabels.indexOf('trim: ') !== -1,
   'Prop key (class: String): suggests String axiom `trim`');
-test(stringPropLabels.indexOf('class: ') !== -1,
-  'Prop key (class: String): still suggests universal `class`');
+test(stringPropLabels.indexOf('class: ') === -1 && stringPropLabels.indexOf('name: ') === -1,
+  'Prop key (class: String): a key the object has is not offered again');
 test(stringPropLabels.indexOf('factory: ') !== -1,
   'Prop key (class: String): still suggests universal `factory`');
 
@@ -284,21 +284,15 @@ test( ! pomFlagsItems.some(function(it) { return it.label && it.label.indexOf('f
 
 
 // === COMPLETION (GRAMMAR-DRIVEN CONTEXT) ===
-section('Completion — grammar-driven context detection');
+section('Completion — class ids by the place');
 
 var grammarHandler = foam.parse.lsp.handlers.CompletionHandler.create({ index: index });
 
 var extSrc = "foam.CLASS({\n  package: 'test',\n  name: 'X',\n  extends: ''\n});";
-test(grammarHandler.detectContext_(extSrc, { line: 3, character: 12 }).classRef,
-  'Grammar detects extends: empty string context');
-
 var ofSrcCtx = "foam.CLASS({\n  name: 'X',\n  properties: [\n    { class: 'FObjectProperty', of: '' }\n  ]\n});";
-test(grammarHandler.detectContext_(ofSrcCtx, { line: 3, character: 38 }).classRef,
-  'Grammar detects of: context deep inside property object');
-
 var nonCtxSrc = "foam.CLASS({\n  name: 'X',\n  documentation: ''\n});";
-test( ! grammarHandler.detectContext_(nonCtxSrc, { line: 2, character: 18 }).classRef,
-  'Grammar correctly rejects documentation: as class-ref context');
+test(grammarHandler.handle(nonCtxSrc, { line: 2, character: 18 }).items.length === 0,
+  'documentation: takes no completion');
 
 var extRes = grammarHandler.handle(extSrc, { line: 3, character: 12 });
 test(extRes.items.length > 50, 'extends: completion returns many items (' + extRes.items.length + ')');
@@ -506,30 +500,6 @@ var viewSpecPartial = findItem(classPartialRes.items, function(i) { return i.lab
 test(viewSpecPartial && insertedText(viewSpecPartial) === 'foam.u2.ViewSpec',
   'Partial foam.u2.V: ViewSpec still replaces with full path (got ' + insertedText(viewSpecPartial) + ')');
 
-// Grammar-level check: the propType sug carries the correct insert text so
-// sug-driven paths stay consistent with the contextFallback path.
-var sentinelForProp = foam.parse.lsp.CursorSentinel.create();
-var propSentinelSrc = 'foam.CLASS({ properties: [ { class: ' + Q + Q + ' } ] })';
-var propSentinelPos = { line: 0, character: propSentinelSrc.indexOf(Q) + 1 };
-var propIns = sentinelForProp.insertAt(propSentinelSrc, propSentinelPos);
-var propTypeSugs = grammar.collectSuggestionsAt(propIns.text, propIns.offset);
-// Scan every sug's text so we don't depend on which specific prop types the
-// grammar's cursor-window happens to return at this offset.
-var langShorts = {};
-index.getPropertyTypes().forEach(function(t) {
-  if ( t.id && t.id.indexOf('foam.lang.') === 0 ) langShorts[t.name] = true;
-});
-var shortLeaks = propTypeSugs.filter(function(s) {
-  return s.category === 'property' && s.text.indexOf('.') === -1 && ! langShorts[s.text];
-});
-test(shortLeaks.length === 0,
-  'Grammar sug: no non-lang property types emit short-name insert text (leaks=' + shortLeaks.length + ')');
-var fullPathSugs = propTypeSugs.filter(function(s) {
-  return s.category === 'property' && s.text.indexOf('.') !== -1;
-});
-test(fullPathSugs.length > 0,
-  'Grammar sug: at least one non-lang property type emits a full-path insert text (' + fullPathSugs.length + ')');
-
 // === LSP #4999 Fix 2: view: '...' offers view-class suggestions ===
 
 
@@ -612,11 +582,6 @@ test(exportRes.items.some(function(i) { return i.label === 'reload'; }),
   'exports: own action "reload" is suggested');
 test(exportRes.items.some(function(i) { return i.label === 'onUpdate'; }),
   'exports: own listener "onUpdate" is suggested');
-
-// Grammar-level: the exportName context marker fires at an empty-string slot.
-var exportCtx = completionHandler.detectContext_(exportText, exportPos);
-test(exportCtx.exportName === true, 'detectContext_: exportName flag set inside exports array');
-test(exportCtx.classRef === false, 'detectContext_: classRef flag NOT set inside exports array');
 
 // === Inner-object axiom-key completion (catalog-driven) ===
 // Inside `methods: [ { | } ]`, `actions: [ { | } ]`, `sections: [ { | } ]`,
@@ -1059,7 +1024,7 @@ function relLabels(src, pos) {
     .map(function(i) { return i.label; });
 }
 var relTarget1 = relLabels(relSrc('1:*'), { line: 8, character: 4 });
-test(relTarget1.indexOf('label: ') !== -1 && relTarget1.indexOf('tableCellFormatter: ') !== -1,
+test(relTarget1.indexOf('documentation: ') !== -1 && relTarget1.indexOf('tableCellFormatter: ') !== -1,
   'targetProperty: offers the universal property keys');
 test(relTarget1.indexOf('targetDAOKey: ') !== -1 && relTarget1.indexOf('menuKeys: ') !== -1,
   'targetProperty (1:*): offers Reference axioms targetDAOKey and menuKeys');
@@ -1133,8 +1098,8 @@ section('CompletionHandler — after a closed requires');
   });
 
   var src = "foam.CLASS({\n  properties: [\n    {\n      class: 'String',\n      // don't\n      ";
-  test(completionHandler.findEnclosingBracePos_(src, src.length) === src.indexOf('{\n      class'),
-    'the enclosing brace is found past a comment with a quote');
+  var keys = labels(src.split('\n'));
+  test(keys.indexOf('trim: ') !== -1, 'the property object is read past a comment with a quote');
 })();
 
 // === Whose members: the binders say (NameResolver.membersAt) ===

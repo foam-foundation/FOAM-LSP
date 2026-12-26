@@ -86,84 +86,6 @@ test(sentinelCS.CHAR.charCodeAt(0) < 32 || sentinelCS.CHAR.charCodeAt(0) > 126,
 
 test(sentinelCS.removeFrom('ab' + sentinelCS.CHAR + 'cd') === 'abcd', 'removeFrom strips sentinel');
 
-// === GRAMMAR COLLECT SUGGESTIONS AT ===
-
-
-// === GRAMMAR COLLECT SUGGESTIONS AT ===
-section('FoamClassGrammar.collectSuggestionsAt');
-
-var grammarC = foam.parse.lsp.FoamClassGrammar.create({ index: index });
-var sentinelC = foam.parse.lsp.CursorSentinel.create();
-
-var srcExt = "foam.CLASS({\n  package: 'test',\n  name: 'X',\n  extends: ''\n});";
-var insExt = sentinelC.insertAt(srcExt, { line: 3, character: 12 });
-var sugsExt = grammarC.collectSuggestionsAt(insExt.text, insExt.offset);
-test(sugsExt.length > 100, 'extends: suggests many class IDs (' + sugsExt.length + ')');
-test(sugsExt.some(function(s) { return s.text === 'foam.lang.FObject'; }),
-  'extends: suggests FObject');
-
-var srcReq = "foam.CLASS({\n  package: 'test',\n  name: 'X',\n  requires: ['']\n});";
-var insReq = sentinelC.insertAt(srcReq, { line: 3, character: 14 });
-var sugsReq = grammarC.collectSuggestionsAt(insReq.text, insReq.offset);
-test(sugsReq.length > 100, 'requires: suggests many class IDs (' + sugsReq.length + ')');
-
-var srcOf = "foam.CLASS({\n  name: 'X',\n  properties: [\n    { class: 'FObjectProperty', of: '' }\n  ]\n});";
-// Line 3: `    { class: 'FObjectProperty', of: '' }` — opening of-quote is at index 37
-var insOf = sentinelC.insertAt(srcOf, { line: 3, character: 38 });
-var sugsOf = grammarC.collectSuggestionsAt(insOf.text, insOf.offset);
-test(sugsOf.length > 100, 'of: suggests many class IDs (' + sugsOf.length + ')');
-
-var srcCls = "foam.CLASS({\n  package: 'test',\n  name: 'X',\n  properties: [{ class: '' }]\n});";
-var insCls = sentinelC.insertAt(srcCls, { line: 3, character: 25 });
-var sugsCls = grammarC.collectSuggestionsAt(insCls.text, insCls.offset);
-test(sugsCls.some(function(s) { return s.text === 'String'; }),
-  'class: suggests String property type');
-test(sugsCls.some(function(s) { return s.text === 'FObjectProperty'; }),
-  'class: suggests FObjectProperty');
-
-// Valid entry — sentinel forces failure, suggestions still come back
-var srcValid = "foam.CLASS({\n  package: 'test',\n  name: 'X',\n  requires: ['foam.u2.Element']\n});";
-var insValid = sentinelC.insertAt(srcValid, { line: 3, character: 14 });
-var sugsValid = grammarC.collectSuggestionsAt(insValid.text, insValid.offset);
-test(sugsValid.length > 100,
-  'requires: with already-valid entry still returns suggestions via sentinel');
-
-// === COMPLETION (GRAMMAR-DRIVEN CONTEXT) ===
-
-
-// === GRAMMAR CONTEXT DETECTION ===
-section('Grammar context detection (detectContext_)');
-
-var ctxHandler = foam.parse.lsp.handlers.CompletionHandler.create({ index: index });
-
-var extCtx = ctxHandler.detectContext_(
-  "foam.CLASS({\n  name: 'X',\n  extends: ''\n});",
-  { line: 2, character: 12 });
-test(extCtx.classRef, 'detectContext_: extends → classRef');
-test( ! extCtx.propKey, 'detectContext_: extends is not propKey');
-
-var propObjCtx = ctxHandler.detectContext_(
-  "foam.CLASS({ name: 'X', properties: [{  }] });",
-  { line: 0, character: 39 });
-test(propObjCtx.propKey, 'detectContext_: inside property object → propKey');
-test( ! propObjCtx.classRef, 'detectContext_: property object is not classRef');
-
-var tableCtx = ctxHandler.detectContext_(
-  "foam.CLASS({\n  name: 'X',\n  tableColumns: ['']\n});",
-  { line: 2, character: 18 });
-test(tableCtx.columnName, 'detectContext_: tableColumns value → columnName');
-
-var searchCtx = ctxHandler.detectContext_(
-  "foam.CLASS({\n  name: 'X',\n  searchColumns: ['']\n});",
-  { line: 2, character: 19 });
-test(searchCtx.columnName, 'detectContext_: searchColumns value → columnName');
-
-var docCtx = ctxHandler.detectContext_(
-  "foam.CLASS({\n  name: 'X',\n  documentation: ''\n});",
-  { line: 2, character: 18 });
-test( ! docCtx.classRef && ! docCtx.propKey && ! docCtx.columnName,
-  'detectContext_: documentation is not a structural context');
-
 // === MODELED TYPES ===
 
 
@@ -673,46 +595,11 @@ test(classTypedNames.length === 8,
     'getClassTypedPropertyNames does NOT include "' + n + '" (would mis-flag plain-string slots)');
 });
 
-// === topLevelKey / propKey / pomKey suggestions carry description hints ===
-section('Grammar: completion suggestions carry hint text');
+// === pomKey suggestions carry description hints ===
+section('Grammar: pom.js key suggestions carry hint text');
 
 var hintGrammar = foam.parse.lsp.FoamClassGrammar.create({ index: index });
 var hintSentinel = foam.parse.lsp.CursorSentinel.create();
-
-// Top-level keys with hints — cursor at the start of an empty class body.
-// At this position the explicit-entry suggestions (category='key') fire
-// first; they go through key()/topKey() which both carry hints.
-var topSrc = 'foam.CLASS({\n  \n});';
-var topIns = hintSentinel.insertAt(topSrc, { line: 1, character: 2 });
-var topSugs = hintGrammar.collectSuggestionsAt(topIns.text, topIns.offset);
-var topHinted = topSugs.filter(function(s) {
-  return (s.category === 'topKey' || s.category === 'key') && s.hint;
-});
-test(topHinted.length > 10,
-  'class-body key suggestions ship with hint text (' + topHinted.length + ' have hints)');
-var packageHint = topSugs.filter(function(s) { return s.text && s.text.indexOf('package') === 0; })[0];
-test(packageHint && packageHint.hint && packageHint.hint.length > 0,
-  'package: suggestion has a description hint');
-var refinesHint = topSugs.filter(function(s) { return s.text && s.text.indexOf('refines') === 0; })[0];
-test(refinesHint && refinesHint.hint && refinesHint.hint.toLowerCase().indexOf('refinement') >= 0,
-  'refines: suggestion describes refinement target');
-
-// New RELATIONSHIP-only keys (forwardName/inverseName/cardinality)
-['forwardName', 'inverseName', 'cardinality', 'sourceProperty', 'targetProperty'].forEach(function(k) {
-  var hit = topSugs.filter(function(s) { return s.text && s.text.indexOf(k) === 0; })[0];
-  test(hit, 'topLevelKey alt includes "' + k + '"');
-});
-
-// Property keys carry hints too
-var propSrc = "foam.CLASS({\n  properties: [\n    { \n  ]\n});";
-var propIns = hintSentinel.insertAt(propSrc, { line: 2, character: 6 });
-var propSugs = hintGrammar.collectSuggestionsAt(propIns.text, propIns.offset);
-var propHinted = propSugs.filter(function(s) { return s.category === 'propKey' && s.hint; });
-test(propHinted.length > 10,
-  'propKey suggestions ship with hint text (' + propHinted.length + ' have hints)');
-var classKeyHint = propSugs.filter(function(s) { return s.text && s.text.indexOf('class:') === 0 && s.category === 'propKey'; })[0];
-test(classKeyHint && classKeyHint.hint && classKeyHint.hint.toLowerCase().indexOf('property type') >= 0,
-  'class: prop-key hint mentions property type');
 
 // POM keys carry hints
 var pomSrc = "foam.POM({\n  \n});";

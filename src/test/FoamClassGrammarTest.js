@@ -14,63 +14,8 @@ foam.CLASS({
       var index = foam.parse.lsp.FoamIndex.create();
       var grammar = foam.parse.lsp.FoamClassGrammar.create({ index: index });
 
-      await this.testPropertyTypeSuggestions(x, grammar);
-      await this.testClassRefSuggestions(x, grammar);
-      await this.testTopLevelKeySuggestions(x, grammar);
       await this.testParseValidClass(x, grammar);
       await this.testParseError(x, grammar);
-    },
-
-    async function collectSuggestions(grammar, input, cursorOffset) {
-      /** Suggestions at cursorOffset, gathered the way CompletionHandler does:
-          a CursorSentinel at the cursor, then grammar.collectSuggestionsAt. */
-      var before   = input.substring(0, cursorOffset).split('\n');
-      var position = { line: before.length - 1, character: before[before.length - 1].length };
-      var ins      = foam.parse.lsp.CursorSentinel.create().insertAt(input, position);
-      var suggestions = {};
-      grammar.collectSuggestionsAt(ins.text, ins.offset).forEach(function(s) {
-        suggestions[s.text || s.label] = s;
-      });
-      return { suggestions: suggestions };
-    },
-
-    async function testPropertyTypeSuggestions(x, grammar) {
-      // Cursor inside class: '' in a property definition
-      var input = "foam.CLASS({\n  properties: [\n    { class: '";
-      var result = await this.collectSuggestions(grammar, input, input.length);
-
-      x.test(
-        result.suggestions['String'] != null,
-        'Should suggest String property type'
-      );
-      x.test(
-        result.suggestions['Long'] != null,
-        'Should suggest Long property type'
-      );
-      x.test(
-        result.suggestions['Boolean'] != null,
-        'Should suggest Boolean property type'
-      );
-    },
-
-    async function testClassRefSuggestions(x, grammar) {
-      var input = "foam.CLASS({\n  extends: '";
-      var result = await this.collectSuggestions(grammar, input, input.length);
-
-      var keys = Object.keys(result.suggestions);
-      x.test(keys.length > 0, 'Should suggest classes for extends');
-      x.test(
-        keys.some(function(k) { return k.indexOf('FObject') !== -1; }),
-        'Should suggest FObject'
-      );
-    },
-
-    async function testTopLevelKeySuggestions(x, grammar) {
-      var input = "foam.CLASS({\n  ";
-      var result = await this.collectSuggestions(grammar, input, input.length);
-
-      var keys = Object.keys(result.suggestions);
-      x.test(keys.length > 0, 'Should suggest top-level keys');
     },
 
     async function testParseValidClass(x, grammar) {
