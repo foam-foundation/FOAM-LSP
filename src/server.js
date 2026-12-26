@@ -465,6 +465,8 @@ function start(opts) {
       if ( pomPath ) index.invalidatePomCache(pomPath);
     }
 
+    if ( definitionHandler.binder.infer && savedKind === 'class' ) definitionHandler.binder.infer.changed(uriToPath_(uri));
+
     // The class→file map is built from the POMs once at boot. Index the saved
     // file (or every file a saved pom names) so a class added after boot
     // resolves in go-to-definition and name lookups without a restart.
@@ -768,6 +770,16 @@ function start(opts) {
           ftcNextTurn_();
         }
         diagnosticsHandler.featureConfig = featureConfig;
+        // The run over the project starts after this request is answered. FOAM_LSP_NO_CACHE
+        // leaves nowhere for it to put its result.
+        if ( ! process.env.FOAM_LSP_NO_INFER && ! process.env.FOAM_LSP_NO_CACHE && ! definitionHandler.binder.infer ) {
+          try {
+            definitionHandler.binder.infer = require('../lib/infer/client')({ root: globalThis.__foamLSPRoots__.project });
+            setImmediate(definitionHandler.binder.infer.start);
+          } catch ( e ) {
+            require('./logError').logLspError('infer: not started', e);
+          }
+        }
         // Diagnostic tags (faded unused code, struck-through deprecated
         // references) and relatedInformation (a second location) are
         // optional in the protocol. A client that did not declare them in
@@ -999,6 +1011,7 @@ function start(opts) {
         break;
 
       case 'shutdown':
+        if ( definitionHandler.binder.infer ) definitionHandler.binder.infer.stop();
         respond(id, null);
         break;
 
@@ -1011,6 +1024,7 @@ function start(opts) {
         console.error('[LSP] didOpen: ' + tdoc.uri + ' lang=' + tdoc.languageId);
         documents[tdoc.uri] = { text: tdoc.text, version: tdoc.version || 0 };
         var okind = fileClassifier.classify(tdoc.uri, tdoc.text);
+        if ( definitionHandler.binder.infer && okind === 'class' ) definitionHandler.binder.infer.opened(uriToPath_(tdoc.uri), tdoc.text);
         if ( okind === 'class' || okind === 'pom' ) pushDiagnostics(tdoc.uri, tdoc.text);
         if ( okind === 'jrl' ) pushJrlDiagnostics(tdoc.uri, tdoc.text);
         break;
