@@ -10,8 +10,8 @@ foam.CLASS({
 
   documentation: `What the name at a position of a JavaScript file means, from the syntax
     tree (lib/read) and the World. A row is { start, end, symbol: { id, member? }, role,
-    sure, why }. Only what needs no inference over the project: a name whose receiver has
-    no written class gives an unsure row that says so.`,
+    sure, why }. Where no class is written for a receiver, the inference over the project
+    (lib/infer) is asked; without it such a name gives an unsure row that says so.`,
 
   requires: [ 'foam.parse.lsp.World' ],
 
@@ -26,6 +26,11 @@ foam.CLASS({
 
   properties: [
     { name: 'index' },
+    {
+      name: 'infer',
+      documentation: 'lib/infer/client, set by the server.',
+      value: null
+    },
     {
       name: 'world',
       factory: function() { return this.World.create({ index: this.index }); }
@@ -81,7 +86,35 @@ foam.CLASS({
       var own = expr.object.type === 'ThisExpression' || expr.object.name === 'self';
       // `view.Foo`: a capitalized name with lower case letters is a short name of requires:.
       var why = own ? 'this unknown' : /^[A-Z].*[a-z]/.test(node.name) ? 'class name' : 'receiver unknown';
-      return this.row_(node, { member: node.name }, 'ref', why);
+      return this.inferred_(node, this.row_(node, { member: node.name }, 'ref', why));
+    },
+
+    function inferred_(node, unknown) {
+      /** The row from what the project says `obj` can be, else `unknown`. */
+      var got = this.infer && this.infer.receiver(this.last_.path, this.last_.text, node.end);
+      if ( ! got ) return unknown;
+      var self = this;
+      var rows = got.classes.map(function(id) { return self.memberRow_(node, id, node.name, 'ref'); })
+        .filter(function(r) { return r.sure; });
+      if ( rows.length > 1 ) rows = this.declarers_(rows);
+      if ( got.sure && rows.length === 1 ) return rows[0];
+      // Only an unknown receiver says more with this: the others have a fallback of their own.
+      if ( unknown.why !== 'receiver unknown' ) return unknown;
+      var why = got.why || ( rows.length > 1 ? 'one of several classes' : unknown.why );
+      return this.row_(node, rows.length ? rows[0].symbol : unknown.symbol, 'ref', why);
+    },
+
+    function declarers_(rows) {
+      /** One row for each class that declares the name, first the one that the others extend. */
+      var self = this, byOwner = new Map();
+      rows.forEach(function(r) {
+        var owner = r.symbol.member ? self.world.member(r.symbol.id, r.symbol.member).owner : r.symbol.id;
+        if ( ! byOwner.has(owner) ) byOwner.set(owner, r);
+      });
+      var top = Array.from(byOwner).find(function(o) {
+        return rows.every(function(r) { return self.world.sources(r.symbol.id).some(function(c) { return c.id === o[0]; }); });
+      });
+      return Array.from(new Set(top ? [ top[1] ].concat(Array.from(byOwner.values())) : byOwner.values()));
     },
 
     function isOfInstances_(id, name) {

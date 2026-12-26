@@ -262,7 +262,7 @@ function positions(root, truthDir, per, out) {
 
 // ---- answers: what a checkout's definition says ----------------------------------------
 
-function answers(root, checkout, positionsFile, out) {
+async function answers(root, checkout, positionsFile, out) {
   process.chdir(root);
   boot(checkout, 'LSP');
   // The maker started a server on stdin.
@@ -272,6 +272,16 @@ function answers(root, checkout, positionsFile, out) {
 
   const index   = globalThis.__foamLSPIndex__;
   const handler = foam.parse.lsp.handlers.DefinitionHandler.create({ index: index });
+  // A checkout with inference answers as a server does once its run is done.
+  if ( fs.existsSync(path.join(checkout, 'lib', 'infer', 'client.js')) ) {
+    const infer = require(path.join(checkout, 'lib', 'infer', 'client'))({ root: process.cwd() });
+    // The client does not hold the process for its child; a server does.
+    const held = setInterval(function() {}, 1000);
+    await infer.start();
+    await infer.idle();
+    clearInterval(held);
+    handler.binder.infer = infer;
+  }
   const rows    = JSON.parse(fs.readFileSync(positionsFile));
   const realRoot = fs.realpathSync(root);
   const texts = new Map();
