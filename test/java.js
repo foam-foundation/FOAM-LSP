@@ -1008,6 +1008,9 @@ section('Java block — the receiver decides');
   test(got === 'foam/dao/DAO.js', 'a class written in full opens that class (got ' + got + ')');
   got = go('getDelegate().put_', 'getDelegate().'.length);
   test(got === 'foam/dao/DAO.js', 'getDelegate().put_ opens the delegate\'s put_ (got ' + got + ')');
+  var at2 = src.replace('unknown().put_(x, obj);', () => 'log("\\\\"("); getDelegate().put_(x, obj);');
+  var r2 = defHandler.handle(at2, at(at2, '; getDelegate().put_', '; getDelegate().'.length), uri);
+  test(r2 && /foam\/dao\/DAO\.js$/.test([].concat(r2)[0].uri), 'an escaped quote in a Java string before it is no quote');
   got = go('.find_', 1);
   test(got === 'foam/dao/DAO.js', 'a cast receiver is followed (got ' + got + ')');
   test(analyzer.resolveJavaExpressionType(src, { line: 4, character: 0 }, '((ArraySink) a).b) ((DAO) c',
@@ -1023,6 +1026,13 @@ section('Java block — the receiver decides');
   };
   got = on('super.put_(x, obj);', 'super.put_', 6);
   test(got === 'foam/dao/ProxyDAO.js', 'super.put_ opens the parent class\'s (got ' + got + ')');
+  got = on('new foam.dao.ArraySink().put(o, null);', '.put(', 1);
+  test(got === 'foam/dao/ArraySink.js', 'an object made with new is followed (got ' + got + ')');
+  var bare = src.replace('unknown().put_(x, obj);', () => 'Object o = null; o.toString();');
+  var none;
+  try { none = hoverHandler.handle(bare, at(bare, 'o.toString', 3), uri); } catch ( e ) { none = e.message; }
+  test(none === null, 'hover on a member of Object does not throw (got ' + JSON.stringify(none) + ')');
+  test(! index.classExists('toString') && ! index.getClass('constructor'), 'a name every JS object has is no class');
   got = on('return ((foam.mlang.sink.Count) s).getValue();', 'getValue', 1);
   test(got === 'foam/mlang/sink/Count.js', 'a cast after return is followed (got ' + got + ')');
   got = on('assert ((foam.core.auth.Subject) s).getRealUser() != null;', 'getRealUser', 1);

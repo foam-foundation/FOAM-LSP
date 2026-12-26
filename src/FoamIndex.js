@@ -109,7 +109,7 @@ foam.CLASS({
 
     function getClass(id) {
       /** Resolves a class by ID, returns null if not found. */
-      return foam.maybeLookup(id);
+      return id in Object.prototype ? null : foam.maybeLookup(id);
     },
 
     function getGrammar() {
@@ -124,7 +124,8 @@ foam.CLASS({
 
     function classExists(id) {
       /** Returns true if the class ID is registered. */
-      return foam.isRegistered(id);
+      // The registry is a plain object, so it answers for 'toString' too.
+      return ! ( id in Object.prototype ) && foam.isRegistered(id);
     },
 
     function classDeclared(id) {
@@ -2020,7 +2021,7 @@ foam.CLASS({
           var cls     = this.getClass(classId);
           var definer = cls && ( kind === 6 || kind === 7 ) &&
             this.findDefiner(cls, memberName, kind === 6 ? 'methods' : 'properties');
-          if ( definer && definer !== classId ) return this.getSymbolPosition(definer, memberName, kind);
+          if ( definer && definer !== classId && this.getFilePath(definer) ) return this.getSymbolPosition(definer, memberName, kind);
         }
       }
       return { uri: uri, line: line, character: character };
