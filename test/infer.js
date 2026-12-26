@@ -223,7 +223,8 @@ foam.CLASS({ refines: 't.B', methods: [ function go() { return t.C.create(); } ]
 is(r, 'a.js', 'SUPER().cName', 't.C', 'SUPER() returns what the parent method does');
 is(r, 'a.js', 'c.cName', 't.C', 'a promise resolves to what its resolve gets');
 
-// One small project per rule: [ the rule, the project, the classes at its only `.both` ].
+// One small project per rule: [ the rule, the project, the classes at its only `.both`,
+// another name to ask at ].
 // A project is the body of a method of t.A, or the files, where B and C have `both`.
 var BOTH = `foam.CLASS({ package: 't', name: 'B', properties: [ 'both' ] });
 foam.CLASS({ package: 't', name: 'C', properties: [ 'both' ] });`;
@@ -232,7 +233,7 @@ function rules(list) {
   list.forEach(function(rule) {
     var files = typeof rule[1] === 'string' ? { 'a.js': methods(`function f(q, o, l) { ${rule[1]} }`) } : rule[1];
     var rel = Object.keys(files).find(function(f) { return files[f].indexOf('.both') !== -1; });
-    is(run(Object.assign({ 'b.js': BOTH }, files)), rel, '.both', rule[2], rule[0]);
+    is(run(Object.assign({ 'b.js': BOTH }, files)), rel || 'a.js', rule[3] || '.both', rule[2], rule[0]);
   });
 }
 
@@ -274,6 +275,14 @@ rules([
   [ 'let is of its block', 'let v = this.B.create(); { let v = this.C.create(); } v.both;', 't.B' ],
   [ 'and of its for', 'var v = this.B.create(); for ( let v of [ this.C.create() ] ) q(); for ( let v = this.C.create() ; q ; ) q(); v.both;', 't.B' ],
   [ 'var is not', 'var v = this.B.create(); { var v = this.C.create(); } v.both;', 't.C' ],
+  [ 'both sides of && hold', 'if ( this.B.isInstance(o) && q ) o.both;', 't.B' ],
+  [ 'none of || holds after it', 'if ( ! this.B.isInstance(o) || q ) return; o.both;', 't.B' ],
+  [ 'the other branch of isInstance', 'var v = q ? this.B.create() : this.C.create(); if ( ! this.B.isInstance(v) ) v.both;', 't.C' ],
+  [ 'typeof string', "var v = q ? this.B.create() : ''; if ( typeof v === 'string' ) v.both;", '' ],
+  [ 'typeof function', "var v = q ? this.B.create() : function() {}; if ( typeof v === 'function' ) v.both;", '' ],
+  [ 'instanceof Array', 'var v = q ? this.B.create() : []; if ( v instanceof Array ) v.both;', '' ],
+  [ 'Array.isArray', 'var v = q ? this.B.create() : []; if ( Array.isArray(v) ) v.both;', '' ],
+  [ 'foam.String.isInstance', "var v = q ? this.B.create() : ''; if ( foam.String.isInstance(v) ) v.both;", '' ],
   [ 'the rest of a list is a list', 'var [ x, ...rest ] = [ this.B.create() ]; rest[0].both;', 't.B' ],
   [ 'a pattern assigns a property', '[ this.x ] = [ this.B.create() ]; this.x.both;', 't.B' ],
   [ 'a list no variable holds', 'q().push(this.B.create()); this.B.create().both;', 't.B' ],
@@ -316,7 +325,163 @@ rules([
   [ 'nor is a package:', { 'a.js': `foam.CLASS({ package: PKG, name: 'E', properties: [ 'both' ] });` + methods('function f() { foam.lookup("E").create().both; }') }, '' ]
 ]);
 
+section('infer — what a member or a call gives');
+
+// The members of a class t.A that is an element, with some properties; `f` is a body of a
+// method, or more members.
+function view(f, more) {
+  return Object.assign({ 'v.js': `foam.CLASS({ package: 't', name: 'V', extends: 'foam.u2.Element', properties: [ 'both', 'data' ] });
+foam.CLASS({ package: 't', name: 'H', properties: [ { class: 'FObjectProperty', of: 't.B', name: 'x' }, 'y' ] });
+foam.ENUM({ package: 't', name: 'E', values: [ 'ON' ] });
+foam.RELATIONSHIP({ sourceModel: 't.A', targetModel: 't.C', forwardName: 'many', inverseName: 'back', cardinality: '*:*' });`,
+  'a.js': `foam.CLASS({ package: 't', name: 'A', extends: 'foam.u2.Element', requires: [ 't.B', 't.C', 't.V', 't.H', 't.E' ], properties: [ 'x', 'both',
+  { class: 'FObjectProperty', of: 't.B', name: 'b' }, { class: 'FObjectProperty', of: 't.H', name: 'h' },
+  { class: 'foam.dao.DAOProperty', of: 't.B', name: 'bs' }, { class: 'FObjectArray', of: 't.B', name: 'list' },
+  { class: 'Reference', of: 't.B', name: 'r' }, { class: 'String', name: 's' }, { class: 'StringArray', name: 'ss' },
+  { class: 'Enum', of: 't.E', name: 'e' }, { class: 'foam.mlang.ExprProperty', name: 'expr' } ], actions: [ { name: 'go', code: function() {} } ],
+  methods: [ ${f[0] === '{' || /^(async )?function/.test(f) ? f : `function f(q, o, l) { ${f} }`} ] });` }, more);
+}
+
+rules([
+  [ 'the rest of the arguments', view('function f() { this.g(1, this.B.create()); }, function g(a, ...xs) { xs[0].both; }'), 't.B' ],
+  [ 'an async method gives a promise', view('async function g() { return this.B.create(); }, function f() { this.g().then(x => x.both); }'), 't.B' ],
+  [ 'a method takes the class of its type:', view("{ name: 'g', type: 't.B', code: function() {} }, function f() { this.g().both; }"), 't.B' ],
+  [ 'and gives itself', view('function g() { return this; }, function f() { this.V.create().g(); this.g().both; }'), 't.A' ],
+  [ 'a pattern of an object', 'var { x } = { x: this.B.create() }; x.both;', 't.B' ],
+  [ 'a number of an array', 'var v = [ this.B.create() ]; v[q].both;', 't.B' ],
+  [ 'a key of an object that code chose', 'var v = {}; v[q] = this.B.create(); v[l].both;', 't.B' ],
+  [ 'obj[name + $] is a slot', view("this[q + '$'].propName;"), 'foam.lang.internal.PropertySlot', '.propName' ],
+  [ 'a slot assigned to x$', view('this.x$ = this.b$; this.x.both;'), 't.B' ],
+  [ 'a slot handed to create()', view('this.H.create({ y$: this.b$ }).y.both;'), 't.B' ],
+  [ 'slot.get()', view('this.b$.get().both;'), 't.B' ],
+  [ 'slot.dot()', view("this.h$.dot('x').get().both;"), 't.B' ],
+  [ 'slot(name)', view("this.slot('b').get().both;"), 't.B' ],
+  [ 'slot(function, slots)', view('this.slot(function(v) { v.both; }, this.b$);'), 't.B' ],
+  [ 'slot(function) holds what it returns', view('this.slot(function(q) { return t.B.create(); }).get().both;'), 't.B' ],
+  [ 'a String stays one', view('function g() { this.s.both; }, function f() { this.s = this.B.create(); }'), '' ],
+  [ 'and a StringArray', view('function g() { this.ss[0].both; }, function f() { this.ss = [ this.B.create() ]; }'), '' ],
+  [ 'an Enum property', view('this.e.label;'), 't.E', '.label' ],
+  [ 'an ExprProperty holds a property too', view('this.expr.label;'), 'foam.lang.Property', '.label' ],
+  [ 'an FObjectArray', view('this.list[0].both;'), 't.B' ],
+  [ 'a reference and $find', view('this.r$find.then(x => x.both);'), 't.B' ],
+  [ '$proxy', view('this.bs$proxy.find(1).then(x => x.both);'), 't.B' ],
+  [ 'a relationship of many to many', view('this.many.dao.find(1).then(x => x.both);'), 't.C' ],
+  [ 'and back', view('this.C.create().back.dao.find(1).then(x => x.both);'), 't.A' ],
+  [ 'what is not of the class of a property', view('function g() { this.b.both; }, function f() { this.b = this.C.create(); }'), 't.B' ],
+  [ 'a property of any FObject says nothing', view('foam.lang.FObject.create().x = this.B.create(); this.x.both;'), '' ],
+  [ 'VALUES of an enum', view('this.E.VALUES[0].label;'), 't.E', '.label' ],
+  [ 'model_', view('this.B.model_.label;'), 'foam.lang.Model', '.label' ],
+  [ 'prototype', view('this.B.prototype.both;'), 't.B' ],
+  [ 'the superclass of a class', view('this.Sub.__proto__.create().both;', { 'd.js': `foam.CLASS({ package: 't', name: 'D', extends: 't.B' });
+    foam.CLASS({ refines: 't.A', requires: [ 't.D as Sub' ] });` }), 't.B' ],
+  [ 'the constant of an action', view('this.GO.isEnabled;'), 'foam.lang.Action', '.isEnabled' ],
+  [ 'getAxiomByName()', view("this.cls_.getAxiomByName('x').label;"), 'foam.lang.Property', '.label' ],
+  [ 'getAxiomsByClass()', view('this.cls_.getAxiomsByClass(this.B)[0].both;'), 't.B' ],
+  [ 'also of a class nothing is known of', 'q.getAxiomsByClass(this.B)[0].both;', 't.B' ],
+  [ 'getAxioms()', view('this.cls_.getAxioms()[0].code;'), 'foam.lang.Method', '.code' ],
+  [ 'clone()', 'this.B.create().clone().both;', 't.B' ],
+  [ 'copyFrom()', view('var h = this.H.create(); h.copyFrom({ y: this.B.create() }).y.both;'), 't.B' ],
+  [ 'a method with the name of a list method', { 'l.js': `foam.CLASS({ package: 't', name: 'L', methods: [ function filter() { return t.C.create(); } ], properties: [ 'both' ] });`,
+    'a.js': methods('function f() { t.L.create().filter().both; }') }, 't.C' ],
+  [ 'onDetach() gives what it gets', view('this.onDetach(this.B.create()).both;'), 't.B' ],
+  [ 'Promise.all', 'Promise.all([ Promise.resolve(this.B.create()) ]).then(r => r[0].both);', 't.B' ],
+  [ 'a then after a then', 'Promise.resolve(q).then(() => this.B.create()).catch(q).then(r => r.both);', 't.B' ],
+  [ 'Object.values', 'Object.values({ x: this.B.create() })[0].both;', 't.B' ],
+  [ 'Object.assign', 'Object.assign({ x: this.B.create() }, q).x.both;', 't.B' ],
+  [ 'Array.from', 'Array.from([ this.B.create() ])[0].both;', 't.B' ],
+  [ 'call()', '(function() { this.both; }).call(this.B.create());', 't.B' ],
+  [ 'its arguments', '(function(x) { x.both; }).call(q, this.B.create());', 't.B' ],
+  [ 'and its result', '(function() { return t.B.create(); }).call(q).both;', 't.B' ],
+  [ 'bind()', 'l((function() { this.both; }).bind(this.B.create()));', 't.B' ],
+  [ 'pop()', '[ this.B.create() ].pop().both;', 't.B' ],
+  [ 'filter() and slice()', '[ this.B.create() ].filter(q).slice(1)[0].both;', 't.B' ],
+  [ 'concat()', '[].concat([ this.B.create() ])[0].both;', 't.B' ],
+  [ 'find()', '[ this.B.create() ].find(q).both;', 't.B' ],
+  [ 'flatMap()', '[ this.B.create() ].flatMap(x => [ this.C.create() ])[0].both;', 't.C' ],
+  [ 'sort()', '[ this.B.create() ].sort((x, y) => y.both);', 't.B' ],
+  [ 'reduce() hands on what it starts with', 'l.x = [ 1 ].reduce((x, y) => x.both, this.B.create());', 't.B' ],
+  [ 'and what it returns', '[ 1 ].reduce((x, y) => { x && x.both; return this.C.create(); }, null);', 't.C' ],
+  [ 'and gives that', '[ 1 ].reduce((x, y) => this.C.create(), null).both;', 't.C' ],
+  [ 'a property that holds a function', view('this.x = function(v) { return v; }; this.x(this.B.create()).both;'), 't.B' ],
+  [ 'the of of a DAO made here', view('foam.dao.ProxyDAO.create({ of: this.B }).find(1).then(x => x.both);'), 't.B' ],
+  [ 'or of its delegate', view('foam.dao.ProxyDAO.create({ delegate: this.bs }).find(1).then(x => x.both);'), 't.B' ],
+  [ 'put() resolves to what it gets', view('this.x.put(this.C.create()).then(x => x.both); this.x = this.bs;'), 't.B,t.C' ],
+  [ 'listen() hands over the event, then the record', view('this.bs.listen(function(e, x) { x.both; });'), 't.B' ],
+  [ 'and gives no promise', view('this.bs.listen(this.V.create()).then(x => x.both);'), '' ],
+  [ 'select() into a sink of a class', view('this.bs.select(this.V.create()).then(x => x.both);'), 't.V' ],
+  [ 'select() into a function', view('this.bs.select(x => x.both);'), 't.B' ],
+  [ 'the client of a service', { 'services.jrl': 'p({ "name": "auth", "client": """{ "class": "t.B" }""" })',
+    'a.js': a("imports: [ 'auth' ], methods: [ function f() { this.auth.both; } ]") }, 't.B' ],
+  [ 'a service with an of:', { 'services.jrl': 'p({ name: "auth", client: "{ of: \\"t.B\\" }" })',
+    'a.js': a("imports: [ 'auth' ], methods: [ function f() { this.auth.find(1).then(x => x.both); } ]") }, 't.B' ]
+]);
+
+section('infer — the calls that build a view');
+
+rules([
+  [ 'start(property) is not the property', view('this.start(this.X).label;'), '', '.label' ],
+  [ 'start(X, args) fills its properties', view('this.start(this.V, { data: this.B.create() }).data.both;'), 't.B' ],
+  [ 'start(X, args, slot) stores the element', view('this.start(this.V, {}, this.x$); this.x.both;'), 't.V' ],
+  [ 'a spec', view("this.start({ class: 't.V' }).both;"), 't.V' ],
+  [ 'the element of a spec', view("({ class: 't.V' }).toE().both;"), 't.V' ],
+  [ 'createView()', view("foam.u2.ViewSpec.createView({ class: 't.V' }, null).both;"), 't.V' ],
+  [ 'end()', view('this.start(this.V).start().start().end().end().both;'), 't.V' ],
+  [ 'tag(), on(), addClass(), br() go on with the element', view("this.tag(this.V).on('click', q).addClass('x').br().both;"), 't.A' ],
+  [ 'add() goes on with the element', view('this.add(q).both;'), 't.A' ],
+  [ 'a view with an add() of its own', view('this.W.create().add(q).both;', { 'w.js': `foam.CLASS({ package: 't', name: 'W', extends: 'foam.u2.Element', methods: [ function add() { return t.B.create(); } ] });
+    foam.CLASS({ refines: 't.A', requires: [ 't.W' ] });` }), 't.B' ],
+  [ 'add(function) names properties of the element', view('this.add(function(b) { b.both; });'), 't.B' ],
+  [ 'or of the data the view exports', { 'a.js': `foam.CLASS({ package: 't', name: 'A', extends: 'foam.u2.Element', exports: [ 'data' ], requires: [ 't.B', 't.C' ],
+    properties: [ { class: 'FObjectProperty', of: 't.B', name: 'x' }, { class: 'FObjectProperty', of: 't.D', name: 'data' } ],
+    methods: [ function render() { this.start().add(function(x) { x.both; }); } ] });
+    foam.CLASS({ package: 't', name: 'D', properties: [ { class: 'FObjectProperty', of: 't.C', name: 'x' } ] });` }, 't.C' ],
+  [ 'select(dao, function)', view('this.select(this.bs, function(x) { x.both; });'), 't.B' ],
+  [ 'repeat()', view('this.repeat(1, 2, function() { this.both; });'), 't.A' ],
+  [ 'forEach()', view('this.forEach([ this.B.create() ], function(x) { x.both; });'), 't.B' ],
+  [ 'call(function, args)', view('this.call(function(x) { x.both; }, [ this.B.create() ]);'), 't.B' ],
+  [ 'callIf()', view('this.callIf(q, function() { this.both; });'), 't.A' ],
+  [ 'callIfElse()', view('this.callIfElse(q, l, function(x) { x.both; }, [ this.B.create() ]);'), 't.B' ],
+  [ 'dynamic() names properties', view('this.dynamic(function(b) { b.both; });'), 't.B' ]
+]);
+
+section('infer — the functions of a property and an action');
+
+// A property of t.A of class t.B, with `text`.
+function hook(text) {
+  return { 'a.js': `foam.CLASS({ package: 't', name: 'A', requires: [ 't.B', 't.C' ], properties: [ 'both', { class: 'FObjectProperty', of: 't.B', name: 'b', ${text} } ] });` };
+}
+
+rules([
+  [ 'factory', hook('factory: function() { this.both; }'), 't.A' ],
+  [ 'setter gets the value', hook('setter: function(v) { v.both; }'), 't.B' ],
+  [ 'adapt gets both values', hook('adapt: function(o, n) { n.both; }'), 't.B' ],
+  [ 'and the property', hook('adapt: function(o, n, p) { p.label; }'), 'foam.lang.FObjectProperty', '.label' ],
+  [ 'visibility names properties', hook('visibility: function(b) { b.both; }'), 't.B' ],
+  [ 'view gets the context', hook("view: function(_, X) { X.lookup('t.C').create().both; }"), 't.C' ],
+  [ 'labelFormatter gets the object', hook('labelFormatter: function(data) { data.both; }'), 't.A' ],
+  [ 'and the property', hook('labelFormatter: function(_, p) { p.label; }'), 'foam.lang.FObjectProperty', '.label' ],
+  [ 'unitPropValueToString gets the value', hook('unitPropValueToString: function(x, v) { v.both; }'), 't.B' ],
+  [ 'tableCellFormatter gets the property', hook('tableCellFormatter: function(v, o, p) { p.label; }'), 'foam.lang.FObjectProperty', '.label' ],
+  [ 'tableHeaderFormatter gets it first', hook('tableHeaderFormatter: function(p) { p.label; }'), 'foam.lang.FObjectProperty', '.label' ],
+  [ 'and an element as this', hook('tableHeaderFormatter: function() { this.addClass; }'), 'foam.u2.Element', '.addClass' ],
+  [ 'any other function is a method of the property', hook('compare: function() { this.label; }'), 'foam.lang.FObjectProperty', '.label' ],
+  [ 'isEnabled of an action names properties', { 'a.js': a(`properties: [ { class: 'FObjectProperty', of: 't.B', name: 'b' } ],
+    actions: [ { name: 'go', isEnabled: function(b) { return b.both; } } ]`) }, 't.B' ],
+  [ 'code of an action gets the context', { 'a.js': a("actions: [ { name: 'go', code: function(X) { X.lookup('t.C').create().both; } } ]") }, 't.C' ],
+  [ 'and the object', { 'a.js': a("properties: [ 'both' ], actions: [ function go() { this.both; } ]") }, 't.A' ],
+  [ 'a method written as a key', { 'a.js': a("properties: [ 'both' ], methods: { f() { this.both; } }") }, 't.A' ]
+]);
+
 section('infer — sure and not sure');
+
+rules([
+  [ 'five classes with the name say too little', { 'a.js': [ 1, 2, 3, 4, 5 ].map(function(i) {
+    return `foam.CLASS({ package: 't', name: 'K${i}', properties: [ 'both' ] });`; }).join('') +
+    methods('function f(q) { var v = null; switch ( q ) { ' + [ 1, 2, 3, 4, 5 ].map(function(i) { return `case ${i}: v = t.K${i}.create(); break;`; }).join(' ') + ' } v.both; }') }, '' ],
+  [ 'a guess is the class, not one that extends it', { 'd.js': `foam.CLASS({ package: 't', name: 'P', properties: [ 'rare', 'both' ] });
+    foam.CLASS({ package: 't', name: 'S', extends: 't.P', properties: [ 'rare' ] });`, 'a.js': methods('function f(o) { o.rare; o.both; }') }, 'guess t.P' ]
+]);
+
 
 r = run({ 'b.js': B, 'a.js': methods(`function f(unknown) { unknown.bName; unknown.go(); }`) });
 is(r, 'a.js', 'unknown.bName', 'guess t.B', 'names used together that fit one class are a guess, never sure');
