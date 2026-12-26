@@ -198,6 +198,9 @@ test(wrapped === '[["intern",4],["two",7]]', 'a function that a function called 
 var odd = reader.extract('src/a/Odd.js', "foam.ENUM({ package: 'a', name: 'E', values: [ { name: 'NOT STARTED' }, 'DONE' ] });\nfoam.CLASS({ package: PKG, name: 'V' });\nfoam.CLASS({ package: 'a', name: 'S', requires: [ 'a.B', ...[ 'a.C' ] ], implements: [ ...[ 'a.I' ] ], methods: { go: function() {} } });").m;
 test(JSON.stringify(odd[0].v) === '[["NOT STARTED",1],["DONE",1]]', 'a value may have a space in its name: ' + JSON.stringify(odd[0].v));
 test(odd[1].id === '', 'a class whose package is a variable has no id, not a wrong one: ' + odd[1].id);
+test(reader.extract('src/a/Ref.js', "var T = 'a.B'; foam.CLASS({ package: 'a', name: 'BRefinement', refines: T });").m[0].id === '', 'nor has a refinement of a class that is a variable');
+var other = reader.extract('src/a/Other.js', "bar.CLASS({ name: 'NotFoam' });\nfoam.POM({ name: 'p' });\nfoam.SCRIPT({ id: 's' });\nfoam.CLASS({ package: `a`, name: `T` });\nfoam.CLASS({ package: 'a', name: `U${1}` });").m;
+test(other.map(function(r) { return r.id; }).join() === 'a.T,', 'only a foam.X call declares, and a template with ${} is no name: ' + JSON.stringify(other));
 test(odd[2].req.join() === 'a.B,a.C' && odd[2].impl.join() === 'a.I' && ! odd[2].m, 'a list written inside a spread counts for requires: and implements: too, and FOAM takes no map of methods: ' + JSON.stringify(odd[2]));
 var nested = "foam.CLASS({ package: 'a', name: 'Deep' });\nvar x = " + '['.repeat(20000) + ']'.repeat(20000) + ';\n', tooDeep = reader.extract('src/a/Deep.js', nested);
 test(tooDeep.x === 'depth' && tooDeep.m.length === 0, 'a file nested deeper than the stack is flagged and does not throw: ' + tooDeep.x);
