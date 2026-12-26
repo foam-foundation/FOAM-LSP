@@ -12,7 +12,7 @@
 var h = require('./_harness');
 var test = h.test, section = h.section;
 var index = h.index, grammar = h.grammar;
-var cache = h.cache, typeTracker = h.typeTracker, analyzer = h.analyzer;
+var cache = h.cache, analyzer = h.analyzer;
 var completionHandler = h.completionHandler, memberHandler = h.memberHandler;
 var hoverHandler = h.hoverHandler, diagHandler = h.diagHandler;
 var defHandler = h.defHandler, semanticHandler = h.semanticHandler;
@@ -379,52 +379,6 @@ if ( enumCandidates.length === 0 ) {
 
 // === CSS TOKEN RESOLVER — REVERSE LOOKUP ===
 
-
-// === CREATE CONTEXT (DEEP + STRINGS + COMMENTS) ===
-section('findCreateContext — method-body resilience');
-
-var ca = foam.parse.lsp.CursorAnalyzer.create();
-
-// Deep-nested: cursor 30 lines below the .create(
-var deep = [
-  "foam.CLASS({",
-  "  package: 'test',",
-  "  name: 'X',",
-  "  requires: [ 'foam.u2.Element' ],",
-  "  methods: [",
-  "    function m() {",
-  "      var e = this.Element.create({"
-];
-for ( var pad = 0 ; pad < 25 ; pad++ ) deep.push("        // filler " + pad);
-deep.push("        ");  // cursor line
-deep.push("      });");
-deep.push("    }");
-deep.push("  ]");
-deep.push("});");
-var deepText = deep.join('\n');
-var deepLines = deepText.split('\n');
-var cursorLine = 6 + 25; // last filler → cursor line right after, offset from pad
-var deepCtx = ca.findCreateContext(deepText, cursorLine, cache, index);
-test(deepCtx === 'foam.u2.Element',
-  'findCreateContext: resolves 30+ lines below opening .create( (old limit was 20)');
-
-// String with `{` inside shouldn't fool the scanner
-var strText = [
-  "foam.CLASS({",
-  "  requires: [ 'foam.u2.Element' ],",
-  "  methods: [ function m() {",
-  "    var msg = 'hello { weird } string';",
-  "    this.Element.create({",
-  "      foo: 'bar'",
-  "    });",
-  "  } ]",
-  "});"
-].join('\n');
-var strLines = strText.split('\n');
-// Cursor line 5 is `      foo: 'bar'` — inside the create
-var strCtx = ca.findCreateContext(strText, 5, cache, index);
-test(strCtx === 'foam.u2.Element',
-  'findCreateContext: ignores braces inside string literals');
 
 // === CSS token autocomplete inside css: blocks (issue #5032) ===
 section('CompletionHandler — CSS token completions');
@@ -1181,7 +1135,122 @@ section('CompletionHandler — after a closed requires');
   var src = "foam.CLASS({\n  properties: [\n    {\n      class: 'String',\n      // don't\n      ";
   test(completionHandler.findEnclosingBracePos_(src, src.length) === src.indexOf('{\n      class'),
     'the enclosing brace is found past a comment with a quote');
-  var made = "foam.CLASS({\n  requires: [ 'foam.dao.ArraySink' ],\n  methods: [ function f() {\n    this.ArraySink.create({\n      // a } here\n      \n    });\n  } ]\n});";
-  test(analyzer.findCreateContext(made, 5, cache, index) === 'foam.dao.ArraySink',
-    'a } in a comment does not close a create({');
+})();
+
+// === Whose members: the binders say (NameResolver.membersAt) ===
+section('Member completion — the receiver decides');
+(function() {
+  var mh = foam.parse.lsp.handlers.MemberCompletionHandler.create({ index: index });
+  var ch = foam.parse.lsp.handlers.CompletionHandler.create({ index: index, grammar: grammar });
+  // `^` marks the cursor. As server.js: members first, else the grammar's completion.
+  var items = function(src) {
+    var off = src.indexOf('^'), text = src.slice(0, off) + src.slice(off + 1);
+    var before = text.slice(0, off).split('\n');
+    var at = { line: before.length - 1, character: before[before.length - 1].length };
+    var got = mh.handle(text, at, 'file:///nowhere/mc/Fix.js');
+    return got.items.length ? got.items : ch.handle(text, at, 'file:///nowhere/mc/Fix.js').items;
+  };
+  var names = function(src) { return items(src).map(function(i) { return i.label.replace(/\(.*$/, ''); }); };
+  var has = function(src, name, label) { var got = names(src); test(got.indexOf(name) !== -1, label + ' (got ' + got.length + ': ' + got.slice(0, 4) + ')'); };
+  var lacks = function(src, name, label) { test(names(src).indexOf(name) === -1, label); };
+  var guess = function(src) {
+    var doc = items(src).length ? items(src)[0].documentation : null;
+    return doc && /\*Guess: ([^*]*)\*/.exec(doc.value || doc) && RegExp.$1;
+  };
+
+  var head = "foam.CLASS({\n  package: 'mc', name: 'Fix',\n  requires: [ 'foam.parse.Suggestion', 'foam.mlang.sink.Count' ],\n" +
+    "  properties: [ 'title' ],\n  constants: { LIMIT: 1 },\n  messages: [ { name: 'DONE', message: 'done' } ],\n";
+  var method = function(body) { return head + "  methods: [\n    function f() {\n      " + body + "\n    }\n  ]\n});"; };
+
+  has(method("var s = this.Suggestion.create();\n      s.^"), 'category', 'a variable takes the class written for it');
+  has(method("var s = this.Suggestion.create();\n      s.ca^"), 'category', 'and after two letters');
+  has(head + "  methods: [\n    { name: 'f', args: [ { name: 's', type: 'foam.parse.Suggestion' } ], code: function(s) {\n      s.^\n    } }\n  ]\n});",
+    'category', 'a parameter takes the type of args:');
+  has(head + "  methods: [\n    function f() {\n      this.^", 'title', 'this. with the rest of the file not typed');
+  has(method("var a = this.Suggestion.create({ ^"), 'category', 'create({ with nothing behind it offers its keys');
+  has(method("this.Suggestion.create({ text: 1, ca^ });"), 'category', 'a key being typed after another');
+  lacks(method("this.Suggestion.create({ text: ^ });"), 'category', 'a value is no key');
+  has(method("this.Count.^"), 'create', 'a required class offers create()');
+  has(method("this.^"), 'LIMIT', 'this. offers the class\'s constants');
+  has(method("this.^"), 'DONE', 'and its messages');
+  has(method("var s = this.Count.create();\n      s.^"), 'value', 'a variable of another class lists that class');
+  lacks(method("var s = this.Count.create();\n      s.^"), 'category', 'and not the first');
+  test(names(method("foo.^")).length === 0, 'an unknown receiver lists nothing');
+  test(names(method("var v = nothing();\n      v.^")).length === 0, 'nor does a variable of no written class');
+
+  test(names(method("var s = this.Suggestion.create(), c = this.Count.create();\n      [ 1 ].forEach(function() { s = c; s.^ });")).length === 0,
+    'a variable also written in a callback has no one class');
+
+  // Guesses, each said in the item.
+  var loose = method("[ 1 ].forEach(function() { this.^ });");
+  has(loose, 'title', 'where `this` is not fixed, the current class');
+  test(guess(loose) === '`this` is not fixed here', 'marked as a guess: ' + guess(loose));
+  var chain = method("this.start().addClass('x').^");
+  has(chain, 'addClass', 'a view chain stays an Element');
+  test(guess(chain) === 'the chain is taken to build an Element', 'marked as a guess: ' + guess(chain));
+  var nameless = "foam.CLASS({\n  requires: [ 'foam.parse.Suggestion' ],\n  methods: [ function f() {\n    this.Suggestion.create({ ^\n  } ]\n});";
+  has(nameless, 'category', 'a model not named yet: what requires: names');
+  test(guess(nameless) === 'this is what requires: names', 'marked as a guess: ' + guess(nameless));
+
+  // A class FOAM did not load lists what its file writes.
+  has("foam.CLASS({\n  package: 'mc', name: 'Unloaded',\n  properties: [ 'own' ],\n  methods: [\n    function helper() {},\n    function f() { this.^ }\n  ]\n});",
+    'helper', 'an unloaded class lists its written methods');
+
+  // Java.
+  var java = function(code, extra) {
+    return "foam.CLASS({\n  package: 'mc', name: 'Fix',\n  javaImports: [ 'foam.core.auth.User' ],\n" + ( extra || '' ) +
+      "  methods: [\n    {\n      name: 'run', args: 'foam.core.auth.User who, String label',\n      javaCode: `\n" + code + "\n      `\n    }\n  ]\n});";
+  };
+  has(java('who.^'), 'getEmail', 'Java: a parameter of args:');
+  has(java('User u = null;\nu.^'), 'setEmail', 'Java: a local');
+  has(java('Object o = null;\n((User) o).^'), 'getEmail', 'Java: a cast');
+  has(java('new User().^'), 'getEmail', 'Java: a new object');
+  has(java('var u = new User();\nu.ge^'), 'getEmail', 'Java: var, after two letters');
+  has(java('getOwner().^', "  properties: [ { class: 'FObjectProperty', of: 'foam.core.auth.User', name: 'owner' } ],\n"),
+    'getEmail', 'Java: what a method returns');
+  has(java('new User.Builder(x).^'), 'setEmail', 'Java: a Builder has the setters');
+  lacks(java('new User.Builder(x).^'), 'getEmail', 'and no getter');
+  has(java('new User.Builder(x).^'), 'build', 'and build()');
+  has(java('foam.util.SafetyUtil.^'), 'isEmpty', 'Java: the methods of a .java class');
+  test(names(java('label.^')).length === 0, 'Java: a JDK value lists nothing');
+  has(java('User u = null;\nu.^').replace(/\n      `[^]*$/, ''), 'getEmail', 'Java: the template cut at the cursor');
+  has("foam.CLASS({\n  package: 'mc',\n  name: 'Fix',\n  methods: [\n    {\n      name: 'run',\n      javaCode: `\nif ( true ) {\n  foam.core.auth.User u = null;\n  u.^",
+    'getEmail', 'Java: cut inside a block indented less than the model');
+  has(java('User u = null;\nu.^\nUser v = null;'), 'getEmail', 'Java: a half typed line before a declaration');
+  has("foam.CLASS({\n  package: 'mc', name: 'Child', extends: 'foam.core.auth.User',\n  methods: [\n    { name: 'run', javaCode: `this.^` }\n  ]\n});",
+    'getEmail', 'Java: a class FOAM did not load has what it extends');
+  has(java('get^', "  properties: [ 'title' ],\n"), 'getTitle', 'Java: a bare get lists the class\'s own');
+
+  // Only what Java can call.
+  var user = java('User u = null;\nu.^');
+  [ 'ABS', 'AND', 'initArgs', 'hasOwnProperty', 'axiomMap_', 'setTickets' ].forEach(function(n) {
+    lacks(user, n, 'Java: ' + n + ' is JavaScript only');
+  });
+  [ 'equals', 'hashCode', 'toString', 'getTickets', 'toSummary' ].forEach(function(n) { has(user, n, 'Java: every ' + n); });
+  lacks(java('foam.core.auth.LifecycleState s = null;\ns.^'), 'ORDINAL', 'Java: an enum has no PropertyInfo constant');
+  lacks(java('foam.core.logger.Logger l = null;\nl.^'), 'getClassInfo', 'Java: an interface has no FObject methods');
+  has(java('foam.lang.PropertyInfo p = null;\np.^'), 'getClassInfo', 'Java: an interface has those of a short name in javaExtends:');
+  has(java('foam.box.ProxyBox b = null;\nb.^'), 'getX', 'Java: a class made by code has what it extends');
+  has(java('foam.box.ProxyBox b = null;\nb.^'), 'toSummary', 'and the FObject methods');
+  if ( ! foam.maybeLookup('mc.ClientLogger') ) foam.CLASS({ package: 'mc', name: 'ClientLogger',
+    properties: [ { class: 'Stub', of: 'foam.core.logger.Logger', name: 'delegate' } ] });
+  has(java('mc.ClientLogger s = null;\ns.^'), 'warning', 'Java: the methods of a stub');
+  lacks(java('foam.mlang.predicate.Predicate p = null;\np.^'), 'toIndex', 'Java: a method for JavaScript only, on an interface');
+
+  // One of each kind of member, of a loaded class.
+  if ( ! foam.maybeLookup('mc.Kinds') ) foam.CLASS({ package: 'mc', name: 'Kinds',
+    constants: [ { name: 'TYPED', type: 'String', value: 'a' }, { name: 'JS_ONLY', value: 1, flags: [ 'js' ] } ],
+    properties: [ { class: 'String', name: 'both' }, { class: 'String', name: 'noJava', generateJava: false }, { class: 'String', name: 'jsFlag', flags: [ 'js' ] } ],
+    methods: [ function jsOnly() {}, { name: 'inJava', javaCode: 'return;' }, { name: 'left', abstract: true, code: function() {} } ],
+    actions: [ { name: 'press', code: function() {} } ] });
+  var kinds = names(java('mc.Kinds k = null;\nk.^'));
+  var shown = [ 'TYPED', 'JS_ONLY', 'getBoth', 'getNoJava', 'getJsFlag', 'jsOnly', 'inJava', 'left', 'press' ].filter(function(n) { return kinds.indexOf(n) !== -1; }).join();
+  test(shown === 'TYPED,getBoth,inJava,left', 'Java: only the members FOAM writes Java for (got ' + shown + ')');
+
+  // A global of JavaScript is no foam.lang class.
+  [ 'Object', 'Array', 'String', 'Date', 'Map', 'URL', 'Image' ].forEach(function(n) {
+    test(names(method(n + '.^')).length === 0, n + '. lists nothing');
+  });
+  if ( ! foam.maybeLookup('LspNoPackage') ) foam.CLASS({ name: 'LspNoPackage', properties: [ 'size' ] });
+  test(names(method('LspNoPackage.^')).length > 0, 'a class with no package is on globalThis and still a class');
 })();

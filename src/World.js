@@ -28,15 +28,31 @@ foam.CLASS({
       value: null
     },
     {
+      name: 'memo',
+      documentation: "Set for the length of one request that asks the same members many times.",
+      value: null
+    },
+    {
       name: 'files_',
       factory: function() { return new Map(); }
     }
   ],
 
   methods: [
+    function request(f) {
+      /** Runs `f` as one request: each file and member is looked up once. A nested call shares the memo. */
+      if ( this.memo ) return f();
+      this.memo = new Map();
+      try { return f(); }
+      finally { this.memo = null; }
+    },
+
     function file(path) {
       /** { models } of a file on disk, or of the open one, or null. Only what member() and place() read is kept. */
       if ( this.opened && this.opened.path === path ) return this.opened;
+      // A request that sets memo looks at each file once.
+      var seen = this.memo && this.memo.get(path);
+      if ( seen ) return seen;
       var fs_ = require('fs'), stat;
       try { stat = fs_.statSync(path); } catch ( e ) { return null; }
       var hit = this.files_.get(path);
@@ -46,6 +62,7 @@ foam.CLASS({
         hit = { path: path, mtime: stat.mtimeMs, size: stat.size, models: models };
         this.files_.set(path, hit);
       }
+      if ( this.memo ) this.memo.set(path, hit);
       return hit;
     },
 
@@ -260,6 +277,13 @@ foam.CLASS({
     },
 
     function member(id, name) {
+      if ( ! this.memo ) return this.member_(id, name);
+      var key = id + ' ' + name, hit = this.memo.get(key);
+      if ( ! hit ) this.memo.set(key, hit = this.member_(id, name));
+      return hit;
+    },
+
+    function member_(id, name) {
       /**
        * The member `name` of a class: { state: 'yes', owner, kind, target, file, name, line, column },
        * or state 'no' (no file writes it) or 'not loaded' (a class it extends is

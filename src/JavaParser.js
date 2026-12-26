@@ -20,23 +20,8 @@ foam.CLASS({
     when a tagged symbol successfully matches, we capture pStream.pos
     before and after, then convert to line numbers.
 
-    parseFile(text) returns:
-      { package, imports, classes, methods, calls, casts, news, locals,
-        idents, strings, comments }
-    where:
-      methods  = [{ name, sig, returnType, params, modifiers, doc, line }]
-      calls    = [{ receiver, methodName, line, col, recvCol, methodCol }]
-      casts    = [{ typeName, line, col }]
-      news     = [{ typeName, line, col }]
-      locals   = [{ typeName, varName, line, col }]
-      idents   = [{ name, line, col }]   // bare identifiers — used for enum constants
-      strings  = [{ start, end, line, col }]  // string/char literal spans
-      comments = [{ start, end, line, col }]  // // and /* */ spans
-    start/end are character offsets into the parsed text (parseBlock does
-    NOT shift them — only line/col land in the host file).
-
-    parseBlock(text, baseLine, baseCol) returns the same shape but with
-    per-token positions offset so positions land in the host file.
+    parseFile(text) returns { package, imports, classes, methods }, where
+      methods = [{ name, sig, returnType, params, modifiers, doc, line }]
   `,
 
   requires: [
@@ -59,9 +44,7 @@ foam.CLASS({
       };
 
       var result = {
-        'package': null, imports: [], classes: [], methods: [],
-        calls: [], casts: [], news: [], locals: [], idents: [],
-        strings: [], comments: []
+        'package': null, imports: [], classes: [], methods: []
       };
       var captured = []; // { kind, startPos, endPos, value }
 
@@ -138,108 +121,10 @@ foam.CLASS({
           minfo.line = line;
           minfo.doc = this.findJavadoc_(text, node.startPos);
           result.methods.push(minfo);
-        } else if ( node.kind === 'qualifiedCall' ) {
-          var qc = this.extractQualifiedCall_(node.text, node.startPos,
-            offsetToLine, offsetToCol);
-          if ( qc ) result.calls.push(qc);
-        } else if ( node.kind === 'castExpr' ) {
-          var ce = this.extractTypeFromSpan_(node.text, /\(\s*([A-Z][\w.$]*)/,
-            node.startPos, offsetToLine, offsetToCol);
-          if ( ce ) result.casts.push(ce);
-        } else if ( node.kind === 'newExpr' ) {
-          var ne = this.extractTypeFromSpan_(node.text, /new\s+([A-Z][\w.$]*)/,
-            node.startPos, offsetToLine, offsetToCol);
-          if ( ne ) result.news.push(ne);
-        } else if ( node.kind === 'localDecl' ) {
-          var ldExt = this.extractLocalDecl_(node.text, node.startPos,
-            offsetToLine, offsetToCol);
-          if ( ldExt ) result.locals.push(ldExt);
-        } else if ( node.kind === 'varDecl' ) {
-          var vdExt = this.extractVarDecl_(node.text, node.startPos,
-            offsetToLine, offsetToCol);
-          if ( vdExt ) result.locals.push(vdExt);
-        } else if ( node.kind === 'stringLit' || node.kind === 'charLit' ) {
-          result.strings.push({ start: node.startPos, end: node.endPos, line: line, col: col });
-        } else if ( node.kind === 'lineComment' || node.kind === 'blockComment' ) {
-          result.comments.push({ start: node.startPos, end: node.endPos, line: line, col: col });
-        } else if ( node.kind === 'identTok' ) {
-          // Bare identifiers — useful for enum-constant detection (a
-          // standalone TypeName.UPPER_VALUE shows up as two adjacent
-          // identTok captures).
-          result.idents.push({ name: node.text, line: line, col: col });
         }
       }
 
       return result;
-    },
-
-    function parseBlock(text, baseLine, baseCol) {
-      /**
-       * Parse a Java fragment (e.g., the contents of a javaCode: backtick
-       * block) and return parseFile()'s structure with all positions
-       * shifted so they land in the host file.
-       *
-       * baseLine/baseCol point at the first character of `text` in the
-       * host file. Newlines within `text` push following positions to
-       * line baseLine + N, with col reset to that line's offset within
-       * the block. The first line is offset by baseCol; subsequent lines
-       * start at column 0.
-       */
-      var raw = this.parseFile(text);
-
-      var shift = function(ln, c) {
-        return {
-          line: baseLine + ln,
-          col:  ln === 0 ? baseCol + c : c
-        };
-      };
-
-      var arrShift = function(arr, lineKey, colKey) {
-        for ( var i = 0 ; i < arr.length ; i++ ) {
-          var s = shift(arr[i][lineKey || 'line'], arr[i][colKey || 'col']);
-          arr[i][lineKey || 'line'] = s.line;
-          arr[i][colKey  || 'col']  = s.col;
-        }
-      };
-
-      arrShift(raw.imports);
-      arrShift(raw.classes);
-      raw.classes.forEach(function(c) {
-        arrShift(c['extends']);
-        arrShift(c['implements']);
-      });
-      arrShift(raw.methods);
-      arrShift(raw.casts);
-      arrShift(raw.news);
-      arrShift(raw.idents);
-      // strings/comments: line/col shift only — start/end stay block-relative
-      arrShift(raw.strings);
-      arrShift(raw.comments);
-
-      // calls have receiver + method positions
-      for ( var i = 0 ; i < raw.calls.length ; i++ ) {
-        var c = raw.calls[i];
-        if ( c.recvLine != null ) {
-          var rs = shift(c.recvLine, c.recvCol);
-          c.recvLine = rs.line; c.recvCol = rs.col;
-        }
-        var ms = shift(c.line, c.col);
-        c.line = ms.line; c.col = ms.col;
-        c.methodCol = c.col;
-      }
-
-      // locals have type + name positions
-      for ( var i = 0 ; i < raw.locals.length ; i++ ) {
-        var l = raw.locals[i];
-        var ts = shift(l.line, l.col);
-        l.line = ts.line; l.col = ts.col;
-        if ( l.nameLine != null ) {
-          var ns = shift(l.nameLine, l.nameCol);
-          l.nameLine = ns.line; l.nameCol = ns.col;
-        }
-      }
-
-      return raw;
     },
 
     // ===== Helpers to extract structured info from grammar-validated text =====
@@ -325,118 +210,6 @@ foam.CLASS({
       }
       if ( current ) tokens.push(current);
       return tokens;
-    },
-
-    function extractQualifiedCall_(span, spanStart, offsetToLine, offsetToCol) {
-      /**
-       * span looks like "Loggers.logger(" (whitespace allowed). The outer
-       * `qualifiedCall` rule guarantees the shape <ident>.<ident> ws? `(`.
-       * Recover receiver and method positions by re-locating each in span.
-       */
-      var m = span.match(/^([A-Za-z_$][\w$]*)\s*\.\s*([A-Za-z_$][\w$]*)/);
-      if ( ! m ) return null;
-      var recvName   = m[1];
-      var methodName = m[2];
-      var recvOff    = spanStart + span.indexOf(recvName);
-      var methodOff  = spanStart + span.indexOf(methodName, span.indexOf(recvName) + recvName.length);
-      return {
-        receiver:   recvName,
-        methodName: methodName,
-        line:       offsetToLine(methodOff),
-        col:        offsetToCol(methodOff),
-        recvLine:   offsetToLine(recvOff),
-        recvCol:    offsetToCol(recvOff),
-        methodCol:  offsetToCol(methodOff)
-      };
-    },
-
-    function extractTypeFromSpan_(span, regex, spanStart, offsetToLine, offsetToCol) {
-      /**
-       * Generic helper: regex captures a single type identifier inside the
-       * outer span. Returns position info for the captured type. Used for
-       * castExpr and newExpr where the upper-case-typed slot is the only
-       * navigation target.
-       */
-      var m = span.match(regex);
-      if ( ! m ) return null;
-      var typeName = m[1];
-      var typeOff  = spanStart + span.indexOf(typeName);
-      return {
-        typeName: typeName,
-        line: offsetToLine(typeOff),
-        col:  offsetToCol(typeOff)
-      };
-    },
-
-    function extractVarDecl_(span, spanStart, offsetToLine, offsetToCol) {
-      /**
-       * span looks like "var v = new Foo();" or "var x = (Foo) bar;"
-       * or "var y = Foo.create()".
-       * Recovers: var name + inferred type from the RHS shape. Tries
-       * (in order): `new T(`, `(T)`, `T.method(`, literal `T.class`.
-       * Returns null if no type can be inferred — we don't want to add
-       * a typeless entry to result.locals.
-       */
-      var nameMatch = span.match(/^var\s+([A-Za-z_$][\w$]*)\s*=/);
-      if ( ! nameMatch ) return null;
-      var varName = nameMatch[1];
-      var rhs = span.substring(nameMatch[0].length);
-
-      // RHS type inference — order matters (most specific first).
-      var typeName = null;
-      var newM = rhs.match(/^\s*new\s+([A-Z][\w.$]*)/);
-      if ( newM ) {
-        typeName = newM[1];
-      } else {
-        // Cast accepts optional generics between the type and `)`:
-        // `(Foo)`, `(Foo<String>)`, `(Foo<Map<K,V>>)`. Strip generics
-        // for the result so the typeName is the bare class.
-        var castM = rhs.match(/^\s*\(\s*([A-Z][\w.$]*)\s*(?:<[^()]*>)?\s*\)/);
-        if ( castM ) {
-          typeName = castM[1];
-        } else {
-          var staticM = rhs.match(/^\s*([A-Z][\w.$]*)\s*\.[A-Za-z_$][\w$]*\s*\(/);
-          if ( staticM ) typeName = staticM[1];
-          else {
-            var classLitM = rhs.match(/^\s*([A-Z][\w.$]*)\s*\.class\b/);
-            if ( classLitM ) typeName = classLitM[1] + '.class';
-          }
-        }
-      }
-      if ( ! typeName ) return null;
-
-      var nameOff = spanStart + span.indexOf(varName);
-      // For inferred-type vars, `line/col` points at the `var` keyword
-      // (so go-to-def lands on the declaration), and nameLine/nameCol
-      // point at the name itself.
-      return {
-        typeName: typeName, varName: varName,
-        line: offsetToLine(spanStart),
-        col:  offsetToCol(spanStart),
-        nameLine: offsetToLine(nameOff),
-        nameCol:  offsetToCol(nameOff),
-        inferred_: true
-      };
-    },
-
-    function extractLocalDecl_(span, spanStart, offsetToLine, offsetToCol) {
-      /**
-       * span looks like "Logger logger =", "List<String> items;", or
-       * "ConfigMatrix configMatrix=". Recover type and var name positions.
-       */
-      var m = span.match(/^([A-Z][\w.$]*)(?:\s*<[^>]*>)?\s+([A-Za-z_$][\w$]*)/);
-      if ( ! m ) return null;
-      var typeName = m[1];
-      var varName  = m[2];
-      var typeOff  = spanStart + span.indexOf(typeName);
-      var nameOff  = spanStart + span.indexOf(varName, typeOff - spanStart + typeName.length);
-      return {
-        typeName: typeName, varName: varName,
-        line:     offsetToLine(typeOff),
-        col:      offsetToCol(typeOff),
-        nameLine: offsetToLine(nameOff),
-        nameCol:  offsetToCol(nameOff)
-      };
     },
 
     function findJavadoc_(text, beforeOffset) {

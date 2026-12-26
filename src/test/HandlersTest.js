@@ -306,9 +306,7 @@ foam.CLASS({
     // ========== SemanticTokenHandler ==========
 
     async function testSemanticTokenHandler(x) {
-      var handler = foam.parse.lsp.handlers.SemanticTokenHandler.create({
-        typeTracker: foam.parse.lsp.TypeTracker.create()
-      });
+      var handler = foam.parse.lsp.handlers.SemanticTokenHandler.create();
 
       // Build a test FOAM class with requires, a property, and a method
       var text = [
@@ -378,7 +376,6 @@ foam.CLASS({
       cssResolver.loadFromRegistry();
 
       var cssHandler = foam.parse.lsp.handlers.SemanticTokenHandler.create({
-        typeTracker: foam.parse.lsp.TypeTracker.create(),
         cssTokenResolver: cssResolver
       });
 

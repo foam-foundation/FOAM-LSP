@@ -12,7 +12,7 @@
 var h = require('./_harness');
 var test = h.test, section = h.section;
 var index = h.index, grammar = h.grammar;
-var cache = h.cache, typeTracker = h.typeTracker, analyzer = h.analyzer;
+var cache = h.cache, analyzer = h.analyzer;
 var completionHandler = h.completionHandler, memberHandler = h.memberHandler;
 var hoverHandler = h.hoverHandler, diagHandler = h.diagHandler;
 var defHandler = h.defHandler, semanticHandler = h.semanticHandler;
@@ -194,6 +194,10 @@ test(unusedWarns.some(function(d) { return d.message.indexOf("'^bar'") !== -1; }
   'Unused ^classname: ^bar (unused) is flagged');
 test(! unusedWarns.some(function(d) { return d.message.indexOf("'^foo'") !== -1; }),
   'Unused ^classname: ^foo (applied via myClass) is NOT flagged');
+
+var protoCss = diagWithTokens.handle(unusedSrc.replace('^bar', '^toString'));
+test(protoCss.some(function(d) { return d.message.indexOf("'^toString'") !== -1; }),
+  'Unused ^classname: a name of Object.prototype is flagged like any other');
 
 // === issue #5092: pseudo-selector occurrences of an unused class ===
 // Every occurrence of an unused ^name gets its own diagnostic — including

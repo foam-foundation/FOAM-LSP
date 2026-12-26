@@ -13,7 +13,7 @@ foam.CLASS({
     'foam.parse.lsp.FileModelCache',
     'foam.parse.lsp.CursorAnalyzer',
     'foam.parse.lsp.CompletionItem',
-    'foam.parse.lsp.TypeTracker'
+    'foam.parse.lsp.NameResolver'
   ],
 
   constants: {
@@ -52,8 +52,9 @@ foam.CLASS({
     },
     {
       class: 'FObjectProperty',
-      of: 'foam.parse.lsp.TypeTracker',
-      name: 'typeTracker'
+      of: 'foam.parse.lsp.NameResolver',
+      name: 'resolver',
+      factory: function() { return this.NameResolver.create({ index: this.index, cache: this.cache }); }
     },
     {
       name: 'featureConfig',
@@ -119,68 +120,24 @@ foam.CLASS({
         if ( libItems ) return libItems;
       }
 
-      // Detect context: this.X.create({ ▊ }) — on the same line
-      var createMatch = prefix.match(/this\.(\w+)\.create\(\s*\{\s*\w*$/);
-      if ( createMatch ) {
-        return this.handleCreateCompletion(text, createMatch[1], position, opt_uri);
-      }
-
-      // Detect context: ClassName.create({ ▊ }) — full class name, same line
-      var fullCreateMatch = prefix.match(/([\w.]+)\.create\(\s*\{\s*\w*$/);
-      if ( fullCreateMatch ) {
-        var classId = fullCreateMatch[1];
-        var resolved = this.cache.resolveShortName(opt_uri, text, classId, position.line) || classId;
-        if ( this.index.classExists(resolved) ) {
-          return this.getClassPropertyItems(resolved);
-        }
-      }
-
-      // Detect context: cursor INSIDE a .create({ ... }) block on a separate line
-      var createCtx = this.analyzer.findCreateContext(text, position.line, this.cache, this.index, opt_uri);
-      if ( createCtx ) {
-        return this.getClassPropertyItems(createCtx);
-      }
-
-      // Detect context: x. ▊ where x is a typed variable from .create()
-      var varMatch = prefix.match(/(\w+)\.\w*$/);
-      if ( varMatch && varMatch[1] !== 'this' && varMatch[1] !== 'foam' ) {
-        var model = this.cache.getModelAt(opt_uri || '', text, position.line);
-        var varType = this.typeTracker ? this.typeTracker.resolveVariableType(text, position, varMatch[1], model, this.index) : null;
-        if ( varType ) {
-          return this.getClassMemberItems(varType);
-        }
-      }
-
-      // Detect context: this.RequiredClass. ▊ — suggest create() and class constants
-      var reqClassMatch = prefix.match(/this\.([A-Z]\w*)\.\w*$/);
-      if ( reqClassMatch ) {
-        var requiresMap = this.cache.resolveRequiresMap(opt_uri, text, position.line);
-        var fullId = requiresMap[reqClassMatch[1]];
-        if ( fullId && this.index.classExists(fullId) ) {
-          return this.getRequiredClassItems(fullId);
-        }
-      }
-
-      // Detect context: this. ▊ — suggest members + requires + imports
-      if ( /this\.\w*$/.test(prefix) ) {
-        return this.handleThisCompletion(text, position, opt_uri);
-      }
-
-      return { isIncomplete: false, items: [] };
+      var r = this.resolver.membersAt(text, position, opt_uri);
+      if ( ! r || r.java ) return { isIncomplete: false, items: [] };
+      var list = r.key ? this.getClassPropertyItems(r.id) :
+        r.own && r.id === r.model ? this.handleThisCompletion(text, position, opt_uri, r.id) :
+        r.cls ? this.getRequiredClassItems(r.id) : this.getClassMemberItems(r.id);
+      if ( r.guess ) list.items.forEach(this.markGuess_.bind(this, r.guess));
+      return list;
     },
 
-    function handleThisCompletion(text, position, opt_uri) {
+    function markGuess_(why, item) {
+      var doc  = item.documentation;
+      var said = doc && doc.value !== undefined ? doc.value : doc || '';
+      item.documentation = { kind: 'markdown', value: ( said ? said + '\n\n' : '' ) + '*Guess: ' + why + '*' };
+    },
+
+    function handleThisCompletion(text, position, opt_uri, classId) {
       /** Suggest: own properties, methods, actions, required classes, imports. */
       var model = this.cache.getModelAt(opt_uri || '', text, position.line);
-      var classId = this.cache.getClassId(model);
-
-      // Mid-edit fallback: when the file fails to eval (broken body like
-      // `this.` with nothing after it), classId stays null. Route to the
-      // cache's text-regex fallback so completions keep working. A
-      // grammar-driven axiom extractor will replace this fallback.
-      if ( ! classId ) {
-        classId = this.cache.resolveClassIdFromText(text);
-      }
 
       var items = [];
 
@@ -230,6 +187,8 @@ foam.CLASS({
         });
       }
 
+      Array.prototype.push.apply(items, this.restItems_(classId));
+
       // Required classes (model-first, text fallback) — this.ShortName is available
       var requiresMap = this.cache.resolveRequiresMap(opt_uri, text, position.line);
       for ( var alias in requiresMap ) {
@@ -252,7 +211,7 @@ foam.CLASS({
         ! ( model && model.type_ === 'LIB' );
       if ( autoRequire ) {
         var line    = text.split('\n')[position.line] || '';
-        var partial = /this\.(\w*)$/.exec(line.substring(0, position.character))[1];
+        var partial = /\w*$/.exec(line.substring(0, position.character))[0];
         var extra   = this.autoRequireItems_(text, position, partial, requiresMap, classId, model, opt_uri);
         for ( var i = 0 ; i < extra.length ; i++ ) items.push(extra[i]);
       }
@@ -325,7 +284,7 @@ foam.CLASS({
       if ( ! partial || ! /^[A-Z]/.test(partial) ) return [];
       var ownJavaOnly = this.isJavaOnly_(model && model.flags);
 
-      var taken = {};
+      var taken = Object.create(null);
       for ( var alias in requiresMap ) {
         taken[alias] = true;
         taken[requiresMap[alias]] = true;
@@ -414,7 +373,7 @@ foam.CLASS({
           add(typeof i === 'string' ? i : i && i.path);
         });
       }
-      var inner = {};
+      var inner = Object.create(null);
       ( model && model.classes || [] ).forEach(function(c) { if ( c && c.name ) inner[c.name] = true; });
       return function(short) {
         if ( inner[short] ) return true;
@@ -683,13 +642,6 @@ foam.CLASS({
         ? keyIndent.substring(callIndent.length) : '  ';
     },
 
-    function handleCreateCompletion(text, shortName, position, opt_uri) {
-      /** Resolve short name from requires, then suggest its properties. */
-      var fullId = this.cache.resolveShortName(opt_uri, text, shortName, position ? position.line : 0);
-      if ( ! fullId ) return { isIncomplete: false, items: [] };
-      return this.getClassPropertyItems(fullId);
-    },
-
     function instantiationValueItems_(text, position, opt_uri) {
       /** Enum value completion for a property value inside an instantiation.
        *  Returns null unless the cursor is on (or just after) an enum-typed
@@ -811,7 +763,38 @@ foam.CLASS({
         });
       }
 
+      Array.prototype.push.apply(items, this.restItems_(classId));
       return { isIncomplete: false, items: items };
+    },
+
+    function restItems_(classId) {
+      /**
+       * A loaded class's constants and messages. A class FOAM did not load, as a test's
+       * is, gets every member its files write.
+       */
+      var items = [], seen = new Set();
+      var add = function(name, kind, detail) {
+        if ( seen.has(name) ) return;
+        seen.add(name);
+        items.push({ label: name, kind: kind === 2 ? 2 : kind, detail: detail, insertText: kind === 2 ? name + '()' : name, sortText: '!2_' + name });
+      };
+      var cls = classId && this.index.classExists(classId) && this.index.getClass(classId);
+      if ( cls ) {
+        cls.getAxiomsByClass(foam.lang.Constant).forEach(function(a) { add(a.name, 21, 'constant'); });
+        cls.getAxiomsByClass(foam.i18n.MessageAxiom).forEach(function(a) { add(a.name, 21, 'message'); });
+        return items;
+      }
+      if ( ! classId ) return items;
+      this.resolver.binder.world.sources(classId).forEach(function(from) {
+        from.rows.forEach(function(r) {
+          r.model.members.forEach(function(m) {
+            if ( m.kind === 'requires' || m.kind === 'imports' || m.kind === 'classes' || m.kind === 'topics' ) return;
+            var call = m.kind === 'methods' || m.kind === 'actions' || m.kind === 'listeners';
+            add(m.name, call ? 2 : m.kind === 'properties' ? 10 : 21, from.id);
+          });
+        });
+      });
+      return items;
     },
 
     function getRequiredClassItems(classId) {

@@ -104,7 +104,7 @@ foam.CLASS({
       } catch (e) {}
       if ( ! methodAxiom || typeof methodAxiom.code !== 'function' ) return [];
 
-      var methodNames = {};
+      var methodNames = Object.create(null);
       try {
         var allMethods = cls.getAxiomsByClass(foam.lang.Method);
         for ( var i = 0 ; i < allMethods.length ; i++ ) {
@@ -114,7 +114,7 @@ foam.CLASS({
 
       var src = methodAxiom.code.toString();
       var THIS_CALL = /\bthis\.(\w+)\s*\(/g;
-      var seen = {};
+      var seen = Object.create(null);
       var out  = [];
       var m;
       while ( ( m = THIS_CALL.exec(src) ) !== null ) {

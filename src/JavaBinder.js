@@ -54,18 +54,7 @@ foam.CLASS({
     function at(text, offset, path) {
       /** The row of the name at `offset`, unsure where there is none, or null outside Java. */
       var javaScan = require('../lib/javaScan');
-      path = path || '(open file)';
-      // Lasts one request: the classes of the text being asked about, and the file paths.
-      this.req_ = { open: new Map(), paths: null, names: new Map(), code: new Map() };
-      var ctx;
-      if ( /\.java$/.test(path) ) {
-        this.world.opened = null;
-        if ( ! this.open_ || this.open_.text !== text || this.open_.path !== path ) this.open_ = this.fileCtx_(text, path);
-        ctx = this.open_;
-        this.register_(ctx);
-      } else {
-        ctx = this.blockCtx_(text, offset, path);
-      }
+      var ctx = this.ctxAt_(text, offset, path);
       if ( ! ctx ) return null;
       var toks = ctx.u.toks, at = offset - ctx.base, found = -1;
       for ( var i = 0 ; i < toks.length && toks[i].s <= at ; i++ ) {
@@ -79,6 +68,162 @@ foam.CLASS({
         return id ? this.classRow_(ctx, found, id) : none;
       }
       return this.resolve_(ctx, found);
+    },
+
+    function ctxAt_(text, offset, path) {
+      /** Starts a request: the ctx of the Java that holds `offset`, else null. */
+      path = path || '(open file)';
+      // Lasts one request: the classes of the text being asked about, and the file paths.
+      this.req_ = { open: new Map(), paths: null, names: new Map(), code: new Map() };
+      if ( ! /\.java$/.test(path) ) return this.blockCtx_(text, offset, path);
+      this.world.opened = null;
+      if ( ! this.open_ || this.open_.text !== text || this.open_.path !== path ) this.open_ = this.fileCtx_(text, path);
+      this.register_(this.open_);
+      return this.open_;
+    },
+
+    function receiverAt(text, offset, path) {
+      /**
+       * What stands before the name at `offset`: { dot, type }, `type` null where unknown;
+       * with no dot, the type is the class the code stands in. Null outside Java.
+       */
+      var ctx = this.ctxAt_(text, offset, path);
+      if ( ! ctx ) return null;
+      var toks = ctx.u.toks, at = offset - ctx.base;
+      var i = toks.findIndex(function(t) { return t.word && t.s <= at && at <= t.e; });
+      if ( i === -1 ) return { dot: false, type: null };
+      if ( i < 2 || toks[i - 1].v !== '.' ) return { dot: false, type: { id: this.thisId_(ctx, i) } };
+      var recv = this.exprType_(ctx, i - 2);
+      return { dot: true, type: recv && recv.t };
+    },
+
+    function membersOf(type) {
+      /**
+       * The members a value of `type` has in Java, after receiverAt: [ { name, owner, kind,
+       * property } ], kind 'method' or 'field'. A property stands for its getter and setter.
+       */
+      var out = [], seen = new Set(), done = new Set(), self = this;
+      if ( ! type || type.jdk || type.arr ) return out;
+      var add = function(name, owner, kind, property) {
+        var key = kind + ' ' + name;
+        if ( seen.has(key) ) return;
+        seen.add(key);
+        out.push({ name: name, owner: owner, kind: kind, property: property });
+      };
+      var walk = function(id) {
+        if ( done.has(id) ) return;
+        done.add(id);
+        var java = self.javaFile_(id);
+        // Kept out of the Java build, the loaded class and its models are only JavaScript:
+        // the .java file says what there is. With neither, list what is asked about.
+        var jsOnly = self.jsOnly_(id) && ( java || id !== type.id );
+        // With no file at all, what it extends is no Java either.
+        if ( jsOnly && ! java ) return;
+        var cls = ! jsOnly && self.index.classExists(id) && self.index.getClass(id);
+        if ( cls && cls.getAxiomsByClass ) {
+          // An enum's properties get no PropertyInfo constant.
+          var isEnum = foam.lang.AbstractEnum.isSubClass(cls);
+          var made = function(type) { return cls.getAxiomsByClass(type).filter(self.generated_); };
+          made(foam.lang.Property).forEach(function(a) {
+            add(a.name, id, 'method', a);
+            if ( ! isEnum ) add(foam.String.constantize(a.name), id, 'field');
+          });
+          made(foam.lang.Method).forEach(function(a) { add(a.name, id, 'method'); });
+          made(foam.lang.Constant).forEach(function(a) { add(a.name, id, 'field'); });
+        }
+        var models = jsOnly ? [] : self.world.modelsOf(id), filtered = self.madeFromModels_(id);
+        models.forEach(function(d) {
+          d.model.members.forEach(function(m) {
+            if ( filtered && ! self.written_(m) ) return;
+            // The loaded member says it: a method or constant for JavaScript only, a property with no Java.
+            var axiom = cls && cls.getAxiomByName && cls.getAxiomByName(m.name);
+            if ( axiom && ! m.java && m.kind !== 'values' && ! self.generated_(axiom) ) return;
+            if ( m.kind === 'properties' ) add(m.name, id, 'method', { name: m.name });
+            else if ( /^(methods|actions|listeners)$/.test(m.kind) ) add(m.name, id, 'method');
+            else if ( m.kind === 'constants' || m.kind === 'values' || m.kind === 'messages' ) add(m.name, id, 'field');
+          });
+          if ( d.model.javaCode === undefined ) return;
+          var ctx = self.classCode_(id, d);
+          if ( ctx ) self.declsOf_(ctx, null, id, add);
+        });
+        if ( java ) self.declsOf_(java.ctx, java.type, id, add);
+        self.supersOf_(id).forEach(walk);
+      };
+      walk(type.id);
+      // Every Java object has these, whether or not a model writes them.
+      [ 'equals', 'hashCode', 'toString' ].forEach(function(name) { add(name, 'java.lang.Object', 'method'); });
+      return out;
+    },
+
+    function generated_(axiom) {
+      /** Whether FOAM writes Java for a member of the loaded class, as the buildJavaClass refinements do. */
+      if ( ! axiom.buildJavaClass || ! foam.util.flagFilter([ 'java' ])(axiom) ) return false;
+      if ( foam.lang.Property.isInstance(axiom) ) return axiom.generateJava !== false && !! axiom.javaType && !! axiom.javaInfoType;
+      if ( foam.lang.Constant.isInstance(axiom) ) return !! axiom.javaType;
+      if ( ! foam.lang.Method.isInstance(axiom) ) return true;
+      // A stub writes its javaCode only while it is built.
+      if ( foam.lang.StubMethod.isInstance(axiom) ) return axiom.javaSupport !== false;
+      return axiom.javaSupport !== false && ( foam.lang.internal.InterfaceMethod.isInstance(axiom) || !! axiom.javaCode || !! axiom.abstract );
+    },
+
+    function written_(h) {
+      /** The same for a member read from a file: an action is never Java, a method only with javaCode or abstract. */
+      if ( ! /^(methods|listeners)$/.test(h.kind) ) return h.kind !== 'actions';
+      // Every Java object has these, so a typed declaration of one is what Java calls.
+      return !! h.java || /^(equals|hashCode|toString)$/.test(h.name) && !! ( h.args || h.javaType || h.typeName );
+    },
+
+    function declsOf_(ctx, type, id, add) {
+      ctx.u.decls.forEach(function(d) {
+        if ( d.cls !== type || d.kind === 'local' || d.kind === 'param' ) return;
+        // A constructor is no member.
+        if ( ! type || d.name !== type.name ) add(d.name, id, d.kind === 'method' ? 'method' : 'field');
+      });
+    },
+
+    function spans(text, path) {
+      /** [ { start, end, kind } ] of the Java in a model file: keyword, number, string, comment, class, variable or method. */
+      var javaScan = require('../lib/javaScan'), tree = require('../lib/read/tree');
+      this.ctxAt_(text, -1, path);
+      var out = [], stack = [ this.last_.root ], blocks = [];
+      while ( stack.length ) {
+        var n = stack.pop();
+        if ( n.type === 'Property' && this.CODE_KEY.test(n.key.name || n.key.value) &&
+             ( n.value.type === 'TemplateLiteral' || n.value.type === 'Literal' && typeof n.value.value === 'string' ) ) blocks.push(n.value);
+        else tree.children(n).forEach(function(c) { stack.push(c); });
+      }
+      var self = this;
+      blocks.forEach(function(code) {
+        try {
+          var ctx = self.blockCtx_(text, code.start + 1, path);
+          if ( ! ctx ) return;
+          javaScan.comments(text.slice(ctx.base, code.end - 1)).forEach(function(c) {
+            out.push({ start: ctx.base + c[0], end: ctx.base + c[1], kind: 'comment' });
+          });
+          ctx.u.toks.forEach(function(t, i) {
+            var kind = t.v === '"' ? 'string' : /^\d/.test(t.v) ? 'number' :
+              ! t.word ? null : javaScan.reserved(t.v) ? 'keyword' : self.kind_(ctx, i);
+            if ( kind ) out.push({ start: ctx.base + t.s, end: ctx.base + t.e, kind: kind });
+          });
+        } catch ( e ) { require('./logError').logLspError('Java tokens of ' + path, e); }
+      });
+      return out;
+    },
+
+    function kind_(ctx, i) {
+      /** What the word at token `i` names, else null. */
+      var row = this.resolve_(ctx, i), s = row.symbol;
+      var toks = ctx.u.toks, called = toks[i + 1] && toks[i + 1].v === '(';
+      // What is called after a dot is a method, whatever its receiver, unless `new` names it.
+      var head = i;
+      while ( head > 1 && toks[head - 1].v === '.' && toks[head - 2].word ) head -= 2;
+      if ( called && i && toks[i - 1].v === '.' && ! ( head && toks[head - 1].v === 'new' ) ) return 'method';
+      if ( ! s ) return null;
+      if ( s.local ) return 'variable';
+      if ( ! s.member ) return row.why === 'JDK' || row.why === 'unknown name' ? null : 'class';
+      // A member only the loaded class has is written nowhere.
+      var there = row.sure || row.why === 'no written place' || row.why === 'no such member' && s.id;
+      return there ? ( called ? 'method' : 'variable' ) : null;
     },
 
     function idInString_(text, from, to, offset) {
@@ -420,14 +565,27 @@ foam.CLASS({
         var m = d.model;
         if ( m.extends ) extended = true;
         if ( ! m.refines ) type = m.type;
-        var listed = ( m.extends ? [ m.extends ] : [] ).concat(m.implements || [], m.mixins || [], m.javaSupers || []);
+        var listed = ( m.extends ? [ m.extends ] : [] ).concat(m.implements || [], m.mixins || []);
         listed.forEach(function(n) {
           var to = self.world.classId(n) || self.world.classId('foam.lang.' + n);
           if ( to && to !== id ) out.push(to);
         });
+        // javaExtends: and javaImplements: are written as Java writes them, short names of javaImports: too.
+        ( m.javaSupers || [] ).forEach(function(n) {
+          var t = self.typeFromString_(self.modelCtx_(id), n);
+          if ( t && t.id && t.id !== id ) out.push(t.id);
+        });
       });
+      // A class made by code has no model in a file: the registry says what it extends.
+      var cls = ! java && ! models.length && this.index.classExists(id) && this.index.getClass(id);
+      if ( cls && cls.model_ && ! foam.lang.InterfaceModel.isInstance(cls.model_) && ! foam.lang.AbstractEnum.isSubClass(cls) ) {
+        [ cls.model_.extends || 'FObject' ].concat(( cls.model_.implements || [] ).map(function(i) { return i.path || i; })).forEach(function(n) {
+          var to = self.world.classId(n) || self.world.classId('foam.lang.' + n);
+          if ( to && to !== id ) out.push(to);
+        });
+      }
       // What FOAM's generated class gets without writing it.
-      if ( models.length && ! extended && id !== 'foam.lang.FObject' ) {
+      if ( models.length && ! extended && id !== 'foam.lang.FObject' && type !== 'INTERFACE' ) {
         if ( type === 'ENUM' || type === 'FSM' ) out.push('foam.lang.AbstractEnum', 'foam.lang.FEnum');
         else out.push('foam.lang.FObject');
       }
@@ -453,8 +611,7 @@ foam.CLASS({
       var direct = this.world.declared_(models, name);
       var made_ = call && this.madeFromModels_(id);
       var found = direct.find(function(h) {
-        // A method that says nothing for Java, in a class whose Java is something else: Java cannot call it.
-        if ( made_ && h.kind === 'methods' && ! ( h.java || h.args || h.javaType || h.typeName ) ) return false;
+        if ( made_ && ! self.written_(h) ) return false;
         return call ? /^(methods|actions|listeners)$/.test(h.kind) : ! /^(methods|requires|imports)$/.test(h.kind);
       });
       if ( found ) {
