@@ -209,6 +209,15 @@ async function run() {
   var ln = tmp(); init(ln); write(ln, 'src/t.js', 't;\n'); fs.symlinkSync('t.js', path.join(ln, 'src/l.js')); commit(ln);
   git(ln, [ 'update-index', '--assume-unchanged', 'src/l.js' ]);
   test(( await manifest.manifest({ project: ln, foam3: ln }) ).every(function(x) { return ! x.dirty; }), '... nor is an unedited flagged symlink');
+  fs.unlinkSync(path.join(ln, 'src/l.js')); fs.symlinkSync('u.js', path.join(ln, 'src/l.js')); write(ln, 'src/u.js', 'u;\n');
+  test(( await manifest.manifest({ project: ln, foam3: ln }) ).find(function(x) { return x.path === 'src/l.js'; }).dirty, '... but one that points elsewhere is');
+
+  var nf = makeRepo(FILES);
+  git(nf, [ 'update-index', '--assume-unchanged', 'src/a.js' ]);
+  write(nf, 'src/a.js', 'var a = 2;\n');
+  write(nf, '.git/info/attributes', 'src/a.js filter=gone\n');
+  git(nf, [ 'config', 'filter.gone.clean', 'no-such-filter' ]); git(nf, [ 'config', 'filter.gone.required', 'true' ]);
+  test(await dirtyOf(nf, 'src/a.js') === true && await dirtyOf(nf, 'src/b.js') === false, 'a flagged file whose filter does not run is dirty, and the rest is still listed');
 
   section('text store - kept and written');
   var sh = makeRepo(FILES), shwt = path.join(tmp(), 'wt');
@@ -227,11 +236,12 @@ async function run() {
     path.join(__dirname, '..', 'lib', 'textStore.js'), JSON.stringify(roots(quick)) ]);
   test(fs.existsSync(qfile), 'a process that exits right after close() leaves a store');
 
-  var dead = cp.spawnSync(process.execPath, [ '-e', '' ]).pid;
-  var left = qfile + '.' + dead + '.tmp', busy = qfile + '.' + process.ppid + '.tmp';
-  fs.writeFileSync(left, 'x'); fs.writeFileSync(busy, 'x'); fs.unlinkSync(qfile);
+  // The pid of a writer on another machine is not running here either.
+  var dead = cp.spawnSync(process.execPath, [ '-e', '' ]).pid, hours = new Date(Date.now() - 2 * 3600e3);
+  var left = qfile + '.' + dead + '.tmp', busy = qfile + '.' + ( dead + 1 ) + '.tmp';
+  fs.writeFileSync(left, 'x'); fs.utimesSync(left, hours, hours); fs.writeFileSync(busy, 'x'); fs.unlinkSync(qfile);
   await ( await textStore.open(roots(quick)) ).close();
-  test(! fs.existsSync(left) && fs.existsSync(busy) && fs.existsSync(qfile), 'a write removes the tmp of a writer that is gone, not of one that runs');
+  test(! fs.existsSync(left) && fs.existsSync(busy) && fs.existsSync(qfile), 'a write removes a tmp left hours ago, not one that may still be written');
   fs.unlinkSync(busy);
 
   // Only cat-file is slow, so the first open gives up while the texts are on their way.
