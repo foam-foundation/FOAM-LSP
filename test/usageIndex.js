@@ -132,6 +132,25 @@ module.exports.done = (async function() {
     test(before.indexOf('later') === -1 && binder.textOf_(binder.world.file(kept)).indexOf('later') !== -1,
       "references: a saved file's text is read again");
 
+    // A class only its own file declares is known while that file is read, and no longer.
+    refsFile('ALoose.js', "foam.LIB({\n  name: 'test.refs.Loose',\n  methods: [ function getTitle() { return test.refs.Loose.getTitle(); } ]\n});\n");
+    refsFile('Caller.js', model('Caller', "  methods: [ function go(o) { o.getTitle(); } ]"));
+    var looseRefs = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: cache }).references;
+    looseRefs.roots = [ refsDir ];
+    // One turn for every file, so what one file leaves the next one finds.
+    Object.defineProperty(looseRefs, 'SLICE_MS', { value: 1e9 });
+    looseRefs.binder.infer = { receiver: function() { return { classes: [ 'test.refs.Loose' ], sure: true }; } };
+    var callerListed = async function() {
+      var found = await looseRefs.find({ id: 'test.refs.Base', member: 'title' });
+      return found.unsure.filter(function(r) { return pathR.basename(r.path) === 'Caller.js'; }).length;
+    };
+    // ALoose.js is read before Caller.js: the second question has its answer for Loose.
+    var withLoose = await callerListed();
+    fsR.renameSync(pathR.join(refsDir, 'ALoose.js'), pathR.join(refsDir, 'ZLoose.js'));
+    var looseLast = await callerListed();
+    test(withLoose === 1 && looseLast === 1,
+      'references: what one file alone declares is not carried to the next (got ' + withLoose + ' / ' + looseLast + ')');
+
     var klass = placesOf(await refsOf({ id: 'test.refs.Base' }, { includeDeclaration: false }));
     test([ lineOf('Sub.js', 'extends:'), lineOf('User.js', 'as Root'), lineOf('User.js', 'this.Root.create'), lineOf('Server.js', 'javaImports') ]
       .every(function(p) { return klass.indexOf(p) !== -1; }),

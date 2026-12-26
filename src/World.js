@@ -248,10 +248,26 @@ foam.CLASS({
     },
 
     function member(id, name) {
-      if ( ! this.memo ) return this.member_(id, name);
+      // What only the open file declares is found while it is the open one, so an answer
+      // made then, or without it, is not another file's.
+      if ( ! this.memo || this.opened && this.openedAlone_() ) return this.member_(id, name);
       var key = id + ' ' + name, hit = this.memo.get(key);
       if ( ! hit ) this.memo.set(key, hit = this.member_(id, name));
       return hit;
+    },
+
+    function openedAlone_() {
+      /** Whether the open file declares or refines a class that modelsOf reads it for only while it is open. */
+      var o = this.opened;
+      if ( o.alone === undefined ) {
+        var index = this.index;
+        o.alone = o.models.some(function(m) {
+          if ( m.refines ) return ! index.getRefinements(m.refines).some(function(r) { return r.path === o.path; });
+          var own = index.getDeclaringFile(m.id) || index.getDeclaringFile(m.id.slice(0, m.id.lastIndexOf('.')));
+          return own !== o.path;
+        });
+      }
+      return o.alone;
     },
 
     function member_(id, name) {
