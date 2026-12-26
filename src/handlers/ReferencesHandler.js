@@ -434,6 +434,7 @@ foam.CLASS({
       }
 
       var commentMask = this.buildCommentMask_(content);
+      var packages = this.packageNames_();
       var uri = 'file://' + filePath;
       var seen = {};
 
@@ -446,6 +447,12 @@ foam.CLASS({
           var hitIdx = m.index + offFromMatch;
           if ( commentMask[hitIdx] ) continue;
           if ( seen[hitIdx] ) continue;
+          // `foam.core.auth.email` is a package, not a read of `.email`.
+          if ( p === 0 ) {
+            var from = hitIdx;
+            while ( from > 0 && /[\w$.]/.test(content[from - 1]) ) from--;
+            if ( packages.has(content.substring(from, hitIdx + nameLen)) ) continue;
+          }
           seen[hitIdx] = true;
           var startPos = this.analyzer.offsetToPosition(content, hitIdx);
           locations.push({
@@ -458,6 +465,20 @@ foam.CLASS({
           if ( locations.length > 1000 ) return;
         }
       }
+    },
+
+    function packageNames_() {
+      /** Every package a class is in, with the packages those are in. */
+      var ids = this.index.getAllClassIds();
+      if ( this.packages_ && this.packagesOf_ === ids.length ) return this.packages_;
+      var names = new Set();
+      for ( var i = 0 ; i < ids.length ; i++ ) {
+        for ( var dot = ids[i].lastIndexOf('.') ; dot > 0 ; dot = ids[i].lastIndexOf('.', dot - 1) ) {
+          names.add(ids[i].substring(0, dot));
+        }
+      }
+      this.packagesOf_ = ids.length;
+      return this.packages_ = names;
     },
 
     function buildCommentMask_(content) {

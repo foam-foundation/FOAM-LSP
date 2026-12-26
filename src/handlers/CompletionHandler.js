@@ -344,12 +344,15 @@ foam.CLASS({
       // full class list still surfaces because FOAM allows implements to
       // reference any class id (e.g., StringFilterView implements
       // foam.mlang.Expressions, which is a class).
-      var inImplementsContext = ( /implements\s*:\s*\[/.test(lineContext)
+      // Only an array still open at the cursor counts.
+      var before = this.analyzer.blankCode(text.substring(0, this.analyzer.positionToOffset(text, position)))
+        .split('\n').slice(-11).join('\n');
+      var inImplementsContext = ( /implements\s*:\s*\[[^\]]*$/.test(before)
                                   && /['"][^'"]*$/.test(prefix) );
       var inClassRefContext =
         ctx.classRef ||
         /(?:extends|of|view)\s*:\s*['"][^'"]*$/.test(prefix) ||
-        (/requires\s*:\s*\[/.test(lineContext) && /['"][^'"]*$/.test(prefix)) ||
+        (/requires\s*:\s*\[[^\]]*$/.test(before) && /['"][^'"]*$/.test(prefix)) ||
         inImplementsContext;
       if ( inClassRefContext ) {
         var partial = this.extractPartial_(prefix).toLowerCase();
@@ -450,6 +453,7 @@ foam.CLASS({
        * object's opening brace. Skips over strings (', ", `) and over
        * line/block comments so quoted braces don't fool us.
        */
+      text = this.analyzer.blankCode(text);
       var depth = 0;
       for ( var i = cursorOffset - 1 ; i >= 0 ; i-- ) {
         var c = text.charAt(i);
