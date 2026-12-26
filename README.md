@@ -147,12 +147,13 @@ File text ──► FileModelCache.parseFileModels()
 | `of: '▊'` | Class IDs |
 | `requires: ['▊']` | Class IDs |
 | `javaImports: ['▊']` | Java package names |
-| `this.▊` | Properties + methods + requires + imports |
+| `this.▊` | Properties + methods + constants + messages + requires + imports |
+| `x.▊`, a variable or parameter of a written class | That class's members |
 | `this.X.create({▊})` | Target class properties |
 | Top-level key position | package, name, extends, properties, etc. |
 | Property key position | class, name, of, value, factory, etc. |
 | Java block: `get▊` / `set▊` | Getters/setters with Java types |
-| Java block: `variable.▊` | Getters/setters on resolved variable type |
+| Java block: `receiver.▊` | Getters, setters, methods and constants of the receiver's class |
 | Java block: empty line | All getters and setters for current model |
 
 ### Hover
@@ -534,9 +535,10 @@ cd <foam3 or app root> && node <FOAM-LSP>/test/run.js
 - Folding ranges, code actions, workspace symbols
 - SemanticTokenHandler (members, typed variables, Java)
 - Flag-aware file index (test classes not flagged as unknown)
-- Java block completions (getters/setters, variable.method, empty-line)
+- Java block completions (receiver members, Builder setters, empty-line)
 - Java block hover (getter types, class name resolution)
 - `bench/hover.js`: hover and signature help judged against the classes a running app and a compiler saw
+- `bench/completion.js`: member completion and semantic tokens judged the same way
 - ReferencesHandler (subclasses, implementors)
 
 ### FOAM Test Framework
