@@ -552,6 +552,13 @@ function start(opts) {
     return require('./uri').uriToPath(uri);
   }
 
+  function isOpen_(path) {
+    /** By path: an editor may percent-encode its uri. */
+    return Object.keys(documents).some(function(u) {
+      try { return uriToPath_(u) === path; } catch ( e ) { return false; }
+    });
+  }
+
   // EXPERIMENT: a FOAM file changed on disk (Claude Code's Edit tool, git, ...).
   // Take the disk text as the document's text and re-register it, as a save would.
   function reindexFromDisk_(file) {
@@ -580,6 +587,7 @@ function start(opts) {
 
   var affectedReanalyzeTimer_ = null, affectedReanalyzeTurn_ = null;
   var pendingAffectedPaths_ = new Set();
+  var affectedScanned_ = 0, affectedWithIssues_ = 0;
   function scheduleAffectedReanalyze(paths) {
     /**
      * Re-diagnoses the closed files in `paths`, one per event-loop turn, so that
@@ -589,20 +597,20 @@ function start(opts) {
     paths.forEach(function(p) { pendingAffectedPaths_.add(p); });
     clearTimeout(affectedReanalyzeTimer_);
     clearImmediate(affectedReanalyzeTurn_);
-    var scanned = 0, withIssues = 0;
     function next() {
       var p = pendingAffectedPaths_.values().next().value, uri = 'file://' + p;
       if ( ! p ) {
-        console.error('[LSP] affected reanalyze: ' + scanned + ' scanned, ' + withIssues + ' with issues');
+        console.error('[LSP] affected reanalyze: ' + affectedScanned_ + ' scanned, ' + affectedWithIssues_ + ' with issues');
+        affectedScanned_ = affectedWithIssues_ = 0;
         return;
       }
       pendingAffectedPaths_.delete(p);
       // An open file got its diagnostics at the save, from the editor's text.
-      if ( ! documents[uri] ) {
+      if ( ! isOpen_(p) ) {
         try {
           var results = workspaceAnalyzer.analyzeFiles([ p ]);
-          scanned    += results.filesScanned;
-          withIssues += results.filesWithIssues;
+          affectedScanned_    += results.filesScanned;
+          affectedWithIssues_ += results.filesWithIssues;
           if ( results.fileResults[uri] ) notify('textDocument/publishDiagnostics', { uri: uri, diagnostics: results.fileResults[uri] });
         } catch ( e ) {
           require('./logError').logLspError('affected reanalyze of ' + p, e);

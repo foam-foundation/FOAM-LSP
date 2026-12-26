@@ -1468,15 +1468,17 @@ module.exports.done = h.withServerLane(async function() {
 module.exports.done = Promise.all([ module.exports.done, h.withServerLane(async function() {
   section('server.js — requests are answered while the affected files are checked');
   var PassThrough = require('stream').PassThrough;
-  var dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'flsp-slices-')));
-  var paths = [ 'Saved', 'One', 'Open', 'Two', 'Three' ].map(function(n) { return path.join(dir, n + '.js'); });
+  var dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'flsp slices-')));
+  var paths = [ 'Saved', 'One', 'Open', 'Two', 'Three', 'Four' ].map(function(n) { return path.join(dir, n + '.js'); });
   paths.forEach(function(p) {
     fs.writeFileSync(p, "foam.CLASS({ package: 'test.slices', name: '" + path.basename(p, '.js') + "' });\n");
   });
-  var uriOf = function(i) { return 'file://' + paths[i]; };
+  // As an editor sends it: the folder's space is encoded.
+  var uriOf = function(i) { return encodeURI('file://' + paths[i]); };
   var input = new PassThrough(), output = new PassThrough(), got = '', events = [], server;
   var analyzer = foam.parse.lsp.handlers.WorkspaceAnalyzer.prototype, indexProto = foam.parse.lsp.FoamIndex.prototype;
-  var realAnalyze = analyzer.analyzeFiles, realAffected = indexProto.getAffectedFiles;
+  var realAnalyze = analyzer.analyzeFiles, realAffected = indexProto.getAffectedFiles, realError = console.error;
+  var saves = 0, ends = [];
   var send = function(msg) {
     var json = JSON.stringify(Object.assign({ jsonrpc: '2.0' }, msg));
     input.write('Content-Length: ' + Buffer.byteLength(json) + '\r\n\r\n' + json);
@@ -1488,14 +1490,23 @@ module.exports.done = Promise.all([ module.exports.done, h.withServerLane(async 
   try {
     await new Promise(function(resolve, reject) {
       var limit = setTimeout(function() { reject(new Error('no end after ' + events.join())); }, 150000);
-      indexProto.getAffectedFiles = function() { return paths; };
+      // The second save touches one file only.
+      indexProto.getAffectedFiles = function() { return saves++ ? [ paths[5] ] : paths.slice(0, 5); };
+      console.error = function(line) {
+        if ( ! /affected reanalyze/.test(line) ) return realError.apply(console, arguments);
+        ends.push(line);
+        clearTimeout(limit);
+        setTimeout(resolve, 100);
+      };
       analyzer.analyzeFiles = function(batch) {
         events.push(batch.map(function(p) { return path.basename(p, '.js'); }).join('+'));
         // In a turn of its own, as a real request comes: this stream delivers inside the write.
         if ( events.length === 1 ) setImmediate(function() {
           send({ id: 77, method: 'textDocument/hover', params: { textDocument: { uri: uriOf(2) }, position: { line: 0, character: 0 } } });
         });
-        if ( /Three/.test(events[events.length - 1]) ) { clearTimeout(limit); setTimeout(resolve, 100); }
+        if ( /Two/.test(events[events.length - 1]) ) setImmediate(function() {
+          send({ method: 'textDocument/didSave', params: { textDocument: { uri: uriOf(0) } } });
+        });
         return realAnalyze.call(this, batch);
       };
       output.on('data', function(c) {
@@ -1510,11 +1521,13 @@ module.exports.done = Promise.all([ module.exports.done, h.withServerLane(async 
     });
     test(events.indexOf('answer') > 0 && events.indexOf('answer') < events.indexOf('Two'),
       'a request sent during the check of one file is answered before the next (' + events.join() + ')');
-    test(events.filter(function(e) { return e !== 'answer'; }).join() === 'One,Two,Three', 'an open file, the saved one too, is not checked again');
-    test(got.indexOf('"uri":"' + uriOf(4) + '"') !== -1, 'each checked file gets its diagnostics');
+    test(events.filter(function(e) { return e !== 'answer'; }).join() === 'One,Two,Three,Four', 'a save during the run joins what is left, and an open file, the saved one too, is not checked again (' + events.join() + ')');
+    test(ends.length === 1 && /: 4 scanned/.test(ends[0]), 'the log line counts the whole run: ' + ends.join());
+    test(got.indexOf('"uri":"file://' + paths[4] + '"') !== -1, 'each checked file gets its diagnostics');
   } catch ( e ) {
     test(false, 'affected files lane threw: ' + ( e && e.stack ? e.stack : e ));
   } finally {
+    console.error = realError;
     analyzer.analyzeFiles = realAnalyze;
     indexProto.getAffectedFiles = realAffected;
     if ( server ) server.stop();
