@@ -91,7 +91,7 @@ async function answers(root, checkout, symbols, out) {
     infer.start();
     await infer.idle();
     handler.references = foam.parse.lsp.References.create({ index: index, binder: binder });
-    ask = async function(s) { return handler.references.find({ id: s.id, member: s.member || undefined }); };
+    ask = async function(s) { return handler.referencesFor({ id: s.id, member: s.member || undefined }, { unsure: true }); };
   } else {
     // What foam/byName answers.
     ask = async function(s) {

@@ -151,17 +151,10 @@ foam.CLASS({
 
     function spans(text, path) {
       /** [ { start, end, kind } ] of the Java in a model file: keyword, number, string, comment, class, variable or method. */
-      var javaScan = require('../lib/javaScan'), tree = require('../lib/read/tree');
+      var javaScan = require('../lib/javaScan');
       this.ctxAt_(text, -1, path);
-      var out = [], stack = [ this.last_.root ], blocks = [];
-      while ( stack.length ) {
-        var n = stack.pop();
-        if ( n.type === 'Property' && this.CODE_KEY.test(n.key.name || n.key.value) &&
-             ( n.value.type === 'TemplateLiteral' || n.value.type === 'Literal' && typeof n.value.value === 'string' ) ) blocks.push(n.value);
-        else tree.children(n).forEach(function(c) { stack.push(c); });
-      }
-      var self = this;
-      blocks.forEach(function(code) {
+      var out = [], self = this;
+      this.codeBlocks_().forEach(function(code) {
         try {
           var ctx = self.blockCtx_(text, code.start + 1, path);
           if ( ! ctx ) return;
@@ -174,6 +167,61 @@ foam.CLASS({
             if ( kind ) out.push({ start: ctx.base + t.s, end: ctx.base + t.e, kind: kind });
           });
         } catch ( e ) { require('./logError').logLspError('Java tokens of ' + path, e); }
+      });
+      return out;
+    },
+
+    function codeBlocks_() {
+      /** The string and template nodes of the open model file that hold Java. */
+      var tree = require('../lib/read/tree'), stack = [ this.last_.root ], blocks = [];
+      while ( stack.length ) {
+        var n = stack.pop();
+        if ( n.type === 'Property' && this.CODE_KEY.test(n.key.name || n.key.value) &&
+             ( n.value.type === 'TemplateLiteral' || n.value.type === 'Literal' && typeof n.value.value === 'string' ) ) blocks.push(n.value);
+        else tree.children(n).forEach(function(c) { stack.push(c); });
+      }
+      return blocks;
+    },
+
+    function names(text, path, wanted) {
+      /**
+       * The rows of the words of the file's Java that are in `wanted` (all when null), for
+       * find references. `call` marks a method call, `declaration` the written name,
+       * `inside` the { id, member } whose body it is in.
+       */
+      var out = [], self = this;
+      var read = function(ctx) {
+        ctx.u.toks.forEach(function(t, i) {
+          var word = t.v === '"' ? ctx.text.slice(ctx.base + t.s + 1, ctx.base + t.e - 1) : null;
+          if ( word !== null ) {
+            if ( word.indexOf('.') === -1 || wanted && ! wanted.has(word.slice(word.lastIndexOf('.') + 1)) || ! self.known_(word) ) return;
+            out.push(self.classRow_(ctx, i, word));
+            return;
+          }
+          if ( ! t.word || wanted && ! wanted.has(t.v) ) return;
+          var row = self.resolve_(ctx, i);
+          if ( ! row ) return;
+          row.call = !! ctx.u.toks[i + 1] && ctx.u.toks[i + 1].v === '(';
+          row.declaration = ctx.u.decls.some(function(d) { return d.at === i; });
+          row.ctx = ctx;
+          row.token = i;
+          out.push(row);
+        });
+      };
+      if ( /\.java$/.test(path) ) {
+        read(this.ctxAt_(text, 0, path));
+        return out;
+      }
+      // Reads the model, and starts the request.
+      this.ctxAt_(text, -1, path);
+      this.codeBlocks_().forEach(function(code) {
+        // A block that holds none of the words is not read.
+        var block = text.slice(code.start, code.end);
+        if ( wanted && ! Array.from(wanted).some(function(w) { return block.indexOf(w) !== -1; }) ) return;
+        try {
+          var ctx = self.blockCtx_(text, code.start + 1, path);
+          if ( ctx ) read(ctx);
+        } catch ( e ) { require('./logError').logLspError('Java names of ' + path, e); }
       });
       return out;
     },

@@ -131,6 +131,95 @@ foam.CLASS({
       return out;
     },
 
+    function names(text, path, wanted) {
+      /**
+       * The rows of the names of the file that are in `wanted` (all of them when null), for
+       * find references: what occurrences reads, keys of create(), strings and the
+       * parameters FOAM fills. `call` marks what is called, `at` is its path.
+       */
+      this.nodesAt_(text, 0, path);
+      var tree = require('../lib/read/tree'), out = [], at = [];
+      var stack = [ { node: this.last_.root, depth: 0 } ];
+      var has = function(n) { return ! wanted || wanted.has(n.endsWith('$') ? n.slice(0, -1) : n); };
+      // `requires: [ 'a.B as C' ]`: this.C is a use of B.
+      if ( wanted ) {
+        var aliases = [];
+        this.last_.models.forEach(function(m) {
+          var keys = require('../lib/read/declarations').keys(m.node);
+          var list = keys.get('requires') && keys.get('requires').value;
+          ( list && list.elements || [] ).forEach(function(e) {
+            var p = e && typeof e.value === 'string' && e.value.split(/\s+as\s+/);
+            if ( p && p[1] && wanted.has(p[0].slice(p[0].lastIndexOf('.') + 1)) ) aliases.push(p[1]);
+          });
+        });
+        if ( aliases.length ) { wanted = new Set(wanted); aliases.forEach(function(a) { wanted.add(a); }); }
+      }
+      var add = function(row, node) {
+        if ( ! row ) return;
+        var parent = at[at.length - 2], call = at[at.length - 1];
+        row.call = !! parent && parent.type === 'CallExpression' && parent.callee === call;
+        row.at = at.slice();
+        out.push(row);
+      };
+      while ( stack.length ) {
+        var item = stack.pop(), node = item.node;
+        at.length = item.depth;
+        at.push(node);
+        var parent = at[at.length - 2], row = null;
+        if ( node.type === 'MemberExpression' && ! node.computed ) {
+          if ( has(node.property.name) ) {
+            row = this.memberAccess_(at.concat(node.property));
+            var model = row && row.why === 'this unknown' && this.modelAt_(at);
+            if ( model && model.id ) row = this.memberRow_(node.property, model.id, node.property.name, 'ref');
+            add(row, node);
+          }
+        } else if ( node.type === 'Property' && ! node.computed ) {
+          var key = node.key.name || node.key.value;
+          if ( has(String(key)) ) add(this.key_(at.concat(node.key)), node);
+          // class: 'Int'
+          var value = key === 'class' && node.value.type === 'Literal' && node.value.value;
+          if ( typeof value === 'string' && value.indexOf('.') === -1 && has(value) ) {
+            var id = this.world.classId(value) || this.world.classId('foam.lang.' + value);
+            if ( id ) add(this.row_(node.value, { id: id }, 'ref'), node);
+          }
+        } else if ( node.type === 'Literal' && typeof node.value === 'string' && node.value.length < 200 ) {
+          var first = node.value.split(/\s/)[0];
+          if ( has(first.slice(first.lastIndexOf('.') + 1)) || has(first.split('.')[0]) ) add(this.string_(at), node);
+        } else if ( node.type === 'Identifier' && parent && /Function/.test(parent.type) && parent.params.indexOf(node) !== -1 && has(node.name) ) {
+          add(this.filled_(at), node);
+        }
+        tree.children(node).forEach(function(c) { stack.push({ node: c, depth: item.depth + 1 }); });
+      }
+      return out;
+    },
+
+    function filled_(path) {
+      /** A parameter of an expression or slot(), which FOAM fills with the property of its name. */
+      var node = path[path.length - 1], up = path[path.length - 3];
+      if ( ! up ) return null;
+      var call = up.type === 'CallExpression' && up.callee.property;
+      if ( ! ( up.type === 'Property' && up.key.name === 'expression' || call && this.SAME_THIS_CALLS.indexOf(call.name) !== -1 ) ) return null;
+      var model = this.modelAt_(path);
+      if ( ! model || ! model.id ) return null;
+      var row = this.memberRow_(node, model.id, node.name, 'ref');
+      return row.sure ? row : null;
+    },
+
+    function inside_(path) {
+      /** { id, member } of the method, listener, action or property whose body holds the path. */
+      var model = this.modelAt_(path);
+      if ( ! model || ! model.id ) return null;
+      var rest = path.slice(model.depth + 1);
+      var holder = rest[2], name = null;
+      if ( ! holder ) return null;
+      if ( holder.type === 'FunctionExpression' ) name = holder.id && holder.id.name;
+      else if ( holder.type === 'ObjectExpression' ) {
+        var n = require('../lib/read/declarations').keys(holder).get('name');
+        name = n && n.value.value;
+      } else if ( holder.type === 'Property' ) name = holder.key.name;
+      return name ? { id: model.id, member: name } : null;
+    },
+
     function nameAt(text, offset, path) {
       /**
        * What a name that at() gives no row is, as { kind, id }:

@@ -8,10 +8,13 @@ foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'CallHierarchyHandler',
 
-  documentation: 'Call hierarchy for FOAM methods — handles textDocument/prepareCallHierarchy + callHierarchy/{incomingCalls,outgoingCalls}. Built on FoamIndex.getMemberUsages plus subclass walking; no separate parse pass.',
+  documentation: `Call hierarchy for FOAM methods — handles textDocument/prepareCallHierarchy +
+    callHierarchy/{incomingCalls,outgoingCalls}. Incoming calls are the references that are
+    calls; outgoing calls are the calls written in the method's body.`,
 
   requires: [
-    'foam.parse.lsp.CursorAnalyzer'
+    'foam.parse.lsp.CursorAnalyzer',
+    'foam.parse.lsp.References'
   ],
 
   constants: {
@@ -24,6 +27,10 @@ foam.CLASS({
     {
       name: 'analyzer',
       factory: function() { return this.CursorAnalyzer.create(); }
+    },
+    {
+      name: 'references',
+      factory: function() { return this.References.create({ index: this.index }); }
     }
   ],
 
@@ -50,99 +57,47 @@ foam.CLASS({
       return [ this.itemFor_(classId, segment) ];
     },
 
-    function incomingCalls(item) {
-      // Incoming = every class whose method body calls this.methodName, where
-      // "this" is the class itself or a subclass (subclasses inherit the
-      // method).
-      if ( ! item || ! item.data ) return [];
-      var targetClass  = item.data.classId;
-      var targetMember = item.data.memberName;
-      if ( ! targetClass || ! targetMember ) return [];
-
-      // Candidate caller classes: the class itself + every subclass.
-      var candidates = [ targetClass ];
-      var subs = this.transitiveSubclasses_(targetClass);
-      for ( var i = 0 ; i < subs.length ; i++ ) candidates.push(subs[i]);
-
-      var out = [];
-      var seen = {};
-      for ( var i = 0 ; i < candidates.length ; i++ ) {
-        var cid = candidates[i];
-        var uses = this.index.getMemberUsages(cid, targetMember);
-        for ( var j = 0 ; j < uses.length ; j++ ) {
-          var key = cid + '|' + uses[j].axiomName;
-          if ( seen[key] ) continue;
-          seen[key] = true;
-          out.push({
-            from: this.itemFor_(cid, uses[j].axiomName.replace(/^methods\./, '')),
-            fromRanges: []
-          });
-        }
-      }
-      return out;
+    async function incomingCalls(item) {
+      if ( ! item || ! item.data || ! item.data.classId || ! item.data.memberName ) return [];
+      var found = await this.references.find({ id: item.data.classId, member: item.data.memberName });
+      var callers = new Map(), self = this;
+      found.rows.forEach(function(r) {
+        if ( ! r.call || ! r.inside ) return;
+        var key = r.inside.id + ' ' + r.inside.member;
+        if ( ! callers.has(key) ) callers.set(key, { from: self.itemFor_(r.inside.id, r.inside.member), fromRanges: [] });
+        callers.get(key).fromRanges.push(self.range_(r));
+      });
+      return Array.from(callers.values());
     },
 
-    function outgoingCalls(item) {
-      // Outgoing = every other method on the same class invoked via
-      // this.X(...) inside the source method's body. Reuses scanFunctions_
-      // to walk just this method's source and resolves names against the
-      // class's own + inherited methods.
-      if ( ! item || ! item.data ) return [];
-      var classId    = item.data.classId;
-      var methodName = item.data.memberName;
-      if ( ! classId || ! methodName ) return [];
+    async function outgoingCalls(item) {
+      /** The methods called in the body of the item's method, in the file that writes it. */
+      if ( ! item || ! item.data || ! item.data.classId || ! item.data.memberName ) return [];
+      var refs = this.references, world = refs.binder.world;
+      world.opened = null;
+      var m = world.member(item.data.classId, item.data.memberName);
+      if ( m.state !== 'yes' ) return [];
+      var path = m.file.path;
+      var text = ( await refs.readAll_([ path ], refs.openTexts()) ).get(path);
+      if ( text === undefined ) return [];
 
-      var cls = this.index.getClass(classId);
-      if ( ! cls ) return [];
-
-      var methodAxiom = null;
-      try {
-        var ms = cls.getOwnAxiomsByClass(foam.lang.Method);
-        for ( var i = 0 ; i < ms.length ; i++ ) {
-          if ( ms[i].name === methodName ) { methodAxiom = ms[i]; break; }
-        }
-      } catch (e) {}
-      if ( ! methodAxiom || typeof methodAxiom.code !== 'function' ) return [];
-
-      var methodNames = {};
-      try {
-        var allMethods = cls.getAxiomsByClass(foam.lang.Method);
-        for ( var i = 0 ; i < allMethods.length ; i++ ) {
-          if ( typeof allMethods[i].name === 'string' ) methodNames[allMethods[i].name] = true;
-        }
-      } catch (e) {}
-
-      var src = methodAxiom.code.toString();
-      var THIS_CALL = /\bthis\.(\w+)\s*\(/g;
-      var seen = {};
-      var out  = [];
-      var m;
-      while ( ( m = THIS_CALL.exec(src) ) !== null ) {
-        var name = m[1];
-        if ( name === methodName )    continue;  // skip self-recursion noise
-        if ( ! methodNames[name] )    continue;
-        if ( seen[name] )             continue;
-        seen[name] = true;
-        out.push({ to: this.itemFor_(classId, name), fromRanges: [] });
-      }
-      return out;
+      var callees = new Map(), self = this;
+      refs.rowsOf_(text, path, null).forEach(function(row) {
+        var s = row.symbol;
+        if ( ! row.call || ! row.sure || ! s || ! s.member ) return;
+        var inside = refs.insideOf_(text, path, row);
+        if ( ! inside || inside.id !== m.owner || inside.member !== m.name ) return;
+        var key = refs.key_(s.id, s.member);
+        if ( ! key || key.property || key.owner === m.owner && key.name === m.name ) return;
+        var id = key.owner + ' ' + key.name;
+        if ( ! callees.has(id) ) callees.set(id, { to: self.itemFor_(key.owner, key.name), fromRanges: [] });
+        callees.get(id).fromRanges.push(self.range_(refs.place_(text, path, row, true)));
+      });
+      return Array.from(callees.values());
     },
 
-    function transitiveSubclasses_(classId) {
-      var out = [];
-      var seen = {};
-      var queue = [classId];
-      while ( queue.length ) {
-        var cur = queue.shift();
-        var subs = this.index.getSubclasses(cur);
-        for ( var i = 0 ; i < subs.length ; i++ ) {
-          if ( seen[subs[i]] ) continue;
-          seen[subs[i]] = true;
-          out.push(subs[i]);
-          queue.push(subs[i]);
-        }
-      }
-      return out;
+    function range_(r) {
+      return { start: { line: r.line, character: r.character }, end: { line: r.line, character: r.character + r.length } };
     },
 
     function itemFor_(classId, memberName) {
