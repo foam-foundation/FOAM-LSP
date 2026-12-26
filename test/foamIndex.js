@@ -185,6 +185,7 @@ test(cached1 === cached2, 'one text is read once');
 test(cache.getModelAt('', multiText, 1).name === 'B' && cache.getModelAt('', multiText, 0).name === 'A', 'getModelAt answers the model that starts last before the line');
 var halfTyped = "foam.CLASS({ package: 'test', name: 'Half', requires: [ 'foam.u2.View' ], imports: [ 'data?' ], methods: [ function f() { this.View.";
 test(cache.resolveShortName('', halfTyped, 'View') === 'foam.u2.View' && cache.resolveImports('', halfTyped).join() === 'data', 'a half-typed file keeps its requires and imports');
+test(cache.getClassIdAt('', "[ 'A' ].forEach(function(n) { foam.CLASS({ package: 'test', name: n }); });", 0) === null, 'a class named by a variable has no id');
 
 // Real file
 var realText2 = fs.readFileSync(path.resolve(process.cwd(), 'foam3/src/foam/core/controller/ApplicationController.js'), 'utf8');
