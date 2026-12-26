@@ -280,6 +280,42 @@ rules([
   [ 'a new value has none of the old members', 'o.x = this.B.create(); o = q; o.x.both;', '' ]
 ]);
 
+section('infer — which member a class has');
+
+// A class t.D declared as `d`, among `others`, asked in a method of t.A.
+function classes(others, d, body) {
+  return { 'd.js': others + `foam.CLASS({ package: 't', name: 'D', ${d} });`, 'a.js': methods(`function f() { ${body} }`) };
+}
+var makes = function(c) { return `methods: [ function make() { return t.${c}.create(); } ]`; };
+var P = `foam.CLASS({ package: 't', name: 'P', ${makes('C')} });`;
+
+rules([
+  [ 'the superclass before FObject, an interface in between', classes(`foam.CLASS({ refines: 'foam.lang.FObject', ${makes('B')} });
+    foam.INTERFACE({ package: 't', name: 'I' });` + P, `extends: 't.P', implements: [ 't.I' ]`, 't.D.create().make().both;'), 't.C' ],
+  [ 'the superclass before an interface, whose method has no code', classes(`foam.INTERFACE({ package: 't', name: 'I', methods: [ { name: 'make', type: 't.B' } ] });` + P,
+    `extends: 't.P', implements: [ 't.I' ]`, 't.D.create().make().both;'), 't.C' ],
+  [ 'the last mixin', classes(`foam.CLASS({ package: 't', name: 'M1', ${makes('B')} }); foam.CLASS({ package: 't', name: 'M2', ${makes('C')} });`,
+    `mixins: [ 't.M1', 't.M2' ]`, 't.D.create().make().both;'), 't.C' ],
+  [ 'SUPER is the superclass, not the mixin', { 'd.js': `foam.CLASS({ package: 't', name: 'M1', ${makes('B')} });` + P +
+    `foam.CLASS({ package: 't', name: 'D', extends: 't.P', mixins: [ 't.M1' ], methods: [ function make() { this.SUPER().both; } ] });` }, 't.C' ],
+  [ 'the superclass gets what SUPER is handed', { 'd.js': `foam.CLASS({ package: 't', name: 'P', methods: [ function make(x) { x.both; } ] });
+    foam.CLASS({ package: 't', name: 'D', extends: 't.P', methods: [ function make() { this.SUPER(t.B.create()); } ] });` }, 't.B' ],
+  [ 'an override keeps the class of the property', classes(`foam.CLASS({ package: 't', name: 'P', properties: [ { class: 'FObjectProperty', of: 't.B', name: 'x' } ] });`,
+    `extends: 't.P', properties: [ { name: 'x', hidden: true } ]`, 't.D.create().x.both;'), 't.B' ],
+  [ 'or takes another of', classes(`foam.CLASS({ package: 't', name: 'P', properties: [ { class: 'FObjectProperty', of: 't.B', name: 'x' } ] });`,
+    `extends: 't.P', properties: [ { name: 'x', of: 't.C' } ]`, 't.D.create().x.both;'), 't.C' ],
+  [ 'a class above has its requires', { 'd.js': `foam.CLASS({ package: 't', name: 'P', requires: [ 't.B as Bee' ] });
+    foam.CLASS({ package: 't', name: 'D', extends: 't.P', methods: [ function f() { this.Bee.create().both; } ] });` }, 't.B' ],
+  [ 'an inner class', classes('', `classes: [ { name: 'In', properties: [ { class: 'FObjectProperty', of: 't.B', name: 'x' } ] } ],
+    methods: [ function f() { this.In.create().x.both; } ]`, ''), 't.B' ],
+  [ 'the code of an inner class', classes('', `classes: [ { name: 'In', methods: [ function f() { t.B.create().both; } ] } ]`, ''), 't.B' ],
+  [ 'the proxy FOAM makes of an interface', classes(`foam.INTERFACE({ package: 't', name: 'I', proxy: true, methods: [ { name: 'make', type: 't.B' } ] });`, '',
+    't.ProxyI.create().delegate.make().both;'), 't.B' ],
+  [ 'a refines: that is no string is no class', classes(`foam.CLASS({ package: 't', name: 'E', extends: 't.B' });
+    foam.CLASS({ refines: X, package: 't', name: 'E', properties: [ 'x' ] });`, '', 't.E.create().both;'), 't.E' ],
+  [ 'nor is a package:', { 'a.js': `foam.CLASS({ package: PKG, name: 'E', properties: [ 'both' ] });` + methods('function f() { foam.lookup("E").create().both; }') }, '' ]
+]);
+
 section('infer — sure and not sure');
 
 r = run({ 'b.js': B, 'a.js': methods(`function f(unknown) { unknown.bName; unknown.go(); }`) });

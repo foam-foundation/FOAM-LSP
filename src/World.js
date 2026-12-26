@@ -99,13 +99,7 @@ foam.CLASS({
         var p = keys.get(list);
         if ( ! p ) return;
         if ( list === 'imports' || list === 'requires' ) {
-          decl.items(p.value).forEach(function(el) {
-            var s = decl.str(el);
-            if ( ! s ) return;
-            var parts = s.trim().replace('?', '').split(/\s+as\s+/);
-            var alias = parts[1] || ( list === 'requires' ? parts[0].split('.').pop() : parts[0] );
-            add(alias, list, el.start, { target: parts[0] });
-          });
+          decl.aliases(p.value, list === 'requires').forEach(function(e) { add(e.name, list, e.at, { target: e.target }); });
           return;
         }
         decl.elements(p.value, list !== 'methods', list === 'constants').forEach(function(e) {
