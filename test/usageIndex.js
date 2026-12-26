@@ -48,6 +48,14 @@ var lineOf = function(name, needle) {
   return name + ':' + ( fsR.readFileSync(pathR.join(refsDir, name), 'utf8').split('\n').findIndex(function(l) { return l.indexOf(needle) !== -1; }) + 1 );
 };
 
+// A promise that never settles would end the run quietly, as a pass.
+var within = function(promise) {
+  var timer;
+  return Promise.race([ promise, new Promise(function(resolve, reject) {
+    timer = setTimeout(function() { reject(new Error('the words are not read in 20 s')); }, 20000);
+  }) ]).finally(function() { clearTimeout(timer); });
+};
+
 module.exports.done = (async function() {
   try {
     // Categories loaded after this one rebuild the index; wait them out, then add the fixture.
@@ -100,7 +108,7 @@ module.exports.done = (async function() {
         return ( await candidates.find([ repo ], [ word ]) ).map(function(f) { return pathR.basename(f); }).join(' ');
       };
       var bySearch = await named('zebra');
-      await candidates.prepare(repo);
+      await within(candidates.prepare(repo));
       var byWords = await named('zebra');
       test(bySearch === 'gone.js tracked.js' && byWords === bySearch,
         'candidates: the read words name the files git grep names (got ' + bySearch + ' / ' + byWords + ')');
@@ -166,13 +174,6 @@ module.exports.done = (async function() {
       var at = function(name) { return pathR.join(watched, name); };
       var git = function(args) { require('child_process').execFileSync('git', [ '-C', watched ].concat(args), { env: manifest.gitEnv() }); };
       var words = require('../lib/candidates');
-      // A promise that never settles would end the run quietly, as a pass.
-      var within = function(promise) {
-        var timer;
-        return Promise.race([ promise, new Promise(function(resolve, reject) {
-          timer = setTimeout(function() { reject(new Error('the words are not read in 20 s')); }, 20000);
-        }) ]).finally(function() { clearTimeout(timer); });
-      };
       var find = async function(dir) {
         asked = [];
         return ( await words.find([ dir || watched ], [ 'otter' ]) ).map(function(f) { return pathR.basename(f); }).join(' ');
