@@ -2837,7 +2837,8 @@ foam.CLASS({
       var classes = this.declarations_().classes;
       var kinds = { p: 7, m: 6, a: 24, l: 24, v: 22 };
       Object.keys(classes).forEach(function(id) {
-        if ( this.classExists(id) ) return;
+        // getAllClassIds has no id without a package.
+        if ( id.indexOf('.') !== -1 && this.classExists(id) ) return;
         var d = classes[id][0], row = d.row;
         var push = function(name, kind, line) {
           out.push({ name: name, kind: kind, classId: id, containerName: id, filePath: d.file, line: line - 1 });
@@ -4292,7 +4293,7 @@ foam.CLASS({
         var types  = parsed ? parsed.types.concat(parsed.members) : [];
         for ( var i = 0 ; i < types.length ; i++ ) {
           var id = types[i].id;
-          if ( this.classExists(id) || this.getFilePath(id) ) continue;
+          if ( this.classExists(id) || this.getFilePath(id) || this.declaredClass(id) ) continue;
           out.push({ id: id, name: id.split('.').pop(), file: file, line: types[i].line - 1, kind: this.JAVA_SYMBOL_KINDS[types[i].kind] || 5 });
         }
       }

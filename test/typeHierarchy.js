@@ -290,6 +290,9 @@ section('Classes that are not loaded');
   };
   write('Shape.js', [
     "foam.INTERFACE({ package: 'test.decl', name: 'Shape' });" ]);
+  write('Unpackaged.js', [ "foam.CLASS({ name: 'LspUnpackaged' });" ]);
+  write('Twin.js', [ "foam.CLASS({ package: 'test.decl', name: 'Twin' });" ]);
+  write('Twin.java', [ 'package test.decl;', 'public class Twin {}' ]);
   write('Base.js', [
     "foam.CLASS({ package: 'test.decl', name: 'Base', methods: [ function fromBase() {} ] });" ]);
   write('Leaf.js', [
@@ -344,6 +347,9 @@ section('Classes that are not loaded');
     test(!! fromBase && /\/Base\.js$/.test(fromBase.uri), 'a member of a parent no pom lists and FOAM did not load (got ' + JSON.stringify(fromBase) + ')');
     test(index.getDirectSubtypes('foam.lang.FObject').some(function(s) { return s.id === 'test.decl.Base'; }),
       'a class that writes no extends: is a subtype of FObject');
+    var twin = index.resolveSymbol('Twin');
+    test(!! twin && ! twin.all && ! twin.javaOnly && /Twin\.js$/.test(twin.uri), 'the .java file of a model that is not loaded is not a second class (got ' + JSON.stringify(twin) + ')');
+    test(index.searchSymbols('LspUnpackaged').length === 1, 'symbol search finds a class with no package');
     var member = index.resolveSymbol('Compass');
     test(!! member && member.javaOnly && member.line === 2, 'a java member class resolves by its short name (got ' + JSON.stringify(member) + ')');
 

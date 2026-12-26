@@ -180,7 +180,7 @@ for ( const c of ask ) {
 
   const define = function(q, name, classes) {
     const info = timed(q, function() { return index.resolveSymbol(name); });
-    const got = new Set(info ? ( info.javaOnly || info.all || [ info ] ).map(function(a) { return real(a.uri); }) : []);
+    const got = new Set(info ? ( info.all || info.javaOnly || [ info ] ).map(function(a) { return real(a.uri); }) : []);
     const want = new Set();
     for ( const k of classes ) {
       const files = Array.from(k.files);
@@ -195,7 +195,7 @@ for ( const c of ask ) {
 for ( const [ short, classes ] of byShort ) {
   const c = classes[0];
   const info = timed('definition by name', function() { return index.resolveSymbol(short); });
-  const got = new Set(info ? ( info.javaOnly || info.all || [ info ] ).map(function(a) { return real(a.uri); }) : []);
+  const got = new Set(info ? ( info.all || info.javaOnly || [ info ] ).map(function(a) { return real(a.uri); }) : []);
   const want = new Set();
   for ( const k of classes ) {
     const files = Array.from(k.files);
