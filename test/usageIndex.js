@@ -26,7 +26,7 @@ var model = function(name, body) { return "foam.CLASS({\n  package: 'test.refs',
 
 refsFile('Base.js', model('Base', "  properties: [ 'title', 'firstName' ],\n  methods: [ function doIt() {} ]"));
 refsFile('Sub.js', model('Sub', "  extends: 'test.refs.Base',\n  properties: [\n    { class: 'String', name: 'other', expression: function(title) { return title; } }\n  ],\n  methods: [\n    function use() { this.title; this.doIt(); }\n  ]"));
-refsFile('Over.js', model('Over', "  extends: 'test.refs.Base',\n  methods: [ function doIt() { this.title = 'o'; } ]"));
+refsFile('Over.js', model('Over', "  extends: 'test.refs.Base',\n  methods: [ function doIt() { this.title = 'o'; }, function again() { this.doIt(); } ]"));
 refsFile('Unrelated.js', model('Unrelated', "  properties: [ 'title' ],\n  methods: [ function doIt() { this.title; this.doIt(); } ]"));
 refsFile('User.js', model('User', "  requires: [ 'test.refs.Base as Root' ],\n  tableColumns: [ 'title' ],\n  methods: [\n    function make(x) {\n      var r = this.Root.create({ title: 'a' });\n      r.doIt();\n      x.title;\n      foam.core.title.Name;\n    }\n  ]"));
 refsFile('Server.js', model('Server', "  javaImports: [ 'test.refs.Base' ],\n  methods: [\n    { name: 'run', args: 'Base b', javaCode: `b.setTitle(b.getTitle()); b.doIt(); String n = b.getFirstName(); Object k = Base.FIRST_NAME;` }\n  ]"));
@@ -76,6 +76,7 @@ module.exports.done = (async function() {
       doIt.indexOf(lineOf('Server.js', 'b.doIt()')) !== -1 && doIt.indexOf(lineOf('Hand.java', 'b.doIt()')) !== -1,
       'references: calls of a method in JavaScript, javaCode and a .java file (got ' + doIt.join(' ') + ')');
     test(! doIt.some(function(p) { return p.indexOf('Unrelated.js') === 0; }), "references: another class's doIt is left out");
+    test(doIt.indexOf(lineOf('Over.js', 'this.doIt()')) !== -1, "references: a call on a subclass's override counts for the method");
     var over = placesOf(await refsOf({ id: 'test.refs.Over', member: 'doIt' }, { includeDeclaration: false }));
     test(over.indexOf(lineOf('Sub.js', 'this.doIt()')) === -1, 'references: asked of an override, the calls on another subclass are left out');
 
