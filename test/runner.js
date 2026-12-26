@@ -37,18 +37,17 @@ section('runner - a temp folder per run');
 })();
 
 section('runner - the watchdog');
-module.exports = { done: new Promise(function(resolve) {
-  var fired = false;
-  var timer = h.watchdog(1000, function() { fired = true; });
-  setTimeout(function() {
-    test(true, 'a finished test, 700 ms into a 1000 ms limit');
-    setTimeout(function() {
-      test(! fired, '... restarts it: it has not fired 1400 ms in');
-      setTimeout(function() {
-        test(fired, '... and it fires when no test finishes for the limit');
-        clearTimeout(timer);
-        resolve();
-      }, 1500);
-    }, 700);
-  }, 700);
-}) };
+(function() {
+  // A timer of its own: the other groups' tests run at the same time and restart every real one.
+  var real = global.setTimeout, armed, restarts = 0, fired = 0;
+  global.setTimeout = function(f, ms) {
+    armed = { fire: f, ms: ms };
+    return { unref: function() { return this; }, refresh: function() { restarts++; } };
+  };
+  try { h.watchdog(1000, function() { fired++; }); }
+  finally { global.setTimeout = real; }
+  test(armed && armed.ms === 1000 && restarts === 0, 'it is armed with its limit');
+  test(restarts === 1, 'a finished test restarts it');
+  armed.fire();
+  test(fired === 1, '... and at the limit it ends the run');
+})();
