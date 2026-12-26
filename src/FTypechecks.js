@@ -249,6 +249,8 @@ function create(opts) {
       readersOf(registryLog().slice(state.styleAt)).forEach(function(f) { delete memo['style ' + f]; });
       state.styleAt = at;
     }
+    // A file may have been checked before its class was registered (the start's catch-up).
+    ( changed || [] ).forEach(function(f) { delete memo['style ' + f]; });
     var loaded = changed ? {} : loadedNow();
     var out = path.join(work, 'app.d.ts.' + process.pid + '.tmp');
     var r;
