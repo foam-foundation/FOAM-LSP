@@ -10,8 +10,7 @@
 //
 //   node bin/harvest.js <params.json>
 //
-// params.json: { mode: 'usage' | 'models', roots, files, out, workers } plus,
-// for 'usage', { classIds, propTypes, slotNames, kinds }, and optionally
+// params.json: { mode: 'models', roots, files, out, workers } and optionally
 // deadlineMs: the limit for one batch (default DEADLINE_MS, which also bounds a
 // worker's boot).
 // This process only coordinates: it forks `workers` copies of itself, each
@@ -138,23 +137,7 @@ function worker(paramsFile) {
 
   globalThis.__harvestReady__ = function() {
     var index = foam.parse.lsp.FoamIndex.create();
-    var grammar;
     var handlers = {
-      // The usage index's name lists, from the grammar. The grammar is built
-      // from the lists in params, so it matches class ids as the LSP's own does.
-      usage: function(file, text) {
-        if ( ! grammar ) {
-          index.getAllClassIds             = function() { return params.classIds; };
-          index.getPropertyTypes           = function() { return params.propTypes; };
-          index.getClassTypedPropertyNames = function() { return params.slotNames; };
-          index.getClass                   = function() { return null; };
-          grammar = foam.parse.lsp.FoamClassGrammar.create({ index: index });
-        }
-        var map   = grammar.collectAxiomPositions(text);
-        var names = {};
-        params.kinds.forEach(function(k) { names[k] = Object.keys(map[k] || {}); });
-        return names;
-      },
       // FoamIndex.fileModelSummary_'s rows.
       // The eval needs the classes a file builds on, which a worker does not
       // load (those 6000 models are the LSP's own boot); a file whose eval
@@ -175,7 +158,6 @@ function worker(paramsFile) {
           var st   = fs.statSync(file);
           var buf  = fs.readFileSync(file);
           var text = buf.toString('utf8');
-          if ( params.mode === 'usage' && text.length > 2 * 1024 * 1024 ) return;
           var value = handle(file, text);
           // The row FoamIndex.diskCache_ stores for a file.
           // sha: the bytes parsed, which a shared cache keys by.

@@ -16,8 +16,6 @@ foam.CLASS({
     // lib member list -> LSP SymbolKind, for a class FOAM did not build.
     MEMBER_SYMBOL_KINDS: { properties: 7, methods: 6, actions: 24, listeners: 24, values: 22, constants: 14 },
 
-    // What the usage index harvests from each file's grammar parse.
-    USAGE_GRAMMAR_KINDS: ['memberRef', 'instCreateReceiver', 'instTagClass', 'instClassRef'],
     JAVA_EMBED_KEYS_: {
       javaCode: true, javaFactory: true, javaGetter: true, javaSetter: true,
       javaPreSet: true, javaPostSet: true, javaAdapt: true, javaCompare: true,
@@ -1345,10 +1343,10 @@ foam.CLASS({
           invalidateSymbolIndex_ drop — the class-keyed indexes stay warm.
           A services.jrl additionally feeds the string-usage index (its
           CSpec entries are read through JrlLoader in
-          buildStringUsageIndex_), so that index drops with it. */
+          serviceRows_), so those rows drop with it. */
       this.jrlUsageIndex_ = null;
       if ( savedPath && /(^|[\/\\])services\.jrl$/.test(savedPath) ) {
-        this.stringUsageIndex_ = null;
+        this.services_ = null;
       }
     },
 
@@ -1996,81 +1994,9 @@ foam.CLASS({
       return map;
     },
 
-    function usageNames_(filePath, kinds) {
-      /**
-       * { kind: [names] } for the usage-index kinds of one file: from the
-       * on-disk cache when the file is unchanged, else from a grammar parse
-       * (getFilePosMap_), which then refreshes the cache. Null when the file
-       * can't be read or parsed.
-       */
-      var disk = this.diskCache_('usage-names', 'usageCacheKey_');
-      var st;
-      try { st = require('fs').statSync(filePath); } catch ( e ) { return null; }
-      var hit = disk && disk.get(filePath, st);
-      if ( hit ) return hit;
-      var posMap = this.getFilePosMap_(filePath);
-      if ( ! posMap ) return null;
-      var names = {};
-      for ( var k = 0 ; k < kinds.length ; k++ ) names[kinds[k]] = Object.keys(posMap[kinds[k]] || {});
-      if ( disk ) disk.put(filePath, st, names);
-      return names;
-    },
-
-    function usageFileClasses_() {
-      /** { fileToClasses: { path: [classId] }, fileless: [classId] } over every registered class. */
-      var fileToClasses = {};
-      var fileless      = [];
-      var ids           = this.getAllClassIds();
-      for ( var i = 0 ; i < ids.length ; i++ ) {
-        var p = this.getFilePath(ids[i]);
-        if ( p ) ( fileToClasses[p] || (fileToClasses[p] = []) ).push(ids[i]);
-        else fileless.push(ids[i]);
-      }
-      return { fileToClasses: fileToClasses, fileless: fileless };
-    },
-
-    function startHarvest_() {
-      /**
-       * Starts, without waiting, a parallel parse of the files the on-disk usage
-       * cache lacks, when enough are missing to be worth it (a cold start: ~3000
-       * files, ~20 s parsed one by one). waitHarvest_ merges the result.
-       * Returns true when a harvest is running. Nothing starts when the cache is
-       * warm or off, FOAM_LSP_NO_WORKERS is set, or an earlier harvest returned
-       * nothing or was killed at its deadline (its wait would block the LSP a
-       * second time). In a daemon that holds for every later session too.
-       */
-      if ( this.harvest_ ) return true;
-      if ( this.harvestFailed_ ) return false;
-      var disk = this.diskCache_('usage-names', 'usageCacheKey_');
-      if ( ! disk ) return false;
-      var missing = disk.missing(Object.keys(this.usageFileClasses_().fileToClasses));
-      this.harvest_ = this.startJob_('usage', missing, {
-        kinds: this.USAGE_GRAMMAR_KINDS, classIds: this.getAllClassIds(),
-        propTypes: this.getPropertyTypes(), slotNames: this.getClassTypedPropertyNames()
-      });
-      return !! this.harvest_;
-    },
-
-    function harvestDone_() {
-      /** Whether the running harvest has written its result file, or stopped without one. */
-      return !! this.harvest_ && ( require('fs').existsSync(this.harvest_.out) || this.jobEnded_(this.harvest_) );
-    },
-
     function jobEnded_(job) {
       /** Whether a startJob_ job's process has exited or run past two minutes. */
       return job.child.exitCode !== null || job.child.signalCode !== null || Date.now() - job.startedAt >= 120000;
-    },
-
-    function waitHarvest_() {
-      /** Merges a running harvest's result into the on-disk usage cache, waiting for it. */
-      var job = this.harvest_;
-      if ( ! job ) return;
-      this.harvest_ = null;
-      var got = this.waitJob_(job);
-      // A job that was killed or came back empty is not started again: its wait would block the LSP once more.
-      if ( job.killed || ! got || ! Object.keys(got).length ) this.harvestFailed_ = true;
-      else this.diskCache_('usage-names', 'usageCacheKey_').loaded = true;
-      if ( got ) this.diskCache_('usage-names', 'usageCacheKey_').merge(got);
     },
 
     function sourceChanged_() {
@@ -2089,9 +2015,8 @@ foam.CLASS({
        * or null when there are too few files to be worth it (under 200), workers are
        * off (FOAM_LSP_NO_WORKERS), the checkout changed since the LSP booted
        * (sourceChanged_) or the start fails. The script forks workers that
-       * each boot foam3's core and the LSP grammar (no project models), and parse
-       * their share in the manner `mode` names: 'usage' (the usage index's name
-       * lists) or 'models' (fileModelSummary_ rows).
+       * each boot foam3's core and the LSP classes (no project models), and parse
+       * their share in the manner `mode` names: 'models' (fileModelSummary_ rows).
        */
       if ( process.env.FOAM_LSP_NO_WORKERS || files.length < 200 ) return null;
       // After a branch switch the worker would load other code than this LSP runs, and its rows would be cached under this LSP's key.
@@ -2183,10 +2108,7 @@ foam.CLASS({
        * the registry's class ids (scanJrlClassRefs keeps only registered ones),
        * so a new class can change the harvest of an UNCHANGED file.
        */
-      return [
-        this.getAllClassIds().slice().sort().join('\n'),
-        this.getClassTypedPropertyNames().slice().sort().join('\n')
-      ];
+      return [ this.getAllClassIds().slice().sort().join('\n') ];
     },
 
     function sourceKey_() {
@@ -2864,27 +2786,12 @@ foam.CLASS({
        * The entry carries its own file and line because there is no class to
        * resolve a position from.
        */
-      var byName;
       try {
-        if ( ! this.stringUsageIndex_ ) this.buildStringUsageIndex_();
-        byName = this.stringUsageIndex_ && this.stringUsageIndex_.byName;
-      } catch ( e ) { return; }
-      if ( ! byName ) return;
-
-      for ( var name in byName ) {
-        var recs = byName[name];
-        for ( var i = 0 ; i < recs.length ; i++ ) {
-          var r = recs[i];
-          if ( r.kind !== 'cspec' || ! r.file ) continue;
-          out.push({
-            name:          name,
-            kind:          13,
-            classId:       '',
-            containerName: 'services.jrl',
-            filePath:      r.file,
-            line:          r.line || 0
-          });
-        }
+        this.serviceRows_().forEach(function(r) {
+          out.push({ name: r.name, kind: 13, classId: '', containerName: 'services.jrl', filePath: r.file, line: r.line || 0 });
+        });
+      } catch ( e ) {
+        require('./logError').logLspError('service symbols', e);
       }
     },
 
@@ -3196,18 +3103,14 @@ foam.CLASS({
       this.symbolIndex_        = null;
       this.declIndex_          = null;
       this.packageRoots_       = null;
-      this.usageIndex_         = null;
-      this.javaUsageIndex_     = null;
-      this.stringUsageIndex_   = null;
-      this.memberUsageIndex_   = null;
-      this.viewSpecUsageIndex_ = null;
+      this.services_           = null;
       this.jrlUsageIndex_      = null;
       this.javaOnlyRefIndex_   = null;
       // filePosCache_ is deliberately NOT dropped here: collectAxiomPositions
       // output is a pure function of file text, and each entry carries the
       // file's mtime, so the guard in getFilePosMap_ re-parses only files that
       // actually changed. Dropping it would force a full-workspace reparse on
-      // the next usage/symbol query after every save.
+      // the next symbol query after every save.
       // FoamClassGrammar bakes class ids into its parser at build time —
       // adding or removing a class invalidates the alt() list, so drop the
       // cached instance too.
@@ -3300,359 +3203,6 @@ foam.CLASS({
       if ( pomFile ) delete this.pomEntryLineCache_[pomFile];
       else this.pomEntryLineCache_ = null;
     },
-
-    // ----- JS usage index -------------------------------------------------
-    //
-    // For every model in the registry, walk axioms that hold JavaScript
-    // function bodies (methods, actions, listeners, property functions,
-    // templates, init/initE) and extract `this.<ShortName>.` references.
-    // Resolve each short name through the source class's requires axiom
-    // (no regex over the file text — we use the captured model). The
-    // result is a `targetClassId → [{ sourceClassId, kind, axiomName }]`
-    // map answering "where in JS code is this class used?".
-    //
-    // Coarse line precision for now (file-level via getFilePath). The
-    // call-hierarchy handler refines to per-method offsets where it needs
-    // them.
-
-    function prewarmUsageIndexes() {
-      /**
-       * Builds the four usage indexes one after another in the idle time after
-       * a client connects (server.js, on 'initialized', which lint-cli never
-       * sends) and after a resident daemon boots (LSPMaker.end, before any client),
-       * so the first references query finds them built. Each step yields
-       * to the event loop first, so a request that arrives mid-warm-up waits for
-       * one build, not all four. A warm on-disk cache makes every build about a
-       * second. A cold one starts the parallel harvest (startHarvest_) in the
-       * background and begins the builds once it has written its result.
-       * FOAM_LSP_NO_PREWARM turns it off.
-       */
-      if ( process.env.FOAM_LSP_NO_PREWARM ) return;
-      var disk = this.diskCache_('usage-names', 'usageCacheKey_');
-      if ( ! disk ) return;
-      var self = this;
-      if ( ! disk.loaded && this.startHarvest_() ) {
-        var poll = function() {
-          if ( ! self.harvest_ ) return;
-          if ( self.harvestDone_() ) { self.waitHarvest_(); self.saveDiskCaches_(); self.buildUsageIndexesInIdle_(); }
-          else setTimeout(poll, 200);
-        };
-        setTimeout(poll, 200);
-        return;
-      }
-      if ( ! disk.loaded || ! Object.keys(disk.files).length ) return;
-      this.buildUsageIndexesInIdle_();
-    },
-
-    function buildUsageIndexesInIdle_() {
-      var self  = this;
-      var steps = [ 'getJsUsages', 'getJavaUsages', 'getStringUsages', 'getJrlUsages' ];
-      var next  = function() {
-        var step = steps.shift();
-        if ( ! step ) return;
-        try { self[step]('foam.dao.DAO'); } catch (e) { require('./logError').logLspError('prewarm ' + step, e); }
-        setImmediate(next);
-      };
-      setImmediate(next);
-    },
-
-    function getJsUsages(classId) {
-      /** Return [{ sourceClassId, axiomName, kind }] referencing classId in JS. */
-      if ( ! this.usageIndex_ ) this.buildUsageIndex_();
-      return this.usageIndex_.byTarget[classId] || [];
-    },
-
-    function buildUsageIndex_() {
-      var byTarget = {};
-      var ids      = this.getAllClassIds();
-      var self     = this;
-
-      function record(target, source, axiomName, kind) {
-        if ( ! target ) return;
-        var arr = byTarget[target] || (byTarget[target] = []);
-        // Dedup by source+axiom+kind so listing's twice doesn't double-count.
-        for ( var k = 0 ; k < arr.length ; k++ ) {
-          if ( arr[k].sourceClassId === source && arr[k].axiomName === axiomName && arr[k].kind === kind ) return;
-        }
-        arr.push({ sourceClassId: source, axiomName: axiomName, kind: kind });
-      }
-
-      function requiresShortMap(classIds) {
-        // Merged short→full requires map across every class defined in one
-        // file — `this.Short` anywhere in the file resolves through any of
-        // its classes' requires.
-        var map = {};
-        for ( var c = 0 ; c < classIds.length ; c++ ) {
-          var cls = self.getClass(classIds[c]);
-          if ( ! cls || ! cls.model_ ) continue;
-          var reqs = cls.model_.requires || [];
-          for ( var r = 0 ; r < reqs.length ; r++ ) {
-            var req = reqs[r];
-            if ( typeof req === 'string' ) {
-              var parts = req.split(/\s+as\s+/);
-              var path  = parts[0].trim();
-              var alias = (parts[1] || path.split('.').pop()).trim();
-              map[alias] = path;
-            } else if ( req && req.path ) {
-              map[req.name || req.path.split('.').pop()] = req.path;
-            }
-          }
-        }
-        return map;
-      }
-
-      function resolveAndRecord(name, shortMap, sourceId) {
-        // `name` is a grammar-emitted reference: `this.Short`, `self.Short`,
-        // a bare Short, or a dotted class id. Dotted ids record directly;
-        // short names resolve through the file's requires map.
-        var stripped = name.replace(/^(?:this|self)\./, '');
-        if ( stripped.indexOf('.') !== -1 ) {
-          if ( self.classExists(stripped) ) record(stripped, sourceId, null, 'usage-js');
-          return;
-        }
-        var fullId = shortMap[stripped];
-        if ( fullId && self.classExists(fullId) ) record(fullId, sourceId, null, 'usage-js');
-      }
-
-      // Primary: grammar harvest per source file. collectAxiomPositions
-      // emits every code-side class reference in one parse — `this.Short`
-      // member access (memberRef), `X.create(...)` receivers
-      // (instCreateReceiver), `.tag(this.X, {...})` args (instTagClass),
-      // and `{ class: 'dotted.Id' }` spec objects inside method bodies
-      // (instClassRef). The last one is invisible to any registry scan:
-      // classes that only reference a view via a string spec declare no
-      // requires for it.
-      var GRAMMAR_KINDS = this.USAGE_GRAMMAR_KINDS;
-      var split         = this.usageFileClasses_();
-      var fileToClasses = split.fileToClasses;
-      var fileless      = split.fileless;
-
-      this.waitHarvest_();
-      this.startHarvest_();
-      this.waitHarvest_();
-
-      for ( var filePath in fileToClasses ) {
-        var classIds = fileToClasses[filePath];
-        // mtime-cached parse, shared with getSymbolPosition and reused across
-        // rebuilds. collectAxiomPositions output depends only on file text (the
-        // harvested kinds match broadly and are narrowed later by resolution),
-        // so the cache survives invalidateSymbolIndex_ — without it, the first
-        // usage query after any save reparses the whole workspace (~3000 files).
-        var names = this.usageNames_(filePath, GRAMMAR_KINDS);
-        if ( ! names ) continue;
-        var shortMap = requiresShortMap(classIds);
-        var sourceId = classIds[0];
-        for ( var k = 0 ; k < GRAMMAR_KINDS.length ; k++ ) {
-          var list = names[GRAMMAR_KINDS[k]];
-          for ( var n = 0 ; n < list.length ; n++ ) resolveAndRecord(list[n], shortMap, sourceId);
-        }
-      }
-
-      // Fallback: classes with no backing file (registered at runtime, e.g.
-      // test synthetics) can't be grammar-parsed — scan their function
-      // axioms' source from the registry for `this.Short` usages instead.
-      var THIS_SHORT = /\bthis\.([A-Z][\w$]*)\b/g;
-      for ( var i = 0 ; i < fileless.length ; i++ ) {
-        var sourceId2 = fileless[i];
-        var cls       = this.getClass(sourceId2);
-        if ( ! cls || ! cls.model_ ) continue;
-        var shortMap2 = requiresShortMap([sourceId2]);
-        if ( Object.keys(shortMap2).length === 0 ) continue;
-        (function(sId, sMap) {
-          self.scanFunctions_(cls, function(src, axiomName) {
-            THIS_SHORT.lastIndex = 0;
-            var m;
-            while ( ( m = THIS_SHORT.exec(src) ) !== null ) {
-              var fullId = sMap[m[1]];
-              if ( ! fullId ) continue;
-              if ( ! self.classExists(fullId) ) continue;
-              record(fullId, sId, axiomName, 'usage-js');
-            }
-          });
-        })(sourceId2, shortMap2);
-      }
-
-      this.usageIndex_ = { byTarget: byTarget };
-      this.saveDiskCaches_();
-    },
-
-    // ----- View-spec usage index --------------------------------------------
-    //
-    // For every model in the registry, walk own property axioms and scan the
-    // values stored on them (instance_, post-adapt) for spec-object class
-    // references: `view: { class: 'X' }`, `searchView`, `rowView`,
-    // `defaultNewItem`, nested specs (`views: [{ class: 'X' }]`), and any
-    // other slot holding a `{ class: '<dotted.id>' }` object. ViewSpec.adapt
-    // converts the string form to the object form at set time, so the object
-    // shape is the only one stored. Answers "which classes reference X only
-    // inside a view spec?" — those declare no requires/of for X, so no other
-    // index produces the edge and find-references never scans their files.
-
-    function getViewSpecUsers(classId) {
-      /** Return [{ sourceClassId, axiomName }] referencing classId inside axiom spec values. */
-      if ( ! this.viewSpecUsageIndex_ ) this.buildViewSpecUsageIndex_();
-      return this.viewSpecUsageIndex_.byTarget[classId] || [];
-    },
-
-    function buildViewSpecUsageIndex_() {
-      var byTarget = {};
-      var self     = this;
-      var ids      = this.getAllClassIds();
-
-      function record(target, source, axiomName) {
-        var arr = byTarget[target] || (byTarget[target] = []);
-        for ( var k = 0 ; k < arr.length ; k++ ) {
-          if ( arr[k].sourceClassId === source && arr[k].axiomName === axiomName ) return;
-        }
-        arr.push({ sourceClassId: source, axiomName: axiomName });
-      }
-
-      // Only dotted ids count — bare short names ('String', 'Long') are
-      // property types, already navigable through the propEntry/class path.
-      // Recursion is restricted to PLAIN objects/arrays: spec literals stay
-      // plain after ViewSpec.adapt, while FObject instances and other exotic
-      // values carry getters whose evaluation can throw (e.g. DOM access in
-      // a node process) or fire factories.
-      function isPlain(v) {
-        var proto = Object.getPrototypeOf(v);
-        return proto === Object.prototype || proto === null;
-      }
-
-      function scanValue(v, source, axiomName, depth) {
-        if ( depth > 4 || ! v ) return;
-        if ( Array.isArray(v) ) {
-          for ( var i = 0 ; i < v.length ; i++ ) scanValue(v[i], source, axiomName, depth + 1);
-          return;
-        }
-        if ( typeof v !== 'object' || ! isPlain(v) ) return;
-        if ( typeof v.class === 'string' && v.class.indexOf('.') !== -1 &&
-             self.classExists(v.class) ) {
-          record(v.class, source, axiomName);
-        }
-        for ( var key in v ) {
-          var inner = v[key];
-          if ( inner && typeof inner === 'object' ) scanValue(inner, source, axiomName, depth + 1);
-        }
-      }
-
-      var PropertyClass = foam.maybeLookup('foam.lang.Property');
-      if ( PropertyClass ) {
-        for ( var i = 0 ; i < ids.length ; i++ ) {
-          var sourceId = ids[i];
-          var props;
-          try {
-            var cls = this.getClass(sourceId);
-            props = cls && cls.getOwnAxiomsByClass(PropertyClass);
-          } catch ( e ) {}
-          if ( ! props ) continue;
-          // Per-property catch: one axiom whose stored value misbehaves must
-          // not hide the spec edges of its siblings.
-          for ( var j = 0 ; j < props.length ; j++ ) {
-            try {
-              var p     = props[j];
-              var store = p.instance_;
-              if ( ! store ) continue;
-              for ( var f in store ) {
-                var val = store[f];
-                if ( val && typeof val === 'object' ) scanValue(val, sourceId, p.name, 0);
-              }
-            } catch ( e ) {}
-          }
-        }
-      }
-
-      this.viewSpecUsageIndex_ = { byTarget: byTarget };
-    },
-
-    // ----- Member-reference index -----------------------------------------
-    //
-    // Per-class, per-member view of `this.X` reads inside the class's own
-    // function bodies. Answers "where in this class is property
-    // `clearingIdentifier` read?" without scanning unrelated files.
-    //
-    // The index reuses scanFunctions_'s per-axiom walk so we don't pay a
-    // second registry traversal — it just records a different shape of
-    // edges. Member names are resolved against the class's own + inherited
-    // properties and methods (FOAM's getAxiomsByClass — no regex).
-
-    function getMemberUsages(classId, memberName) {
-      if ( ! this.memberUsageIndex_ ) this.buildMemberUsageIndex_();
-      var byMember = this.memberUsageIndex_.byClass[classId];
-      if ( ! byMember ) return [];
-      return byMember[memberName] || [];
-    },
-
-    function buildMemberUsageIndex_() {
-      var byClass = {};
-      var self    = this;
-      var THIS_X  = /\bthis\.(\w+)\b/g;
-
-      var ids = this.getAllClassIds();
-      for ( var i = 0 ; i < ids.length ; i++ ) {
-        var classId = ids[i];
-        var cls     = this.getClass(classId);
-        if ( ! cls ) continue;
-
-        // Names that count as "members" — own + inherited, props + methods.
-        var memberNames = {};
-        try {
-          var props = cls.getAxiomsByClass(foam.lang.Property);
-          for ( var p = 0 ; p < props.length ; p++ ) {
-            if ( typeof props[p].name === 'string' ) memberNames[props[p].name] = 'property';
-          }
-        } catch (e) {}
-        try {
-          var methods = cls.getAxiomsByClass(foam.lang.Method);
-          for ( var m = 0 ; m < methods.length ; m++ ) {
-            if ( typeof methods[m].name === 'string' ) memberNames[methods[m].name] = 'method';
-          }
-        } catch (e) {}
-        if ( Object.keys(memberNames).length === 0 ) continue;
-
-        // Use Object.create(null) so member names like `constructor` or
-        // `__proto__` can't collide with Object.prototype slots.
-        var byMember = byClass[classId] || (byClass[classId] = Object.create(null));
-
-        self.scanFunctions_(cls, function(src, axiomName) {
-          THIS_X.lastIndex = 0;
-          var seenInBlock = Object.create(null);
-          var match;
-          while ( ( match = THIS_X.exec(src) ) !== null ) {
-            var name = match[1];
-            if ( ! memberNames[name] ) continue;
-            var key = axiomName + '|' + name;
-            if ( seenInBlock[key] ) continue;
-            seenInBlock[key] = true;
-            if ( ! Array.isArray(byMember[name]) ) byMember[name] = [];
-            byMember[name].push({
-              axiomName:  axiomName,
-              memberKind: memberNames[name],
-              kind:       'usage-member'
-            });
-          }
-        });
-      }
-
-      this.memberUsageIndex_ = { byClass: byClass };
-    },
-
-    // ----- String reference index -----------------------------------------
-    //
-    // FOAM lets one class declare names via `exports:` and others receive
-    // them via `imports:`. The names are plain strings, but they form a
-    // real reference graph callers need to follow:
-    //
-    //   exports: ['currentUser', 'pushMenu']    // ApplicationController
-    //   imports: ['pushMenu']                    // MyView ← uses currentUser
-    //
-    // Same shape applies to DAO names registered as CSpecs in services.jrl
-    // files — `imports: ['userDAO']` is satisfied by a CSpec entry whose
-    // `id` is `userDAO` somewhere in the workspace.
-    //
-    // The string-reference index walks every class's exports/imports axioms
-    // and every services.jrl file (via JrlLoader, the FOAM-native journal
-    // reader), then answers `getStringUsages(name)` — every class that
-    // imports the name + every services.jrl entry that registers it.
 
     function scanJrlClassRefs(text) {
       /**
@@ -3872,7 +3422,7 @@ foam.CLASS({
        *
        * Cost: 5ms for the directory scan against 91ms cold / 81ms warm here.
        * getServiceJournalFiles() below serves the services.jrl slice of this
-       * walk to JournalEntryIndex and to buildStringUsageIndex_; the general
+       * walk to JournalEntryIndex and to serviceRows_; the general
        * entry lookup still uses the narrow directory answer on purpose (see
        * that method).
        */
@@ -3920,94 +3470,21 @@ foam.CLASS({
       return out;
     },
 
-    function getStringUsages(name) {
-      if ( ! this.stringUsageIndex_ ) this.buildStringUsageIndex_();
-      return this.stringUsageIndex_.byName[name] || [];
-    },
-
-    function buildStringUsageIndex_() {
-      var byName = {};
-      var self   = this;
-
-      function record(name, entry) {
-        if ( typeof name !== 'string' || ! name ) return;
-        // Strip the `?` optional-marker that FOAM allows on import names.
-        name = name.replace(/\?$/, '');
-        var arr = byName[name] || (byName[name] = []);
-        // Dedupe key: class + axiom + kind, plus file for the class-less
-        // cspec records — a service registered in two journals is two
-        // registrations (each a symbol), not one seen twice. Without `file`
-        // every cspec row after the first for a name was dropped.
-        for ( var k = 0 ; k < arr.length ; k++ ) {
-          if ( arr[k].sourceClassId === entry.sourceClassId &&
-               arr[k].axiomName     === entry.axiomName &&
-               arr[k].kind          === entry.kind &&
-               arr[k].file          === entry.file ) return;
-        }
-        arr.push(entry);
-      }
-
-      // 1. Imports / exports on every class — read via FOAM axiom APIs.
-      var ids = this.getAllClassIds();
-      for ( var i = 0 ; i < ids.length ; i++ ) {
-        var classId = ids[i];
-        var cls     = this.getClass(classId);
-        if ( ! cls ) continue;
-
-        try {
-          var imports = cls.getOwnAxiomsByClass(foam.lang.Import);
-          for ( var j = 0 ; j < imports.length ; j++ ) {
-            var imp = imports[j];
-            if ( typeof imp.key !== 'string' && typeof imp.name !== 'string' ) continue;
-            // Import key falls back to name (FOAM's standard pattern).
-            var key = imp.key || imp.name;
-            record(key, {
-              sourceClassId: classId,
-              axiomName:     'imports.' + imp.name,
-              kind:          'usage-string'
-            });
-          }
-        } catch (e) {}
-
-        try {
-          var exports = cls.getOwnAxiomsByClass(foam.lang.Export);
-          for ( var j = 0 ; j < exports.length ; j++ ) {
-            var exp = exports[j];
-            if ( typeof exp.exportName !== 'string' && typeof exp.name !== 'string' ) continue;
-            var name = exp.exportName || exp.name;
-            record(name, {
-              sourceClassId: classId,
-              axiomName:     'exports.' + exp.name,
-              kind:          'export'
-            });
-          }
-        } catch (e) {}
-      }
-
-      // 2. CSpec entries in every services.jrl walked via JrlLoader (the
-      // FOAM-native reader). Each registered service gets a 'cspec' entry
-      // keyed by its id — matched against import keys above.
+    function serviceRows_() {
+      /** [{ name, file, line }] for the CSpec rows of every services.jrl, each name once per file. */
+      if ( this.services_ ) return this.services_;
+      var out = [];
       try {
         var jrlLoader = foam.parse.lsp.JrlLoader.create();
-        var fs_       = require('fs');
-        // The same list the service lookup resolves against, so the symbol
-        // a palette search returns and the row F12 lands on cannot disagree.
-        // An earlier version built this list from getJournalDirs() and did
-        // disagree: F12 on a daoKey registered only in a per-target journal
-        // found the row while Go to Symbol returned nothing.
+        // The same list the service lookup resolves against, so a symbol search and
+        // go to definition cannot disagree.
         var services = this.getServiceJournalFiles();
         for ( var s = 0 ; s < services.length ; s++ ) {
           try {
-            var rows = this.cspecRows_(jrlLoader, services[s]);
-            for ( var e = 0 ; e < rows.length ; e++ ) {
-              record(rows[e].id, {
-                sourceClassId: null,
-                axiomName:     'services.jrl',
-                kind:          'cspec',
-                file:          services[s],
-                line:          rows[e].line
-              });
-            }
+            var seen = new Set();
+            this.cspecRows_(jrlLoader, services[s]).forEach(function(row) {
+              if ( ! seen.has(row.id) && seen.add(row.id) ) out.push({ name: row.id, file: services[s], line: row.line });
+            });
           } catch (e) {
             require('./logError').logLspError('services.jrl cspec scan ' + services[s], e);
           }
@@ -4015,9 +3492,8 @@ foam.CLASS({
       } catch (e) {
         require('./logError').logLspError('cspec scan', e);
       }
-
-      this.stringUsageIndex_ = { byName: byName };
       this.saveDiskCaches_();
+      return this.services_ = out;
     },
 
     function cspecRows_(jrlLoader, file) {
@@ -4050,7 +3526,7 @@ foam.CLASS({
       /**
        * Every services.jrl in the workspace — the WIDE answer. Both readers
        * of "where is a service registered" take it: JournalEntryIndex to
-       * resolve a service name, and buildStringUsageIndex_ for the CSpec
+       * resolve a service name, and serviceRows_ for the CSpec
        * records that pushServiceSymbols_ publishes as workspace symbols.
        * Measured 2026-09-16 (`git ls-files '*services.jrl'`, CSpec `name`
        * values per file): this repo 346 service names, 9 in more than one
@@ -4156,15 +3632,6 @@ foam.CLASS({
       }
       return dirs;
     },
-
-    // ----- Java usage index -----------------------------------------------
-    //
-    // FOAM captures every javaCode / javaPostSet / javaFactory / etc. block
-    // as a string on the model object. We don't need to invoke the Java
-    // parser — a single regex over capitalised identifiers, resolved
-    // through the class's javaImports, gives a per-target-class index of
-    // every Java-side reference. Same fact pattern as the JS usage scan,
-    // different axiom slots.
 
     function javaImportPaths(cls) {
       /**
@@ -4352,253 +3819,5 @@ foam.CLASS({
       return byTarget;
     },
 
-    function getJavaUsages(classId) {
-      if ( ! this.javaUsageIndex_ ) this.buildJavaUsageIndex_();
-      return this.javaUsageIndex_.byTarget[classId] || [];
-    },
-
-    function buildJavaUsageIndex_() {
-      var byTarget = {};
-      var ids      = this.getAllClassIds();
-      var self     = this;
-
-      function record(target, source, axiomName) {
-        if ( ! target ) return;
-        var arr = byTarget[target] || (byTarget[target] = []);
-        for ( var k = 0 ; k < arr.length ; k++ ) {
-          if ( arr[k].sourceClassId === source && arr[k].axiomName === axiomName ) return;
-        }
-        arr.push({ sourceClassId: source, axiomName: axiomName, kind: 'usage-java' });
-      }
-
-      var CAP_IDENT = /\b([A-Z][\w]*(?:\.[A-Z][\w]*)*)\b/g;
-
-      for ( var i = 0 ; i < ids.length ; i++ ) {
-        var sourceId = ids[i];
-        var cls      = this.getClass(sourceId);
-        if ( ! cls ) continue;
-
-        var javaImports = this.javaImportPaths(cls);
-        if ( javaImports.length === 0 && ! (cls.model_ && cls.model_.package) ) continue;
-
-        var importLookup = {};
-        for ( var x = 0 ; x < javaImports.length ; x++ ) {
-          var imp = javaImports[x];
-          if ( imp.indexOf('*') !== -1 ) continue;
-          var parts = imp.split('.');
-          importLookup[parts[parts.length - 1]] = imp;
-        }
-
-        self.scanJavaBlocks_(cls, function(src, axiomName) {
-          CAP_IDENT.lastIndex = 0;
-          var m;
-          var seenThisBlock = {};
-          while ( ( m = CAP_IDENT.exec(src) ) !== null ) {
-            var token = m[1];
-            if ( seenThisBlock[token] ) continue;
-            seenThisBlock[token] = true;
-
-            var fullId = null;
-            if ( importLookup[token] && self.classExists(importLookup[token]) ) {
-              fullId = importLookup[token];
-            } else if ( token.indexOf('.') !== -1 && self.classExists(token) ) {
-              fullId = token;
-            } else if ( cls.model_ && cls.model_.package ) {
-              var candidate = cls.model_.package + '.' + token;
-              if ( self.classExists(candidate) ) fullId = candidate;
-            }
-            if ( ! fullId || fullId === sourceId ) continue;
-            record(fullId, sourceId, axiomName);
-          }
-        });
-      }
-
-      this.javaUsageIndex_ = { byTarget: byTarget };
-    },
-
-    function scanJavaBlocks_(cls, visit) {
-      // Visit `visit(javaString, axiomName)` for every Java-bearing slot on
-      // a FOAM class. Walks via FOAM's axiom APIs (getOwnAxiomsByClass)
-      // first — that's the canonical way to read Method / Property axioms.
-      // When the runtime boots without Java refinements (some test contexts),
-      // the axioms drop `javaCode`/`javaPostSet`/etc.; fall back to the raw
-      // input on cls.model_ so the scanner still works.
-      function emit(name, val) {
-        if ( typeof val === 'string' && val.length > 0 ) visit(val, name);
-      }
-
-      var model = cls && cls.model_ || {};
-
-      // Top-level javaCode on the class.
-      emit('javaCode', model.javaCode);
-
-      // Methods — prefer Method axioms, fall back to model.methods raw input.
-      var methodAxioms = [];
-      try { methodAxioms = cls.getOwnAxiomsByClass(foam.lang.Method); } catch (e) {}
-      var rawMethods = model.methods || [];
-      var seenMethodNames = {};
-      for ( var i = 0 ; i < methodAxioms.length ; i++ ) {
-        var ax = methodAxioms[i];
-        var name = ax.name;
-        seenMethodNames[name] = true;
-        if ( typeof ax.javaCode === 'string' && ax.javaCode.length > 0 ) {
-          emit('methods.' + name + '.javaCode', ax.javaCode);
-        } else {
-          // Axiom missing javaCode (no Java refinements loaded) — pull from raw input
-          for ( var j = 0 ; j < rawMethods.length ; j++ ) {
-            var rm = rawMethods[j];
-            if ( rm && typeof rm === 'object' && rm.name === name && typeof rm.javaCode === 'string' ) {
-              emit('methods.' + name + '.javaCode', rm.javaCode);
-              break;
-            }
-          }
-        }
-      }
-      // Pick up any raw-method entries whose Method axiom didn't materialise
-      // (anonymous functions don't always become axioms). Defensive on the
-      // name type — refinement metadata occasionally produces Symbol-typed
-      // names on raw entries.
-      for ( var j = 0 ; j < rawMethods.length ; j++ ) {
-        var rm = rawMethods[j];
-        if ( ! rm || typeof rm !== 'object' || typeof rm.name !== 'string' ) continue;
-        if ( seenMethodNames[rm.name] ) continue;
-        if ( typeof rm.javaCode === 'string' ) {
-          emit('methods.' + rm.name + '.javaCode', rm.javaCode);
-        }
-      }
-
-      // Properties — same pattern. Kept in sync with the known-keys list in
-      // CursorAnalyzer.getBacktickBlockContext, MINUS the slots that FOAM's
-      // Property refinement implements via `expression:` (javaValue and
-      // javaValidateObj). Reading those triggers asJavaValue, which throws
-      // when the underlying value can't be lowered to Java — fine for code
-      // generation, fatal for a passive scan over every Property in the
-      // registry.
-      var javaPropSlots = [
-        'javaCode',      'javaPreSet',  'javaPostSet',   'javaFactory',
-        'javaGetter',    'javaSetter',  'javaAdapt',     'javaCompare',
-        'javaAssertValue', 'javaInit',  'javaToCSV',     'javaToCSVLabel',
-        'javaQueryParser', 'javaJSONParser', 'javaCSVParser',
-        'javaCloneProperty', 'javaDiffProperty', 'javaFormatJSON',
-        'javaCondition',
-        'javaComparePropertyToObject', 'javaComparePropertyToValue',
-        'javaFromCSVLabelMapping'
-      ];
-      var propAxioms = [];
-      try { propAxioms = cls.getOwnAxiomsByClass(foam.lang.Property); } catch (e) {}
-      var seenPropNames = {};
-      for ( var p = 0 ; p < propAxioms.length ; p++ ) {
-        var pax = propAxioms[p];
-        if ( typeof pax.name !== 'string' ) continue;
-        seenPropNames[pax.name] = true;
-        for ( var s = 0 ; s < javaPropSlots.length ; s++ ) {
-          var slot = javaPropSlots[s];
-          // Defensive try/catch: even non-expression slots can fault when
-          // the underlying axiom is partially built.
-          try {
-            var v = pax[slot];
-            if ( typeof v === 'string' && v.length > 0 ) {
-              emit('properties.' + pax.name + '.' + slot, v);
-            }
-          } catch (e) {}
-        }
-      }
-    },
-
-    function scanFunctions_(cls, visit) {
-      // Visit `visit(sourceString, axiomName)` for every JS function on the
-      // class. Reads axioms via FOAM's getOwnAxiomsByClass — Method, Action,
-      // Listener axioms expose `.code` as the live function. Property axioms
-      // expose `factory` / `expression` / `preSet` / etc. Falls back to
-      // model.<slot>[] raw input when an axiom has no `.code` (rare —
-      // anonymous-function entries that don't materialise as axioms).
-      function srcOf(v) {
-        if ( ! v )                                       return '';
-        if ( typeof v === 'function' )                   return v.toString();
-        if ( typeof v === 'string' )                     return v;
-        if ( typeof v === 'object' && typeof v.code === 'function' ) return v.code.toString();
-        return '';
-      }
-
-      var axiomGroups = [
-        { axiomClass: foam.lang.Method,   modelKey: 'methods',   label: 'methods'   },
-        { axiomClass: foam.lang.Listener, modelKey: 'listeners', label: 'listeners' }
-      ];
-      if ( foam.lang.Action ) {
-        axiomGroups.push({ axiomClass: foam.lang.Action, modelKey: 'actions', label: 'actions' });
-      }
-
-      var model = cls && cls.model_ || {};
-
-      // Methods, listeners, actions — FOAM axiom path first.
-      for ( var g = 0 ; g < axiomGroups.length ; g++ ) {
-        var grp = axiomGroups[g];
-        var seen = {};
-        var axioms = [];
-        try { axioms = cls.getOwnAxiomsByClass(grp.axiomClass); } catch (e) {}
-        for ( var i = 0 ; i < axioms.length ; i++ ) {
-          var ax  = axioms[i];
-          var src = srcOf(ax.code);
-          if ( src ) visit(src, grp.label + '.' + ax.name);
-          seen[ax.name] = true;
-        }
-        // Fallback for raw entries not materialised as axioms (rare).
-        var rawArr = model[grp.modelKey];
-        if ( ! Array.isArray(rawArr) ) continue;
-        for ( var i = 0 ; i < rawArr.length ; i++ ) {
-          var item = rawArr[i];
-          var name = (item && item.name) || null;
-          // Defensive: with Java refinements loaded, some raw entries carry
-          // Symbol-typed `name` slots that confuse string concat.
-          if ( typeof name !== 'string' ) continue;
-          if ( ! name || seen[name] ) continue;
-          var src = typeof item === 'function' ? item.toString() : srcOf(item.code);
-          if ( src ) visit(src, grp.label + '.' + name);
-        }
-      }
-
-      // Templates — keep raw-array walk; no dedicated axiom class.
-      var templates = model.templates || [];
-      for ( var i = 0 ; i < templates.length ; i++ ) {
-        var t = templates[i];
-        if ( ! t || typeof t !== 'object' ) continue;
-        var name = t.name || '(anonymous)';
-        var src  = srcOf(t.code);
-        if ( src ) visit(src, 'templates.' + name);
-      }
-
-      // Lifecycle hooks live on the model itself.
-      var lifecycle = ['init', 'initE', 'installInClass', 'installInProto'];
-      for ( var s = 0 ; s < lifecycle.length ; s++ ) {
-        var src = srcOf(model[lifecycle[s]]);
-        if ( src ) visit(src, lifecycle[s]);
-      }
-
-      // Property functions — Property axiom path first.
-      var propFnSlots = ['factory', 'expression', 'preSet', 'postSet', 'value',
-                         'view', 'tableCellFormatter', 'labelFormatter',
-                         'assertValue', 'adapt'];
-      var propAxioms  = [];
-      try { propAxioms = cls.getOwnAxiomsByClass(foam.lang.Property); } catch (e) {}
-      var seenProp = {};
-      for ( var p = 0 ; p < propAxioms.length ; p++ ) {
-        var pax = propAxioms[p];
-        seenProp[pax.name] = true;
-        for ( var s = 0 ; s < propFnSlots.length ; s++ ) {
-          var src = srcOf(pax[propFnSlots[s]]);
-          if ( src ) visit(src, 'properties.' + pax.name + '.' + propFnSlots[s]);
-        }
-      }
-      var rawProps = model.properties || [];
-      for ( var p = 0 ; p < rawProps.length ; p++ ) {
-        var rp = rawProps[p];
-        if ( ! rp || typeof rp !== 'object' || ! rp.name ) continue;
-        if ( seenProp[rp.name] ) continue;
-        for ( var s = 0 ; s < propFnSlots.length ; s++ ) {
-          var src = srcOf(rp[propFnSlots[s]]);
-          if ( src ) visit(src, 'properties.' + rp.name + '.' + propFnSlots[s]);
-        }
-      }
-    }
   ]
 });

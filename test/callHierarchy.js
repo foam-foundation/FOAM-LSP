@@ -5,8 +5,7 @@
  */
 
 // textDocument/prepareCallHierarchy + callHierarchy/{incoming,outgoing}Calls.
-// Backed by FoamIndex.getMemberUsages and a reverse pass over the cursor
-// method's own this.X(...) calls.
+// Answered by References: the calls among the references, and in the method's body.
 
 var h = require('./_harness');
 var test = h.test, section = h.section;
@@ -52,44 +51,6 @@ var nonPrep = ch.prepare("var x = 1;", { line: 0, character: 4 }, '');
 test(nonPrep === null, 'prepare returns null when the cursor is not on a method');
 
 
-// === incomingCalls ===
-
-section('CallHierarchyHandler.incomingCalls');
-
-var item = {
-  data: {
-    classId:    'foam.parse.lsp.callhtest.CallHierarchyFixture',
-    memberName: 'methodB'
-  }
-};
-var incoming = ch.incomingCalls(item);
-test(Array.isArray(incoming), 'incomingCalls returns array');
-test(incoming.some(function(c) { return c.from.name === 'methodA'; }),
-  'incomingCalls: methodA is recorded as caller of methodB');
-test(incoming.some(function(c) { return c.from.name === 'methodC'; }),
-  'incomingCalls: methodC is recorded as caller of methodB');
-test(! incoming.some(function(c) { return c.from.name === 'isolated'; }),
-  'incomingCalls: isolated() is NOT recorded as caller of methodB');
-
-
-// === outgoingCalls ===
-
-section('CallHierarchyHandler.outgoingCalls');
-
-var methodAItem = {
-  data: {
-    classId:    'foam.parse.lsp.callhtest.CallHierarchyFixture',
-    memberName: 'methodA'
-  }
-};
-var outgoing = ch.outgoingCalls(methodAItem);
-test(Array.isArray(outgoing), 'outgoingCalls returns array');
-test(outgoing.some(function(c) { return c.to.name === 'methodB'; }),
-  'outgoingCalls: methodA calls methodB');
-test(! outgoing.some(function(c) { return c.to.name === 'methodA'; }),
-  'outgoingCalls: self-recursion excluded');
-
-
 // === Real method positions (itemFor_ via grammar position map) ===
 
 section('CallHierarchy — real method positions');
@@ -118,3 +79,43 @@ test(javaItem && javaItem.uri.endsWith('.java'),
   + ' (got ' + ( javaItem ? javaItem.uri.split('/').pop() : 'null' ) + ')');
 test(javaItem && javaItem.range.start.line > 0,
   'itemFor_: and a real line inside it (@' + ( javaItem ? javaItem.range.start.line : '?' ) + ')');
+
+// === Calls ===
+
+// The fixture is in a file, for the references to read.
+var fs = require('fs'), path = require('path');
+var dir = fs.realpathSync(fs.mkdtempSync(path.join(require('os').tmpdir(), 'foam-lsp-calls-')));
+var fixture = path.join(dir, 'Calls.js');
+fs.writeFileSync(fixture, [
+  "foam.CLASS({",
+  "  package: 'test.calls',",
+  "  name: 'Calls',",
+  "  methods: [",
+  "    function methodA() { return this.methodB(); },",
+  "    function methodB() { return 1; },",
+  "    function methodC() { return this.methodB() + 1; },",
+  "    function isolated() { var f = this.methodB; }",
+  "  ]",
+  "});",
+  "" ].join('\n'));
+var pom = path.join(dir, 'pom.js');
+fs.writeFileSync(pom, "foam.POM({ name: 'calls', files: [ { name: 'Calls', flags: 'js' } ] });\n");
+index.reindexPath(pom, 'pom');
+var calls = foam.parse.lsp.handlers.CallHierarchyHandler.create({ index: index, cache: cache });
+calls.references.roots = [ dir ];
+var itemOf = function(name) { return { data: { classId: 'test.calls.Calls', memberName: name } }; };
+
+module.exports.done = (async function() {
+  try {
+    var incoming = await calls.incomingCalls(itemOf('methodB'));
+    var from = incoming.map(function(c) { return c.from.name; }).sort().join();
+    test(from === 'methodA,methodC', 'incomingCalls: the methods that call methodB, not the one that only reads it (got ' + from + ')');
+    test(incoming.every(function(c) { return c.fromRanges.length === 1 && c.fromRanges[0].start.line > 0; }), 'incomingCalls: where each call is written');
+    var out = await calls.outgoingCalls(itemOf('methodA'));
+    test(out.map(function(c) { return c.to.name; }).join() === 'methodB', 'outgoingCalls: methodA calls methodB');
+  } catch (e) {
+    test(false, 'calls threw: ' + e.stack);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+})();
