@@ -61,12 +61,29 @@ var fx = facts.extract('src/a/Child.js', BASE[1]);
 test(fx.m.length === 2 && fx.m[0].id === 'a.Child' && fx.m[0].ln === 2, 'a model in a file after a comment that names foam.CLASS: id and 1-based line');
 test(fx.m[0].ext === 'a.Base' && fx.m[0].impl[0] === 'a.Iface' && fx.m[0].req[0] === 'a.Base as B', 'extends, implements and requires (as written)');
 var bx = facts.extract('src/a/Base.js', BASE[0]).m[0];
-test(JSON.stringify(bx.p) === '[["x",0],["y",4]]' && JSON.stringify(bx.m) === '[["go",6]]', 'property and method lines come from the text');
+test(JSON.stringify(bx.p) === '[["x",4],["y",4]]' && JSON.stringify(bx.m) === '[["go",6]]', 'property and method lines come from the text');
 var libOf = function(body) { return JSON.stringify(facts.extract('src/a/lib.js', body.join('\n')).m[0].m); };
 var listed = libOf([ "foam.LIB({", "  name: 'a.Lib',", "  constants: [ { name: 'MAX', value: 1 } ],", "  methods: [", "    function one() {},", "    {", "      name: 'two',", "      code: function() { return 2; }",
   "    },", "    {", "      name: 'three',", "      code: foam.Function.memoize1(function() {})", "    },", "    function four() {}", "  ]", "});" ]);
 test(listed === '[["one",5],["two",8],["three",11],["four",14],["MAX",3]]',
   'a LIB that lists its functions and constants: their names, each at its source, or at its `name:` key when a call makes it: ' + listed);
+var stubs = facts.extract('src/a/Stubs.js', [ "foam.CLASS({", "  package: 'a',", "  name: 'Stubs',", "  methods: [", "    { name: 'one', code: function() {} },",
+  "    { name: 'two', code: function() {} },", "    { name: 'three', javaCode: 'return;' }", "  ]", "});" ].join('\n')).m[0];
+test(JSON.stringify(stubs.m) === '[["one",5],["two",6],["three",7]]', 'two methods with the same source have two lines, and one with only javaCode has its own: ' + JSON.stringify(stubs.m));
+var spaced = facts.extract('src/a/Spaced.js', [ "foam.CLASS({", "  package: 'a',", "  name: 'Spaced',", "  methods: [", "    { name:'foo', javaCode: 'return;' },", "    { name: 'bar', code: function() {",
+  "      return { name: 'baz' }; } },", "    { name:  'baz', javaCode: 'return;' }", "  ]", "});", "foam.CLASS({ package: 'a', name: 'Later', methods: [ { name: 'foo', code: function() {} } ] });" ].join('\n')).m[0];
+test(JSON.stringify(spaced.m) === '[["foo",5],["bar",6],["baz",8]]', 'a `name:` key with no space or two, a later class with a method of that name, and the name inside the method before: ' + JSON.stringify(spaced.m));
+var forms = facts.extract('src/a/R.js', [ "foam.CLASS({ refines: 'a.B', implements: [ 'javaType' ], properties: [", "  ['javaType', 'int'],", "  [", "    'of', 'x' ],", "  // one", "  'plain', // two", "  { name: 'last', value: 'plain' },", "  \"tail\",", "  // [ 'bare' ],", "  [ 'bare' ],", "  [ 'name', 'window' ],", "  'window'", "] });" ].join('\n')).m[0].p;
+var inner = facts.extract('src/a/In.js', [ "foam.CLASS({ name: 'In', classes: [ { name: 'A', properties: [", "  [ 'tag', 'i' ] ] } ], properties: [", "  [ 'tag', 'b' ]", "] });" ].join('\n')).m[0].p;
+test(JSON.stringify(inner) === '[["tag",3]]', 'an inner class that sets the same property is not the model\'s line: ' + JSON.stringify(inner));
+test(JSON.stringify(forms) === '[["javaType",2],["of",4],["plain",6],["last",7],["tail",8],["bare",10],["name",11],["window",12]]', "a property written ['name', value] or as a plain string is recorded at the line of its name: " + JSON.stringify(forms));
+var args = facts.extract('src/a/Args.js', [ "foam.INTERFACE({", "  package: 'a',", "  name: 'Args',", "  methods: [",
+  "    { name: 'select', args: [ { name: 'limit' } ] },", "    { name: 'where' },", "    { name: 'limit' }", "  ]", "});" ].join('\n')).m[0].m;
+test(JSON.stringify(args) === '[["select",5],["where",6],["limit",7]]', 'the name of an argument of an earlier method is not the method: ' + JSON.stringify(args));
+var off = facts.extract('src/a/Off.js', [ "foam.CLASS({ name: 'Off',", "  // properties: [ { name: 'x' } ], methods: [ { name: 'go' } ],", "  properties: [", "    // { name: 'x' },", "    { name: 'x' }", "  ],", "  methods: [", "    /* { name: 'go' }, */", "    { name: 'go', javaCode: '' }", "  ] });" ].join('\n')).m[0];
+test(JSON.stringify([ off.p, off.m ]) === '[[["x",5]],[["go",9]]]', 'a `name:` key in a commented-out entry is not the member: ' + JSON.stringify([ off.p, off.m ]));
+var asValue = facts.extract('src/a/V.js', [ "foam.CLASS({ name: 'V', properties: [", "  { name: 'a', value: 'b', expression: function(x) { return x && 'b'; } },", "  'b' ] });" ].join('\n')).m[0].p;
+test(JSON.stringify(asValue) === '[["a",2],["b",3]]', 'a string in the property before is not the property written as a plain string: ' + JSON.stringify(asValue));
 var mapped = libOf([ "foam.LIB({", "  name: 'a.Lib',", "  constants: { MAX: 1 },", "  methods: {", "    one: function() { return 1; },", "    two() {}", "  }", "});" ]);
 test(mapped === '[["one",5],["two",6],["MAX",0]]', 'a LIB that maps names to its functions and constants: ' + mapped);
 test(facts.extract('src/a/Broken.js', "foam.CLASS({ name: 'B' ").x === 'syntax', 'a file that does not parse is flagged, not dropped');
@@ -415,6 +432,7 @@ var done = manifestLib.manifest(roots).then(function(files) {
     test(base.refinedIn.join() === 'src/b/Two.js:1,src/b/Two.js:3', 'a class lists where it is refined, not a refinement whose short name means no class: ' + base.refinedIn);
     var prop = idx.definition('foam.lang.Prop')[0], places = idx.references('foam.lang.Prop').references.map(function(x) { return x.path + ':' + x.line; });
     test(( prop.refinedIn || [] ).join() === 'src/b/Short.js:1', 'a refinement that names a foam.lang class by its short name, from another package: ' + prop.refinedIn);
+    test(! ( 'alsoIn' in prop ), 'a refinement is not listed as another foam.LIB of the name');
     test(idx.hierarchy('foam.lang.Prop').subtypes.join() === 'a.Clash' && idx.hierarchy('a.Prop').subtypes.join() === 'a.JProp',
       'a short name in a model means the foam.lang class, in java the class of its own package');
     test(idx.describe('src/foam/lang/Prop.js').models[0].referencedBy.sort().join() === 'src/a/Clash.js,src/b/Short.js', 'describe lists the files that write the class by its short name');
@@ -427,6 +445,31 @@ var done = manifestLib.manifest(roots).then(function(files) {
     var def = cp.spawnSync('node', [ CLI, '--root', r, 'def', 'BaseRefinement' ], env), got = JSON.parse(def.stdout || '[]');
     test(def.status === 0 && got.length === 1 && got[0].symbol === 'b.BaseRefinement' && got[0].refines === 'a.Base' && got[0].line === 3, 'def finds a refinement by its own name');
     test(JSON.parse(cp.spawnSync('node', [ CLI, '--root', r, 'refs', 'a.Base' ], env).stdout).declared.path === 'src/a/Base.js', 'refs names the same declaration');
+  });
+}).then(function() {
+  section('CLI - members a refinement adds, and uses written in full');
+  var r = makeRepo(), places = function(l) { return l.map(function(o) { return o.path + ':' + o.line + ' ' + o.how; }).join(); };
+  write(r, 'src/a/More.js', "foam.CLASS({\n  package: 'a',\n  name: 'MoreRefinement',\n  refines: 'a.Base',\n  methods: [\n    function more() { this.more(); },\n    function go() {}\n  ]\n});\n");
+  write(r, 'src/a/Text.js', "foam.LIB({ name: 'a.Text', methods: [ function pad(s) {} ] });\n");
+  write(r, 'src/a/Mode.js', "foam.ENUM({ package: 'a', name: 'Mode', values: [ 'HIDDEN' ] });\n");
+  write(r, 'src/b/Use.js', "foam.CLASS({ package: 'b', name: 'Use', methods: [\n  function f(x) { a.Text.pad(x.pad()); /* a.Text.pad */ },\n  function g(x) { my.a.Text.pad(x); },\n  function h() { return a.Mode.HIDDEN; }\n] });\n");
+  write(r, 'src/b/Own.js', "foam.CLASS({ package: 'b', name: 'Own', methods: [\n  function near(o) { o.near(); return a.Text.id; }\n] });\n");
+  write(r, 'src/a/TextId.js', "foam.CLASS({ refines: 'a.Text', properties: [ 'id' ] });\n");
+  write(r, 'src/b/Full.java', "package b;\nclass Full { void f() { a.Text.pad(a.Text.padding); } }\n");
+  git(r, [ 'add', '-A' ]);
+  return WorktreeIndex.open(r).then(function(idx) {
+    var defs = function(s) { return idx.definition(s).map(function(d) { return d.symbol + ' ' + d.path + ':' + d.line; }).join(); };
+    test(defs('a.Base.more') === 'a.Base.more src/a/More.js:6' && defs('a.Child.more') === defs('a.Base.more'), 'def finds a member that a refinement adds, from a subclass too: ' + defs('a.Base.more'));
+    test(defs('a.Base.go') === 'a.Base.go src/a/Base.js:6,a.Base.go src/a/More.js:7', 'a method the refinement replaces: the class\'s place, then the refinement\'s: ' + defs('a.Base.go'));
+    test(idx.symbols('more').some(function(s) { return s.name === 'a.Base.more' && s.path === 'src/a/More.js'; }), 'symbols lists it with its own place');
+    test(places(idx.memberReferences('a.Base.more').references) === 'src/a/More.js:6 this', 'this.more in the refinement that adds it is a sure use: ' + JSON.stringify(idx.memberReferences('a.Base.more')));
+    var pad = idx.memberReferences('a.Text.pad'), hidden = idx.memberReferences('a.Mode.HIDDEN');
+    test(places(pad.references) === 'src/b/Full.java:2 named,src/b/Use.js:2 named', 'a.Text.pad in full is a sure use; in java too; a comment, my.a.Text.pad and a.Text.padding are none: ' + JSON.stringify(pad.references));
+    test(places(pad.candidates) === 'src/b/Use.js:2 call,src/b/Use.js:3 call', 'pad on another receiver is a candidate: ' + JSON.stringify(pad.candidates));
+    var asId = idx.memberReferences('a.Text.id');
+    test(asId.references.length === 0 && places(asId.candidates) === 'src/b/Own.js:2 call', 'a.Text.id in full reads the class, not its property: a candidate: ' + JSON.stringify(asId));
+    test(places(idx.memberReferences('b.Own.near').candidates) === 'src/b/Own.js:2 call', 'the class\'s own file is searched for candidates, also when no file names the class');
+    test(places(hidden.references) === 'src/b/Use.js:4 constant' && hidden.candidates.length === 0, 'an enum value in full is listed once: ' + JSON.stringify(hidden));
   });
 }).then(function() {
   section('CLI - the functions of a foam.LIB');
@@ -454,7 +497,7 @@ var done = manifestLib.manifest(roots).then(function(files) {
     test(idx.describe('src/a/util1.js').models[0].referencedBy.sort().join() === 'src/a/Calls.js,src/a/Consts.js,src/a/Whole.js', 'describe counts the files that use such a LIB');
     var both = idx.memberReferences('a.util.both'), second = idx.memberReferences('a.util.second');
     test(both.references.map(function(o) { return o.path + ':' + o.line + ' ' + o.how; }).join() === 'src/a/util2.js:6 this', 'refs counts this.both() in the second file of the LIB as sure: ' + JSON.stringify(both));
-    test(second.declared.path === 'src/a/util2.js' && second.candidates.map(function(o) { return o.path + ':' + o.line; }).join() === 'src/a/Calls.js:3',
+    test(second.declared.path === 'src/a/util2.js' && second.references.map(function(o) { return o.path + ':' + o.line + ' ' + o.how; }).join() === 'src/a/Calls.js:3 named' && ! second.candidates.length,
       'refs of a LIB with a lower-case name searches the files that write the function in full, comments left out: ' + JSON.stringify(second));
   });
 }).then(function() {
@@ -485,7 +528,7 @@ var done = manifestLib.manifest(roots).then(function(files) {
   write(r, 'src/a/root.js', "foam.LIB({ name: 'root', methods: [ function go() {} ] });\n");
   write(r, 'src/a/rootUse.js', "root.go(); a.pack.run();\n");
   test(run([ 'refs', 'root' ]).status === 3 && run([ 'refs', 'root.go' ]).status === 0, 'refs of a LIB with no dot in its name exits 3, not an empty list; its function is found');
-  test(JSON.parse(run([ 'refs', 'root.go' ]).stdout).candidates.map(function(o) { return o.path; }).join() === 'src/a/rootUse.js', 'the function of such a LIB is found by the text of the files');
+  test(JSON.parse(run([ 'refs', 'root.go' ]).stdout).references.map(function(o) { return o.path + ' ' + o.how; }).join() === 'src/a/rootUse.js named', 'the function of such a LIB is found by the text of the files');
   test(run([ 'refs', 'a.pack' ]).status === 3, 'refs of a package exits 3, also when a file writes a lower-case name after it');
   fs.unlinkSync(path.join(r, 'src/a/root.js'));
   fs.unlinkSync(path.join(r, 'src/a/rootUse.js'));
