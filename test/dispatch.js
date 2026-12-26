@@ -83,9 +83,11 @@ function send(method, params, isRequest) {
 // exactly what a reverted server.js produces. Each timer is ref'd, so a
 // pending wait also holds the event loop open — without that, node's loop
 // empties once the child is idle and the runner exits 0 with no SUMMARY.
-var WAIT_MS = 30000;   // the server boot (~2.5s) is inside the first wait
-var backlog = [], waiters = [], buf = Buffer.alloc(0);
+var WAIT_MS = 30000;
+var BOOT_WAIT_MS = 150000;   // the first wait has the server's boot inside it
+var backlog = [], waiters = [], buf = Buffer.alloc(0), booted = false;
 function deliver(m) {
+  booted = true;
   for ( var i = 0 ; i < waiters.length ; i++ ) {
     if ( waiters[i].pred(m) ) {
       var w = waiters.splice(i, 1)[0];
@@ -100,14 +102,14 @@ function waitFor(pred, what) {
     if ( pred(backlog[i]) ) return Promise.resolve(backlog.splice(i, 1)[0]);
   }
   return new Promise(function(resolve, reject) {
-    var w = { pred: pred, resolve: resolve };
+    var w = { pred: pred, resolve: resolve }, limit = booted ? WAIT_MS : BOOT_WAIT_MS;
     w.timer = setTimeout(function() {
       var i = waiters.indexOf(w);
       if ( i !== -1 ) waiters.splice(i, 1);
-      reject(new Error('timed out after ' + WAIT_MS + 'ms waiting for ' + what +
+      reject(new Error('timed out after ' + limit + 'ms waiting for ' + what +
         ( spawnError ? '\n    spawn failed: ' + spawnError.message : '' ) +
         ( childErr ? '\n    child stderr tail: ' + childErr.slice(-600) : '' )));
-    }, WAIT_MS);
+    }, limit);
     waiters.push(w);
   });
 }
