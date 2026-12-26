@@ -1437,8 +1437,8 @@ foam.CLASS({
           // but the guard was in the wrong place, not doing a job.
           if ( m.refines ) {
             // `refines: 'FObject'` must not file the short name as a class of its own.
-            var refined = foam.maybeLookup(m.refines);
-            var refines = refined ? refined.id : m.refines;
+            // Asked without a lookup, which would build the class here.
+            var refines = this.classExists('foam.lang.' + m.refines) ? 'foam.lang.' + m.refines : m.refines;
             var next    = models[i + 1];
             var endLine = next && typeof next.sourceLine_ === 'number'
               ? next.sourceLine_ : Infinity;
