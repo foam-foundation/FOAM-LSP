@@ -80,6 +80,18 @@ var noImpl = implHandler.handle('var x;', { line: 0, character: 5 }, '');
 test(noImpl.length === 0, 'implementation: empty when cursor not on a class');
 
 
+// At a class's own name, not the foam.lang class of the same short name.
+(function() {
+  var file = index.getFilePath('foam.core.script.Script'), text = require('fs').readFileSync(file, 'utf8');
+  var lines = text.split('\n'), line = lines.findIndex(function(l) { return /^\s*name: 'Script'/.test(l); });
+  var at = { line: line, character: lines[line].indexOf("'Script'") + 2 };
+  var item = tyHandler.prepare(text, at, 'file://' + file);
+  test(item && item[0] && item[0].uri === 'file://' + file, 'type hierarchy at name: opens the file\'s own class (got ' + ( item && item[0] && item[0].uri ) + ')');
+  var found = implHandler.handle(text, at, 'file://' + file);
+  test(found.some(function(r) { return /\/core\/test\/Test\.js$/.test(r.uri); }), 'and implementation lists its subclasses (got ' + found.length + ')');
+})();
+
+
 // A class only a hand-written .java file declares is no class of the registry, but it
 // extends and implements like one.
 section('Subtypes that only a .java file declares');
@@ -326,9 +338,27 @@ section('Classes that are not loaded');
   write('Stray.js', [
     "foam.CLASS({ package: 'foam.dao', name: 'ArraySink', extends: 'test.decl.Base' });",
     "foam.CLASS({ refines: 'foam.dao.ArraySink', implements: [ 'test.decl.Shape' ] });" ]);
+  // Listed by a POM: a refinement with no name, and a class a file no POM lists declares too.
+  var nameless = write('Nameless.js', [ "foam.CLASS({ refines: 'foam.dao.NullDAO', implements: [ 'test.decl.Shape' ] });" ]);
+  write('ATwice.js', [ "foam.CLASS({ package: 'test.decl', name: 'Twice', extends: 'test.decl.Base' });" ]);
+  var twice = write('Twice.js', [ "foam.CLASS({ package: 'test.decl', name: 'Twice', extends: 'foam.dao.NullDAO' });" ]);
   roots.project = dir;
   reset();
   try {
+    index.classDeclared('test.decl.Unread');
+    write('Early.js', [ "foam.CLASS({ package: 'test.decl', name: 'Early' });" ]);
+    index.refreshDeclarations();
+    test(! index.declFiles_ && index.classDeclared('test.decl.Early'), 'a refresh before the full read finds a new class too');
+    fs_.unlinkSync(path_.join(dir, 'src', 'Early.js'));
+    [ nameless, twice ].forEach(function(f) {
+      index.indexFileClasses_(f, [ 'js', 'test' ], path_.join(dir, 'pom.js'), path_.basename(f, '.js'), fs_);
+    });
+    test(index.getDirectSubtypes('test.decl.Shape').some(function(s) { return s.id === 'foam.dao.NullDAO'; }),
+      'a refinement with no name in a file a POM lists makes its class an implementor');
+    test(index.getSuperIds('test.decl.Twice').join() === 'foam.dao.NullDAO', 'the parent of a class two files declare is the listed one\'s (got ' + index.getSuperIds('test.decl.Twice') + ')');
+    [ nameless, twice, path_.join(dir, 'src', 'ATwice.js') ].forEach(function(f) { fs_.unlinkSync(f); index.dropRefinementsFrom_(f); delete index.pathIndex_[f]; delete index.pomFiles_[f]; });
+    delete index.fileIndex_['test.decl.Twice'];
+    reset();
     var SQUARE = 'test.decl.Square';
     var ids = function(list) { return list.map(function(s) { return s.id; }).sort().join(); };
     test(index.getDirectSubtypes('foam.dao.ProxyDAO').some(function(s) { return s.id === SQUARE && s.file === square; }),

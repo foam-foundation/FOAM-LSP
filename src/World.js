@@ -259,7 +259,7 @@ foam.CLASS({
       // A class of the open file that no pom lists.
       if ( this.opened && this.opened.models.some(function(m) { return m.id === name; }) ) return name;
       // A bare name is a short one here, not a demo file's class with no package.
-      return this.index.getFilePath(name) || name.indexOf('.') !== -1 && this.index.declaredClass(name) ? name : null;
+      return this.index.getFilePath(name) || name.indexOf('.') !== -1 && this.index.unlistedClasses_()[name] ? name : null;
     },
 
     function sources(id) {

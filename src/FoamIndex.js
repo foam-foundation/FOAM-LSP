@@ -177,8 +177,8 @@ foam.CLASS({
        * What the .js files declare, loaded or not, those under src/ and those
        * a pom lists: { classes: id -> [ { file, row } ] (lib/read/declarations'
        * rows), children: parent id -> { child id: 'extends'|'implements' } }.
-       * Read on the first question the registry cannot answer (about 1 s for
-       * 6000 files); reindexPath reads a saved file again, refreshDeclarations
+       * Read on the first question the registry cannot answer (about 2 s of CPU for
+       * 6000 files, 10 s or more where opening a file is slow); reindexPath reads a saved file again, refreshDeclarations
        * the files that changed with no save.
        */
       if ( this.declIndex_ ) return this.declIndex_;
@@ -218,7 +218,7 @@ foam.CLASS({
       refinements.forEach(function(r) {
         var row = r.row, target = self.declaredId_(row.refines);
         // A file no POM lists refines nothing that runs.
-        if ( self.classExists(target) ? self.pathIndex_[r.file] : classes[target] ) {
+        if ( self.classExists(target) ? self.pomFiles_[r.file] : classes[target] ) {
           ( row.impl || [] ).forEach(function(i) { link(i, target, 'implements'); });
         }
       });
@@ -295,7 +295,7 @@ foam.CLASS({
       /**
        * Brings what declarations_ and classDeclared read up to the files on disk,
        * for what changes them with no save: an edit between two clients of the
-       * daemon, a pull, a full reset. Stats every file and reads only the changed
+       * daemon, a pull. Stats every file and reads only the changed
        * and new ones. Returns how many changed.
        */
       delete this.cache_.javaOnly;   // a .java file may be new or gone
@@ -306,7 +306,7 @@ foam.CLASS({
       if ( this.declFiles_ ) this.srcJava_ = files.java;
       var live = new Set(js);
       js.forEach(function(f) {
-        try { if ( f in store && this.fileStamp_(f) === this.declStamps_[f] ) return; }
+        try { if ( this.fileStamp_(f) === this.declStamps_[f] && f in store ) return; }
         catch ( e ) { if ( e.code === 'ENOENT' ) { live.delete(f); return; } }
         this.readDeclarations_(f, store);
         changed++;
@@ -332,9 +332,9 @@ foam.CLASS({
     },
 
     function declaredClass(id) {
-      /** The first declaration of a class in a .js file, { file, row }, or null. */
-      var found = this.declarations_().classes[id];
-      return found ? found[0] : null;
+      /** The declaration of a class in a .js file, the one the index has a file for or else the first, { file, row }, or null. */
+      var found = this.declarations_().classes[id], at = found && this.getFilePath(id);
+      return found ? found.find(function(d) { return d.file === at; }) || found[0] : null;
     },
 
     function defaultParent_(id, kind) {

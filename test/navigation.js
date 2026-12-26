@@ -1341,6 +1341,7 @@ section('DefinitionHandler — what a name means where it stands');
     getDeclaringFile: function() { return changing; },
     getRefinements: function() { return []; },
     relationshipFiles: function() { return []; },
+    unlistedClasses_: function() { return {}; },
     declaredClass: function() { return null; },
     getFilePath: function() { return null; }
   } });
