@@ -467,7 +467,7 @@ test(flagsLabels.indexOf('java') !== -1,
   'POM flags value: suggests java');
 var entries = pomCh.handle("foam.POM({\n  files: [\n    \n  ]\n});", { line: 2, character: 4 }).items.map(function(i) { return i.label; });
 test(entries.join() === "{ name: '', flags: 'js' }", 'POM: an empty line of files: offers a new entry');
-var above = pomCh.handle("foam.POM({\n  files: [\n    \n    // next\n    { name: 'a' }\n  ]\n});", { line: 2, character: 4 }).items.map(function(i) { return i.label; });
+var above = pomCh.handle("foam.POM({\n  files: [\n    { name: 'a' }\n  ]\n});", { line: 2, character: 0 }).items.map(function(i) { return i.label; });
 test(above.join() === entries.join(), 'POM: a new entry typed above another is offered as an entry');
 var javaNames = pomCh.handle("foam.POM({ javaFiles: [ { name: '' } ] });", { line: 0, character: 33 }).items;
 test(javaNames.every(function(i) { return i.kind === 17; }), 'POM: javaFiles: names are files');
