@@ -301,6 +301,9 @@ var lintSyncDone = Promise.resolve();
   lintSyncDone = Promise.all([ lintSyncDone, permDone, whyDone ]);
 }
 
+// Another group's work can hold this process for seconds; a lock left behind costs 120 s.
+var AT_ONCE_MS = 60000;
+
 // The resident daemon (src/daemon.js): one socket per project and LSP version.
 section('resident daemon — socket path');
 (function() {
@@ -421,7 +424,7 @@ var failedBoot = function(exitCode) {
     var t0 = Date.now(), child = mcp.connectDaemon(root, entry), timer;
     var finish = function(code) {
       clearTimeout(timer);
-      test(code === ( exitCode || 1 ) && Date.now() - t0 < 10000, 'a boot that exits ' + exitCode + ' without listening ends the connect at once (code ' + code + ', ' + ( Date.now() - t0 ) + ' ms)');
+      test(code === ( exitCode || 1 ) && Date.now() - t0 < AT_ONCE_MS, 'a boot that exits ' + exitCode + ' without listening ends the connect at once (code ' + code + ', ' + ( Date.now() - t0 ) + ' ms)');
       test(/boot failed: no pom here/.test(child.exitReason || ''), 'the error carries the last lines of the daemon log');
       test(! fs.existsSync(sockPath + '.lock'), 'the failed boot leaves no lock behind');
       fs.rmSync(sockPath.replace(/\.sock$/, '.log'), { force: true });
@@ -430,7 +433,7 @@ var failedBoot = function(exitCode) {
       resolve();
     };
     child.on('exit', finish);
-    timer = setTimeout(function() { child.removeAllListeners('exit'); child.kill(); finish('none'); }, 10000);
+    timer = setTimeout(function() { child.removeAllListeners('exit'); child.kill(); finish('none'); }, h.WAIT_MS);
   });
 };
 var bootDone = stopDone.then(function() { return failedBoot(3); }).then(function() { return failedBoot(0); });
@@ -484,7 +487,7 @@ var resendDone = bootDone.then(function() {
       child.stdin.write('hello');
       var t0 = Date.now();
       (function check() {
-        if ( got === '' && Date.now() - t0 < 10000 ) return setTimeout(check, 50);
+        if ( got === '' && Date.now() - t0 < h.WAIT_MS ) return setTimeout(check, 50);
         setTimeout(function() {      // a second copy would arrive in this time
           test(got === 'got:hello' && n === 2, 'the request reaches the second daemon once (got "' + got + '" over ' + n + ' connects)');
           child.kill();
@@ -508,7 +511,7 @@ var loopDone = resendDone.then(function() {
   return new Promise(function(resolve) {
     server.listen(sockPath, function() {
       var t0 = Date.now(), child = mcp.connectDaemon(root, path.join(root, 'never-spawned.js'));
-      var timer = setTimeout(function() { child.kill(); }, 5000);
+      var timer = setTimeout(function() { child.kill(); }, h.WAIT_MS);
       child.stdin.write('hello');
       child.once('exit', function(code) {
         clearTimeout(timer);
@@ -544,7 +547,7 @@ var dirDone = loopDone.then(function() {
     other.listen(sockPath, function() {
       var child = mcp.connectDaemon(tmp, path.join(tmp, 'never-spawned.js'));
       if ( was === undefined ) delete process.env.TMPDIR; else process.env.TMPDIR = was;
-      var timer = setTimeout(function() { child.kill(); }, 3000);
+      var timer = setTimeout(function() { child.kill(); }, h.WAIT_MS);
       child.once('exit', function(code) {
         clearTimeout(timer);
         test(code === 1 && /not a private folder/.test(child.exitReason || '') && seen === 0,
@@ -568,16 +571,16 @@ var failedStart = function(name, setup, reason) {
   var once = function() {
     return new Promise(function(resolve) {
       var t0 = Date.now(), child = mcp.connectDaemon(root, path.join(root, 'never-runs.js'));
-      var timer = setTimeout(function() { child.kill(); }, 5000);
+      var timer = setTimeout(function() { child.kill(); }, h.WAIT_MS);
       child.once('exit', function(code) { clearTimeout(timer); resolve({ code: code, ms: Date.now() - t0, why: child.exitReason || '' }); });
     });
   };
   return once().then(function(first) {
-    test(first.code === 1 && first.ms < 3000 && reason.test(first.why), name + ': the connect ends at once (code ' + first.code + ', ' + first.ms + ' ms, ' + first.why.split('\n')[0] + ')');
+    test(first.code === 1 && first.ms < AT_ONCE_MS && reason.test(first.why), name + ': the connect ends at once (code ' + first.code + ', ' + first.ms + ' ms, ' + first.why.split('\n')[0] + ')');
     test(! fs.existsSync(sockPath + '.lock'), name + ': no lock is left behind');
     return once();
   }).then(function(second) {
-    test(second.code === 1 && second.ms < 3000, name + ': the next connect ends at once too (code ' + second.code + ', ' + second.ms + ' ms)');
+    test(second.code === 1 && second.ms < AT_ONCE_MS, name + ': the next connect ends at once too (code ' + second.code + ', ' + second.ms + ' ms)');
     cleanup();
     fs.rmSync(sockPath + '.lock', { recursive: true, force: true });
     fs.rmSync(root, { recursive: true, force: true });

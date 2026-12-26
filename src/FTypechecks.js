@@ -289,10 +289,10 @@ function create(opts) {
   // One timer for all of them: a branch switch changes many files, and they
   // get one write, not one each. Returns a function that stops the watching.
   function watch(onChange) {
-    var pending = {}, timer = null, watchers = [];
+    var pending = {}, timer = null, turn = null, watchers = [];
     function flush() {
       var files = Object.keys(pending).filter(function(f) { return fs.existsSync(f); });
-      pending = {}; timer = null;
+      pending = {};
       held = [];
       try { files.forEach(onChange); }
       finally {
@@ -308,7 +308,10 @@ function create(opts) {
           if ( ! name || ! /\.js$/.test(name) ) return;
           pending[path.join(d, name)] = true;
           clearTimeout(timer);
-          timer = setTimeout(flush, 30);
+          clearImmediate(turn);
+          // A busy process runs an expired timer before it reads the events already
+          // waiting: flush only after one more turn brought none.
+          timer = setTimeout(function() { turn = setImmediate(flush); }, 30);
         }));
       } catch ( e ) {
         log('[FTypechecks] cannot watch ' + d + ': ' + e.message);
@@ -317,6 +320,7 @@ function create(opts) {
     return function() {
       watchers.forEach(function(w) { w.close(); });
       clearTimeout(timer);
+      clearImmediate(turn);
     };
   }
 

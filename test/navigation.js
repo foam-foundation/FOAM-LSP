@@ -29,6 +29,13 @@ var foldingRangeHandler_  = foam.parse.lsp.handlers.FoldingRangeHandler.create()
 var signatureHelpHandler_ = foam.parse.lsp.handlers.SignatureHelpHandler.create({ index: index, cache: cache });
 var codeActionHandler_    = foam.parse.lsp.handlers.CodeActionHandler.create({ index: index, cssTokenResolver: cssTokenResolver, i18nHandler: i18nHandler });
 
+section('DefinitionHandler — a method named like one every JS object has');
+[ 'valueOf', 'hasOwnProperty', 'toString' ].forEach(function(name) {
+  var src = "foam.CLASS({ package: 'x', name: 'Y', methods: [ function " + name + '() {} ] });', got;
+  try { got = defHandler.handle(src, { line: 0, character: src.indexOf(name) + 1 }, 'file:///tmp/Y.js'); } catch ( e ) { got = e.message; }
+  test(got === null, 'definition on ' + name + ' does not throw (got ' + JSON.stringify(got) + ')');
+});
+
 section('getSymbolPosition — an inherited member');
 (function() {
   var where = index.getSymbolPosition('foam.dao.ProxyDAO', 'where', 6);
@@ -787,20 +794,18 @@ if ( index.classExists('foam.u2.view.ReferenceArrayView') && index.classExists('
 }
 
 // === A property declared in a refinement, from the cursor-driven path ===
-// resolveMemberOnClass_ resolves the definer to User, because the refinement
-// installs the axiom there — but User.js does not declare the property, so the
-// grammar lookup found nothing and it fell to User.js line 0.
-var refMemberLoc = defHandler.resolveMemberOnClass_('foam.core.auth.User', 'twoFactorEnabled');
-test(refMemberLoc && refMemberLoc.uri.indexOf('UserRefinements.js') !== -1
-  && refMemberLoc.range.start.line === 14,
-  'resolveMemberOnClass_: User.twoFactorEnabled lands in UserRefinements.js:14'
-  + ' (got ' + ( refMemberLoc ? refMemberLoc.uri.split('/').pop() + ':' + refMemberLoc.range.start.line : 'null' ) + ')');
-
-// Non-regression: a property the class declares itself is untouched.
-var ownLoc = defHandler.resolveMemberOnClass_('foam.lang.Property', 'name');
-test(ownLoc && ownLoc.uri.indexOf('Property.js') !== -1,
-  'resolveMemberOnClass_: a property in the class\'s own file still resolves there'
-  + ' (got ' + ( ownLoc ? ownLoc.uri.split('/').pop() : 'null' ) + ')');
+// The refinement installs the property on User, but User.js does not declare it.
+(function() {
+  var go = function(code, needle) {
+    var src = "foam.CLASS({ name: 'R', methods: [ function f() { " + code + " } ] });";
+    var r = defHandler.handle(src, { line: 0, character: src.indexOf(needle) + 1 }, 'file:///tmp/Refined.js');
+    return r ? r.uri.split('/').pop() + ':' + r.range.start.line : null;
+  };
+  var refined = go('foam.core.auth.User.create().twoFactorEnabled;', 'twoFactorEnabled');
+  test(refined === 'UserRefinements.js:14', 'User.twoFactorEnabled lands in UserRefinements.js:14 (got ' + refined + ')');
+  var own = go('foam.lang.Property.create().documentation;', 'documentation;');
+  test(own && own.indexOf('Property.js:') === 0, 'a property in the class\'s own file still resolves there (got ' + own + ')');
+})();
 
 // === A service name in a .js model navigates to services.jrl ===
 // JrlHandler has had this rule, but it only fires with the cursor inside a
@@ -1111,4 +1116,267 @@ section('RenameHandler — the class\'s own declaration');
   fs.writeFileSync(files[0], "makeClasses('rn.a', 'Old');");
   test(renamed('rn.z.New') === null, 'rename: refused when the declaration is not found');
   fs.rmSync(dir, { recursive: true });
+})();
+
+// === The name at a position, read from the syntax tree ===
+section('DefinitionHandler — what a name means where it stands');
+(function() {
+  var uri = 'file:///tmp/Bound.js';
+  // The answer for the name that starts `off` characters into `needle`, as 'file:line text'.
+  var go = function(src, needle, off) {
+    var p = src.slice(0, src.indexOf(needle) + off + 1).split('\n');
+    var r = defHandler.handle(src, { line: p.length - 1, character: p[p.length - 1].length }, uri);
+    r = r && [].concat(r)[0];
+    if ( ! r ) return null;
+    var file = decodeURIComponent(r.uri.slice(7));
+    var text = file === uri.slice(7) ? src : fs.readFileSync(file, 'utf8');
+    return file.replace(/.*\/(src|tmp)\//, '') + ': ' + text.split('\n')[r.range.start.line].trim();
+  };
+  var is = function(got, file, part, what) {
+    test(got && got.indexOf(file + ':') === 0 && got.indexOf(part) !== -1, what + ' (got ' + got + ')');
+  };
+  var src = [
+    "foam.CLASS({",
+    "  package: 'x',",
+    "  name: 'Bound',",
+    "  extends: 'foam.core.auth.User',",
+    "  imports: [ 'userDAO' ],",
+    "  requires: [ 'foam.core.auth.User' ],",
+    "  tableColumns: [ 'lastName' ],",
+    "  properties: [",
+    "    { class: 'FObjectProperty', of: 'foam.core.auth.User', name: 'owner' },",
+    "    { name: 'made', factory: function() { return this.values; } },",
+    "    { name: 'shown', tableCellFormatter: function() { this.bound; } }",
+    "  ],",
+    "  actions: [ { name: 'go', code: function() { this.typed; }, isEnabled: function() { return this.listed; } } ],",
+    "  classes: [ { name: 'Part', properties: [ 'inside' ] } ],",
+    "  methods: [",
+    "    function firstMethod(o) {",
+    "      var u = this.User.create({ email: o });",
+    "      u.firstName;",
+    "      o.firstMethod;",
+    "      this.owner.lastName;",
+    "      this.userDAO.put(u);",
+    "      this.firstMethod();",
+    "      var self = this;",
+    "      o.then(function() { self.owner; this.firstMethod; });",
+    "      this.toString();",
+    "      foam.String.daoize(o);",
+    "    },",
+    "    function bound() {",
+    "      this.slot(function() { return this.owner$; });",
+    "      [].forEach(function(o) { this.userDAO; }, this);",
+    "      (function() { this.firstMethod(); }).bind(this);",
+    "    },",
+    "    function values(o) {",
+    "      var a;",
+    "      a = this.User.create();",
+    "      a.clone().birthday;",
+    "      this.User;",
+    "      this.Part.create().inside;",
+    "      foam.core.auth.User.FIRST_NAME;",
+    "      foam.log.LogLevel.INFO.label;",
+    "      foam.core.auth.User.create().spid.description;",
+    "    },",
+    "    { name: 'listed', args: [ { name: 'u', type: 'foam.core.auth.User' } ], code: function(u) { u.jobTitle; } },",
+    "    { name: 'stored', args: 'DAO dao', code: function(dao) { dao.select(); } },",
+    "    { name: 'typed', args: 'foam.core.auth.User user', code: function(user) { user.middleName; } }",
+    "  ]",
+    "});"
+  ].join('\n');
+
+  is(go(src, 'u.firstName', 2), 'foam/core/auth/User.js', "name: 'firstName'", 'a member of a local made by create()');
+  is(go(src, 'email: o', 0), 'foam/core/auth/User.js', 'email', 'a key of create()');
+  is(go(src, 'this.owner.lastName', 11), 'foam/core/auth/User.js', 'lastName', 'a member through the of: of a property');
+  is(go(src, 'user.middleName', 5), 'foam/core/auth/User.js', 'middleName', 'a member of a parameter typed in args:');
+  is(go(src, "'lastName'", 1), 'foam/core/auth/User.js', 'lastName', 'a name in tableColumns');
+  is(go(src, 'userDAO.put', 8), 'foam/dao/DAO.js', 'put', 'a method of an imported DAO');
+  is(go(src, 'this.userDAO', 5), 'Bound.js', "imports: [ 'userDAO' ]", 'an import opens its imports: entry, read from the open text');
+  is(go(src, 'this.firstMethod();', 5), 'Bound.js', 'function firstMethod', 'a member of the open file, which no pom lists');
+  is(go(src, 'this.toString', 5), 'foam/lang/FObject.js', 'toString', "a member from the parent's parent");
+  test(go(src, 'o.firstMethod', 2) === null,
+    'a receiver with no written class gives no answer, not the member of this class with the same name');
+  var loaded = "foam.CLASS({\n  package: 'foam.core.auth', name: 'User',\n  methods: [ function f(o) { o.then(function() { this.firstName; }); } ]\n});";
+  is(go(loaded, 'this.firstName', 5), 'foam/core/auth/User.js', "name: 'firstName'", 'this in a plain nested function falls back');
+  is(go(src, 'self.owner', 5), 'Bound.js', "name: 'owner'", 'self is the object of the method');
+  is(go(src, 'foam.String.daoize', 12), 'foam/dao/Lib.js', 'daoize', 'a LIB function is left to the LIB rule');
+
+  is(go(src, 'return this.owner$', 12), 'Bound.js', "name: 'owner'", 'this.slot() runs with the same this, and x$ is x');
+  is(go(src, 'this.userDAO; }', 5), 'Bound.js', 'imports:', 'a callback given this as an argument');
+  is(go(src, 'this.firstMethod(); }).bind', 5), 'Bound.js', 'function firstMethod', 'a bound function');
+  is(go(src, 'return this.values', 12), 'Bound.js', 'function values', 'a factory runs with the object');
+  is(go(src, 'this.typed; }', 5), 'Bound.js', "name: 'typed'", "an action's code");
+  is(go(src, 'return this.listed', 12), 'Bound.js', "name: 'listed'", "an action's isEnabled");
+  test(go(src, 'this.bound; }', 5) === null, 'a formatter is not run with the object, and this class is not loaded');
+  is(go(src, 'birthday', 0), 'foam/core/auth/User.js', 'birthday', 'a variable assigned a clone() of a create()');
+  is(go(src, 'this.User;', 5), 'foam/core/auth/User.js', 'foam.CLASS', 'a short name of requires: is its class');
+  is(go(src, 'create().inside', 9), 'Bound.js', "'inside'", 'a member of an inner class');
+  is(go(src, 'FIRST_NAME', 0), 'foam/core/auth/User.js', "name: 'firstName'", 'the constant of a property');
+  is(go(src, 'INFO.label', 5), 'foam/lang/Enum.js', 'label', 'a member of an enum value');
+  test(go(src, 'spid.description', 5) === null, 'a Reference holds an id, not an object of its class');
+  is(go(src, 'u.jobTitle', 2), 'foam/core/auth/User.js', 'jobTitle', 'a parameter typed in an args: list');
+  is(go(src, 'dao.select', 4), 'foam/dao/DAO.js', 'select', 'a parameter typed DAO');
+
+  var inFile = [
+    "foam.CLASS({ package: 'x', name: 'Mx', methods: [ function mixed() {} ] });",
+    "foam.INTERFACE({ package: 'x', name: 'Ix', mixins: [ 'x.Mx' ], methods: [",
+    "  { name: 'mixed' }, { name: 'declared' }, { name: 'toString' } ] });",
+    "foam.CLASS({ package: 'x', name: 'Base', methods: [ function declared() {} ] });",
+    "foam.CLASS({ package: 'x', name: 'Impl', extends: 'x.Base', implements: [ 'x.Ix' ],",
+    "  methods: { run: function() { this.declared(); this.toString(); } } });",
+    "foam.CLASS({ package: 'x', name: 'On', methods: [ { name: 'on', args: 'x.Ix ix', code: function(ix) { ix.mixed(); } } ] });"
+  ].join('\n');
+  is(go(inFile, 'this.declared', 5), 'Bound.js', "name: 'Base'", "an interface's method has no code, so the superclass's stays");
+  is(go(inFile, 'ix.mixed', 3), 'Bound.js', "name: 'mixed' }", "an interface's own method comes before its mixin's");
+  is(go(inFile, 'this.toString', 5), 'Bound.js', "name: 'toString'", "an interface's method does replace FObject's");
+
+  var order = [
+    "foam.CLASS({ package: 'x', name: 'Deep', methods: [ function deep() {} ] });",
+    "foam.CLASS({ package: 'x', name: 'Blend', mixins: [ 'x.Deep' ], methods: [ function own() {}, function both() {} ] });",
+    "foam.CLASS({ package: 'x', name: 'Up', methods: [ function deep() {}, function fromUp() {} ] });",
+    "foam.INTERFACE({ package: 'x', name: 'Iy', methods: [ { name: 'fromUp' } ] });",
+    "foam.CLASS({ package: 'x', name: 'Kid', extends: 'x.Up', mixins: [ 'x.Blend' ], implements: [ 'x.Iy' ],",
+    "  methods: [ function own() {}, function f() { this.deep(); this.own(); this.both(); this.fromUp(); } ] });",
+    "foam.CLASS({ refines: 'x.Kid', methods: [ function both() {} ] });"
+  ].join('\n');
+  is(go(order, 'this.deep', 5), 'Bound.js', "name: 'Deep'", "a mixin's own mixin comes before the superclass");
+  is(go(order, 'this.own', 5), 'Bound.js', "name: 'Blend'", "a mixin's member wins over the class's own");
+  is(go(order, 'this.both', 5), 'Bound.js', "refines: 'x.Kid'", "a refinement's member wins over the mixin's");
+  is(go(order, 'this.fromUp', 5), 'Bound.js', "name: 'Up'", "a superclass's method stays over an interface's");
+
+  var early = [
+    "foam.CLASS({ package: 'x', name: 'Early', methods: [ function own() {}, function deep() {} ] });",
+    "foam.CLASS({ package: 'x', name: 'Late', methods: [ function own() {} ] });",
+    "foam.CLASS({ package: 'x', name: 'Up', methods: [ function deep() {} ] });",
+    "foam.CLASS({ package: 'x', name: 'Kid', extends: 'x.Up', mixins: [ { path: 'x.Early', priority: 200 } ],",
+    "  methods: [ function own() {}, function f() { this.own(); this.deep(); } ] });",
+    "foam.CLASS({ package: 'x', name: 'Two', mixins: [ { path: 'x.Early', priority: 200 }, { path: 'x.Late', priority: 50 } ],",
+    "  methods: [ function own() {}, function g() { this.own(); } ] });"
+  ].join('\n');
+  is(go(early, 'this.own', 5), 'Bound.js', 'function f()', "the class's own member wins over a mixin with a priority over 100");
+  is(go(early, 'this.deep', 5), 'Bound.js', "name: 'Early'", '... whose other members still come before the superclass');
+  is(go(early, 'g() { this.own', 11), 'Bound.js', "name: 'Late'", '... and a mixin with a low priority wins over the class');
+
+  var listed = [
+    "foam.CLASS({ package: 'x', name: 'Listed',",
+    "  requires: [ { path: 'foam.core.auth.User' }, { path: 'foam.core.auth.Group', name: 'Team' } ],",
+    "  imports: [",
+    "    { key: 'userDAO', name: 'users' },",
+    "    { name: 'plain' },",
+    "    'maybe?'",
+    "  ],",
+    "  tableColumns: [ 'owner.firstName' ],",
+    "  properties: [",
+    "    { class: 'FObjectProperty', of: 'foam.core.auth.User', name: 'owner' },",
+    "    { class: 'FObjectArray', of: 'foam.core.auth.User', name: 'many' },",
+    "    { class: 'Class', of: 'foam.core.auth.User', name: 'kind' }",
+    "  ],",
+    "  methods: [",
+    "    function f(o) {",
+    "      this.User; this.Team; this.users; this.plain; this.maybe;",
+    "      this.User.id; this.User.create().id;",
+    "      this.many.lastName; this.kind.lastName;",
+    "      this.User.create().copyFrom(o).lastName;",
+    "      this.User.create().slot(function() { this.firstName; });",
+    "    },",
+    "    function g(o) {",
+    "      var twice = this.User.create();",
+    "      twice = this.Team.create();",
+    "      twice.firstName; twice.id;",
+    "      var a = b, b = a;",
+    "      a.firstName;",
+    "    }",
+    "  ] });"
+  ].join('\n');
+  is(go(listed, 'this.User;', 5), 'foam/core/auth/User.js', 'foam.CLASS', 'an entry of requires: written as an object');
+  is(go(listed, 'this.Team', 5), 'foam/core/auth/Group.js', 'foam.CLASS', '... with a name of its own');
+  is(go(listed, 'this.users', 5), 'Bound.js', "key: 'userDAO'", 'an entry of imports: written as an object, with a key');
+  is(go(listed, 'this.plain', 5), 'Bound.js', "name: 'plain'", '... and without');
+  is(go(listed, 'this.maybe', 5), 'Bound.js', "'maybe?'", 'an optional import');
+  test(go(listed, 'this.User.id', 10) === null, "a class's id is no property");
+  is(go(listed, 'create().id', 9), 'foam/core/auth/User.js', "'id'", "... an instance's is");
+  is(go(listed, "'owner.firstName'", 1), 'Bound.js', "name: 'owner'", 'the first name of a path in tableColumns');
+  test(go(listed, "'owner.firstName'", 8) === null, 'a later name of the path is not a member of this class');
+  test(go(listed, 'many.lastName', 5) === null && go(listed, 'kind.lastName', 5) === null, 'a property that holds a list or a class holds no instance');
+  is(go(listed, 'copyFrom(o).lastName', 12), 'foam/core/auth/User.js', 'lastName', 'copyFrom() gives its object back');
+  test(go(listed, 'this.firstName', 5) === null, 'slot() on the result of a call says nothing about this');
+  test(go(listed, 'twice.firstName', 6) === null && go(listed, 'twice.id', 6) === null, 'a local written twice has no class');
+  var each;
+  try { each = defHandler.binder.at(listed, listed.indexOf('a.firstName') + 2); } catch ( e ) { each = { sure: e.message }; }
+  test(each && each.sure === false, 'two locals written from each other have none (got ' + ( each && each.sure ) + ')');
+
+  var bound = function(use) {
+    return "foam.CLASS({ package: 'x', name: 'B', requires: [ 'foam.core.auth.User' ], methods: [ function f(o) { var e = this.User.create(); " + use + " } ] });";
+  };
+  is(go(bound('o.map(() => e.firstName);'), 'e.firstName', 2), 'foam/core/auth/User.js', 'firstName', 'a local read in an inner function');
+  [ 'o.map(({ e }) => e.firstName);', 'o.map(({ a: [ e ] }) => e.firstName);', 'o.map(function(e = 1) { e.firstName; });',
+    'o.map(function(...e) { e.firstName; });', 'try {} catch ( e ) { e.firstName; }', 'try {} catch ( { e } ) { e.firstName; }',
+    'o.map(function() { var { e } = o; e.firstName; });', '[ e ] = o; e.firstName;' ].forEach(function(use) {
+    test(go(bound(use), 'e.firstName', 2) === null, 'a name bound again is not the outer one: ' + use);
+  });
+  var pkg = "foam.CLASS({ package: 'x', name: 'L2', methods: [ function f(o) { try {} catch ( foam ) { foam.core.auth.User.create().firstName; } } ] });";
+  test(go(pkg, 'firstName', 0) === null, 'a caught error named like a package root is not the package');
+
+  var refined = "foam.CLASS({ refines: 'foam.core.auth.User', classes: [ { name: 'Part', methods: [ function go() {} ] } ] });\n" +
+    "foam.CLASS({ package: 'x', name: 'R', extends: 'Part', methods: [ function f() { this.go(); } ] });";
+  test(go(refined, 'this.go', 5) === null, 'an inner class of a refinement is no class of that short name');
+
+  var apps = "foam.CLASS({ package: 'org.example', name: 'App', methods: [ function go() {}, function f() { org.example.App.create().go(); } ] });";
+  is(go(apps, 'create().go', 9), 'Bound.js', 'function go', 'a class id of any package root');
+  var local = "foam.CLASS({ package: 'x', name: 'L', methods: [ function f(foam) { foam.core.auth.User.create().firstName; } ] });";
+  test(go(local, 'firstName', 0) === null, 'a parameter named like a package root is not the package');
+
+  var short = "foam.CLASS({ package: 'x', name: 'S', requires: [ 'foam.core.auth.User' ], methods: [ function f(view) { view.User; } ] });";
+  is(go(short, 'view.User', 5), 'foam/core/auth/User.js', 'foam.', 'a capitalized name on an unknown receiver is looked up in requires:');
+
+  var noUri = "foam.CLASS({ package: 'x', name: 'NoUri', methods: [ function a() {}, function f() { this.a(); } ] });";
+  var nr = defHandler.handle(noUri, { line: 0, character: noUri.indexOf('this.a') + 5 });
+  test(nr && nr.range.start.character === noUri.indexOf('function a') + 9, 'a request with no uri still reads the classes of its text');
+
+  // A class FOAM did not load, whose file changes between two requests.
+  var changing = path.join(require('os').tmpdir(), 'lsp-changing-' + process.pid + '.js');
+  var body = "foam.CLASS({ package: 'x', name: 'Disk', methods: [\n  function go() {}\n] });";
+  var world = foam.parse.lsp.World.create({ index: {
+    classExists: function() { return false; },
+    getDeclaringFile: function() { return changing; },
+    getRefinements: function() { return []; },
+    getFilePath: function() { return null; }
+  } });
+  test(world.classId('x.Disk') === null, 'a class no file declares has no id');
+  world.index.getFilePath = function() { return changing; };
+  test(world.classId('x.Disk') === 'x.Disk', 'a class that is not loaded, but is declared in a file, has');
+  fs.writeFileSync(changing, body);
+  var before = world.member('x.Disk', 'go').line;
+  fs.writeFileSync(changing, '\n\n' + body);
+  var after = world.member('x.Disk', 'go').line;
+  fs.unlinkSync(changing);
+  test(before === 1 && after === 3, 'a changed file is read again (got lines ' + before + ', ' + after + ')');
+
+  var row = function(code, needle) { var r = defHandler.binder.at(code, code.indexOf(needle) + 1); return r && r.sure && r.symbol.id; };
+  test(row("x({ of: 'foam.core.auth.User' });", 'foam.core') === 'foam.core.auth.User', 'a class id in a string is a row');
+  test(row('foam.core.auth.User.create();', 'User') === 'foam.core.auth.User', 'a class id in code is a row');
+
+  var deep = "foam.CLASS({ extends: 'foam.lang.FObject', x: " + '['.repeat(20000) + ']'.repeat(20000) + ' });';
+  is(go(deep, 'foam.lang.FObject', 10), 'foam/lang/FObject.js', 'foam.', 'a file nested too deep for the parser is still answered');
+
+  var unbound = "foam.CLASS({\n  package: 'foam.core.auth', name: 'User',\n  methods: [ function f(o) { o.firstName; o.then(function() { var self = this; self.lastName; }); } ]\n});";
+  test(go(unbound, 'o.firstName', 2) === null, "no answer for an unknown receiver, though the class has a member of that name");
+  is(go(unbound, 'self.lastName', 5), 'foam/core/auth/User.js', "name: 'lastName'", 'a self that nothing fixes falls back as this does');
+
+  var before = index.isPackageRoot('lspnewroot');
+  foam.CLASS({ package: 'lspnewroot', name: 'X' });
+  index.invalidateSymbolIndex_();
+  test(! before && index.isPackageRoot('lspnewroot'), 'a class saved under a new first package name is a package root');
+
+  var expr = "foam.CLASS({\n  package: 'x', name: 'E',\n  implements: [ 'foam.mlang.Expr' ],\n  methods: [ function f() { this.toString(); } ]\n});";
+  is(go(expr, 'this.toString', 5), 'foam/lang/FObject.js', 'toString',
+    'of two declarations of a method, the one whose text runs');
+})();
+
+section('DefinitionHandler — a mixin installs after the class\'s own members');
+(function() {
+  var src = "foam.CLASS({\n  package: 'x', name: 'M',\n  methods: [ function f() { foam.u2.wizard.wizardflow.Predicated.create().end(); } ]\n});";
+  var lines = src.split('\n'), r = defHandler.handle(src, { line: 2, character: lines[2].indexOf('end()') + 1 }, 'file:///tmp/Mix.js');
+  r = r && [].concat(r)[0];
+  test(r && /SubDSL\.js$/.test(r.uri), 'Predicated.end is the mixin SubDSL\'s (got ' + ( r && r.uri ) + ')');
 })();

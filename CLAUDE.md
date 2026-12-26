@@ -13,6 +13,8 @@ The LSP boots the FOAM runtime via `pmake` (same as `build.sh`), loading all mod
 ### Core
 | File | Purpose | Key Functions |
 |---|---|---|
+| `Binder.js` | What the name at a position of a `.js` file means, from the syntax tree (`lib/read`): rows with `sure`/`why`. Definition answers from it; `bench/definition.js` judges it | `at()`, `place()` |
+| `World.js` | What a class has: the class order from the registry (from the files for a class not loaded), the places from the files | `member()`, `valueType()` |
 | `logError.js` | The one logging idiom for a degraded-but-not-fatal failure — see "A fallback leaves a trace" below | `logLspError(context, err)` |
 | `FileModelCache.js` | Eval-intercept model extraction + caching | `getModels()`, `getModelAt()`, `parseFileModels()`. The file's top-level code runs in this process, so `process` and timers are stand-ins and `require`/`module` read as absent (`scriptStandins_`, fresh per file): a test runner in a source folder ending in `process.exit(...)` used to stop the server when it was read. Not a sandbox: `globalThis` stays reachable. `sourceLine_` and `sourceOffset_` on each model come from `FileClassifier.significantCalls()`; the offset only breaks ties when `FoamClassGrammar.modelEntryFor` pairs a model with its extent by name |
 | `FoamIndex.js` | Query layer over FOAM registry | `getAllClassIds()`, `getProperties()`, `getFilePath()`, `getClassLine()`, `getSymbolPosition()`, `resolveSymbol()` (a short name means the class FOAM registers under it, a `foam.lang` one; `all` lists every class of that name, and a definition by name answers with all), `buildFileIndex()`, `getRefinements()`, `getRelationshipProperty()`, `getDeprecation()` (the `deprecated:` marker every surface reads — see "Diagnostic tags and related locations"), `classDeclared()` (registered, in the file index, or in a `.js` or hand-written `.java` file under a `src/` folder: what a journal row may name), `membersUnknown()` (it, or with its model a class it takes members from (`memberSources()`), is declared but not loaded or cannot be built, so nothing is reported missing from it), `getPermissions()` / `isPermissioned()` / `getPermissionSurface()` (permission flags — see "Permission flags") |
@@ -405,9 +407,11 @@ node <FOAM-LSP>/test/run.js i18n
 node <FOAM-LSP>/test/run.js foamTests
 ```
 The `i18n` category is async (mock HTTP providers, timeouts, TTL waits) —
-`test/run.js` awaits its exported `done` promise before tallying, and the
-watchdog is 240s (up from a sync-only 80s baseline) to cover it
-(`test/run.js:16-31`).
+`test/run.js` awaits its exported `done` promise before tallying.
+
+Each run has its own temp folder (`TMPDIR`, removed at the end), so two runs at
+once do not share files. The watchdog stops a run only when no test has finished
+for 240s, and one wait in a test may take `h.WAIT_MS` (150s).
 
 ## Common Patterns for Modifications
 

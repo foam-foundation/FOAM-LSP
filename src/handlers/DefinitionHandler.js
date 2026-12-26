@@ -9,6 +9,7 @@ foam.CLASS({
   name: 'DefinitionHandler',
 
   requires: [
+    'foam.parse.lsp.Binder',
     'foam.parse.lsp.FoamIndex',
     'foam.parse.lsp.FileModelCache',
     'foam.parse.lsp.CursorAnalyzer'
@@ -28,6 +29,12 @@ foam.CLASS({
       of: 'foam.parse.lsp.FoamIndex',
       name: 'index',
       factory: function() { return this.FoamIndex.create(); }
+    },
+    {
+      class: 'FObjectProperty',
+      of: 'foam.parse.lsp.Binder',
+      name: 'binder',
+      factory: function() { return this.Binder.create({ index: this.index }); }
     },
     {
       class: 'FObjectProperty',
@@ -68,6 +75,9 @@ foam.CLASS({
       if ( classToPomJump ) return classToPomJump;
 
       if ( this.fileClassifier.classify(uri || '', text) !== 'class' ) return null;
+
+      var bound = this.boundLocation_(text, position, uri);
+      if ( bound !== undefined ) return bound;
 
       var word = this.analyzer.getDottedWordAtPosition(text, position);
       if ( ! word ) return null;
@@ -110,26 +120,6 @@ foam.CLASS({
       if ( segment ) {
         var model = this.cache.getModelAt(uri, text, position.line);
         var classId = this.cache.getClassId(model);
-
-        // If the dotted word is a chain (this.a.b.c), walk each intermediate
-        // segment through its FObjectProperty/Reference/Enum `of:` class.
-        // Only do this when the final segment truly is the cursor's segment —
-        // otherwise skip the chain walk and fall through to the normal path.
-        if ( classId && word && word.indexOf('.') !== -1 ) {
-          var parts = word.split('.');
-          if ( parts[parts.length - 1] === segment && parts.length >= 3 ) {
-            var walkClassId = classId;
-            if ( parts[0] === 'this' ) {
-              for ( var p = 1 ; p < parts.length - 1 && walkClassId ; p++ ) {
-                walkClassId = this.index.resolvePropertyTypeClassId(walkClassId, parts[p]);
-              }
-              if ( walkClassId && walkClassId !== classId ) {
-                var chainLoc = this.resolveMemberOnClass_(walkClassId, segment);
-                if ( chainLoc ) return chainLoc;
-              }
-            }
-          }
-        }
 
         if ( classId ) {
           var cls = this.index.getClass(classId);
@@ -178,7 +168,7 @@ foam.CLASS({
           if ( filePath ) return this.buildLocation(filePath, resolved);
         }
 
-        var known = segment === word && foam.maybeLookup(word);
+        var known = segment === word && this.index.getClass(word);
         filePath = known && this.index.getFilePath(known.id);
         if ( filePath ) return this.buildLocation(filePath, known.id);
       }
@@ -199,6 +189,31 @@ foam.CLASS({
       if ( svcJump ) return svcJump;
 
       return null;
+    },
+
+    function boundLocation_(text, position, uri) {
+      /**
+       * Where the name under the cursor is written, as the Binder reads it; null when
+       * there is no answer, and undefined when the word-based rules below should try.
+       */
+      var offset = this.analyzer.positionToOffset(text, position);
+      var row;
+      try {
+        row = this.binder.at(text, offset, require('../uri').uriToPath(uri));
+      } catch ( e ) {
+        // A file nested too deep for the parser.
+        require('../logError').logLspError('definition: cannot bind ' + uri, e);
+        return undefined;
+      }
+      if ( ! row ) return undefined;
+      // Only where `this` is not fixed, or the name is a class's, is the current class's
+      // member of the same word right more often than wrong (bench/definition.js).
+      if ( ! row.sure ) return row.why === 'this unknown' || row.why === 'class name' ? undefined : null;
+      var at = this.binder.place(row.symbol);
+      return at ? {
+        uri: 'file://' + at.path,
+        range: { start: { line: at.line, character: at.character }, end: { line: at.line, character: at.character + at.length } }
+      } : undefined;
     },
 
     function serviceNameJump_(text, position, opt_uri) {
@@ -381,53 +396,6 @@ foam.CLASS({
           end:   { line: entry.line || 0, character: 0 }
         }
       };
-    },
-
-    function resolveMemberOnClass_(classId, name) {
-      /**
-       * Resolve a method/property/message `name` on `classId` to a Location.
-       * Returns null if not found. Used by the property-chain walk so
-       * `this.country.capital.name` navigates into Capital.name and not
-       * the current model.
-       */
-      var cls = this.index.getClass(classId);
-      if ( ! cls ) return null;
-
-      var methods = cls.getAxiomsByClass(foam.lang.Method);
-      for ( var i = 0 ; i < methods.length ; i++ ) {
-        if ( methods[i].name === name ) {
-          var defClass = this.index.findDefiner(cls, name, 'methods');
-          if ( defClass ) {
-            var filePath = this.index.getFilePath(defClass);
-            if ( filePath ) return this.buildLocationAtMethod(filePath, defClass, name);
-          }
-        }
-      }
-
-      var javaMethods = this.index.getJavaMethods(classId);
-      for ( var i = 0 ; i < javaMethods.length ; i++ ) {
-        if ( javaMethods[i].name === name ) {
-          var javaLoc = this.findJavaMethodLocation_(classId, name);
-          if ( javaLoc ) return javaLoc;
-        }
-      }
-
-      var prop = cls.getAxiomByName(name);
-      if ( prop && foam.lang.Property.isInstance(prop) ) {
-        var defClass = this.index.findDefiner(cls, name, 'properties');
-        if ( defClass ) {
-          var filePath = this.index.getFilePath(defClass);
-          if ( filePath ) return this.buildLocationAtProperty(filePath, name, defClass);
-        }
-      }
-
-      var msg = this.index.findMessage(classId, name);
-      if ( msg && msg.definerId ) {
-        var filePath = this.index.getFilePath(msg.definerId);
-        if ( filePath ) return this.buildLocationAtMessage_(filePath, name, msg.definerId);
-      }
-
-      return null;
     },
 
     function buildLocationAtMethod(filePath, classId, methodName) {
