@@ -175,11 +175,14 @@ foam.CLASS({
       var suggestions = this.collectSuggestions(text, this.analyzer.positionToOffset(text, position));
       var items = [];
       var keys = Object.keys(suggestions);
+      var tail = require('../../lib/read/place').colon(text, this.analyzer.positionToOffset(text, position));
       for ( var i = 0 ; i < keys.length ; i++ ) {
         var s = suggestions[keys[i]];
         // Skip internal context-marker sugs (used by detectContext_)
         if ( s.text && s.text.indexOf('__ctx_') === 0 ) continue;
-        items.push(this.toCompletionItem(s));
+        var item = this.toCompletionItem(s);
+        if ( ! tail && item.insertText ) item.insertText = item.insertText.replace(/: $/, '');
+        items.push(item);
       }
       return items.length || quoted ? items : this.pomContextCompletion_(text, position, lines, prefix, replaceRange) || [];
     },
@@ -408,7 +411,8 @@ foam.CLASS({
       };
 
       if ( cssCtx.type === 'propertyName' ) {
-        return this.cssPropNameItems_(cssCtx.partial, replaceRange);
+        return this.cssPropNameItems_(cssCtx.partial, replaceRange,
+          require('../../lib/read/place').colon(text, this.analyzer.positionToOffset(text, position)));
       }
 
       if ( cssCtx.type === 'propertyValue' ) {
@@ -418,7 +422,7 @@ foam.CLASS({
       return null;
     },
 
-    function cssPropNameItems_(partial, replaceRange) {
+    function cssPropNameItems_(partial, replaceRange, tail) {
       /** Build completion items for CSS property names. */
       var lower = partial.toLowerCase();
       var props = this.CSS_PROPERTIES;
@@ -429,7 +433,7 @@ foam.CLASS({
           label: props[i],
           kind: 10,
           detail: 'CSS property',
-          textEdit: { range: replaceRange, newText: props[i] + ': ' },
+          textEdit: { range: replaceRange, newText: props[i] + tail },
           filterText: props[i],
           sortText: '!' + props[i]
         });

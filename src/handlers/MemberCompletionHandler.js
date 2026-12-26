@@ -125,6 +125,12 @@ foam.CLASS({
       var list = r.key ? this.getClassPropertyItems(r.id) :
         r.own && r.id === r.model ? this.handleThisCompletion(text, position, opt_uri, r.id) :
         r.cls ? this.getRequiredClassItems(r.id) : this.getClassMemberItems(r.id);
+      if ( r.key ) {
+        var place = require('../../lib/read/place'), offset = this.analyzer.positionToOffset(text, position);
+        if ( place.runsInto(text, offset) ) list.items = [];
+        // A key that is retyped has its colon.
+        else if ( ! place.colon(text, offset) ) list.items.forEach(function(i) { i.insertText = i.label; });
+      }
       if ( r.guess ) list.items.forEach(this.markGuess_.bind(this, r.guess));
       return list;
     },
@@ -317,7 +323,7 @@ foam.CLASS({
 
       // A `requires:` the tree did not reach, in a file with an error in it: writing a
       // second key would drop the first, so nothing is offered.
-      if ( ! layout.requires && /\brequires\s*:/.test(text.slice(layout.node.start, layout.node.end)) ) return [];
+      if ( layout.broken && ! layout.requires && /\brequires\s*:/.test(text.slice(layout.node.start, layout.node.end)) ) return [];
 
       var items = [];
       for ( var i = 0 ; i < hits.length && items.length < this.MAX_AUTO_REQUIRE_ITEMS ; i++ ) {
@@ -380,13 +386,15 @@ foam.CLASS({
        * callOffset }, or null when the offset is in no model.
        */
       var tree = require('../../lib/read/tree'), decl = require('../../lib/read/declarations');
-      var call = decl.calls(tree.parse(text).tree).filter(function(c) {
+      var parsed = tree.parse(text);
+      var call = decl.calls(parsed.tree).filter(function(c) {
         return c.model.start <= offset && offset <= c.model.end;
       })[0];
       if ( ! call ) return null;
       var keys = decl.keys(call.model);
       return {
         node: call.model,
+        broken: parsed.broken,
         keys: keys,
         value: function(key) { var p = keys.get(key); return p && p.value; },
         requires: keys.get('requires'),

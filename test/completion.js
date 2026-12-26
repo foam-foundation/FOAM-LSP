@@ -40,7 +40,7 @@ test(result.items.some(function(i) { return i.label === 'FObjectProperty'; }), '
 
 // Test completion for extends
 var extendsText = 'foam.CLASS({\n  extends: ' + Q + Q + '\n})';
-var extendsResult = completionHandler.handle(extendsText, { line: 1, character: 13 });
+var extendsResult = completionHandler.handle(extendsText, { line: 1, character: 12 });
 test(extendsResult.items.length > 0, 'Class completions for extends (empty): ' + extendsResult.items.length + ' items');
 
 // Test completion for partial extends value (typing 'foam.')
@@ -307,7 +307,7 @@ var reqSrc2 = "foam.CLASS({\n  package: 'test',\n  name: 'X',\n  requires: ['']\
 var reqRes = grammarHandler.handle(reqSrc2, { line: 3, character: 14 });
 test(reqRes.items.length > 50, 'requires: completion returns many items');
 
-var ofRes = grammarHandler.handle(ofSrcCtx, { line: 3, character: 38 });
+var ofRes = grammarHandler.handle(ofSrcCtx, { line: 3, character: 37 });
 test(ofRes.items.length > 50, 'of: completion returns many items');
 
 var impSrc = "foam.CLASS({\n  name: 'X',\n  implements: ['']\n});";
@@ -1250,4 +1250,118 @@ section('Completion — the place in the model');
   has("foam.CLASS({\n  extends: 'foam.u2.Element',\n  name: 'NotLoaded',\n  tableColumns: [ '^' ]\n});", 'nodeName', 'a model not loaded has its parent\'s properties');
   has(head + "  imports: [ 'stack^' ]\n});", 'stack', 'imports: offers the names classes export');
   lacks(head + "  imports: [ 'stack?', '^' ]\n});", 'stack', 'and not the one already imported');
+
+  // A key that is retyped has its colon.
+  var insert = function(handler, src, label) {
+    var it = ask(handler, src).filter(function(i) { return i.label.replace(/: $/, '') === label; })[0];
+    return it && ( it.textEdit ? it.textEdit.newText : it.insertText );
+  };
+  var written = insert(ch, head + "  properties: [ { name: 'x', hi^: true } ]\n});", 'hidden');
+  test(written === 'hidden', 'a key with its colon gets no second one (' + written + ')');
+  written = insert(mh, head + "  requires: [ 'foam.parse.Suggestion' ],\n  methods: [ function f() { this.Suggestion.create({ te^: 1 }); } ]\n});", 'text');
+  test(written === 'text', 'nor does a key of an instantiation (' + written + ')');
+  written = insert(ch, "foam.POM({\n  na^: 'x'\n});", 'name');
+  test(written === 'name', 'nor a pom key (' + written + ')');
+  written = insert(ch, head + "  css: `\n    ^ {\n      colo^: red;\n    }\n  `\n});".replace('^ {', '& {'), 'color');
+  test(written === 'color', 'nor a CSS property (' + written + ')');
+
+  // Nothing is written against a string or a dotted name.
+  var none = function(src, why) { test(ask(mh, src).length === 0 && ask(ch, src).length === 0, why); };
+  none(head + "  extends: 'foam.u2.Element'^\n});", 'nothing after the quote of extends:');
+  none(head + "  properties: [ { class: 'String'^ } ]\n});", 'nothing after the quote of class:');
+  none("foam.CLASS({\n  name: 'abc' ^\n});", 'nor a space after it');
+  none(head + "  extends: foam.u2.Vie^\n});", 'nothing in a dotted name with no quote');
+  none(head + "  requires: [ 'foam.parse.Suggestion' ],\n  methods: [ function f() { this.Suggestion.create({ text: 'a'^ }); } ]\n});", 'nothing after a quote in an instantiation');
+
+  // An inner class is its own model.
+  var inner = function(body, more) {
+    return head + "  properties: [ 'outerOne' ],\n" + ( more || '' ) + "  classes: [ { name: 'Inner', " + body + " } ]\n});";
+  };
+  var exported = inner("properties: [ 'innerOne' ], exports: [ '^' ]");
+  has(exported, 'innerOne', 'exports: of an inner class lists its own members');
+  lacks(exported, 'outerOne', 'and not the outer model\'s');
+  has(inner("requires: [ 'foam.u2.tag.Imag^' ]", "  requires: [ 'foam.u2.tag.Image' ],\n"), 'foam.u2.tag.Image', 'an inner class can require what the outer one does');
+  has(inner("extends: 'foam.lang.String', properties: [ { name: 'trim', value: t^ } ]"), 'true', 'an inner class\'s parent says what a property is');
+
+  // A nested object is not the axiom around it.
+  var args = head + "  methods: [ { name: 'm', args: [ { ^ } ] } ]\n});";
+  lacks(args, 'synchronized: ', 'an argument is no method');
+  has(args, 'type: ', 'an argument takes the slots of its class');
+  test(labels(head + "  messages: [ { name: 'M', messageMap: { ^ } } ]\n});").length === 0, 'no keys of a message in messageMap:');
+  lacks(head + "  actions: [ { name: 'a', buttonConfig: { ^ } } ]\n});", 'isEnabled: ', 'no keys of an action in buttonConfig:');
+  var types = labels(head + "  methods: [ { name: 'm', args: [ { class: '^' } ] } ]\n});");
+  test(types[0] === 'String' && types.indexOf('Boolean') !== -1, 'class: of an argument lists property types first (' + types.slice(0, 3) + ')');
+
+  // A written class answers in a function.
+  has(head + "  methods: [ function f() { this.tag({ class: 'foam.u2.ActionView', buttonStyle: '^' }); } ]\n});", 'PRIMARY', 'a view spec in a method has enum values');
+  has(head + "  methods: [ function f() { this.tag({ class: 'foam.u2.ActionView', isDestructive: ^ }); } ]\n});", 'true', 'and booleans');
+
+  // Auto-require where only a comment says requires:.
+  var req = ask(mh, head + "  // requires: none yet\n  methods: [ function f() { this.SegmentedTa^; } ]\n});");
+  test(req.some(function(i) { return i.label === 'SegmentedTabs'; }), 'the word requires: in a comment does not stop the offer');
+
+  // A relationship's id is no class.
+  var rel = "foam.RELATIONSHIP({\n  package: 'foam.core.auth', sourceModel: 'foam.core.auth.User', targetModel: 'foam.core.auth.User',\n  forwardName: 'friends', inverseName: 'friendOf', cardinality: '*:*',\n  ";
+  var relId = require('../lib/read/declarations').declarations(require('../lib/read/tree').parse(rel + "});").tree, rel + "});")[0].id;
+  var threw = null;
+  try { [ 'ids', 'tableColumns', 'exports' ].forEach(function(k) { labels(rel + k + ": [ '^' ]\n});"); }); index.getProperties(relId); }
+  catch ( e ) { threw = e.message; }
+  test(threw === null, 'names in a relationship do not throw (' + threw + ')');
+  var shipped;
+  index.getAllClassIds().some(function(id) {
+    var c = index.getClass(id);
+    if ( ! c || c.getAxiomsByClass ) return false;
+    shipped = id;
+    return true;
+  });
+  var guarded = null;
+  try { index.getProperties(shipped); index.getMethods(shipped); index.getActions(shipped); index.getPropertyInfo(shipped, 'x'); }
+  catch ( e ) { guarded = e.message; }
+  test(index.classExists(shipped) && guarded === null, 'an id that is no class has no members (' + shipped + ' ' + guarded + ')');
+
+  // Own members first, private names last.
+  var names = labels("foam.CLASS({\n  extends: 'foam.u2.Element',\n  name: 'NotLoaded2',\n  properties: [ 'zzOwn' ],\n  exports: [ '^' ]\n});");
+  test(names[0] === 'zzOwn' && /_$/.test(names[names.length - 1]) && ! /_$/.test(names[1]), 'exports: the model\'s own first, names ending in _ last (' + names.slice(0, 2) + ')');
+
+  // A save drops what completion kept.
+  index.cache_.completionUsage = { counts: {}, slots: {}, exports: new Map(), imports: {} };
+  index.invalidate('foam.parse.Suggestion');
+  has(head + "  imports: [ 'stack^' ]\n});", 'stack', 'invalidate() drops the names classes export');
+
+  // The list's cap and order.
+  var long = ch.handle("foam.CLASS({\n  requires: [ '' ]\n});", { line: 1, character: 15 }, 'file:///nowhere/place/Fix.js');
+  test(long.items.length === 200 && long.isIncomplete === true, 'a long class list is capped and said incomplete (' + long.items.length + ' ' + long.isIncomplete + ')');
+  var spec = labels("foam.CLASS({\n  package: 'foam.lang',\n  properties: [ { name: 'v', view: { class: '^' } } ]\n});");
+  test(foam.u2.Element.isSubClass(foam.maybeLookup(spec[0])), 'class: in a view spec offers a view first (' + spec[0] + ')');
+  has(head + "  properties: [ 'own' ],\n  sections: [ { name: 's', properties: [ '^' ] } ]\n});", 'own', 'a section lists the model\'s properties');
+  has(head + "  javaImports: [ 'foam.core.auth.Use^' ]\n});", 'foam.core.auth.User', 'javaImports: lists classes');
+  has(head + "  properties: [ 'own' ],\n  ids: [ '^' ]\n});", 'own', 'ids: lists the model\'s properties');
+
+  // Taking the preselected item breaks no file that parsed: each key retyped, and each
+  // closing quote, of a few of foam3's models.
+  var tree = require('../lib/read/tree'), broke = [], taken = 0;
+  [ 'foam.u2.CitationView', 'foam.core.auth.User', 'foam.dao.ManyToManyRelationshipDAO' ].forEach(function(id) {
+    var text = require('fs').readFileSync(index.getFilePath(id), 'utf8'), spots = [], stack = [ tree.parse(text).tree ];
+    while ( stack.length ) {
+      var n = stack.pop();
+      if ( n.type === 'Property' && ! n.shorthand && n.key.type === 'Identifier' && n.key.name.length > 2 ) spots.push({ a: n.key.start + 2, b: n.key.end });
+      if ( n.type === 'Literal' && typeof n.value === 'string' && /['"]/.test(text[n.start]) ) spots.push({ a: n.end, b: n.end });
+      stack.push.apply(stack, tree.children(n));
+    }
+    var step = Math.ceil(spots.length / 20);
+    spots.filter(function(s, i) { return i % step === 0; }).forEach(function(s) {
+      var src = text.slice(0, s.a) + text.slice(s.b), before = src.slice(0, s.a).split('\n');
+      var at = { line: before.length - 1, character: before[before.length - 1].length };
+      var items = mh.handle(src, at, 'file:///nowhere/place/Fix.js').items;
+      if ( ! items.length ) items = ch.handle(src, at, 'file:///nowhere/place/Fix.js').items;
+      var it = items.filter(function(i) { return i.preselect; })[0];
+      if ( ! it ) return;
+      taken++;
+      var from = s.a;
+      while ( /[\w$]/.test(src.charAt(from - 1)) ) from--;
+      var out = src.slice(0, from) + ( it.textEdit ? it.textEdit.newText : it.insertText ) + src.slice(s.a);
+      if ( tree.parse(out).broken ) broke.push(id + ' ' + out.slice(Math.max(0, from - 20), from + 20));
+    });
+  });
+  test(taken > 10 && ! broke.length, 'taking the preselected key breaks no file (' + taken + ' taken: ' + broke.slice(0, 2) + ')');
 })();
