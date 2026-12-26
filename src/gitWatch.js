@@ -4,9 +4,9 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
-// Whether git has moved HEAD to another commit since now: a checkout, pull,
-// merge, reset or rebase, but not a plain commit. stash, restore and
-// `checkout -- <path>` change files without moving HEAD and are not seen.
+// Whether git has moved files since now: a checkout, pull, merge, reset, rebase
+// or stash, but not a plain commit. stash pop, restore, `checkout -- <path>`,
+// `merge --squash` and `cherry-pick -n` leave no reflog line and are not seen.
 // HEAD's text alone does not say (a pull leaves "ref: refs/heads/main" as it
 // is), its reflog does.
 
@@ -36,7 +36,8 @@ function stamp(p) {
 // A reflog line is "<old> <new> <who> <time> <zone>\t<action>: <message>".
 function movesFiles(line) {
   var shas = line.split(' ', 2);
-  if ( shas[0] === shas[1] ) return false;
+  // A reset to HEAD keeps the sha and can rewrite every file.
+  if ( shas[0] === shas[1] && ! /\treset:/.test(line) ) return false;
   return ! /\tcommit( \((amend|initial)\))?:/.test(line);
 }
 

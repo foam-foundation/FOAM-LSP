@@ -1091,6 +1091,59 @@ var freshDone = resendDone.then(async function() {
   }
 });
 
+section('resident daemon — what listen and the server start');
+(function() {
+  var path = require('path'), os = require('os'), cp = require('child_process');
+  var dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lsp-listen-')));
+  // listen with the worker and the server stubbed: the worker's tick is a tenth of the limit.
+  var script = "var w = require('worker_threads'), every;" +
+    "w.Worker = function(code, o) { every = o.workerData.every; return { unref: function() {} }; };" +
+    "var p = require.resolve(" + JSON.stringify(path.join(__dirname, '..', 'src', 'server.js')) + ");" +
+    "require.cache[p] = { id: p, filename: p, loaded: true, exports: { start: function() { return { stop: function() {} }; } } };" +
+    "globalThis.__foamLSPIndex__ = { snapshotRegistered: function() {} };" +
+    "require(" + JSON.stringify(require.resolve('../src/daemon')) + ").listen(process.argv[1]);" +
+    "process.stdout.write(String(every), function() { process.exit(0); });";
+  var limit = function(wait) {
+    var env = Object.assign({}, process.env, { FOAM_LSP_REQUEST_TIMEOUT_MS: wait });
+    return cp.spawnSync(process.execPath, [ '-e', script, path.join(dir, 's.sock') ], { env: env, timeout: 20000, encoding: 'utf8' }).stdout;
+  };
+  try {
+    var plain = limit(''), longer = limit('600000');
+    test(plain === '60000' && longer === '120000', 'listen ends a stuck daemon after 10 minutes, or twice a longer request limit (' + plain + ', ' + longer + ')');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+
+  var gitPath = require.resolve('../src/gitWatch'), was = require.cache[gitPath], watched = null;
+  var exitOn = process.env.FOAM_LSP_EXIT_ON_HEAD_CHANGE, rootsWere = globalThis.__foamLSPRoots__;
+  require.cache[gitPath] = { id: gitPath, filename: gitPath, loaded: true,
+    exports: function(roots) { watched = roots; return function() { return null; }; } };
+  try {
+    process.env.FOAM_LSP_EXIT_ON_HEAD_CHANGE = '1';
+    globalThis.__foamLSPRoots__ = { project: '/a', foam3: '/b' };
+    var PassThrough = require('stream').PassThrough;
+    require('../src/server').start({ input: new PassThrough(), output: new PassThrough(), quit: function() {} }).stop();
+    test(String(watched) === '/a,/b', 'the server watches the project\'s repository and foam3\'s (got ' + watched + ')');
+  } finally {
+    if ( was ) require.cache[gitPath] = was; else delete require.cache[gitPath];
+    if ( exitOn === undefined ) delete process.env.FOAM_LSP_EXIT_ON_HEAD_CHANGE; else process.env.FOAM_LSP_EXIT_ON_HEAD_CHANGE = exitOn;
+    globalThis.__foamLSPRoots__ = rootsWere;
+  }
+})();
+
+// The bridge reads a failed request as an error only if it asks the server to answer one.
+{
+  var bridge = Object.create(mcp.FoamLSPClient.prototype), asked = null;
+  var noDaemon = process.env.FOAM_LSP_NO_DAEMON;
+  process.env.FOAM_LSP_NO_DAEMON = '1';
+  bridge.projectRoot = require('os').tmpdir();   // the folder must exist: a failed spawn has no child to kill
+  bridge._rejectReady = function() {};
+  bridge._onExit = function() {};
+  bridge._rawRequest = function(method, params) { if ( method === 'initialize' ) asked = params; return new Promise(function() {}); };
+  bridge.start();
+  if ( bridge.child ) bridge.child.kill();
+  if ( noDaemon === undefined ) delete process.env.FOAM_LSP_NO_DAEMON; else process.env.FOAM_LSP_NO_DAEMON = noDaemon;
+  test(!! ( asked && asked.initializationOptions && asked.initializationOptions.errorsAsErrors ), 'the MCP bridge asks for errors as errors');
+}
+
 section('gitWatch — which git commands move files');
 (function() {
   var os = require('os'), path = require('path'), cp = require('child_process');
@@ -1110,6 +1163,17 @@ section('gitWatch — which git commands move files');
     test(! main() && ! side(), 'and is reported once, to its own worktree only');
     write('d', wt); git('reset -q --hard HEAD~1', wt);
     test(!! side(), 'a reset in a linked worktree is seen through its own reflog');
+    // Lines written here as git writes them: a reset to HEAD, then an amended commit.
+    var reflog = function(from, to, action) { fs.appendFileSync(path.join(root, '.git', 'logs', 'HEAD'), from + ' ' + to + ' t <t@t> 1 +0000\t' + action + '\n'); };
+    var sha = cp.execSync('git rev-parse HEAD', { cwd: root }).toString().trim();
+    main();
+    reflog(sha, sha, 'reset: moving to HEAD');
+    test(!! main(), 'a reset to HEAD, which logs the same sha twice, moves files');
+    reflog(sha, sha.replace(/./g, 'a'), 'commit (amend): again');
+    test(! main(), 'an amended commit moves no files');
+    var both = watch([ root, wt ]);
+    write('e', wt); git('reset -q --hard HEAD~1', wt);
+    test(!! both(), 'a move in the second of two repositories is seen');
     git('config core.logAllRefUpdates false');
     fs.renameSync(path.join(root, '.git', 'logs'), path.join(root, '.git', 'logs-off'));
     var bare = watch([ root ]);
