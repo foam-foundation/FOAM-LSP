@@ -2983,19 +2983,44 @@ foam.CLASS({
       catch ( e ) { require('./logError').logLspError('build ' + id, e); return null; }
     },
 
-    function ownAxioms_(id, type) {
-      /** The axioms of this axiom class that a built class adds to its parent's. */
+    function ownAxioms_(id) {
+      /** The axioms that a built class adds to its parent's. */
       var cls = foam.__context__.__cache__[id];
       if ( ! cls || foam.Function.isInstance(cls) ) return [];   // not built: nothing installed yet
       // Not getOwnAxioms, which lists the inherited ones too: 0.1 ms a class, on 1,300 of them.
-      // By id: after a save of Relationship.js the installed ones are of the class it replaced.
-      return Object.keys(cls.axiomMap_).map(function(name) { return cls.axiomMap_[name]; }).
-        filter(function(a) { return a.cls_ && a.cls_.id === type; });
+      return Object.keys(cls.axiomMap_).map(function(name) { return cls.axiomMap_[name]; });
+    },
+
+    function unrelay_(cls) {
+      /**
+       * A built class subscribes to its parent's installAxiom (Boot.js buildClass), so
+       * the parent holds every copy ever built. FOAM keeps no handle to that
+       * subscription: the listener that publishes on this class is the one.
+       * Its inner classes and enums subscribed to their own parents the same way.
+       */
+      if ( ! cls || foam.Function.isInstance(cls) ) return;
+      var self = this;
+      Object.keys(cls.axiomMap_ || {}).forEach(function(name) {
+        var a = cls.axiomMap_[name], id = a.cls_ && a.cls_.id;
+        if ( id === 'foam.lang.InnerClass' || id === 'foam.lang.InnerEnum' ) self.unrelay_(cls[a.name]);
+      });
+      if ( ! Object.prototype.hasOwnProperty.call(cls, 'pubsub_') ) return;
+      var parent = Object.getPrototypeOf(cls), list = parent.pubsub_ && parent.pubsub_.private_.listeners;
+      var head = list && list.children && list.children.installAxiom, hit = false;
+      if ( ! head ) return;
+      var probe = cls.pubsub_.sub('lspProbe', function() { hit = true; });
+      for ( var n = head.next ; n ; n = n.next ) {
+        n.l(n.sub, 'lspProbe');
+        if ( hit ) { n.sub.detach(); break; }
+      }
+      probe.detach();
     },
 
     function dropClass_(id) {
       /** Takes a class out of FOAM's registry, with the inner classes it registered; true if it had any. */
-      var cache = foam.__context__.__cache__, inner = this.ownAxioms_(id, 'foam.lang.InnerClass');
+      var cache = foam.__context__.__cache__;
+      var inner = this.ownAxioms_(id).filter(function(a) { return a.cls_ && a.cls_.id === 'foam.lang.InnerClass'; });
+      this.unrelay_(cache[id]);
       inner.forEach(function(a) { delete cache[id + '.' + a.name]; });
       delete cache[id];
       return inner.length > 0;
@@ -3004,7 +3029,7 @@ foam.CLASS({
     function relationshipsOn_(id) {
       /** The relationship ends FOAM installed on a built class. */
       var out = [];
-      this.ownAxioms_(id, 'foam.dao.Relationship').forEach(function(r) {
+      this.ownAxioms_(id).forEach(function(r) {
         if ( r.sourceModel === id ) out.push({ id: id, relationship: r, done: 'sourceInitialized', init: 'initSource' });
         if ( r.targetModel === id ) out.push({ id: id, relationship: r, done: 'targetInitialized', init: 'initTarget' });
       });
