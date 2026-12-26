@@ -279,10 +279,19 @@ function start(opts) {
     // character, kind }. Returns the same shapes the cursor-driven LSP methods
     // return, so the MCP reuses one set of shapers for both addressing modes.
     var classId = info.classId;
-    // The registry holds nothing about a class only a .java file declares. "No
-    // subtypes" would read as an answer, so the name stays unresolved for these.
-    // Its definition lists every java class of that name.
-    if ( info.javaOnly ) return op === 'definition' || op === 'typeDefinition' ? info.javaOnly.map(locationOf) : null;
+    // Of a class only a .java file declares, the index knows the place and the super
+    // and subtypes; any other lookup stays unresolved, since an empty answer would read
+    // as one. The definition lists every java class of that name, so a name two of them
+    // share has no one hierarchy.
+    if ( info.notLoaded || info.refines ) {
+      if ( op === 'definition' || op === 'typeDefinition' ) return [ locationOf(info) ];
+      return { unresolved: classId + ( info.refines ? ' is a refinement, so only its definition is known: ask for ' + info.refines :
+        ' is declared but not loaded (a test, node or swift build file), so only its definition is known' ) };
+    }
+    if ( info.javaOnly ) {
+      if ( op === 'definition' || op === 'typeDefinition' ) return info.javaOnly.map(locationOf);
+      if ( info.javaOnly.length > 1 || ( op !== 'implementation' && op !== 'typeHierarchy' ) ) return null;
+    }
     switch ( op ) {
       case 'definition':
         return ( info.all || [ info ] ).map(locationOf);
@@ -356,25 +365,12 @@ function start(opts) {
         }
         return byNameResult(info, 'definition');
       }
-      case 'implementation': {
-        var targets = index.isInterface(classId) ?
-          index.getImplementors(classId) : index.getSubclasses(classId);
-        var locs = [];
-        for ( var i = 0 ; i < targets.length ; i++ ) {
-          var fp = index.getFilePath(targets[i]);
-          if ( ! fp ) continue;
-          var ln = index.getClassLine(targets[i]);
-          locs.push({ uri: 'file://' + fp,
-            range: { start: { line: ln, character: 0 }, end: { line: ln, character: 0 } } });
-        }
-        return locs;
-      }
+      case 'implementation':
+        return implementationHandler.locationsForClassId(classId);
       case 'typeHierarchy': {
-        var item = typeHierarchyHandler.itemFor_(classId);
-        return {
-          supertypes: item ? typeHierarchyHandler.supertypes(item) : [],
-          subtypes:   item ? typeHierarchyHandler.subtypes(item)   : []
-        };
+        // Not itemFor_: a class with no known file (one `proxy: true` makes) has subtypes too.
+        var item = { data: { classId: classId } };
+        return { supertypes: typeHierarchyHandler.supertypes(item), subtypes: typeHierarchyHandler.subtypes(item) };
       }
       case 'callHierarchy': {
         if ( ! info.memberName ) return { incoming: [], outgoing: [] };

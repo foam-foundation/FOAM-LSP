@@ -22,7 +22,7 @@ var fs = require('fs');
 var os = require('os');
 var path = require('path');
 
-var BASELINE = 52;
+var BASELINE = 48;
 
 function scanBareCatches(roots) {
   /** [ { path, line } ], line 1-based, for each catch whose block holds no

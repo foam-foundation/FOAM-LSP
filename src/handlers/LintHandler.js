@@ -339,8 +339,8 @@ foam.CLASS({
       var seen  = {};
       var out   = [];
       var queue = this.index.isInterface(targetId) ?
-        this.index.getImplementors(targetId).slice() :
-        this.index.getSubclasses(targetId).slice();
+        this.index.getImplementors(targetId) :
+        this.index.getSubclasses(targetId);
       while ( queue.length ) {
         var id = queue.shift();
         if ( seen[id] ) continue;
