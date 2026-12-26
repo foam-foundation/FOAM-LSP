@@ -25,6 +25,7 @@
 
 var fs    = require('fs');
 var path_ = require('path');
+var blobSha = require('../lib/manifest').blobSha;
 
 var BATCH       = 40;
 // How long a worker may take to boot or to parse one batch before it is killed.
@@ -160,12 +161,8 @@ function worker(paramsFile) {
       // stopped early returns fewer models than it has calls, and is left to
       // the LSP to eval itself.
       models: function(file, text) {
-        var calls = foam.parse.lsp.FileClassifier.create().significantCalls(text).filter(function(c) {
-          return c.name !== 'POM' && c.name !== 'SCRIPT';
-        });
         var rows = index.modelRows_(text);
-        if ( rows.length !== calls.length ) return null;
-        return rows;
+        return index.isWhole_(text, rows) ? rows : null;
       }
     };
     var handle = handlers[params.mode];
@@ -176,11 +173,13 @@ function worker(paramsFile) {
       msg.files.forEach(function(file) {
         try {
           var st   = fs.statSync(file);
-          var text = fs.readFileSync(file, 'utf8');
+          var buf  = fs.readFileSync(file);
+          var text = buf.toString('utf8');
           if ( params.mode === 'usage' && text.length > 2 * 1024 * 1024 ) return;
           var value = handle(file, text);
           // The row FoamIndex.diskCache_ stores for a file.
-          if ( value ) results[file] = { mtimeMs: st.mtimeMs, size: st.size, value: value };
+          // sha: the bytes parsed, which a shared cache keys by.
+          if ( value ) results[file] = { mtimeMs: st.mtimeMs, size: st.size, sha: blobSha(buf), value: value };
         } catch (e) { skipped++; /* left out: the caller parses it itself */ }
       });
       process.send({ results: results, skipped: skipped });
