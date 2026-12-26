@@ -206,7 +206,6 @@ foam.CLASS({
           if ( c.property.name === 'create' && owner.cls ) return { inst: owner.cls };
           return owner.inst && /^(f?clone|copyFrom)$/.test(c.property.name) ? owner : null;
         }
-        case 'AssignmentExpression': return this.typeOf_(expr.right, path, seen);
       }
       return null;
     },

@@ -264,7 +264,6 @@ foam.CLASS({
       var prop = cls && cls.getAxiomByName(name);
       var of;
       if ( prop && foam.lang.Property.isInstance(prop) ) {
-        if ( foam.dao.DAOProperty && foam.dao.DAOProperty.isInstance(prop) ) return { inst: 'foam.dao.DAO' };
         if ( foam.lang.FObjectArray.isInstance(prop) || foam.lang.Reference.isInstance(prop) || foam.lang.Class.isInstance(prop) ) return null;
         of = prop.of && ( typeof prop.of === 'string' ? prop.of : prop.of.id );
       } else if ( m.state === 'yes' ) {

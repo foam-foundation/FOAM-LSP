@@ -1232,6 +1232,10 @@ section('DefinitionHandler — what a name means where it stands');
   var deep = "foam.CLASS({ extends: 'foam.lang.FObject', x: " + '['.repeat(20000) + ']'.repeat(20000) + ' });';
   is(go(deep, 'foam.lang.FObject', 10), 'foam/lang/FObject.js', 'foam.', 'a file nested too deep for the parser is still answered');
 
+  var unbound = "foam.CLASS({\n  package: 'foam.core.auth', name: 'User',\n  methods: [ function f(o) { o.firstName; o.then(function() { var self = this; self.lastName; }); } ]\n});";
+  test(go(unbound, 'o.firstName', 2) === null, "no answer for an unknown receiver, though the class has a member of that name");
+  is(go(unbound, 'self.lastName', 5), 'foam/core/auth/User.js', "name: 'lastName'", 'a self that nothing fixes falls back as this does');
+
   var expr = "foam.CLASS({\n  package: 'x', name: 'E',\n  implements: [ 'foam.mlang.Expr' ],\n  methods: [ function f() { this.toString(); } ]\n});";
   is(go(expr, 'this.toString', 5), 'foam/lang/FObject.js', 'toString',
     'of two declarations of a method, the one whose text runs');
