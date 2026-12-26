@@ -26,14 +26,27 @@ var model = function(name, body) { return "foam.CLASS({\n  package: 'test.refs',
 
 refsFile('Base.js', model('Base', "  properties: [ 'title', 'firstName' ],\n  methods: [ function doIt() {} ]"));
 refsFile('Sub.js', model('Sub', "  extends: 'test.refs.Base',\n  properties: [\n    { class: 'String', name: 'other', expression: function(title) { return title; } }\n  ],\n  methods: [\n    function use() { this.title; this.doIt(); }\n  ]"));
-refsFile('Over.js', model('Over', "  extends: 'test.refs.Base',\n  methods: [ function doIt() { this.title = 'o'; }, function again() { this.doIt(); } ]"));
+refsFile('Over.js', model('Over', "  extends: 'test.refs.Base',\n  methods: [\n    function doIt() { this.title = 'o'; },\n    function again() { this.doIt(); } ]"));
 refsFile('Unrelated.js', model('Unrelated', "  properties: [ 'title' ],\n  methods: [ function doIt() { this.title; this.doIt(); } ]"));
 refsFile('User.js', model('User', "  requires: [ 'test.refs.Base as Root' ],\n  tableColumns: [ 'title' ],\n  methods: [\n    function make(x) {\n      var r = this.Root.create({ title: 'a' });\n      r.doIt();\n      x.title;\n      foam.core.title.Name;\n    }\n  ]"));
 refsFile('Server.js', model('Server', "  javaImports: [ 'test.refs.Base' ],\n  methods: [\n    { name: 'run', args: 'Base b', javaCode: `b.setTitle(b.getTitle()); b.doIt(); String n = b.getFirstName(); Object k = Base.FIRST_NAME;` }\n  ]"));
 refsFile('Hand.java', 'package test.refs;\npublic class Hand {\n  void go(Base b) { b.doIt(); }\n}\n');
 
+refsFile('Short.js', model('Short', "  extends: 'Base',\n  properties: [\n    { class: 'FObjectProperty',\n      of: 'Base', name: 'held' },\n    { name: 'many',\n      type: 'Base[]' }\n  ],\n  methods: [\n    { name: 'take', args: 'Base b, Int n' }\n  ]"));
+refsFile('Number.js', model('Number', "  extends: 'Int',\n  properties: [ { name: 'text',\n    javaType: 'String' } ]"));
+refsFile('Elsewhere.js', "foam.CLASS({\n  package: 'test.other',\n  name: 'Elsewhere',\n  properties: [ { class: 'FObjectProperty', of: 'Base', name: 'held' } ]\n});\n");
+refsFile('Imports.js', "foam.CLASS({\n  package: 'test.other',\n  name: 'Imports',\n  javaImports: [ 'test.refs.Base' ],\n  properties: [ { name: 'held',\n    javaType: 'Base' } ]\n});\n");
+refsFile('Exports.js', model('Exports', "  extends: 'test.refs.Base',\n  exports: [ 'doIt as go' ]"));
+refsFile('Lone.js', model('Lone', "  properties: [ 'lonely' ],\n  methods: [ function go(x) { x.lonely; } ]"));
+refsFile('Gen.js', model('Gen', "  javaImports: [ 'test.refs.Base' ],\n  methods: [\n    function build(cls) {\n      cls.methods.push(foam.java.Method.create({ name: 'x', args: 'Base b',\n        body: `b.doIt();` }));\n      cls.extras.push(foam.java.Code.create({\n        data: `void y(Base z) { z.doIt(); }` }));\n    }\n  ]"));
+refsFile('Outer.js', model('Outer', "  classes: [\n    { name: 'Inner', methods: [ function run() { test.refs.Base.create().doIt(); } ] }\n  ]"));
+
+fsR.mkdirSync(pathR.join(refsDir, 'test', 'refs'), { recursive: true });
+refsFile('test/refs/Maker.java', 'package test.refs;\npublic class Maker {\n}\n');
+refsFile('test/refs/Made.js', model('Made', "  javaImports: [ 'test.refs.Maker' ],\n  methods: [\n    { name: 'go', javaCode: `new Maker().make().doIt();` }\n  ]"));
+
 var refsPom = refsFile('pom.js', "foam.POM({\n  name: 'refs',\n  files: [ " +
-  [ 'Base', 'Sub', 'Over', 'Unrelated', 'User', 'Server' ].map(function(n) { return "{ name: '" + n + "', flags: 'js' }"; }).join(', ') + " ]\n});\n");
+  [ 'Base', 'Sub', 'Over', 'Unrelated', 'User', 'Server', 'Short', 'Number', 'Elsewhere', 'Imports', 'Exports', 'Lone', 'Gen', 'Outer', 'test/refs/Made' ].map(function(n) { return "{ name: '" + n + "', flags: 'js' }"; }).join(', ') + " ],\n  javaFiles: [ { name: 'test/refs/Maker' } ]\n});\n");
 
 var refsOf = function(symbol, context) {
   var handler = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: cache });
@@ -89,6 +102,96 @@ module.exports.done = (async function() {
     test(doIt.indexOf(lineOf('Over.js', 'this.doIt()')) !== -1, "references: a call on a subclass's override counts for the method");
     var over = placesOf(await refsOf({ id: 'test.refs.Over', member: 'doIt' }, { includeDeclaration: false }));
     test(over.indexOf(lineOf('Sub.js', 'this.doIt()')) === -1, 'references: asked of an override, the calls on another subclass are left out');
+
+    // A class written by its short name, as FOAM reads the key.
+    var base = placesOf(await refsOf({ id: 'test.refs.Base' }, { includeDeclaration: false }));
+    var lines = function(list, wanted) { return wanted.filter(function(p) { return list.indexOf(p) === -1; }).join(' '); };
+    var short = [ "extends: 'Base'", "of: 'Base'", "type: 'Base[]'", "args: 'Base b" ].map(function(n) { return lineOf('Short.js', n); })
+      .concat(lineOf('Imports.js', "javaType: 'Base'"));
+    test(! lines(base, short), 'references: extends, of, type and args: name a class by its short name (missing ' + lines(base, short) + ')');
+    test(! base.some(function(p) { return p.indexOf('Elsewhere.js') === 0; }), 'references: a short name is not a class of another package');
+    var ints = placesOf(await refsOf({ id: 'foam.lang.Int' }, { includeDeclaration: false }));
+    test(ints.indexOf(lineOf('Number.js', "extends: 'Int'")) !== -1 && ints.indexOf(lineOf('Short.js', 'Int n')) !== -1,
+      "references: a foam.lang class by its short name in extends: and args: (got " + ints.filter(function(p) { return /^(Number|Short)/.test(p); }).join(' ') + ')');
+    var strings = placesOf(await refsOf({ id: 'foam.lang.String' }, { includeDeclaration: false }));
+    test(strings.indexOf(lineOf('Number.js', "javaType: 'String'")) === -1, "references: String of javaType: is Java's");
+
+    var uses = placesOf(await refsOf({ id: 'test.refs.Base', member: 'doIt' }));
+    test(uses.indexOf(lineOf('Exports.js', "'doIt as go'")) !== -1, 'references: a name in exports: is a use');
+    test(uses.indexOf(lineOf('Over.js', 'function doIt')) !== -1 && ! uses.some(function(p) { return p.indexOf('Unrelated.js') === 0; }),
+      "references: a subclass's override is listed where it is declared");
+    test(uses.indexOf(lineOf('Gen.js', 'body:')) !== -1 && uses.indexOf(lineOf('Gen.js', 'data:')) !== -1,
+      'references: the body of foam.java.Method and the data of foam.java.Code are Java');
+
+    var lone = placesOf(await refsOf({ id: 'test.refs.Lone', member: 'lonely' }, { includeDeclaration: true }));
+    test(lone.indexOf(lineOf('Lone.js', 'x.lonely')) !== -1 && lone.length === 2,
+      'references: a declaration alone does not hide the unsure places (got ' + lone.join(' ') + ')');
+
+    // Open files with three lines the disk does not have.
+    var openRefs = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: cache });
+    openRefs.references.roots = [ refsDir ];
+    var held = new Map([ 'Base.js', 'Hand.java' ].map(function(n) {
+      return [ pathR.join(refsDir, n), '\n\n\n' + fsR.readFileSync(pathR.join(refsDir, n), 'utf8') ];
+    }));
+    held.set(pathR.join(refsDir, 'open.jrl'), 'p({"class":"foam.lang.Int","name":"a"})\n');
+    openRefs.references.openTexts = function() { return held; };
+    var moved = placesOf(await openRefs.referencesFor({ id: 'test.refs.Base', member: 'doIt' }));
+    var shifted = function(name, needle) { return name + ':' + ( Number(lineOf(name, needle).split(':')[1]) + 3 ); };
+    test(moved.indexOf(shifted('Base.js', 'function doIt')) !== -1 && moved.indexOf(lineOf('Base.js', 'function doIt')) === -1,
+      "references: a declaration is where the editor's text has it (got " + moved.filter(function(p) { return /^Base/.test(p); }).join(' ') + ')');
+    test(moved.indexOf(shifted('Hand.java', 'b.doIt()')) !== -1, "references: an open .java file is read from the editor's text");
+    test(placesOf(await openRefs.referencesFor({ id: 'foam.lang.Int' })).indexOf('open.jrl:1') !== -1,
+      "references: an open journal is read from the editor's text");
+
+    held.set(pathR.join(refsDir, 'test/refs/Maker.java'), 'package test.refs;\npublic class Maker {\n  Base make() { return null; }\n}\n');
+    test(placesOf(await openRefs.referencesFor({ id: 'test.refs.Base', member: 'doIt' })).indexOf('Made.js:' + lineOf('test/refs/Made.js', 'make().doIt()').split(':')[1]) !== -1,
+      "references: the members of another class are those of its open .java file");
+
+    var calls = foam.parse.lsp.handlers.CallHierarchyHandler.create({ index: index, cache: cache, references: openRefs.references });
+    held = new Map();
+    var callers = await calls.incomingCalls({ data: { classId: 'test.refs.Base', memberName: 'doIt' } });
+    var from = function(cls) { return callers.filter(function(c) { return c.from.detail === cls; }).map(function(c) { return placesOf([ c.from ])[0]; }).join(); };
+    test(from('test.refs.Hand') === lineOf('Hand.java', 'void go'), 'call hierarchy: a .java caller is in its file (got ' + from('test.refs.Hand') + ')');
+    test(from('test.refs.Outer.Inner') === lineOf('Outer.js', 'function run'),
+      'call hierarchy: a caller in an inner class is where the call is (got ' + from('test.refs.Outer.Inner') + ')');
+
+    // git does not search a submodule from the folder around it, nor a file it ignores.
+    var outer = fsR.realpathSync(fsR.mkdtempSync(pathR.join(require('os').tmpdir(), 'foam-lsp-sub-')));
+    try {
+      var gitIn = function(dir, args) {
+        require('child_process').execFileSync('git', [ '-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t' ].concat(args),
+          { env: require('../lib/manifest').gitEnv(), stdio: 'ignore' });
+      };
+      var sub = pathR.join(outer, 'sub');
+      fsR.mkdirSync(sub);
+      gitIn(outer, [ 'init', '-q' ]);
+      gitIn(sub, [ 'init', '-q' ]);
+      fsR.writeFileSync(pathR.join(sub, 'inside.js'), 'a.walrus();\n');
+      fsR.writeFileSync(pathR.join(sub, '.gitignore'), 'hidden.js\n');
+      fsR.writeFileSync(pathR.join(sub, 'hidden.js'), 'a.walrus();\n');
+      gitIn(sub, [ 'add', 'inside.js', '.gitignore' ]);
+      gitIn(sub, [ 'commit', '-q', '-m', 'x' ]);
+      gitIn(outer, [ 'add', 'sub' ]);
+      var words = require('../lib/candidates');
+      var inSub = async function() { return ( await words.find([ outer ], [ 'walrus' ]) ).map(function(f) { return pathR.basename(f); }).join(); };
+      var asked1 = await inSub();
+      await within(words.prepare(outer));
+      await within(words.prepare(sub));
+      var asked2 = await inSub();
+      test(asked1 === 'inside.js' && asked2 === 'inside.js', 'candidates: a submodule is searched (got ' + asked1 + ' / ' + asked2 + ')');
+      var hidden = await words.ignored([ outer ], [ pathR.join(sub, 'hidden.js'), pathR.join(sub, 'inside.js'), pathR.join(outer, 'gone.js') ]);
+      test(hidden.join() === pathR.join(sub, 'hidden.js'), 'candidates: the listed files git ignores (got ' + hidden.join() + ')');
+
+      var listing = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: cache }).references;
+      listing.roots = [ outer ];
+      listing.listed_ = function() { return [ pathR.join(sub, 'hidden.js') ]; };
+      var walrus = await listing.find({ id: 'test.refs.Base', member: 'walrus' });
+      test(walrus.unsure.some(function(r) { return pathR.basename(r.path) === 'hidden.js'; }), 'references: an ignored file a pom lists is read');
+      var all = foam.parse.lsp.References.create({ index: index }).listed_().map(function(f) { return pathR.basename(f); });
+      test(all.indexOf('Short.js') !== -1 && all.some(function(f) { return /\.java$/.test(f); }), 'references: the files the poms list, .js and .java');
+    } finally {
+      fsR.rmSync(outer, { recursive: true, force: true });
+    }
 
     // A git folder, asked again once its words are read.
     var repo = fsR.realpathSync(fsR.mkdtempSync(pathR.join(require('os').tmpdir(), 'foam-lsp-words-')));

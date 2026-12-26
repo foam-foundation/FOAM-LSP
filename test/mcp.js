@@ -867,12 +867,31 @@ foam.CLASS({
 
 // A references answer to another question than the one asked says so.
 {
-  var noteStub = { request: async function() { return { note: 'class references follow', locations: [
+  var seen = [];
+  var stale = {
+    syncFiles: async function() { seen.push('sync'); },
+    request: async function(method) {
+      seen.push(method);
+      if ( method === 'foam/byName' ) return seen.indexOf('call') === -1 ?
+        { locations: [], unsure: [ { uri: 'file://' + ROOT + '/b.js', why: 'receiver unknown', range: { start: { line: 4, character: 0 }, end: { line: 4, character: 1 } } } ] } : { incoming: [], outgoing: [] };
+      return null;
+    }
+  };
+  var staleDone = mcp.callTool(stale, ROOT, 'foam_references', { symbol: 'a.B.c' }).then(function(out) {
+    test(seen[0] === 'sync', 'foam_references: open documents are brought up to date first (got ' + seen.join() + ')');
+    test(/receiver unknown/.test(out) && /b\.js:4/.test(out), 'foam_references: the unsure places are listed: ' + out);
+    seen.length = 0;
+    seen.push('call');
+    return mcp.callTool(stale, ROOT, 'foam_call_hierarchy', { symbol: 'a.B.c' });
+  }).then(function() {
+    test(seen[1] === 'sync', 'foam_call_hierarchy: open documents are brought up to date first (got ' + seen.join() + ')');
+  }, function(e) { test(false, 'open documents test threw: ' + e.message); });
+  var noteStub = { syncFiles: async function() {}, request: async function() { return { note: 'class references follow', locations: [
     { uri: 'file://' + ROOT + '/a.js', range: { start: { line: 1, character: 0 }, end: { line: 1, character: 0 } } } ] }; } };
   var noteDone = mcp.callTool(noteStub, ROOT, 'foam_references', { symbol: 'a.B.c' })
     .then(function(out) { test(/^class references follow\na\.js:/.test(out), 'foam_references: the note comes first: ' + out); },
           function(e) { test(false, 'foam_references note threw: ' + e.message); });
-  lintSyncDone = Promise.all([ lintSyncDone, noteDone ]);
+  lintSyncDone = Promise.all([ lintSyncDone, noteDone, staleDone ]);
 }
 
 module.exports = { done: lintSyncDone };

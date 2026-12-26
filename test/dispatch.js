@@ -218,6 +218,20 @@ module.exports.done = (async function() {
     'definition answers in a .java file (got ' + JSON.stringify(defJava.result) + ')');
 
   // Unknown method: -32601, the JSON-RPC method-not-found contract.
+  // References read the open documents, named by their real paths.
+  var link = path.join(root, 'link'), real = path.join(root, 'held');
+  fs.mkdirSync(real);
+  fs.writeFileSync(path.join(real, 'Held.js'), '');
+  fs.symlinkSync(real, link);
+  var HELD = 'file://' + path.join(link, 'Held.js');
+  send('textDocument/didOpen', { textDocument: { uri: HELD, languageId: 'javascript', version: 1,
+    text: "foam.CLASS({\n  package: 'd',\n  name: 'Held',\n  extends: 'foam.u2.tag.Image'\n});\n" } });
+  var refs = await request('textDocument/references', { textDocument: { uri: HELD },
+    position: { line: 3, character: 22 }, context: { includeDeclaration: false } });
+  var mine = ( refs.result || [] ).filter(function(l) { return /Held\.js$/.test(l.uri); });
+  test(mine.length === 1 && mine[0].uri === 'file://' + fs.realpathSync(path.join(real, 'Held.js')),
+    'references list the unsaved text of an open document, once (got ' + JSON.stringify(mine) + ')');
+
   var unknown = await request('foam/noSuchMethod', {});
   test(!! unknown.error && unknown.error.code === -32601,
     'unknown request method answers -32601');
