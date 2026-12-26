@@ -544,7 +544,7 @@ function start(opts) {
     // Re-analyze closed-but-affected files so the Problems panel stays
     // coherent. Debounced so burst-saves coalesce.
     if ( affectedPaths.length > 0 ) {
-      scheduleAffectedReanalyze(affectedPaths, uri);
+      scheduleAffectedReanalyze(affectedPaths);
     }
   }
 
@@ -578,39 +578,39 @@ function start(opts) {
     }
   }
 
-  var affectedReanalyzeTimer_ = null;
-  var pendingAffectedPaths_ = {};
-  function scheduleAffectedReanalyze(paths, skipUri) {
+  var affectedReanalyzeTimer_ = null, affectedReanalyzeTurn_ = null;
+  var pendingAffectedPaths_ = new Set();
+  function scheduleAffectedReanalyze(paths) {
     /**
-     * Debounced, targeted re-analysis: scans ONLY the file paths supplied
-     * by getAffectedFiles. Burst-saves merge their path sets rather than
-     * each triggering a full workspace scan.
+     * Re-diagnoses the closed files in `paths`, one per event-loop turn, so that
+     * requests are answered in between: a widely used class has about a thousand.
+     * A save during the run waits its 500 ms and joins what is left.
      */
-    paths.forEach(function(p) { pendingAffectedPaths_[p] = true; });
-    if ( affectedReanalyzeTimer_ ) clearTimeout(affectedReanalyzeTimer_);
-    affectedReanalyzeTimer_ = setTimeout(function() {
-      affectedReanalyzeTimer_ = null;
-      var batch = Object.keys(pendingAffectedPaths_);
-      pendingAffectedPaths_ = {};
-      try {
-        var results = workspaceAnalyzer.analyzeFiles(batch);
-        for ( var uri in results.fileResults ) {
-          // Skip the saved file and any open file — they've already been
-          // pushed from the open-doc loop with live buffer contents.
-          if ( uri === skipUri ) continue;
-          if ( documents[uri] ) continue;
-          notify('textDocument/publishDiagnostics', {
-            uri: uri,
-            diagnostics: results.fileResults[uri]
-          });
-        }
-        console.error('[LSP] affected reanalyze: ' +
-          results.filesScanned + ' scanned, ' +
-          results.filesWithIssues + ' with issues');
-      } catch ( e ) {
-        console.error('[LSP] affected reanalyze error: ' + e.message);
+    paths.forEach(function(p) { pendingAffectedPaths_.add(p); });
+    clearTimeout(affectedReanalyzeTimer_);
+    clearImmediate(affectedReanalyzeTurn_);
+    var scanned = 0, withIssues = 0;
+    function next() {
+      var p = pendingAffectedPaths_.values().next().value, uri = 'file://' + p;
+      if ( ! p ) {
+        console.error('[LSP] affected reanalyze: ' + scanned + ' scanned, ' + withIssues + ' with issues');
+        return;
       }
-    }, 500);
+      pendingAffectedPaths_.delete(p);
+      // An open file got its diagnostics at the save, from the editor's text.
+      if ( ! documents[uri] ) {
+        try {
+          var results = workspaceAnalyzer.analyzeFiles([ p ]);
+          scanned    += results.filesScanned;
+          withIssues += results.filesWithIssues;
+          if ( results.fileResults[uri] ) notify('textDocument/publishDiagnostics', { uri: uri, diagnostics: results.fileResults[uri] });
+        } catch ( e ) {
+          require('./logError').logLspError('affected reanalyze of ' + p, e);
+        }
+      }
+      affectedReanalyzeTurn_ = setImmediate(next);
+    }
+    affectedReanalyzeTimer_ = setTimeout(next, 500);
   }
 
   // === Message Dispatch ===
@@ -1508,6 +1508,7 @@ function start(opts) {
   function stop() {
     clearInterval(clientWatchTimer);
     clearTimeout(affectedReanalyzeTimer_);
+    clearImmediate(affectedReanalyzeTurn_);
     var i = ftcLine.indexOf(ftcTurn);
     if ( i === -1 ) return;
     ftcLine.splice(i, 1);

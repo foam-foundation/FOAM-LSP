@@ -1463,6 +1463,65 @@ module.exports.done = h.withServerLane(async function() {
   }
 });
 
+// The recheck of the files a save touches leaves the event loop between two files:
+// a request that arrives during the first is answered before the second.
+module.exports.done = Promise.all([ module.exports.done, h.withServerLane(async function() {
+  section('server.js — requests are answered while the affected files are checked');
+  var PassThrough = require('stream').PassThrough;
+  var dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'flsp-slices-')));
+  var paths = [ 'Saved', 'One', 'Open', 'Two', 'Three' ].map(function(n) { return path.join(dir, n + '.js'); });
+  paths.forEach(function(p) {
+    fs.writeFileSync(p, "foam.CLASS({ package: 'test.slices', name: '" + path.basename(p, '.js') + "' });\n");
+  });
+  var uriOf = function(i) { return 'file://' + paths[i]; };
+  var input = new PassThrough(), output = new PassThrough(), got = '', events = [], server;
+  var analyzer = foam.parse.lsp.handlers.WorkspaceAnalyzer.prototype, indexProto = foam.parse.lsp.FoamIndex.prototype;
+  var realAnalyze = analyzer.analyzeFiles, realAffected = indexProto.getAffectedFiles;
+  var send = function(msg) {
+    var json = JSON.stringify(Object.assign({ jsonrpc: '2.0' }, msg));
+    input.write('Content-Length: ' + Buffer.byteLength(json) + '\r\n\r\n' + json);
+  };
+  var open = function(i) {
+    send({ method: 'textDocument/didOpen', params: {
+      textDocument: { uri: uriOf(i), languageId: 'javascript', version: 1, text: fs.readFileSync(paths[i], 'utf8') } } });
+  };
+  try {
+    await new Promise(function(resolve, reject) {
+      var limit = setTimeout(function() { reject(new Error('no end after ' + events.join())); }, 150000);
+      indexProto.getAffectedFiles = function() { return paths; };
+      analyzer.analyzeFiles = function(batch) {
+        events.push(batch.map(function(p) { return path.basename(p, '.js'); }).join('+'));
+        // In a turn of its own, as a real request comes: this stream delivers inside the write.
+        if ( events.length === 1 ) setImmediate(function() {
+          send({ id: 77, method: 'textDocument/hover', params: { textDocument: { uri: uriOf(2) }, position: { line: 0, character: 0 } } });
+        });
+        if ( /Three/.test(events[events.length - 1]) ) { clearTimeout(limit); setTimeout(resolve, 100); }
+        return realAnalyze.call(this, batch);
+      };
+      output.on('data', function(c) {
+        got += c;
+        if ( /"id":77\b/.test(got) && events.indexOf('answer') === -1 ) events.push('answer');
+      });
+      server = require('../src/server').start({ input: input, output: output, quit: function() {} });
+      send({ id: 1, method: 'initialize', params: { rootUri: 'file://' + dir, capabilities: {} } });
+      open(0);
+      open(2);
+      send({ method: 'textDocument/didSave', params: { textDocument: { uri: uriOf(0) } } });
+    });
+    test(events.indexOf('answer') > 0 && events.indexOf('answer') < events.indexOf('Two'),
+      'a request sent during the check of one file is answered before the next (' + events.join() + ')');
+    test(events.filter(function(e) { return e !== 'answer'; }).join() === 'One,Two,Three', 'an open file, the saved one too, is not checked again');
+    test(got.indexOf('"uri":"' + uriOf(4) + '"') !== -1, 'each checked file gets its diagnostics');
+  } catch ( e ) {
+    test(false, 'affected files lane threw: ' + ( e && e.stack ? e.stack : e ));
+  } finally {
+    analyzer.analyzeFiles = realAnalyze;
+    indexProto.getAffectedFiles = realAffected;
+    if ( server ) server.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}) ]);
+
 section('Diagnostics: no warning for what cannot be known');
 (function() {
   var os = require('os');
