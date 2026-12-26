@@ -114,13 +114,23 @@ module.exports.done = (async function() {
       fsR.rmSync(repo, { recursive: true, force: true });
     }
 
-    // What every file declares is read in turns, and a file saved meanwhile is read again.
+    // What every file declares is read in turns, and a file saved meanwhile is read too.
     var fresh = foam.parse.lsp.FoamIndex.create();
     var reading = fresh.readDeclarationsInTurns();
-    test(fresh.declFiles_ === undefined || fresh.declFiles_ === null, 'declarations: nothing is set before every file is read');
+    test(! fresh.declFiles_, 'declarations: nothing is set before every file is read');
+    fresh.reindexPath(refsFile('Late.js', model('Late', '')));
     await reading;
     test(Object.keys(fresh.declarations_().classes).length > 1000 && !! fresh.declaredClass('foam.lang.FObject'),
       'declarations: read in turns they hold the classes of the project');
+    test(!! fresh.declaredClass('test.refs.Late'), 'declarations: a file saved while the others are read is not missed');
+
+    // The text of a class's file is kept, until the file changes.
+    var binder = foam.parse.lsp.JavaBinder.create({ index: index });
+    var kept = refsFile('Kept.js', model('Kept', ''));
+    var before = binder.textOf_(binder.world.file(kept));
+    refsFile('Kept.js', model('Kept', "  properties: [ 'later' ]"));
+    test(before.indexOf('later') === -1 && binder.textOf_(binder.world.file(kept)).indexOf('later') !== -1,
+      "references: a saved file's text is read again");
 
     var klass = placesOf(await refsOf({ id: 'test.refs.Base' }, { includeDeclaration: false }));
     test([ lineOf('Sub.js', 'extends:'), lineOf('User.js', 'as Root'), lineOf('User.js', 'this.Root.create'), lineOf('Server.js', 'javaImports') ]
