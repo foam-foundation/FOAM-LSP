@@ -77,6 +77,8 @@ foam.CLASS({
       var impls = this.index.getImplementors(classId);
       var reqs  = this.index.getRequirers(classId);
       var ofs   = this.index.getOfUsers(classId);
+      // A foam.lang class is also written by its short name: `class: 'Int'`.
+      var names = this.index.registeredNamesOf(classId);
       for ( var i = 0 ; i < subs.length ; i++ )   add(subs[i]);
       for ( var i = 0 ; i < impls.length ; i++ )  add(impls[i]);
       for ( var i = 0 ; i < reqs.length ; i++ )   add(reqs[i]);
@@ -87,8 +89,10 @@ foam.CLASS({
       // blocks, or via context-injection strings — references grep can't
       // find without parsing every file.
       try {
-        var jsUses = this.index.getJsUsages(classId);
-        for ( var i = 0 ; i < jsUses.length ; i++ ) add(jsUses[i].sourceClassId);
+        for ( var n = 0 ; n < names.length ; n++ ) {
+          var jsUses = this.index.getJsUsages(names[n]);
+          for ( var i = 0 ; i < jsUses.length ; i++ ) add(jsUses[i].sourceClassId);
+        }
       } catch (e) {
         require('../logError').logLspError('getJsUsages for ' + classId, e);
       }
@@ -140,7 +144,8 @@ foam.CLASS({
       // index — no class file to scan, so they bypass buildLocations_ and
       // push through the same sink, which is the whole point of having one.
       try {
-        var jrlUses = this.index.getJrlUsages(classId);
+        var jrlUses = [];
+        for ( var n = 0 ; n < names.length ; n++ ) jrlUses = jrlUses.concat(this.index.getJrlUsages(names[n]));
         for ( var i = 0 ; i < jrlUses.length ; i++ ) {
           var ju = jrlUses[i];
           sink.push({
@@ -595,6 +600,7 @@ foam.CLASS({
       var self = this;
       var out  = [];
       var seen = {};
+      var names = this.index.registeredNamesOf(targetClassId);
 
       function push(idx, len) {
         if ( commentMask[idx] ) return;
@@ -615,9 +621,11 @@ foam.CLASS({
         // The index's mtime-cached parse: the same file is asked again by every
         // later references call and by getSymbolPosition.
         var posMap = this.index.getFilePosMap_(filePath);
-        var hits   = ( posMap && posMap.classRef && posMap.classRef[targetClassId] ) || [];
-        for ( var i = 0 ; i < hits.length && out.length < 200 ; i++ ) {
-          push(hits[i].startPos, targetClassId.length);
+        for ( var n = 0 ; n < names.length ; n++ ) {
+          var hits = ( posMap && posMap.classRef && posMap.classRef[names[n]] ) || [];
+          for ( var i = 0 ; i < hits.length && out.length < 200 ; i++ ) {
+            push(hits[i].startPos, names[n].length);
+          }
         }
       } catch (e) {
         require('../logError').logLspError('grammar classRef scan for ' + targetClassId, e);
@@ -630,6 +638,12 @@ foam.CLASS({
       while ( ( m = reFull.exec(content) ) !== null ) {
         push(m.index, targetClassId.length);
         if ( out.length >= 200 ) break;
+      }
+      // The short name FOAM registers a foam.lang class under counts only as a whole
+      // string: a bare `Date` or `String` is JavaScript's or Java's own.
+      if ( names[1] ) {
+        var reQuoted = new RegExp('([\'"`])' + names[1] + '\\1', 'g');
+        while ( out.length < 200 && ( m = reQuoted.exec(content) ) !== null ) push(m.index + 1, names[1].length);
       }
 
       // === C. Short-name scan via requires / javaImports ===

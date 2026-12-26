@@ -313,6 +313,8 @@ foam.CLASS({
           if ( typeof prop === 'string' && /^[A-Z][A-Z0-9_]*$/.test(prop) ) {
             return captureGeneric(prop);
           }
+          // Model.js reads foam.boot.buildClass, and FOAM deletes foam.boot once it has booted.
+          if ( prop === 'boot' && ! target.boot ) return { buildClass: { name: 'buildClass' } };
           return target[prop];
         }
       });

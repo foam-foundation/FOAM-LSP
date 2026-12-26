@@ -291,7 +291,14 @@ var lintSyncDone = Promise.resolve();
     .then(function() { test(false, 'foam_permissions: unknown symbol should throw'); },
           function(e) { test(e.message === 'could not resolve symbol: no.such.Class',
             'foam_permissions: unknown symbol names it: ' + e.message); });
-  lintSyncDone = Promise.all([ lintSyncDone, permDone ]);
+  var why = 'x is declared but not loaded';
+  var whyStub = { request: async function() { return { unresolved: why }; } };
+  var whyDone = Promise.all([ 'foam_type_hierarchy', 'foam_implementation', 'foam_permissions' ].map(function(tool) {
+    return mcp.callTool(whyStub, ROOT, tool, { symbol: 'x' })
+      .then(function() { test(false, tool + ': a name with no answer should throw'); },
+            function(e) { test(e.message === why, tool + ': says why a name has no answer: ' + e.message); });
+  }));
+  lintSyncDone = Promise.all([ lintSyncDone, permDone, whyDone ]);
 }
 
 // The resident daemon (src/daemon.js): one socket per project and LSP version.
