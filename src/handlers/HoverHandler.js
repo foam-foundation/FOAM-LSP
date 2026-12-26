@@ -505,7 +505,8 @@ foam.CLASS({
 
     function buildClassHover(classId) {
       var cls = this.index.getClass(classId);
-      if ( ! cls ) return null;
+      // Some ids, such as a relationship, stand for an object and not a class.
+      if ( ! cls || ! cls.getOwnAxiomsByClass ) return null;
       var m = cls.model_;
 
       var md = '';

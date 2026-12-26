@@ -795,6 +795,15 @@ section('Hover, type definition and parameter help name what definition opens');
   got = on('cache_.put', 1, typeHandler);
   test(got === 'foam/dao/DAO.js', 'names: and type definition goes there (got ' + got + ')');
 
+  // Neither an enum constant nor a class where one is expected.
+  foam.CLASS({ package: 'foam.parse.lsp.test', name: 'HasValues', constants: { VALUES: 3 } });
+  var odd = "foam.CLASS({\n  package: 'x', name: 'Y',\n  methods: [ function f() { foam.parse.lsp.test.HasValues.create().VALUES; foam.core.menu.MenuMenuChildrenRelationship; } ]\n});";
+  [ 'VALUES;', 'MenuMenuChildrenRelationship' ].forEach(function(needle) {
+    var col = odd.split('\n')[2].indexOf(needle) + 1, got;
+    try { got = typeof hoverHandler.handle(odd, { line: 2, character: col }, 'file:///tmp/Odd.js'); } catch ( e ) { got = e.message; }
+    test(got === 'object', 'names: ' + needle + ' does not throw (got ' + got + ')');
+  });
+
   var java = "package x;\nimport foam.core.auth.User;\nclass Hand {\n  void go(User u) { u.getFirstName(); }\n}";
   var r = hoverHandler.handle(java, { line: 3, character: 22 }, 'file:///tmp/x/Hand.java');
   test(r && /getFirstName/.test(r.contents.value), 'names: a .java file is hovered too (got ' + JSON.stringify(r && r.contents.value.slice(0, 60)) + ')');
