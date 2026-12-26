@@ -478,7 +478,7 @@ foam.CLASS({
       var i = offset - 1;
       var skipSpace = function() { while ( i >= 0 && /\s/.test(code[i]) ) i--; };
       var skipName  = function() { while ( i >= 0 && /[\w$]/.test(code[i]) ) i--; };
-      var keyword   = /^(return|throw|case|else|in|of|typeof|await|if|for|while|switch|catch)$/;
+      var keyword   = /^(return|throw|assert|case|else|in|of|typeof|await|if|for|while|switch|catch)$/;
       var openerOf  = function(close) {
         for ( var j = close, depth = 0 ; j >= 0 ; j-- ) {
           if ( code[j] === ')' || code[j] === ']' ) depth++;

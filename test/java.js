@@ -1025,6 +1025,8 @@ section('Java block — the receiver decides');
   test(got === 'foam/dao/ProxyDAO.js', 'super.put_ opens the parent class\'s (got ' + got + ')');
   got = on('return ((foam.mlang.sink.Count) s).getValue();', 'getValue', 1);
   test(got === 'foam/mlang/sink/Count.js', 'a cast after return is followed (got ' + got + ')');
+  got = on('assert ((foam.core.auth.Subject) s).getRealUser() != null;', 'getRealUser', 1);
+  test(got === 'foam/core/auth/Subject.js', 'a cast after assert is followed (got ' + got + ')');
   got = on('User u = (User) ((foam.core.auth.Subject) s).getRealUser();', 'getRealUser', 1);
   test(got === 'foam/core/auth/Subject.js', 'a cast of the whole expression is not its receiver (got ' + got + ')');
   got = on('foam.lang.FObject o = null;', 'foam.lang.FObject', 6);

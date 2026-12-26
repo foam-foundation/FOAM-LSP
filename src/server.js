@@ -659,7 +659,7 @@ function start(opts) {
     'textDocument/prepareRename':        {
       run: function(doc, p) { return renameHandler.prepare(doc.text, p.position); } },
     'textDocument/rename':               {
-      run: function(doc, p) { return renameHandler.handle(doc.text, p.position, p.newName, p.textDocument.uri); } },
+      run: function(doc, p) { return renameHandler.handle(doc.text, p.position, p.newName, documents); } },
     'textDocument/prepareTypeHierarchy': {
       run: function(doc, p) { return typeHierarchyHandler.prepare(doc.text, p.position, p.textDocument.uri); } },
     'textDocument/typeDefinition':       {

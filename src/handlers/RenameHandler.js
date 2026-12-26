@@ -63,40 +63,54 @@ foam.CLASS({
       };
     },
 
-    function handle(text, position, newName, opt_uri) {
+    function handle(text, position, newName, opt_documents) {
       /**
-       * textDocument/rename — a WorkspaceEdit over every model file: the class
-       * id, the class's own `package:` and `name:`, `this.Short` where a model
-       * requires it (or inherits that) under its short name, and the short name
-       * in the Java code of the models that import it. A new name with no '.'
-       * keeps the package. Null when the declaration cannot be edited: the other
-       * files would then name a class that does not exist.
+       * textDocument/rename — a WorkspaceEdit over every file the poms name: the
+       * class id, the class's own `package:` and `name:`, `this.Short` where a
+       * model requires it (or inherits that) under its short name, and the short
+       * name in the Java code of the models that import it. A new name with no
+       * '.' keeps the package. `opt_documents` ({ uri: { text } }) are the open
+       * buffers, read in place of their files. Null when the edits would not
+       * leave working code: the declaration cannot be edited, or the new name is
+       * no class id, is taken, or already means another class in a file.
        */
       var oldId = this.analyzer.getDottedWordAtPosition(text, position);
       if ( ! oldId || ! this.index.classExists(oldId) ) return null;
-      if ( ! newName ) return null;
-      var dot      = oldId.lastIndexOf('.');
-      var oldShort = oldId.substring(dot + 1);
-      if ( newName.indexOf('.') === -1 ) newName = oldId.substring(0, dot + 1) + newName;
+      if ( ! /^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*$/.test(newName || '') ) return null;
+      var dot        = oldId.lastIndexOf('.');
+      var oldShort   = oldId.substring(dot + 1);
+      var oldPackage = oldId.substring(0, dot);
+      if ( newName.indexOf('.') === -1 ) newName = oldPackage + '.' + newName;
       if ( newName === oldId ) return null;
       var newShort = newName.substring(newName.lastIndexOf('.') + 1);
 
-      var changes = {};
-      var defPath = this.index.getFilePath(oldId);
-      if ( ! defPath || ! this.declarationEdits_(defPath, oldId, newName, changes) ) return null;
+      var open = {};
+      for ( var uri in opt_documents || {} ) open[require('../uri').uriToPath(uri)] = opt_documents[uri].text;
+      var read = function(path) {
+        if ( open[path] !== undefined ) return open[path];
+        try { return require('fs').readFileSync(path, 'utf8'); } catch ( e ) { return ''; }
+      };
 
-      var oldPackage = oldId.substring(0, dot);
-      var inJs       = new RegExp('\\b(?:this|self)\\.' + oldShort + '(?![\\w$])');
-      var inJava     = new RegExp('(?:^|[^\\w.$\'"])' + oldShort + '(?![\\w$])');
-      var files = new Set(this.index.getIndexedFiles()).add(defPath);
-      for ( var path of files ) {
-        var content;
-        try { content = require('fs').readFileSync(path, 'utf8'); } catch ( e ) { continue; }
+      var defPath = this.index.getFilePath(oldId);
+      var newPath = this.index.getFilePath(newName);
+      if ( ! defPath || ( newPath && this.declarations_(read(newPath), newName).length ) ) return null;
+
+      var changes = {};
+      var named   = new RegExp('\\bname[\'"]?\\s*:\\s*[\'"]' + oldShort + '[\'"]');
+      var inJs    = new RegExp('\\b(?:this|self)\\.' + oldShort + '(?![\\w$])');
+      var inJava  = new RegExp('(?:^|[^\\w.$])' + oldShort + '(?![\\w$])');
+      for ( var path of new Set([ defPath ].concat(this.index.getIndexedFiles())) ) {
+        var content = read(path);
+        // Two files may declare one id, as foam3 does for foam.u2.Router.
+        if ( path === defPath || named.test(content) ) {
+          var edited = this.declarationEdits_(path, content, oldId, newName, changes);
+          if ( edited === null || ( path === defPath && ! edited ) ) return null;
+        }
         if ( content.indexOf(oldId) !== -1 ) this.idEdits_(path, content, oldId, newName, changes);
         // The parse is the slow part, so a file with no such use is not parsed.
         if ( oldShort !== newShort && ( inJs.test(content) || ( inJava.test(content) &&
-             ( content.indexOf(oldId) !== -1 || content.indexOf("'" + oldPackage + "'") !== -1 ) ) ) ) {
-          this.shortNameEdits_(path, content, oldId, newShort, changes);
+             ( content.indexOf(oldPackage) !== -1 || /\brefines\b/.test(content) ) ) ) ) {
+          if ( ! this.shortNameEdits_(path, content, oldId, newShort, read, changes) ) return null;
         }
       }
       return { changes: changes };
@@ -113,29 +127,30 @@ foam.CLASS({
       });
     },
 
-    function declarationEdits_(filePath, oldId, newName, changes) {
-      /** Edits for the `package:` and `name:` of the model declaring `oldId`;
-       *  false when that model or its name is not found. */
-      var content = require('fs').readFileSync(filePath, 'utf8');
-      var model = this.cache.parseFileModels(content).find(m =>
-        ! m.refines && this.cache.getClassId(m) === oldId);
-      var entry = model && this.index.getGrammar().modelEntryFor(content, model);
-      if ( ! entry || entry.nameStart === null || entry.nameStart === undefined ) return false;
-      var dot        = newName.lastIndexOf('.');
-      var oldPackage = model.package || '';
-      if ( oldPackage && oldPackage !== newName.substring(0, dot) ) {
-        // Within this model's own span: a file holds several packages' worth.
-        var re = /\bpackage\s*:\s*(['"])([\w.]+)\1/g;
-        re.lastIndex = entry.startPos;
-        var m = re.exec(content);
-        if ( ! m || m.index >= entry.endPos || m[2] !== oldPackage ) return false;
-        var start = m.index + m[0].length - 1 - m[2].length;
-        this.addEdit_(filePath, content, start, start + m[2].length, newName.substring(0, dot), changes);
+    function declarations_(content, id) {
+      /** The models of a file that declare `id`: no refinement, no foam.LIB. */
+      return this.cache.parseFileModels(content).filter(m =>
+        ! m.refines && m.type_ !== 'LIB' && this.cache.getClassId(m) === id);
+    },
+
+    function declarationEdits_(filePath, content, oldId, newName, changes) {
+      /** Edits for the `package:` and `name:` of each model declaring `oldId`.
+       *  Returns how many there are, null when one's are not found. */
+      var dot    = newName.lastIndexOf('.');
+      var models = this.declarations_(content, oldId);
+      for ( var i = 0 ; i < models.length ; i++ ) {
+        var entry = this.index.getGrammar().modelEntryFor(content, models[i]);
+        // An id with no package reads like any other word, so its uses cannot be told apart.
+        if ( ! entry || entry.nameStart === null || entry.packageStart === null ) return null;
+        if ( models[i].package !== newName.substring(0, dot) ) {
+          this.addEdit_(filePath, content, entry.packageStart, entry.packageStart + models[i].package.length,
+            newName.substring(0, dot), changes);
+        }
+        if ( models[i].name !== newName.substring(dot + 1) ) {
+          this.addEdit_(filePath, content, entry.nameStart, entry.nameEnd, newName.substring(dot + 1), changes);
+        }
       }
-      if ( newName.substring(dot + 1) !== model.name ) {
-        this.addEdit_(filePath, content, entry.nameStart, entry.nameEnd, newName.substring(dot + 1), changes);
-      }
-      return true;
+      return models.length;
     },
 
     function idEdits_(filePath, content, oldId, newName, changes) {
@@ -148,12 +163,17 @@ foam.CLASS({
       }
     },
 
-    function shortNameEdits_(filePath, content, oldId, newShort, changes) {
-      /** The short name, model by model: in JS after `this.` or `self.`, in Java on its own. */
+    function shortNameEdits_(filePath, content, oldId, newShort, read, changes) {
+      /** The short name, model by model: in JS after `this.` or `self.`, in Java
+       *  on its own. False when `newShort` is another class in one of them. */
       var dot      = oldId.lastIndexOf('.');
       var oldShort = oldId.substring(dot + 1);
       var models   = this.cache.parseFileModels(content);
       var strings  = null;
+      // A property class is no Java type: Java's String is not foam.lang.String.
+      var cls      = this.index.getClass(oldId);
+      var isJava   = ! cls || ! foam.lang.Property.isSubClass(cls);
+      var importOf = ( paths, name ) => paths.find(p => p.endsWith('.' + name));
       var edits    = ( from, code, re ) => {
         for ( var m ; ( m = re.exec(code) ) !== null ; ) {
           var end = from + m.index + m[0].length;
@@ -162,36 +182,64 @@ foam.CLASS({
       };
       for ( var i = 0 ; i < models.length ; i++ ) {
         var model = models[i];
-        var next  = models[i + 1];
-        var from  = this.analyzer.positionToOffset(content, { line: model.sourceLine_ || 0, character: 0 });
-        var to    = next && next.sourceLine_ ?
-          this.analyzer.positionToOffset(content, { line: next.sourceLine_, character: 0 }) : content.length;
-        if ( this.requiresAs_(model, oldId, oldShort) ) {
-          edits(from, content.substring(from, to), new RegExp('\\b(?:this|self)\\.' + oldShort + '(?![\\w$])', 'g'));
+        var from  = model.sourceOffset_;
+        // Made in a loop: it has no call of its own to edit.
+        if ( from === undefined ) continue;
+        var to    = models[i + 1] && models[i + 1].sourceOffset_ || content.length;
+        var code  = content.substring(from, to);
+        var inJs  = new RegExp('\\b(?:this|self)\\.' + oldShort + '(?![\\w$])', 'g');
+        if ( inJs.test(code) && this.requiresAs_(model, oldId, oldShort, read) ) {
+          if ( this.cache.buildRequiresMap(model)[newShort] ) return false;
+          inJs.lastIndex = 0;
+          edits(from, code, inJs);
+        }
+        if ( ! isJava ) continue;
+        // A refinement's Java is generated into the class it refines.
+        var paths = this.index.javaImportPaths({ model_: model });
+        var pkg   = model.package;
+        if ( model.refines ) {
+          var refined = this.index.getClass(model.refines);
+          var into    = refined ? refined.id : model.refines;
+          paths = paths.concat(this.index.javaImportPaths(refined));
+          pkg   = into.substring(0, into.lastIndexOf('.'));
         }
         // An import wins over a class of the model's own package.
-        var imported = this.index.javaImportPaths({ model_: model }).find(p => p.endsWith('.' + oldShort));
-        if ( imported ? imported !== oldId : model.package !== oldId.substring(0, dot) ) continue;
+        var imported = importOf(paths, oldShort);
+        if ( imported ? imported !== oldId : pkg !== oldId.substring(0, dot) ) continue;
         strings = strings || require('../../lib/jsScan').scan(content).strings;
-        strings.forEach(s => {
-          if ( s[0] < from || s[0] >= to ) return;
-          if ( ! /\bjava\w*\s*:\s*$/.test(content.substring(Math.max(from, s[0] - 60), s[0])) ) return;
-          edits(s[0] + 1, this.analyzer.blankCode(content.substring(s[0] + 1, s[1] - 1)),
-            new RegExp('(?:^|[^\\w.$])' + oldShort + '(?![\\w$])', 'g'));
-        });
+        for ( var s of strings ) {
+          if ( s[0] < from || s[0] >= to || ! this.isJavaString_(content.substring(from, s[0])) ) continue;
+          var java = this.analyzer.blankCode(content.substring(s[0] + 1, s[1] - 1));
+          var re   = new RegExp('(?:^|[^\\w.$])' + oldShort + '(?![\\w$])', 'g');
+          if ( ! re.test(java) ) continue;
+          if ( importOf(paths, newShort) ) return false;
+          re.lastIndex = 0;
+          edits(s[0] + 1, java, re);
+        }
       }
+      return true;
     },
 
-    function requiresAs_(model, id, name) {
-      /** Whether `this.<name>` is `id` in `model` with no alias written for it. */
+    function isJavaString_(before) {
+      /** Whether the string that `before` leads up to holds Java code or a Java type. */
+      before = before.slice(-1000);
+      return /(?:\b(?:java\w*|args|type|body|ruleF)\s*:|\bextras\.push\()\s*$/.test(before) ||
+        /\bargs\s*:\s*\[\s*(?:'[^']*'\s*,\s*)*$/.test(before);
+    },
+
+    function requiresAs_(model, id, name, read) {
+      /** Whether `this.<name>` is `id` in `model` and follows its short name:
+       *  not where the model, or the one it inherits from, writes the name out. */
+      var written = m => ( m.requires || [] ).some(r => typeof r === 'string' ?
+        new RegExp('\\sas\\s+' + name + '\\s*$').test(r) : r.name === name);
       var own = this.cache.buildRequiresMap(model)[name];
-      if ( own ) {
-        return own === id && ! model.requires.some(r =>
-          typeof r === 'string' && new RegExp('\\sas\\s+' + name + '\\s*$').test(r));
-      }
+      if ( own || written(model) ) return own === id && ! written(model);
       var cls   = this.index.getClass(this.cache.getClassId(model)) || this.index.getClass(model.extends);
       var axiom = cls && cls.getAxiomByName(name);
-      return !! axiom && foam.lang.Requires.isInstance(axiom) && axiom.path === id;
+      if ( ! axiom || ! foam.lang.Requires.isInstance(axiom) || axiom.path !== id ) return false;
+      var from = axiom.sourceCls_ && axiom.sourceCls_.id;
+      var path = from && this.index.getFilePath(from);
+      return ! path || ! this.declarations_(read(path), from).some(written);
     }
   ]
 });

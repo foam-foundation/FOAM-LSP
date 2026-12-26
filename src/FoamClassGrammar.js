@@ -435,6 +435,7 @@ foam.CLASS({
        *       headEnd,                      // just past the call's '('
        *       nameStart, nameEnd,           // the `name:` string, quotes
        *                                     //   excluded; null when absent
+       *       packageStart,                 // likewise, of the `package:` string
        *       properties: [ member ],
        *       methods:    [ member ] } ]
        *   member = { name, startPos, endPos, nameStart, nameEnd }
@@ -570,6 +571,11 @@ foam.CLASS({
         return null;
       }
 
+      function startIn(list, span) {
+        var rec = list.find(function(r) { return inside(r, span); });
+        return rec ? rec.startPos + 1 : null;
+      }
+
       // First grammar position of each member name inside `span`, from the
       // name records (object and function forms) and the quoted shorthand
       // definitions. These exist even where the parse later gave up.
@@ -626,6 +632,7 @@ foam.CLASS({
           headEnd:    text.indexOf('(', span.startPos) + 1,
           name:       nameRec ? text.substring(nameRec.startPos + 1, nameRec.endPos - 1) : null,
           package:    stringIn(mPkgs, span),
+          packageStart: startIn(mPkgs, span),
           refines:    stringIn(mRefs, span),
           nameStart:  nameRec ? nameRec.startPos + 1 : null,
           nameEnd:    nameRec ? nameRec.endPos - 1   : null,

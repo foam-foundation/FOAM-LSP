@@ -66,6 +66,10 @@ foam.CLASS({
       documentation: 'File path → the class ids its refinements target: the reverse of refinementIndex_, so re-indexing one file drops exactly its own rows.'
     },
     {
+      name: 'pomFiles_',
+      documentation: 'File path → true for every .js file the poms name that is on disk. See getIndexedFiles.'
+    },
+    {
       name: 'rawModelFiles_',
       documentation: 'Raw file models read for their deprecated: marker, keyed by file path: { mtimeMs, models }. See rawModelOf_.',
       factory: function() { return {}; }
@@ -1177,6 +1181,7 @@ foam.CLASS({
       this.refinedBy_ = {};
       this.pomProjectFlags_ = {};
       this.pathIndex_ = {};
+      this.pomFiles_ = {};
       var path_ = require('path');
       var fs_ = require('fs');
 
@@ -1290,6 +1295,8 @@ foam.CLASS({
       try {
         if ( ! fs_.existsSync(filePath) ) return;
         if ( this.collectedFiles_ ) { this.collectedFiles_.push(filePath); return; }
+        if ( ! this.pomFiles_ ) this.pomFiles_ = {};
+        this.pomFiles_[filePath] = true;
         if ( ! this.libIndex_ ) this.libIndex_ = {};
         var models = this.fileModelSummary_(filePath, fs_);
         if ( ! this.refinementIndex_ ) this.refinementIndex_ = {};
@@ -2083,9 +2090,10 @@ foam.CLASS({
     },
 
     function getIndexedFiles() {
-      /** Every model file the poms name, loaded in this process or not. */
+      /** Every .js file the poms name, loaded in this process or not, those with
+       *  no model (a script, a foam.LIB) included. */
       if ( ! this.fileIndex_ ) this.buildFileIndex();
-      return Object.keys(Object.assign({}, this.pathIndex_, this.refinedBy_));
+      return Object.keys(this.pomFiles_ || {});
     },
 
     function getRefinements(classId) {
