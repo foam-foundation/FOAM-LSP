@@ -166,6 +166,13 @@ module.exports.done = (async function() {
       var at = function(name) { return pathR.join(watched, name); };
       var git = function(args) { require('child_process').execFileSync('git', [ '-C', watched ].concat(args), { env: manifest.gitEnv() }); };
       var words = require('../lib/candidates');
+      // A promise that never settles would end the run quietly, as a pass.
+      var within = function(promise) {
+        var timer;
+        return Promise.race([ promise, new Promise(function(resolve, reject) {
+          timer = setTimeout(function() { reject(new Error('the words are not read in 20 s')); }, 20000);
+        }) ]).finally(function() { clearTimeout(timer); });
+      };
       var find = async function(dir) {
         asked = [];
         return ( await words.find([ dir || watched ], [ 'otter' ]) ).map(function(f) { return pathR.basename(f); }).join(' ');
@@ -178,6 +185,7 @@ module.exports.done = (async function() {
       fsR.utimesSync(at('time.js'), then, then);
       git([ 'add', '-A' ]);
       await find();
+      test(asked.indexOf('grep') !== -1, 'candidates: a first question asks git grep (got ' + asked.join(' ') + ')');
       for ( var n = 0 ; n < 200 && asked.indexOf('grep') !== -1 ; n++ ) {
         await new Promise(function(r) { setTimeout(r, 20); });
         await find();
@@ -223,7 +231,7 @@ module.exports.done = (async function() {
       fsR.writeFileSync(pathR.join(plainDir, 'y.js'), 'a.otter();\n');
       require('child_process').execFileSync('git', [ 'init', '-q', plainDir + '/y' ], { env: manifest.gitEnv() });
       fsR.writeFileSync(pathR.join(plainDir, 'y', 'z.js'), 'a.otter();\n');
-      await words.prepare(pathR.join(plainDir, 'y'));
+      await within(words.prepare(pathR.join(plainDir, 'y')));
       fsR.readFileSync = function(f) { if ( String(f).indexOf(plainDir) === 0 ) opened++; return readFile.apply(this, arguments); };
       try { var ahead = await find(pathR.join(plainDir, 'y')); }
       finally { fsR.readFileSync = readFile; }
@@ -234,7 +242,7 @@ module.exports.done = (async function() {
 
       fsR.writeFileSync(pathR.join(plainDir, 'x.js'), 'a.otter();\n');
       said = [];
-      await words.prepare(plainDir);
+      await within(words.prepare(plainDir));
       test(( await find(plainDir) ) === 'x.js' && ! said.length, 'candidates: a folder of no repository is walked, with nothing logged (got ' + said.join() + ')');
     } finally {
       cp.execFile = run;
@@ -267,10 +275,10 @@ module.exports.done = (async function() {
     }
     test(fresh.declSaved_ === null && fresh.declReading_ === null && fresh.srcJava_.size > 0 && Object.keys(fresh.declFiles_).length > 1000,
       'declarations: read in turns they are kept, and the reading is over');
-    var reads = 0, readOne = fresh.readDeclarations_;
-    fresh.readDeclarations_ = function() { reads++; return readOne.apply(this, arguments); };
+    var listed = 0, listFiles = fresh.sourceFiles_;
+    fresh.sourceFiles_ = function() { listed++; return listFiles.apply(this, arguments); };
     await fresh.readDeclarationsInTurns();
-    test(reads === 0, 'declarations: they are read once');
+    test(listed === 0, 'declarations: they are read once');
     var into = { 'no/such.js': [] };
     fresh.readDeclarations_('no/such.js', into);
     test(! ( 'no/such.js' in into ), 'declarations: a file that is gone leaves no rows');
