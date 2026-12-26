@@ -357,16 +357,24 @@ else {
   fs.mkdirSync(outDir, { recursive: true });
   const child = function(args) { execFileSync(process.execPath, [ __filename ].concat(args), { stdio: [ 'ignore', 'inherit', fs.openSync(path.join(outDir, 'boot.log'), 'a') ], maxBuffer: 1 << 28 }); };
   const file = function(n) { return path.join(outDir, n); };
-  if ( ! fs.existsSync(file('positions.json')) ) child([ '--positions', root, truthDir, String(per), file('positions.json') ]);
+  // Kept for the next run, under names that say what they were made from.
+  const sha  = execFileSync('git', [ '-C', repo, 'rev-parse', '--short', ref + '^{commit}' ], { encoding: 'utf8' }).trim();
+  const made = fs.readdirSync(truthDir).filter(function(n) { return /^truth\..*\.json$/.test(n); }).sort().map(function(n) {
+    const st = fs.statSync(path.join(truthDir, n));
+    return n + st.size + ':' + st.mtimeMs;
+  });
+  const asked = 'positions-' + hash([ root, truthDir, per ].concat(made).join('\n')).toString(16) + '.json';
+  const old   = 'old-' + sha + '-' + asked;
+  if ( ! fs.existsSync(file(asked)) ) child([ '--positions', root, truthDir, String(per), file(asked) ]);
   // <ref>'s server, in a folder of its own.
-  if ( ! fs.existsSync(file('old.json')) ) {
+  if ( ! fs.existsSync(file(old)) ) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-ref-'));
     const tar = execFileSync('git', [ '-C', repo, 'archive', ref ], { maxBuffer: 1 << 28 });
     execFileSync('tar', [ '-x', '-C', dir ], { input: tar });
-    child([ '--answers', root, dir, file('positions.json'), file('old.json') ]);
+    child([ '--answers', root, dir, file(asked), file(old) ]);
     fs.rmSync(dir, { recursive: true, force: true });
   }
-  child([ '--answers', root, repo, file('positions.json'), file('new.json') ]);
+  child([ '--answers', root, repo, file(asked), file('new.json') ]);
   const load = function(n) { return JSON.parse(fs.readFileSync(file(n))); };
-  score(load('positions.json'), load('old.json'), load('new.json'), outDir);
+  score(load(asked), load(old), load('new.json'), outDir);
 }

@@ -240,6 +240,44 @@ test(jr('unknown key').length === 1, 'ftypechecks: a property the class lost is 
   }
 })();
 
+// A package of a large app has more lines than one call can take as arguments.
+(function() {
+  var out = path.join(os.tmpdir(), 'lsp-ftc-big-' + process.pid + '.d.ts'), n = 400000;
+  try {
+    for ( var i = 0 ; i < n ; i++ ) foam.util['bigListEntry' + i] = 1;
+    require('../src/TypesFile').generate({ out: out });
+    test(fs.readFileSync(out, 'utf8').indexOf('const bigListEntry' + ( n - 1 ) + ': any;') !== -1,
+      'ftypechecks types: a package with 400,000 members is written');
+  } catch ( e ) {
+    test(false, 'ftypechecks types: a package with 400,000 members is written (' + e.message + ')');
+  } finally {
+    for ( var j = 0 ; j < n ; j++ ) delete foam.util['bigListEntry' + j];
+    fs.rmSync(out, { force: true });
+  }
+})();
+
+// The batching, with the events driven here: the second one is waiting to be read
+// while the process is busy for longer than the watcher's 30 ms.
+function lateEvent(turns, done) {
+  var listener, real = fs.watch, before = wrote().length;
+  fs.watch = function(d, o, cb) { listener = cb; return { close: function() {} }; };
+  try { var stop = ftc.watch(function(f) { ftc.write([ f ]); }); }
+  finally { fs.watch = real; }
+  setImmediate(function() {
+    listener('change', 'One.js');
+    fs.stat(__filename, function() { listener('change', 'Two.js'); });
+    var until = Date.now() + 100;
+    while ( Date.now() < until ) {}
+    turns(10, function() { return false; }, function() {   // turns, so a second write is not cut off
+      var after = wrote().slice(before);
+      stop();
+      test(after.length === 1, 'ftypechecks watch: files changed together get one write (got ' + after.length + ')');
+      test(after[0] && /One\.js/.test(after[0]) && /Two\.js/.test(after[0]), 'ftypechecks watch: the one write names both files');
+      done();
+    });
+  });
+}
+
 // PR #38 review: many files changed at once (a branch switch) get one write.
 var wrote = function() { return logs.filter(function(m) { return /wrote types/.test(m); }); };
 var watchDone = new Promise(function(resolve) {
@@ -266,10 +304,12 @@ var watchDone = new Promise(function(resolve) {
       turns(10, never, function() {     // a second write would have come by now
         var after = wrote().slice(before);
         test(asked.indexOf('One.js') !== -1 && asked.indexOf('Two.js') !== -1, 'ftypechecks watch: each changed file is re-registered (got ' + asked.join() + ')');
-        test(after.length === 1, 'ftypechecks watch: files changed together get one write (got ' + after.length + ')');
-        test(after[0] && /One\.js/.test(after[0]) && /Two\.js/.test(after[0]), 'ftypechecks watch: the one write names both files');
-        fs.rmSync(dir, { recursive: true, force: true });
-        resolve();
+        // How many writes depends on how far apart the system delivers the events: see below.
+        test(/One\.js/.test(after.join()) && /Two\.js/.test(after.join()), 'ftypechecks watch: the writes name both files');
+        lateEvent(turns, function() {
+          fs.rmSync(dir, { recursive: true, force: true });
+          resolve();
+        });
       });
     });
   });
@@ -309,7 +349,7 @@ var laneDone = h.withServerLane(async function() {
     };
     var waitFor = function(pred, what) {
       return new Promise(function(resolve, reject) {
-        var deadline = Date.now() + 20000;
+        var deadline = Date.now() + h.WAIT_MS;
         (function poll() {
           for ( var i = 0 ; i < frames.length ; i++ ) if ( pred(frames[i], i) ) return resolve(frames[i]);
           if ( Date.now() > deadline ) return reject(new Error('timed out waiting for ' + what));

@@ -90,6 +90,7 @@ foam.CLASS({
         }).filter(Boolean) : [];
       };
       m.mixins     = listed('mixins');
+      m.earlyMixins = decl.earlyMixins(keys.get('mixins') && keys.get('mixins').value);
       m.implements = listed('implements');
 
       var add = function(name, kind, at, extra) {
@@ -113,6 +114,7 @@ foam.CLASS({
         if ( ! k || ! k.get('of') || ! k.get('name') ) return;
         var member = m.members.get(decl.str(k.get('name').value));
         if ( member ) member.of = decl.str(k.get('of').value);
+        if ( member && k.get('class') ) member.type = decl.str(k.get('class').value);
       });
 
       var inner = keys.get('classes');
@@ -160,7 +162,7 @@ foam.CLASS({
        * Where `id` takes its members from (lib/memberOrder.js), its rows as { file, model }.
        * `unread` is set when one of those classes is neither loaded nor in a file.
        */
-      var self = this, unread = false;
+      var self = this, unread = false, LISTS = { mix: 'mixins', early: 'earlyMixins', impl: 'implements' };
       var toId = function(n) {
         var p = n.path || n;
         return self.classId(p) || self.classId('foam.lang.' + p);
@@ -171,12 +173,13 @@ foam.CLASS({
         if ( ! rows.length && ! cls ) { unread = true; return null; }
         var own = rows.find(function(d) { return ! d.model.refines; });
         // A class made by code has no model in a file: the registry's lists stand in.
-        if ( ! rows.length ) rows = [ { model: { members: new Map(), mixins: cls.model_.mixins, implements: cls.model_.implements } } ];
+        if ( ! rows.length ) rows = [ { model: { members: new Map(), mixins: cls.model_.mixins, implements: cls.model_.implements,
+          earlyMixins: ( cls.model_.mixins || [] ).filter(function(x) { return x.priority > 100; }) } } ];
         return {
           rows: rows,
           isInterface: !! own && own.model.type === 'INTERFACE',
           listed: function(from, key) {
-            var names = from.flatMap(function(d) { return d.model[key === 'mix' ? 'mixins' : 'implements'] || []; });
+            var names = from.flatMap(function(d) { return d.model[LISTS[key]] || []; });
             return names.map(function(n) {
               var to = toId(n);
               if ( ! to ) unread = true;
@@ -257,11 +260,17 @@ foam.CLASS({
       var cls  = this.index.classExists(id) && this.index.getClass(id);
       var prop = cls && cls.getAxiomByName(name);
       var of;
+      // The value of such a property is a list, an id or a class, not an instance of its `of`.
+      var holdsOther = function(type) {
+        return !! type && [ foam.lang.FObjectArray, foam.lang.Reference, foam.lang.Class ].some(function(c) { return c === type || c.isSubClass(type); });
+      };
       if ( prop && foam.lang.Property.isInstance(prop) ) {
-        if ( foam.lang.FObjectArray.isInstance(prop) || foam.lang.Reference.isInstance(prop) || foam.lang.Class.isInstance(prop) ) return null;
+        if ( holdsOther(prop.cls_) ) return null;
         of = prop.of && ( typeof prop.of === 'string' ? prop.of : prop.of.id );
       } else if ( m.state === 'yes' ) {
         // A class FOAM did not load: what its file writes.
+        var type = m.type && ( this.classId(m.type) || this.classId('foam.lang.' + m.type) );
+        if ( type && holdsOther(this.index.getClass(type)) ) return null;
         of = m.of;
       }
       of = this.classId(of);

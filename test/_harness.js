@@ -25,6 +25,7 @@ globalThis.DRY_RUN = false; globalThis.HELP = false; globalThis.NOP = '';
 // TypeError of its own, which node treats as fatal (exit 7) and which replaces
 // the real error in the output.
 var counters = { passes: 0, failures: 0 };
+var watchdog = require('./_watchdog');
 
 // Flipped once the boot below has been stripped. The detach in the handler is
 // right only during that boot: afterwards withServerLane has its own live
@@ -107,7 +108,12 @@ FoamIndexProto_.findWorkspaceJrlFiles_ = function(opt_root) {
 };
 
 // Test helpers
+
+// The longest one wait of the suite may take, a server's boot inside it, and the
+// longest the run may go without a finished test.
+var WAIT_MS = 150000;
 function test(condition, message) {
+  watchdog.testFinished();
   if ( condition ) {
     counters.passes++;
     console.error('  \x1b[32m✓\x1b[0m ' + message);
@@ -174,6 +180,7 @@ module.exports = {
   roots:             roots,
   workspaceWalk:     workspaceWalk_,   // the walk without the fixture journals
   counters:          counters,
+  WAIT_MS:           WAIT_MS,
   test:              test,
   section:           section,
   withServerLane:    withServerLane,
