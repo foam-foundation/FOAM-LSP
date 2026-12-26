@@ -1029,7 +1029,7 @@ try {
   require('child_process').spawnSync(process.execPath, [ '-e',
     untilWorkerUp(earlyDir, 'c.kill("SIGTERM"); c.on("exit", function() { process.exit(0); });'),
     pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(earlyDir, 'params.json') ],
-    { stdio: 'ignore', timeout: 60000 });
+    { stdio: 'ignore', timeout: h.WAIT_MS });
   var early = fsH.existsSync(earlyOut) && JSON.parse(fsH.readFileSync(earlyOut, 'utf8'));
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
   var orphans = ( require('child_process').spawnSync('pgrep', [ '-f', earlyDir ], { encoding: 'utf8' }).stdout || '' ).trim();
@@ -1047,7 +1047,7 @@ try {
     mode: 'models', roots: globalThis.__foamLSPRoots__, files: [ goneStall ], out: pathH.join(goneDir, 'out.json'), workers: 1, deadlineMs: 60000 }));
   require('child_process').spawnSync(process.execPath, [ '-e',
     untilWorkerUp(goneDir, 'process.exit(0);'),
-    pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(goneDir, 'params.json') ], { stdio: 'ignore', timeout: 60000 });
+    pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(goneDir, 'params.json') ], { stdio: 'ignore', timeout: h.WAIT_MS });
   var goneLeft = '';
   for ( var g = 0 ; g < 50 ; g++ ) {
     goneLeft = ( require('child_process').spawnSync('pgrep', [ '-f', goneDir ], { encoding: 'utf8' }).stdout || '' ).trim();

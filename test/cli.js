@@ -485,7 +485,7 @@ var done = manifestLib.manifest(roots).then(function(files) {
       var fake = []; for ( var j = 0 ; j < 320 ; j++ ) fake.push({ path: 'src/x' + j + '.js', abs: stub, sha: 'x' + j });
       return Promise.race([
         factStore.factsFor(fake, path.join(tmp(), 'facts-x-y.jsonl')).then(function() { return 'resolved'; }, function(e) { return e.message; }),
-        new Promise(function(r) { timer = setTimeout(function() { r('never settled'); }, 30000); })
+        new Promise(function(r) { timer = setTimeout(function() { r('never settled'); }, h.WAIT_MS); })
       ]).then(function(how) {
         clearTimeout(timer);
         factStore.workerFile = was;
