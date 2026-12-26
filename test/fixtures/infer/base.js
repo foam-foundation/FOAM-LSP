@@ -1,0 +1,20 @@
+// The part of FOAM that test/infer.js needs: the classes the inference rules name.
+foam.CLASS({ package: 'foam.lang', name: 'FObject', methods: [ function clone() {}, function sub() {}, function slot() {}, function dynamic() {}, function onDetach() {} ] });
+foam.CLASS({ package: 'foam.lang', name: 'Property', properties: [ 'name', 'label' ] });
+foam.CLASS({ package: 'foam.lang', name: 'String', extends: 'foam.lang.Property' });
+foam.CLASS({ package: 'foam.lang', name: 'Int', extends: 'foam.lang.Property' });
+foam.CLASS({ package: 'foam.lang', name: 'Reference', extends: 'foam.lang.Property' });
+foam.CLASS({ package: 'foam.lang', name: 'FObjectProperty', extends: 'foam.lang.Property' });
+foam.CLASS({ package: 'foam.lang', name: 'FObjectArray', extends: 'foam.lang.Property' });
+foam.CLASS({ package: 'foam.lang', name: 'AbstractEnum', properties: [ 'label', 'ordinal' ] });
+foam.CLASS({ package: 'foam.lang', name: 'StateMachineEnum', extends: 'foam.lang.AbstractEnum', properties: [ 'transitions' ] });
+foam.CLASS({ package: 'foam.lang', name: 'Slot', methods: [ function get() {}, function map() {}, function dot() {} ] });
+foam.CLASS({ package: 'foam.lang', name: 'ExpressionSlot', extends: 'foam.lang.Slot' });
+foam.CLASS({ package: 'foam.lang.internal', name: 'PropertySlot', extends: 'foam.lang.Slot', properties: [ 'propName' ] });
+foam.CLASS({ package: 'foam.dao', name: 'DAOProperty', extends: 'foam.lang.FObjectProperty' });
+foam.CLASS({ package: 'foam.dao', name: 'OneToManyRelationshipProperty', extends: 'foam.dao.DAOProperty' });
+foam.CLASS({ package: 'foam.dao', name: 'DAO', methods: [ function find() {}, function put() {}, function select() {}, function where() {} ] });
+foam.CLASS({ package: 'foam.dao', name: 'ArraySink', properties: [ 'array' ] });
+foam.CLASS({ package: 'foam.u2', name: 'Element', methods: [ function start() {}, function end() {}, function add() {}, function tag() {}, function select() {}, function forEach() {}, function call() {}, function on() {}, function addClass() {} ] });
+foam.CLASS({ package: 'foam.u2', name: 'FunctionNode', extends: 'foam.u2.Element' });
+foam.CLASS({ package: 'foam.u2', name: 'DAOSelectNode', extends: 'foam.u2.Element' });
