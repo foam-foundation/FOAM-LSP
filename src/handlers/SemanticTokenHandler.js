@@ -105,7 +105,7 @@ foam.CLASS({
       /**
        * Tokens for the names the binder can place: class (type 0), property or variable (2),
        * method (8). An import and a variable's use are readonly. A property that needs a
-       * permission is marked, so the editor shows \`this.created\` apart from \`this.firstName\`.
+       * permission is marked, so the editor shows `this.created` apart from `this.firstName`.
        */
       var binder     = this.resolver.binder;
       var markLocked = this.featureOn_('semanticTokens.permissions');
@@ -125,7 +125,7 @@ foam.CLASS({
           continue;
         }
         var s = row.symbol;
-        // Where \`this\` is not placed, requires: still says what \`this.X\` is.
+        // Where `this` is not placed, requires: still says what `this.X` is.
         if ( row.why && requires[s.member] && /(this|self)\.$/.test(text.slice(row.start - 5, row.start)) ) {
           add(row.start, row.end - row.start, 0, 0);
           continue;

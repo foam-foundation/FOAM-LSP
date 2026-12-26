@@ -106,7 +106,7 @@ foam.CLASS({
     },
 
     function element_(text, start) {
-      /** A view builder chain (\`this.start().addClass(\`) stays an Element. */
+      /** A view builder chain (`this.start().addClass(`) stays an Element. */
       var chain = this.analyzer.receiverBefore(this.analyzer.blankCode(text.substring(0, start)), start);
       return /(^|\.)(start|startContext|end|tag|add|addClass|enableClass|style|attrs|E)\(/.test(chain || '');
     },

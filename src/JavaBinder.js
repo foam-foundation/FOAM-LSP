@@ -71,7 +71,7 @@ foam.CLASS({
     },
 
     function ctxAt_(text, offset, path) {
-      /** Starts a request: the ctx of the Java that holds \`offset\`, else null. */
+      /** Starts a request: the ctx of the Java that holds `offset`, else null. */
       path = path || '(open file)';
       // Lasts one request: the classes of the text being asked about, and the file paths.
       this.req_ = { open: new Map(), paths: null, names: new Map(), code: new Map() };
@@ -84,7 +84,7 @@ foam.CLASS({
 
     function receiverAt(text, offset, path) {
       /**
-       * What stands before the name at \`offset\`: { dot, type }, \`type\` null where unknown;
+       * What stands before the name at `offset`: { dot, type }, `type` null where unknown;
        * with no dot, the type is the class the code stands in. Null outside Java.
        */
       var ctx = this.ctxAt_(text, offset, path);
@@ -99,7 +99,7 @@ foam.CLASS({
 
     function membersOf(type) {
       /**
-       * The members a value of \`type\` has in Java, after receiverAt: [ { name, owner, kind,
+       * The members a value of `type` has in Java, after receiverAt: [ { name, owner, kind,
        * property } ], kind 'method' or 'field'. A property stands for its getter and setter.
        */
       var out = [], seen = new Set(), done = new Set(), self = this;
@@ -179,7 +179,7 @@ foam.CLASS({
     },
 
     function kind_(ctx, i) {
-      /** What the word at token \`i\` names, else null. */
+      /** What the word at token `i` names, else null. */
       var row = this.resolve_(ctx, i), s = row.symbol;
       var toks = ctx.u.toks, called = toks[i + 1] && toks[i + 1].v === '(';
       // What is called after a dot is a method, whatever its receiver, unless `new` names it.

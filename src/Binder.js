@@ -62,9 +62,9 @@ foam.CLASS({
 
     function receiverAt(text, offset, path) {
       /**
-       * What stands before the name at \`offset\`: { model, key, own, short, type }, \`type\` as
-       * typeOf_ gives it. \`key\` is a name written as a key of create(), \`own\` a member of
-       * this or self, \`short\` the X of a \`this.X\` receiver. Null where the name is neither.
+       * What stands before the name at `offset`: { model, key, own, short, type }, `type` as
+       * typeOf_ gives it. `key` is a name written as a key of create(), `own` a member of
+       * this or self, `short` the X of a `this.X` receiver. Null where the name is neither.
        */
       var nodes = this.nodesAt_(text, offset, path);
       var node = nodes[nodes.length - 1], parent = nodes[nodes.length - 2];
