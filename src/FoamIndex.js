@@ -32,6 +32,11 @@ foam.CLASS({
       factory: function() { return {}; }
     },
     {
+      name: 'unbuilt_',
+      documentation: 'Class ID → declared model, for the classes reregisterModels registered and those FOAM had not built when reverseMaps_ went to build them. A failed build takes a class out of foam.UNUSED for good, so this is what is left of it.',
+      factory: function() { return Object.create(null); }
+    },
+    {
       name: 'fileIndex_',
       documentation: 'Class ID to file path mapping built from foam.poms.'
     },
@@ -386,6 +391,7 @@ foam.CLASS({
         // FOAM has printed why a class does not build.
         try { return foam.maybeLookup(id); } catch (e) { return null; }
       };
+      Object.assign(this.unbuilt_, foam.UNUSED);
       // Building a class registers its inner classes, so build them all before listing.
       this.getAllClassIds().forEach(lookup);
 
@@ -395,7 +401,10 @@ foam.CLASS({
         var cls = lookup(id);
         // Read after the lookup: a re-registered class replaces its old model
         // in foam.USED only once it is built.
-        var declared = foam.USED[id] || foam.UNUSED[id];
+        var declared = this.declared_(id);
+        // FOAM did not build this one, so nothing else notices its file is gone.
+        if ( declared && declared !== foam.USED[id] && declared.source &&
+             ! require('fs').existsSync(declared.source) ) declared = null;
         if ( declared ) add(maps.sub, declared.extends, id);
         if ( ! cls || ! cls.model_ ) continue;
         try {
@@ -431,6 +440,14 @@ foam.CLASS({
       }
 
       return this.cache_.reverseMaps = maps;
+    },
+
+    function declared_(id) {
+      /**
+       * The last model FOAM was given for a class, built or not; undefined for one it
+       * never got. foam.USED keeps the last one that built, so a later one that failed wins.
+       */
+      return foam.UNUSED[id] || this.unbuilt_[id] || foam.USED[id];
     },
 
     function getSubclasses(classId) {
@@ -2549,22 +2566,29 @@ foam.CLASS({
       return j === Q.length;
     },
 
-    function reregisterModels(models, filePath) {
+    function reregisterModels(models, filePath, partial) {
       /**
        * Register a file's models again through the real foam.CLASS / ENUM /
        * INTERFACE, so the registry answers for the file's current text, and
        * drop the caches keyed on them. Each model is tried alone, so one bad
        * block does not skip the rest. Returns the class ids it registered.
+       * partial: models is only some of the blocks in the file.
        */
       var prev = foam.sourceFile, ids = [], refined = [];
       var asked = this.registeredModels_ || ( this.registeredModels_ = {} );
       foam.sourceFile = filePath;
+      // The file's text replaces what it declared: a class it no longer has is gone.
+      if ( ! partial ) {
+        for ( var u in this.unbuilt_ ) if ( this.unbuilt_[u].source === filePath ) delete this.unbuilt_[u];
+      }
       try {
         for ( var i = 0 ; i < models.length ; i++ ) {
           var m = models[i];
           if ( m.type_ === 'LIB' ) continue;
           try {
             ( m.type_ === 'ENUM' ? foam.ENUM : m.type_ === 'INTERFACE' ? foam.INTERFACE : foam.CLASS )(m);
+            // Whoever looks the class up first builds it, not always reverseMaps_.
+            if ( ! m.refines ) this.unbuilt_[m.id] = m;
           } catch ( e ) {
             console.error('[LSP] re-register failed for ' + ( m.package ? m.package + '.' : '' ) + m.name + ': ' + e.message);
           }
@@ -2663,7 +2687,8 @@ foam.CLASS({
         if ( stamp(pom) !== this.registeredPoms_[pom] ) return 'pom changed: ' + pom;
       }
       // A class this boot flagged out (a test, swift or node file) is not registered.
-      var registered = function(id) { return foam.USED[id] || foam.UNUSED[id]; };
+      var self = this;
+      var registered = function(id) { return self.declared_(id); };
       for ( var p in snap ) {
         var s = stamp(p);
         if ( s === snap[p] ) continue;
@@ -2718,7 +2743,7 @@ foam.CLASS({
           var models = foam.parse.lsp.FileModelCache.create().parseFileModels(fs_.readFileSync(p, 'utf8'));
           var loaded = models.some(function(m) {
             var id = m.name && ( m.package ? m.package + '.' : '' ) + m.name;
-            return id && ( foam.USED[id] || foam.UNUSED[id] );
+            return id && self.declared_(id);
           });
           if ( ! loaded ) continue;
           this.reregisterModels(models, p).forEach(function(id) { changed[id] = true; });
@@ -2743,7 +2768,7 @@ foam.CLASS({
       for ( var p in byFile ) {
         try {
           var models = foam.parse.lsp.FileModelCache.create().parseFileModels(fs_.readFileSync(p, 'utf8'));
-          this.reregisterModels(models.filter(function(m) { return m.refines && byFile[p][m.refines]; }), p);
+          this.reregisterModels(models.filter(function(m) { return m.refines && byFile[p][m.refines]; }), p, true);
         } catch ( e ) { require('./logError').logLspError('re-apply refinements from ' + p, e); }
       }
     },

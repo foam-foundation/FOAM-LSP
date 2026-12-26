@@ -1028,3 +1028,109 @@ section('FoamIndex — Java-only methods follow the .java file');
     fsx.rmSync(tmpDir, { recursive: true, force: true });
   }
 })();
+
+// === a class FOAM cannot build keeps what it declares ===
+section('FoamIndex — a class that cannot build is still listed under its parent');
+(function() {
+  var fsx    = require('fs');
+  var tmpDir = fsx.mkdtempSync(path.join(require('os').tmpdir(), 'foam-lsp-unbuilt-'));
+  var at     = function(name) { return path.join(tmpDir, name + '.js'); };
+  var P      = 'lsptest.unbuilt.';
+  var text   = function(name, rest) {
+    return "foam.CLASS({ package: 'lsptest.unbuilt', name: '" + name + "'" + ( rest || '' ) + " });\n";
+  };
+  var ext    = function(parent) { return ", extends: '" + P + parent + "'"; };
+  var broken = ", properties: [ { class: 'Strin', name: 's' } ]";
+  var idx    = foam.parse.lsp.FoamIndex.create();
+  var write  = function(name, content) { fsx.writeFileSync(at(name), content); };
+  var subs   = function(parent) {
+    return idx.getSubclasses(P + parent).map(function(id) { return id.slice(P.length); }).join();
+  };
+  var save   = function(name, content) {
+    idx.reregisterModels(cache.parseFileModels(content), at(name));
+  };
+  var load   = function(name, content) {
+    write(name, content);
+    foam.sourceFile = at(name);
+    eval(content);
+    foam.sourceFile = undefined;
+  };
+  var pom = { path: path.join(tmpDir, 'pom.js'), location: tmpDir,
+    files: [ 'Base', 'Alone', 'Target', 'Mix' ].map(function(n) { return { name: n }; }) };
+  try {
+    var bases = text('Base') + text('OtherBase');
+    load('Base', bases);
+    load('Alone', text('Alone', ext('OtherBase') + broken));
+    load('Target', text('Target'));
+    load('Mix', text('Mixed', ext('Target') + broken) +
+      "foam.CLASS({ package: 'lsptest.unbuilt', name: 'Refiner', refines: '" + P + "Target' });\n");
+    write('pom', "foam.POM({ name: 'unbuilt' });\n");
+    idx.fileIndex_ = {};
+    idx.indexPomFiles_(pom, path, fsx);
+    idx.fileIndex_[P + 'Base'] = idx.fileIndex_[P + 'OtherBase'] = { path: at('Base') };
+    idx.fileIndex_[P + 'Mixed'] = { path: at('Mix') };
+    idx.refinementIndex_ = {};
+    idx.refinementIndex_[P + 'Target'] = [ { path: at('Mix') } ];
+    idx.snapshotRegistered();
+
+    write('Base', bases + text('Kid', ext('Base') + broken));
+    idx.fileIndex_[P + 'Kid'] = { path: at('Base') };
+    idx.reregisterChanged();
+    test(subs('Base') === 'Kid', 'added with an unknown property class: listed, got ' + subs('Base'));
+    idx.invalidateAll();
+    test(subs('Base') === 'Kid', 'still listed once FOAM has failed to build it, got ' + subs('Base'));
+
+    save('Base', bases + text('Kid', ext('OtherBase') + broken));
+    test(subs('Base') === '' && subs('OtherBase').split().sort().join() === 'Alone,Kid',
+      'still broken under another parent: moved, got ' + subs('Base') + ' / ' + subs('OtherBase'));
+
+    save('Base', bases + text('Kid', ext('Base')));
+    test(subs('Base') === 'Kid' && subs('OtherBase') === 'Alone',
+      'fixed: the new declaration answers, got ' + subs('Base') + ' / ' + subs('OtherBase'));
+
+    save('Base', bases + text('Kid', ext('OtherBase') + broken));
+    test(subs('Base') === '' && subs('OtherBase').split(',').sort().join() === 'Alone,Kid',
+      'broken again under another parent: moved, got ' + subs('Base') + ' / ' + subs('OtherBase'));
+    save('Base', bases + text('Kid', ext('Base')));
+    test(subs('Base') === 'Kid' && subs('OtherBase') === 'Alone',
+      'fixed again: moved back, got ' + subs('Base') + ' / ' + subs('OtherBase'));
+
+    save('Base', bases + text('Kid', ext('Base')) + text('Early', ext('Base') + broken));
+    idx.getPropertyTypes();
+    test(subs('Base') === 'Kid,Early', 'listed when another lookup built it first, got ' + subs('Base'));
+
+    save('Base', bases + text('Gone', ext('Base') + broken));
+    test(subs('Base') === 'Kid,Gone', 'a second broken class is listed, got ' + subs('Base'));
+    save('Base', bases + text('Renamed', ext('Base') + broken));
+    test(subs('Base') === 'Kid,Renamed', 'renamed: the old name of a broken class goes, got ' + subs('Base'));
+    save('Base', bases);
+    test(subs('Base') === 'Kid', 'deleted: a broken class goes, got ' + subs('Base'));
+
+    write('Vanish', '');
+    idx.reregisterModels(cache.parseFileModels(text('Vanish', ext('Base') + broken)), at('Vanish'));
+    subs('Base');
+    fsx.unlinkSync(at('Vanish'));
+    idx.invalidateAll();
+    test(subs('Base') === 'Kid', 'file deleted: its broken class goes, got ' + subs('Base'));
+
+    write('Target', text('Target', ", properties: [ 'added' ]"));
+    idx.reregisterChanged();
+    test(subs('Target') === 'Mixed', 're-applying a refinement keeps the broken class beside it, got ' + subs('Target'));
+
+    write('Alone', text('Alone', ext('OtherBase')));
+    test(idx.reregisterChanged() === 1 && foam.maybeLookup(P + 'Alone') !== null,
+      'a fix to a file whose only class never built is registered');
+
+    load('Lost', text('Lost', ext('OtherBase') + broken));
+    idx.fileIndex_[P + 'Lost'] = { path: at('Lost') };
+    idx.pathIndex_[at('Lost')] = idx.pathIndex_[at('Alone')];
+    idx.snapshotRegistered();
+    idx.invalidateAll();
+    subs('OtherBase');
+    fsx.unlinkSync(at('Lost'));
+    var why = idx.registryStaleReason();
+    test(/file gone: .*Lost\.js/.test(why || ''), 'a deleted file with a broken class is stale, got ' + why);
+  } finally {
+    fsx.rmSync(tmpDir, { recursive: true, force: true });
+  }
+})();
