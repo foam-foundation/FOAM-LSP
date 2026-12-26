@@ -5,7 +5,9 @@
  */
 
 // Whether git has moved files since now: a checkout, pull, merge, reset, rebase
-// or stash, but not a plain commit. stash pop, restore, `checkout -- <path>`,
+// or stash, but not a plain commit; also a merge, pull, rebase, cherry-pick or
+// revert that stops on a conflict, which writes files and no reflog line, but
+// leaves a *_HEAD file. stash pop, restore, `checkout -- <path>`,
 // `merge --squash` and `cherry-pick -n` leave no reflog line and are not seen.
 // HEAD's text alone does not say (a pull leaves "ref: refs/heads/main" as it
 // is), its reflog does.
@@ -46,7 +48,20 @@ function watchOne(gitdir) {
   var headWas = read(head), logWas = stamp(log);
   var lastLine = function(text) { return text.slice(text.lastIndexOf('\n', text.length - 2) + 1); };
   var seen = lastLine(read(log));
-  return function() {
+  var stopped = [ 'MERGE_HEAD', 'REBASE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD' ].
+    map(function(n) { return path.join(gitdir, n); });
+  // Compared with what was there at the start: a server booted during a conflict stays up.
+  var stoppedWas = stopped.map(read);
+  var conflict = function() {
+    var found = null;
+    stopped.forEach(function(p, i) {
+      var now = read(p);
+      if ( now && now !== stoppedWas[i] ) found = p;
+      stoppedWas[i] = now;
+    });
+    return found;
+  };
+  var reflog = function() {
     var now = stamp(log);
     // No reflog (core.logAllRefUpdates off): HEAD's text is all there is.
     if ( now === null ) return read(head) !== headWas ? head : null;
@@ -58,6 +73,10 @@ function watchOne(gitdir) {
     var added = text.slice(at < 0 ? 0 : at + seen.length);
     seen = lastLine(text);
     return added.split('\n').some(function(l) { return l && movesFiles(l); }) ? log : null;
+  };
+  return function() {
+    var moved = reflog(), unfinished = conflict();
+    return moved || unfinished;
   };
 }
 
