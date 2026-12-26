@@ -93,6 +93,12 @@ globalThis.$R = function(site, v) {
 
 function step(name, ms) { stepName = name; stepEnd = Date.now() + ms; }
 
+// Whether `n` is in an optional chain after its `?.`, so that a call around it would end the chain.
+function optionalBelow(n) {
+  return n.type === 'MemberExpression' ? n.optional || optionalBelow(n.object) :
+    n.type === 'CallExpression' && ( n.optional || optionalBelow(n.callee) );
+}
+
 // `text` with each read `expr.name` as `$R(site, expr).name`, or null if it does not parse.
 function rewrite(file, text) {
   let parsed;
@@ -102,15 +108,17 @@ function rewrite(file, text) {
   const inserts = [];
   const visit = function(node) {
     // `new $R(0, a).B()` would construct $R.
-    if ( node.type === 'NewExpression' && node.callee.type === 'MemberExpression' ) {
+    if ( node.type === 'NewExpression' && /^(Member|TaggedTemplate)Expression$/.test(node.callee.type) ) {
       inserts.push([ node.callee.start, 1, '(' ], [ node.callee.end, 0, ')' ]);
     }
-    if ( node.type === 'MemberExpression' && ! node.computed && node.property.type === 'Identifier' && node.object.type !== 'Super' ) {
+    if ( node.type === 'MemberExpression' && ! node.computed && node.property.type === 'Identifier' && node.object.type !== 'Super' &&
+        ( node.optional || ! optionalBelow(node.object) ) ) {
       let first = node.object;
       while ( first.type === 'MemberExpression' ) first = first.object;
       if ( node.object.type === 'CallExpression' || ! ( first.type === 'Identifier' && NOT_A_VALUE.test(first.name) ) ) {
         const comma = node.object.type === 'SequenceExpression';
-        inserts.push([ node.object.start, 1, '$R(' + sites.length + ( comma ? ',(' : ',' ) ], [ node.object.end, 0, comma ? '))' : ')' ]);
+        // The space keeps `return'a'.length` from becoming `return$R(`.
+        inserts.push([ node.object.start, 1, ' $R(' + sites.length + ( comma ? ',(' : ',' ) ], [ node.object.end, 0, comma ? '))' : ')' ]);
         sites.push([ file, node.property.end ]);
       }
     }
@@ -334,12 +342,18 @@ function ancestors(ids) {
     const up = function(c) {
       if ( ! c || list.has(c.id) ) return;
       list.add(c.id);
-      try { c.getAxiomsByClass(foam.lang.Implements).forEach(function(i) { up(lookup(i.path)); }); } catch ( e ) {}
+      // Own ones only: an inherited one would be listed before the parent that implements it.
+      try { c.getOwnAxiomsByClass(foam.lang.Implements).forEach(function(i) { up(lookup(i.path)); }); } catch ( e ) {}
       try { ( c.model_.mixins || [] ).forEach(function(m) { up(lookup(typeof m === 'string' ? m : m.path)); }); } catch ( e ) {}
       const parent = c.model_ && c.model_.extends;
       if ( c.id !== 'foam.lang.FObject' ) up(lookup(parent || 'foam.lang.FObject') || lookup('foam.lang.' + parent));
     };
-    try { up(lookup(id)); out[id] = Array.from(list); } catch ( e ) {}
+    try {
+      up(lookup(id));
+      // An interface's own walk reaches FObject before the class's parent does.
+      if ( list.delete('foam.lang.FObject') ) list.add('foam.lang.FObject');
+      out[id] = Array.from(list);
+    } catch ( e ) {}
   });
   return out;
 }
@@ -370,10 +384,11 @@ const DRIVERS = {
     const Test = lookup('foam.core.test.Test');
     let n = 0;
     for ( const id of ids ) {
-      const c = lookup(id);
-      if ( late() || ! Test || c === Test || ! Test.isSubClass(c) || ! c.prototype.runTest || c.prototype.runTest === Test.prototype.runTest ) continue;
-      step(id, 1200);
+      if ( late() || ! Test ) break;
       try {
+        step(id, 5000);
+        const c = lookup(id);
+        if ( c === Test || ! Test.isSubClass(c) || ! c.prototype.runTest || c.prototype.runTest === Test.prototype.runTest ) continue;
         const sub = x.createSubContext({ test() {}, print() {}, log() {}, expect() {}, error() {} });
         const t = c.create({}, sub);
         n++;
@@ -388,18 +403,20 @@ const DRIVERS = {
     let n = 0;
     for ( const id of ids ) {
       if ( late() ) break;
-      step(id, 300);
-      const c = lookup(id);
-      if ( ! c.model_ || Element && Element.isSubClass(c) || /Test$|script|Server|Socket|Process/i.test(id) ) continue;
-      const o = make(c, x);
-      if ( ! o ) continue;
-      n++;
-      try { c.getAxiomsByClass(foam.lang.Property).forEach(function(p) { try { o[p.name]; } catch ( e ) {} }); } catch ( e ) {}
-      [ 'toSummary', 'validate', 'clone', 'hashCode', 'toString', 'stringify' ].forEach(function(m) {
-        try { if ( m in o ) o[m](); } catch ( e ) {}
-      });
-      step(id, 300);
-      poke(o, x);
+      try {
+        step(id, 300);
+        const c = lookup(id);
+        if ( ! c.model_ || Element && Element.isSubClass(c) || /Test$|script|Server|Socket|Process/i.test(id) ) continue;
+        const o = make(c, x);
+        if ( ! o ) continue;
+        n++;
+        try { c.getAxiomsByClass(foam.lang.Property).forEach(function(p) { try { o[p.name]; } catch ( e ) {} }); } catch ( e ) {}
+        [ 'toSummary', 'validate', 'clone', 'hashCode', 'toString', 'stringify' ].forEach(function(m) {
+          try { if ( m in o ) o[m](); } catch ( e ) {}
+        });
+        step(id, 300);
+        poke(o, x);
+      } catch ( e ) {}
       if ( n % 200 === 0 ) await tick();
     }
     return n + ' objects';
@@ -410,10 +427,10 @@ const DRIVERS = {
     let n = 0;
     for ( const id of ids ) {
       if ( late() ) break;
-      step(id, 700);
-      const c = lookup(id);
-      if ( ! Element || ! Element.isSubClass(c) || c.model_.abstract ) continue;
       try {
+        step(id, 700);
+        const c = lookup(id);
+        if ( ! Element || ! Element.isSubClass(c) || c.model_.abstract ) continue;
         const named = lookup(id.replace(/(DetailView|CitationView|View|ReadView|SummaryView|Card|Modal|Border)$/, ''));
         const data = c.getAxiomByName('data');
         let of = named && named !== c && ! Element.isSubClass(named) ? named : null;
@@ -484,7 +501,8 @@ async function record(phase, root, out) {
       n++;
     });
     write('truth.' + phase + '.json', files);
-    report(phase + ': ' + what + ', ' + n + ' of ' + sites.length + ' sites had a class, ' + slow.size + ' steps over their time');
+    report(phase + ': ' + what + ', ' + n + ' of ' + sites.length + ' sites had a class, ' + slow.size + ' steps over their time' +
+      ( slow.size ? ': ' + Array.from(slow).join(' ') : '' ));
     exit(0);
   };
   const until = Date.now() + PHASE_MS;
@@ -505,8 +523,12 @@ async function record(phase, root, out) {
 
 // ----
 
+module.exports = { rewrite: rewrite, ancestors: ancestors, drivers: DRIVERS };
+
 const argv = process.argv.slice(2);
-if ( argv[0] === '--phase' ) {
+if ( require.main !== module ) {
+  // test/record.js loads the parts.
+} else if ( argv[0] === '--phase' ) {
   record(argv[1], argv[2], argv[3]).catch(function(e) { report(String(e && e.stack)); exit(1); });
 } else {
   const [ root, out ] = argv.slice(0, 2).map(function(p) { return path.resolve(p); });
