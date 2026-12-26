@@ -56,11 +56,6 @@ foam.CLASS({
       factory: function() { return this.TypingChecker.create({ index: this.index, grammar: this.grammar }); }
     },
     {
-      name: 'prevResults_',
-      documentation: 'Cache of previous diagnostics per URI for incremental updates.',
-      factory: function() { return {}; }
-    },
-    {
       class: 'String',
       name: 'uri_',
       documentation: 'URI of the file currently being diagnosed; read by i18n validators for test/demo-file exemption.'
@@ -160,30 +155,14 @@ foam.CLASS({
 
       var uri = opt_uri || '';
       this.uri_ = uri;
+      // Nothing is kept from the last call: a finding depends on other files
+      // too, so the same text can answer differently.
+      this.clearProperty('validTypes_');
       var models = this.cache.getModels(uri, text);
       var diagnostics = [];
-      var prev = this.prevResults_[uri];
 
       for ( var i = 0 ; i < models.length ; i++ ) {
-        var m = models[i];
-        var modelKey = (this.cache.getClassId(m)) + '_' + (m.sourceLine_ || 0);
-
-        // Incremental: reuse previous diagnostics if model hasn't changed.
-        // The key is (model, text) only — NOT featureConfig. Safe today
-        // because the config is restart-scoped (loaded once at initialize and
-        // never mutated after); if a didChangeConfiguration reload is ever
-        // added, this cache must be cleared on it or a toggled-off check will
-        // keep reporting from cached results.
-        if ( prev && prev.modelKeys && prev.modelKeys[modelKey] && prev.text === text ) {
-          var cached = prev.modelKeys[modelKey];
-          for ( var j = 0 ; j < cached.length ; j++ ) diagnostics.push(cached[j]);
-        } else {
-          var modelDiags = [];
-          this.validateModel_(m, text, modelDiags);
-          for ( var j = 0 ; j < modelDiags.length ; j++ ) diagnostics.push(modelDiags[j]);
-          if ( ! prev ) prev = { text: text, modelKeys: {} };
-          prev.modelKeys[modelKey] = modelDiags;
-        }
+        this.validateModel_(models[i], text, diagnostics);
       }
 
       // Hardcoded display strings in .add() — scanned once over the whole file
@@ -220,8 +199,6 @@ foam.CLASS({
       // Enum / primitive literal values inside X.create({})/.tag(this.X,{}).
       // Whole-file scan (like validateAddStrings_); detection via the grammar.
       this.validateInstantiations_(text, diagnostics);
-
-      this.prevResults_[uri] = { text: text, modelKeys: prev ? prev.modelKeys : {} };
       return this.toLSPDiagnostics_(diagnostics, opt_caps || this.clientDiagnosticCaps);
     },
 
@@ -291,7 +268,7 @@ foam.CLASS({
           // Column names can be dot paths ('owner.name') — check first segment
           var baseName = matched.split('.')[0];
           var isTable = r.msg.type === 'tableColumnName';
-          if ( ! propSet[baseName] &&
+          if ( ! propSet[baseName] && ! this.index.membersUnknown(this.cache.getClassId(model), model) &&
                ! ( isTable && this.collectActionNames_(model)[baseName] ) ) {
             var classId = this.cache.getClassId(model);
             this.addDiag_(diagnostics, text, r.startPos, matched.length, 2,
@@ -338,7 +315,11 @@ foam.CLASS({
             var inner = v.slice(1, -1);
             if ( inner === '' ) continue;   // empty = unfilled/mid-edit, not an error
             var names = info.enumValues.map(function(x) { return x.name; });
-            if ( names.indexOf(inner) === -1 ) {
+            // What the Enum property's adapt takes: a name in any spelling
+            // constantize() reaches, a value or an ordinal.
+            var enumCls = this.index.getClass(info.enumId);
+            if ( names.indexOf(foam.String.constantize(inner)) === -1 && names.indexOf(inner) === -1 &&
+                 ! ( enumCls && enumCls.VALUES.some(function(x) { return x.value === inner || String(x.ordinal) === inner; }) ) ) {
               this.addDiag_(diagnostics, text, off, len, 2,
                 "'" + inner + "' is not a valid " + info.enumId + " value. Expected: " + names.join(', '),
                 undefined,
@@ -364,12 +345,9 @@ foam.CLASS({
       /** Property-name set for a model: registry props + own raw props. */
       var propNames = {};
       var classId = this.cache.getClassId(model);
-      var props = this.index.getProperties(classId);
-      for ( var i = 0 ; i < props.length ; i++ ) propNames[props[i].name] = true;
-      if ( props.length === 0 && model.extends ) {
-        var parentProps = this.index.getProperties(model.extends);
-        for ( var i = 0 ; i < parentProps.length ; i++ ) propNames[parentProps[i].name] = true;
-      }
+      this.index.memberSources(classId, model).forEach(function(id) {
+        this.index.getProperties(id).forEach(function(p) { propNames[p.name] = true; });
+      }, this);
       var ownProps = model.properties || [];
       for ( var i = 0 ; i < ownProps.length ; i++ ) {
         var p = ownProps[i];
@@ -385,12 +363,9 @@ foam.CLASS({
        *  not yet in the registry. */
       var actionNames = {};
       var classId = this.cache.getClassId(model);
-      var actions = this.index.getActions(classId);
-      for ( var i = 0 ; i < actions.length ; i++ ) actionNames[actions[i].name] = true;
-      if ( actions.length === 0 && model.extends ) {
-        var parentActions = this.index.getActions(model.extends);
-        for ( var i = 0 ; i < parentActions.length ; i++ ) actionNames[parentActions[i].name] = true;
-      }
+      this.index.memberSources(classId, model).forEach(function(id) {
+        this.index.getActions(id).forEach(function(a) { actionNames[a.name] = true; });
+      }, this);
       var ownActions = model.actions || [];
       for ( var i = 0 ; i < ownActions.length ; i++ ) {
         var a = ownActions[i];
@@ -876,9 +851,11 @@ foam.CLASS({
        * Flag ^classname rules in css: that no JS code applies via
        * this.myClass('name') / myClass("name") / myClass(`name`).
        *
-       * Suppressed entirely when any call site passes a non-literal
-       * argument to myClass(…) — too many false positives when class
-       * names are computed (e.g. myClass(state), myClass(this.tag)).
+       * Suppressed entirely when the class, or one it shares the css with
+       * (a parent, a subclass, a class that mixes it in), builds a class name
+       * at run time (myClass(state), myClass('status-' + x),
+       * myClass() + '-' + x); per name when their code holds the name in a
+       * string.
        */
       if ( ! css ) return;
 
@@ -907,32 +884,39 @@ foam.CLASS({
       });
       if ( order.length === 0 ) return;
 
-      // Build haystack from methods/listeners/actions source.
-      var hay = '';
-      var collect = function(arr) {
-        if ( ! arr ) return;
-        for ( var i = 0 ; i < arr.length ; i++ ) {
-          var s = arr[i];
-          if ( ! s ) continue;
-          if ( typeof s === 'function' ) { hay += '\n' + s.toString(); continue; }
-          if ( typeof s.code === 'function' ) { hay += '\n' + s.code.toString(); continue; }
-          if ( typeof s.code === 'string' )   { hay += '\n' + s.code; continue; }
-          if ( typeof s.isAvailable === 'function' ) hay += '\n' + s.isAvailable.toString();
-        }
-      };
-      collect(model.methods);
-      collect(model.listeners);
-      collect(model.actions);
+      var hay = this.codeText_(model);
+      var used   = this.cssNamesIn_(hay);
+      var unused = order.filter(function(name) { return ! used(name); });
+      if ( unused.length === 0 ) return;
 
-      // If myClass(...) is ever called with something other than a quoted
-      // literal, we can't be sure — skip the whole diagnostic.
-      var dynamicCall = /myClass\s*\(\s*(?!['"`])/;
-      if ( dynamicCall.test(hay) ) return;
+      // myClass() names the class of the object it runs on, so a parent's
+      // code applies this css, and a subclass or a class that mixes this one
+      // in inherits it. Element has the myClass() all of them share.
+      var ids = this.index.getInheritanceChain(model.refines || model.extends);
+      if ( ids.indexOf('foam.u2.Element') !== -1 ) ids.length = ids.indexOf('foam.u2.Element');
+      var down = [ this.cache.getClassId(model) ];
+      for ( var s = 0 ; s < down.length ; s++ ) {
+        // A half-typed class can extend or mix in itself.
+        this.index.getSubclasses(down[s], true).forEach(function(id) {
+          if ( down.indexOf(id) === -1 ) down.push(id);
+        });
+      }
+      ids = ids.concat(down.slice(1));
+      for ( var s = 0 ; s < ids.length ; s++ ) {
+        var cls = this.index.getClass(ids[s]);
+        if ( cls ) hay += this.codeText_(cls.model_);
+      }
 
+      // myClass() takes no name or one whole literal; anything else is built.
+      // The spaces are inside the lookaheads, or backtracking skips them.
+      if ( /myClass\s*\((?!\s*\))(?!\s*(['"`])(?:(?!\1)[^\\$\n])*\1\s*\))/.test(hay) ||
+           // A bare myClass() is the start of a built name, unless it is a whole argument.
+           /myClass\s*\(\s*\)/.test(hay.replace(/[(,\[]\s*(?:[\w$]+\.)*myClass\s*\(\s*\)\s*(?=[,)\]])/g, '')) ) return;
+
+      used = this.cssNamesIn_(hay);
       for ( var i = 0 ; i < order.length ; i++ ) {
         var name = order[i];
-        var re = new RegExp("myClass\\s*\\(\\s*['\"`]" + this.escapeRegex_(name) + "['\"`]\\s*\\)");
-        if ( re.test(hay) ) continue;
+        if ( unused.indexOf(name) === -1 || used(name) ) continue;
         for ( var j = 0 ; j < defs[name].length ; j++ ) {
           // UNNECESSARY: the rule is dead CSS, so the editor fades it out
           // on top of the warning squiggle.
@@ -941,6 +925,47 @@ foam.CLASS({
             undefined, { tags: [ this.Diagnostic.UNNECESSARY ] });
         }
       }
+    },
+
+    function codeText_(model) {
+      /** The source of every function in a model, a property's included, and
+       *  the strings it sets as values. A tag, an attribute or a plain
+       *  addClass('x') is left out: it names no '<<x' class. */
+      var out  = '';
+      var seen = new Set();
+      var walk = function(v, depth) {
+        if ( typeof v === 'function' ) { out += '\n' + v.toString(); return; }
+        if ( ! v || typeof v !== 'object' || depth > 5 || seen.has(v) ) return;
+        seen.add(v);
+        var obj = v.instance_ || v;
+        for ( var key in obj ) {
+          // Never a getter: a value can be a live object, and one in its
+          // context (Window.js, params) throws outside a browser.
+          var o = ( Object.getOwnPropertyDescriptor(obj, key) || {} ).value;
+          if ( typeof o !== 'string' ) walk(o, depth + 1);
+          else if ( key === 'code' ) out += '\n' + o;
+          else if ( key === 'value' ) out += "\n'" + o.replace(/[\\'"`\n]/g, ' ') + "'";
+        }
+      };
+      [ 'properties', 'methods', 'listeners', 'actions', 'constants', 'values' ].forEach(function(k) {
+        walk(model[k], 0);
+      });
+      return out.replace(/\b(?:start|tag|E|on|setAttribute|addClass|enableClass)\s*\(\s*(['"`])[\w-]*\1/g, '');
+    },
+
+    function cssNamesIn_(code) {
+      /** Whether codeText_()'s answer names a class: a function of the name.
+       *  myClass('no-label') names 'no-label' only; in any other string the
+       *  name may follow a space, a dot or a dash ('x done', '.x-done'). */
+      var named = Object.create(null);
+      code = code.replace(/myClass\s*\(\s*(['"`])([\w-]+)\1\s*\)/g, function(_, q, name) { named[name] = true; return ''; });
+      var strings = require('../../lib/jsScan').scan(code).strings.
+        map(function(s) { return code.substring(s[0], s[1]); }).join('\n');
+      var self = this;
+      return function(name) {
+        return !! named[name] ||
+          new RegExp("[\\s.\\-'\"`]" + self.escapeRegex_(name) + "[\\s'\"`]").test(strings);
+      };
     },
 
     function validateCSSSyntax_(text, css, diagnostics) {
@@ -1108,6 +1133,7 @@ foam.CLASS({
         var exprPos = match.index;
         var scope = this.findEnclosingScope_(scopes, exprPos);
         if ( ! scope.propNames ) continue;
+        if ( this.index.membersUnknown(scope.classId, scope === scopes[0] ? m : null) ) continue;
 
         var params = paramsStr.split(/\s*,\s*/);
         var paramsOffset = modelOffset + match.index + match[0].indexOf(paramsStr);
@@ -1144,7 +1170,7 @@ foam.CLASS({
           if ( segments.length > 1 ) {
             var currentClassId = this.index.resolvePropertyTypeClassId(scope.classId, firstSegment);
             for ( var s = 1 ; s < segments.length ; s++ ) {
-              if ( ! currentClassId ) break;
+              if ( ! currentClassId || this.index.membersUnknown(currentClassId) ) break;
               var segment = segments[s];
               var segProps = this.index.getProperties(currentClassId);
               var segFound = false;
@@ -1177,14 +1203,9 @@ foam.CLASS({
       var propNames = {};
 
       // Registry properties (own + inherited)
-      var props = this.index.getProperties(classId);
-      for ( var i = 0 ; i < props.length ; i++ ) propNames[props[i].name] = true;
-
-      // If class not registered, try parent
-      if ( props.length === 0 && modelObj.extends ) {
-        var parentProps = this.index.getProperties(modelObj.extends);
-        for ( var i = 0 ; i < parentProps.length ; i++ ) propNames[parentProps[i].name] = true;
-      }
+      this.index.memberSources(classId, modelObj).forEach(function(id) {
+        this.index.getProperties(id).forEach(function(p) { propNames[p.name] = true; });
+      }, this);
 
       // Raw model properties
       var ownProps = modelObj.properties || [];
@@ -1245,19 +1266,15 @@ foam.CLASS({
       // Walk forward to find the closing } at the same depth
       var depth = 0;
       var end = modelText.length;
-      for ( var i = start ; i < modelText.length ; i++ ) {
+      var skip = this.nonCodeRanges_(modelText);
+      for ( var i = start, r = 0 ; i < modelText.length ; i++ ) {
+        while ( r < skip.length && skip[r][1] <= i ) r++;
+        if ( r < skip.length && i >= skip[r][0] ) { i = skip[r][1] - 1; continue; }
         var ch = modelText.charAt(i);
         if ( ch === '{' ) depth++;
         else if ( ch === '}' ) {
           depth--;
           if ( depth === 0 ) { end = i + 1; break; }
-        }
-        // Skip strings
-        else if ( ch === "'" || ch === '"' || ch === '`' ) {
-          for ( i++ ; i < modelText.length ; i++ ) {
-            if ( modelText.charAt(i) === '\\' ) { i++; continue; }
-            if ( modelText.charAt(i) === ch ) break;
-          }
         }
       }
 
@@ -1283,13 +1300,11 @@ foam.CLASS({
     },
 
     function classKnown_(classId) {
-      /**
-       * Check if a class is known — registered in FOAM runtime OR in the
-       * POM file index. The file index includes all files from the POM walk
-       * with the current flags, so flag-filtered classes (test, swift, etc.)
-       * are correctly excluded unless the user enables those flags.
-       */
-      return this.index.classExists(classId) || this.index.getFilePath(classId) != null;
+      /** Whether the file being checked can name the class. One a POM lists runs
+       *  with the classes POMs list; any other may run with any declared class. */
+      if ( this.index.classExists(classId) || this.index.getFilePath(classId) ) return true;
+      var path = decodeURIComponent(( this.uri_ || '' ).replace(/^file:\/\//, ''));
+      return ! this.index.findOwnerEntry_(path) && this.index.classDeclared(classId);
     },
 
     function findInText_(text, key, value, opt_startOffset) {

@@ -72,7 +72,14 @@ function serveTexts() {
   return require('../lib/textStore').open(roots).then(function(store) {
     if ( ! store ) return;
     var fs   = require('fs'), path = require('path');
-    var dir  = fs.mkdtempSync(path.join(require('os').tmpdir(), 'foam-lsp-suite-texts-'));
+    var tmp  = require('os').tmpdir(), prefix = 'foam-lsp-suite-texts-';
+    // Ctrl+C skips the exit handler below: remove what a stopped run left. A run is killed after 4 minutes.
+    fs.readdirSync(tmp).forEach(function(name) {
+      if ( name.indexOf(prefix) !== 0 ) return;
+      var old = path.join(tmp, name), st = fs.statSync(old, { throwIfNoEntry: false });
+      if ( st && Date.now() - st.mtimeMs > 3600000 ) fs.rmSync(old, { recursive: true, force: true });
+    });
+    var dir  = fs.mkdtempSync(path.join(tmp, prefix));
     var file = path.join(dir, 'texts.bin');
     process.on('exit', function() { fs.rmSync(dir, { recursive: true, force: true }); });
     store.share(file);

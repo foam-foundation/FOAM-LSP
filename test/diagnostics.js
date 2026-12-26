@@ -1462,3 +1462,197 @@ module.exports.done = h.withServerLane(async function() {
     if ( wsDir ) { try { fs.rmSync(wsDir, { recursive: true, force: true }); } catch (e) {} }
   }
 });
+
+section('Diagnostics: no warning for what cannot be known');
+(function() {
+  var os = require('os');
+  var roots = globalThis.__foamLSPRoots__;
+  var saved = roots.project;
+  var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lsp-unlisted-'));
+  fs.mkdirSync(path.join(dir, 'src'));
+  fs.writeFileSync(path.join(dir, 'src', 'OtherName.js'),
+    "foam.CLASS({ package: 'test.unlisted', name: 'Elsewhere' });\n");
+  fs.writeFileSync(path.join(dir, 'src', 'Life.js'),
+    "foam.FSM({ package: 'test.unlisted', name: 'Life' });\n");
+  [ 'One.js', 'Two.js' ].forEach(function(f) {
+    fs.writeFileSync(path.join(dir, 'src', f), "foam.CLASS({ package: 'test.unlisted', name: 'Twice' });\n");
+  });
+  fs.writeFileSync(path.join(dir, 'src', 'pom.js'), "foam.POM({ name: 'p', files: [] });\n");
+  roots.project = dir;
+  delete index.cache_.unlisted;
+  function messages(text) {
+    return diagHandler.handle(text).map(function(d) { return d.message; });
+  }
+  try {
+    var uses = messages("foam.CLASS({\n  package: 'test.unlisted', name: 'User',\n" +
+      "  extends: 'test.unlisted.Elsewhere',\n  requires: [ 'test.unlisted.Nowhere', 'test.unlisted.Life' ],\n" +
+      "  tableColumns: [ 'fromParent' ],\n  properties: [\n" +
+      "    { name: 'a', expression: function(fromParent) { return fromParent; }, javaFactory: 'return getFromParent();' }\n  ]\n});");
+    test(! uses.some(function(m) { return m.indexOf('test.unlisted.Elsewhere') !== -1 && /Unknown class/.test(m); }),
+      'a class declared by a file no POM lists is not unknown');
+    test(! uses.some(function(m) { return m.indexOf('test.unlisted.Life') !== -1; }),
+      'a class declared with a call of the app, such as foam.FSM, is not unknown');
+    test(uses.some(function(m) { return m === "Unknown class: 'test.unlisted.Nowhere'"; }),
+      'a class no file declares is still unknown');
+    test(! uses.some(function(m) { return /fromParent|FromParent/.test(m); }),
+      'nothing is missing from a class whose parent is not loaded (got ' + uses.join(' / ') + ')');
+
+    var own = messages("foam.CLASS({\n  package: 'test.unlisted', name: 'Elsewhere',\n" +
+      "  extends: 'foam.dao.ProxyDAO',\n  tableColumns: [ 'of', 'noColumn' ],\n  properties: [\n" +
+      "    { name: 'a', expression: function(delegate, noArg) { return noArg; }, javaFactory: 'getDelegate(); getNoGetter();' }\n  ]\n});").join(' / ');
+    test(/noColumn/.test(own) && /noArg/.test(own) && /[nN]oGetter/.test(own) && ! /'of'|delegate|getDelegate/.test(own),
+      'a class no POM lists is still checked when its parents are loaded (got ' + own + ')');
+
+    fs.writeFileSync(path.join(dir, 'src', 'OtherName.js'),
+      "foam.CLASS({ package: 'test.unlisted', name: 'Renamed' });\n");
+    index.reindexPath(path.join(dir, 'src', 'OtherName.js'), 'class');
+    test(! index.classDeclared('test.unlisted.Elsewhere') && index.classDeclared('test.unlisted.Renamed'),
+      'a class renamed in such a file is unknown under its old name after the save');
+
+    [ 'Two.js', 'One.js' ].forEach(function(f, i) {
+      fs.writeFileSync(path.join(dir, 'src', f), "foam.CLASS({ package: 'test.unlisted', name: 'Not" + f[0] + "' });\n");
+      index.reindexPath(path.join(dir, 'src', f), 'class');
+      test(index.classDeclared('test.unlisted.Twice') === ( i === 0 ),
+        'a class two files declare is unknown only once both renamed it: ' + f);
+    });
+
+    // A save registers a class whose parent is not loaded: it cannot be built.
+    foam.CLASS({ package: 'test.unlisted', name: 'Mid', extends: 'test.unlisted.Life', properties: [ 'fromMid' ] });
+    var kid = messages("foam.CLASS({\n  package: 'test.unlisted', name: 'Kid', extends: 'test.unlisted.Mid',\n" +
+      "  tableColumns: [ 'fromMid' ],\n  properties: [ { name: 'a', expression: function(fromMid) { return fromMid; } } ]\n});");
+    test(kid.length === 0, 'nothing is missing from a class whose parent cannot be built (got ' + kid.join(' / ') + ')');
+
+    var listed = index.getFilePath('foam.u2.DetailView');
+    var inBuild = diagHandler.handle("foam.CLASS({\n  package: 'foam.u2', name: 'DetailView',\n" +
+      "  requires: [ 'test.unlisted.Life', 'foam.util.SafetyUtil' ]\n});", 'file://' + listed).map(function(d) { return d.message; });
+    test(inBuild.indexOf("Unknown class: 'test.unlisted.Life'") !== -1 && inBuild.indexOf("Unknown class: 'foam.util.SafetyUtil'") !== -1,
+      'a file a POM lists cannot name a class no POM lists, nor one only java has (got ' + inBuild.join(' / ') + ')');
+
+    test(index.classDeclared('test.unlisted.Life'), 'sanity: Life is declared');
+    fs.unlinkSync(path.join(dir, 'src', 'Life.js'));
+    test(! index.classDeclared('test.unlisted.Life'), 'a class goes with its file, when no POM lists that');
+
+    // The same text answers differently once the class it names exists.
+    var later = "foam.CLASS({\n  package: 'test.later', name: 'User',\n  extends: 'test.later.Dep',\n" +
+      "  properties: [ { name: 'a', expression: function(dep) { return dep; } } ]\n});";
+    var before = messages(later);
+    foam.CLASS({ package: 'test.later', name: 'Dep', properties: [ 'dep' ] });
+    test(before.some(function(m) { return /does not exist/.test(m); }) && messages(later).length === 0,
+      'findings are not kept from the last call for the same text');
+  } finally {
+    roots.project = saved;
+    delete index.cache_.unlisted;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+})();
+
+(function() {
+  function unused(css, methods, extra) {
+    var text = "foam.CLASS({\n  package: 'test.css', name: 'V" + (++unused.n) + "',\n  css: `" + css +
+      "`,\n" + (extra || '') + "  methods: [ " + methods + " ]\n});";
+    return diagHandler.handle(text).filter(function(d) { return /Unused CSS class/.test(d.message); }).length;
+  }
+  unused.n = 0;
+  test(unused('<<status-done { }', "function render(x) { this.addClass(this.myClass('status-' + x)); }") === 0,
+    'CSS: a name built from a literal and a value hides the warning');
+  test(unused('<<status-done { }', "function render(x) { this.addClass(this.myClass(`status-${x}`)); }") === 0,
+    'CSS: a name built in a template hides the warning');
+  test(unused('<<status-done { }', "function render(x) { this.addClass(this.myClass() + '-' + x); }") === 0,
+    'CSS: a name built on myClass() hides the warning');
+  test(unused('<<level-1 { }', "function render(x) { this.addClass(`${this.myClass()}-level-${x}`); }") === 0,
+    'CSS: a name built in a template that holds myClass() hides the warning');
+  test(unused('<<label { }', "function render() { this.addClass(this.myClass('no-label')); }") === 1,
+    'CSS: the name of another class that ends the same way is no use');
+  test(unused('<<total { }', "function render() { return 'a' + this.total + 'b'; }") === 1,
+    'CSS: a word of the code between two strings is no use');
+  test(unused('<<done { }', "function render() { this.addClass('x done'); }") === 0,
+    'CSS: a name in a string is used');
+  test(unused('<<done { }', "function render() {}",
+    "  properties: [ { name: 'p', tableCellFormatter: function() { this.addClass(this.myClass('done')); } } ],\n") === 0,
+    'CSS: a property function uses a name');
+  test(unused('<<gone { }', "function render() { this.addClass(this.myClass('kept'), this.myClass()); }") === 1,
+    'CSS: a name no code holds is still unused');
+  test(unused('<<gone { }', "function render() { this.addClass(this.myClass( 'kept' ), this.myClass( )); }") === 1,
+    'CSS: a space inside myClass( ) does not hide an unused name');
+
+  foam.CLASS({ package: 'test.css', name: 'Base', css: '<<sub-only { }' });
+  foam.CLASS({ package: 'test.css', name: 'Sub', extends: 'test.css.Base',
+    methods: [ function render() { return this.myClass('sub-only'); } ] });
+  index.invalidateAll();
+  test(diagHandler.handle("foam.CLASS({\n  package: 'test.css', name: 'Base',\n  css: `<<sub-only { }`\n});")
+    .filter(function(d) { return /Unused CSS class/.test(d.message); }).length === 0,
+    'CSS: a subclass applies the name');
+
+  var getSubclasses = index.getSubclasses, calls = 0;
+  index.getSubclasses = function(id) {
+    if ( ++calls > 100 ) throw new Error('endless');
+    return id === 'test.css.Base' ? [ 'test.css.Base', 'test.css.Sub' ] : [];
+  };
+  try {
+    diagHandler.handle("foam.CLASS({\n  package: 'test.css', name: 'Base',\n  css: `<<sub-only { }`\n});");
+  } catch (e) {}
+  index.getSubclasses = getSubclasses;
+  test(calls > 0 && calls < 100, 'CSS: a class that extends itself does not loop');
+
+  // A value in a model can be a live object, whose getters may throw.
+  var live = Object.defineProperty({}, 'params', { enumerable: true, get: function() { throw new Error('read'); } });
+  test(diagHandler.codeText_({ properties: [ { name: 'a', value: { x: live, value: 'held' } } ] }).indexOf("'held'") !== -1,
+    'CSS: reading the code of a model runs no getter');
+
+  // The css can be in the class that inherits the code, too.
+  foam.CLASS({ package: 'test.css', name: 'Applies', extends: 'foam.u2.Element',
+    methods: [ function render() { return this.myClass('from-parent'); } ] });
+  foam.CLASS({ package: 'test.css', name: 'Shared', css: '<<mixed { }' });
+  foam.CLASS({ package: 'test.css', name: 'Mixes', extends: 'foam.u2.Element', mixins: [ 'test.css.Shared' ],
+    methods: [ function render() { return this.myClass('mixed'); } ] });
+  index.invalidateAll();
+  function names(head, css) {
+    return diagHandler.handle("foam.CLASS({\n  package: 'test.css', " + head + ",\n  css: `" + css + "`\n});")
+      .filter(function(d) { return /Unused CSS class/.test(d.message); })
+      .map(function(d) { return /<<([\w-]+)/.exec(d.message)[1]; }).join();
+  }
+  test(names("name: 'Child', extends: 'test.css.Applies'", '<<from-parent { } <<gone { }') === 'gone',
+    'CSS: a parent applies the name, and a name it does not hold is still unused');
+  test(names("name: 'R', refines: 'test.css.Applies'", '<<from-parent { } <<gone { }') === 'gone',
+    'CSS: the class a refinement refines applies the name');
+  test(names("name: 'Shared'", '<<mixed { } <<gone { }') === 'gone',
+    'CSS: a class that mixes the css in applies the name');
+})();
+
+(function() {
+  i18nHandler.targetLanguages = [ 'fr' ];
+  [ "// the user's name", "/* the user's name */" ].forEach(function(comment) {
+    var commented = "foam.CLASS({\n  name: 'C',\n  messages: [\n    " + comment +
+      "\n    { name: 'HELLO', message: 'Hello' }\n  ]\n});";
+    test(i18nHandler.scanMissingLanguages_('file:///C.js', commented).length === 1 &&
+         !! i18nHandler.buildMessageMapEdit(commented, 'HELLO', { fr: 'Bonjour' }, 'file:///C.js'),
+      'i18n: an apostrophe in a comment does not hide the entry: ' + comment);
+  });
+  var inMap = "foam.CLASS({\n  name: 'C',\n  messages: [ { name: 'HELLO', message: 'Hello', messageMap: {\n" +
+    "    // don't\n    en: 'Hello' } } ]\n});";
+  test(!! i18nHandler.buildMessageMapEdit(inMap, 'HELLO', { fr: 'Bonjour' }, 'file:///C.js'),
+    'i18n: an apostrophe in a comment inside a messageMap');
+  var enumText = "foam.ENUM({\n  name: 'E',\n  messages: [ { name: 'HELLO', message: 'Hello' } ],\n  values: [ 'A' ]\n});";
+  test(i18nHandler.scanMissingLanguages_('file:///E.js', enumText).length === 1,
+    'i18n: the messages of an ENUM file are scanned');
+  var both = "foam.ENUM({ name: 'E', values: [ 'A' ] });\nfoam.CLASS({\n  name: 'C',\n  messages: [ { name: 'HELLO', message: 'Hello' } ]\n});";
+  test(i18nHandler.scanMissingLanguages_('file:///C.js', both).length === 1,
+    'i18n: an ENUM beside the class does not hide its messages');
+})();
+
+(function() {
+  foam.ENUM({ package: 'test.enums', name: 'Unit', values: [ { name: 'MINUTE', value: 'm' } ] });
+  foam.CLASS({ package: 'test.enums', name: 'Holder',
+    properties: [ { class: 'Enum', of: 'test.enums.Unit', name: 'unit' } ] });
+  function invalid(value) {
+    return diagHandler.handle("foam.CLASS({\n  name: 'C',\n  methods: [ function f() { test.enums.Holder.create({ unit: " +
+      value + " }); } ]\n});").filter(function(d) { return /is not a valid/.test(d.message); }).length;
+  }
+  test(! invalid("'minute'") && ! invalid("'m'") && ! invalid("'0'") && !! invalid("'hour'") && !! invalid("'7'"),
+    'an enum value FOAM adapts is not reported, another is');
+})();
+
+test(diagHandler.handle("foam.CLASS({\n  package: 'test.css', name: 'Tags',\n  css: `<<tr { } <<label { }`,\n" +
+  "  methods: [ function render() { this.start('tr').addClass('label').end(); } ]\n});")
+  .filter(function(d) { return /Unused CSS class/.test(d.message); }).length === 2,
+  'CSS: a tag name or a plain addClass() is not a use');

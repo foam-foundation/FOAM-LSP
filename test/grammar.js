@@ -1078,3 +1078,64 @@ test(grammar.relationshipPropertyAt(relGrammarSrc, relGrammarSrc.indexOf('label'
 var relRefs = grammar.collectAxiomPositions(relGrammarSrc).classRef;
 test(!! relRefs['foam.core.auth.User'] && !! relRefs['foam.u2.view.ReferenceView'],
   'relationship entries after targetProperty parse, and its view class is a class reference');
+
+// An instantiation rule that stops inside an object has eaten its '{' and not
+// its '}', so the method closes the wrong level and the class is cut short.
+function classWith(body) {
+  return "foam.CLASS({\n  name: 'U',\n  methods: [\n    function a(d, x) {\n      " + body +
+    "\n    },\n    function after() {}\n  ]\n});";
+}
+[ 'this.X.create({ ...d });',
+  'this.X.create({ a: x ? 1 : 2 });',
+  'this.X.create([ { ...d } ]);',
+  'this.X.create(d, { ...x });',
+  'this.tag(this.X, { a: x || d, ...d });',
+  "this.add({ class: 'foam.u2.Element', ...d });",
+  "this.X.create({ a: d.replace(/[({]/g, '') });",
+  'this.X.create({ a: d => /}/.test(d) });',
+  'this.X.create({ a: function() { return /}/.test(d); } });',
+  'this.X.create({ a: x || /[({]/.test(d) });',
+  "var s = '\\\\'; var t = '}';",
+  "var s = '\\\\';" ].forEach(function(body) {
+  var src = classWith(body);
+  test(grammar.collectModelExtents(src).every(function(e) { return e.closedByTokens; }) &&
+       !! grammar.collectAxiomPositions(src).method.after,
+    'the class is read whole around: ' + body);
+});
+
+function entriesOf(body) {
+  return grammar.collectInstantiations(classWith(body)).map(function(c) {
+    return c.classText + ' ' + c.entries.map(function(e) { return e.key + '=' + e.valueText; }).join(' ');
+  }).sort().reverse().join(' | ');
+}
+var mixed = entriesOf("this.X.create({ a: x ? 'p' : 'q', b: 'r' + x, c: this.Y.create({ e: 1 }), f: true });");
+test(mixed === 'Y e=1 | X a=null b=null c=this.Y.create({ e: 1 }) f=true',
+  'entries after an expression are read, and part of an expression is not a value (got ' + mixed + ')');
+var holds = entriesOf("this.X.create({ a: [ { class: 'foam.core.auth.User' } ], b: 1 });");
+test(holds.split(' | ').some(function(e) { return /^X .*b=1$/.test(e); }), 'a create() is of its receiver, not of a class named inside it (got ' + holds + ')');
+test(!! grammar.collectAxiomPositions(classWith('this.X.create({ type: this.LogLevel.ERROR });')).memberRef['this.LogLevel'],
+  'a constant of a required class inside a create() is a use of the class');
+var nested = entriesOf('this.X.create({ a: x ? this.Y.create({ e: 1 }) : null });');
+test(nested === 'Y e=1 | X a=null', 'a create inside an expression is read (got ' + nested + ')');
+
+// A rule that keeps the values of a nested call copies them at each level.
+[ [ 'this.X.create({ a: ', ' })' ], [ 'this.X.create({ a: ', ' + 1 })' ], [ 'this.X.create({ a: ', '' ] ].forEach(function(n) {
+  var start = Date.now();
+  grammar.collectAxiomPositions(classWith(n[0].repeat(5) + '1' + n[1].repeat(5)));
+  test(Date.now() - start < 1000, 'five nested calls are read at once: ' + n.join('...') + ' (' + ( Date.now() - start ) + ' ms)');
+});
+
+// Nor may a group that is still open be read again at each level.
+[ '{ b: ', '[ ', 'this.f( ', 'function() { return ' ].forEach(function(open) {
+  var start = Date.now();
+  grammar.collectAxiomPositions(classWith(( 'this.X.create({ a: ' + open ).repeat(9)));
+  test(Date.now() - start < 1000, 'nine open calls are read at once: ' + open + '(' + ( Date.now() - start ) + ' ms)');
+});
+test(entriesOf('this.X.create({ a: this.f(, b: 2 });') === 'X a=this.f(, b: 2 ',
+  'an open parenthesis takes the rest of its own create() only (got ' + entriesOf('this.X.create({ a: this.f(, b: 2 });') + ')');
+
+// A quote inside a regex opens no string.
+[ "d.replace(/`/g, '\\\\`');", "var re = /\"/g;", "d.split(/'/);" ].forEach(function(body) {
+  test(grammar.collectModelExtents(classWith(body)).every(function(e) { return e.closedByTokens; }),
+    'a quote inside a regex: ' + body);
+});

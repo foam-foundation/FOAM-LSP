@@ -278,6 +278,26 @@ try {
 }
 
 
+// === referencesForClassId — a foam.lang class written by its short name ===
+section('referencesForClassId — short names of foam.lang classes');
+(function() {
+  var refs  = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: h.cache });
+  var lines = refs.referencesForClassId('foam.lang.Int').map(function(l) {
+    var text = require('fs').readFileSync(l.uri.slice(7), 'utf8').split('\n')[l.range.start.line];
+    return { file: l.uri.split('/').pop(), code: text.trim(), at: text.slice(l.range.start.character, l.range.end.character) };
+  });
+  test(lines.some(function(l) { return l.file === 'types.js' && l.code === "extends: 'Int',"; }),
+    "a class that writes extends: 'Int' is listed (got " + lines.length + ' places)');
+  test(lines.some(function(l) { return l.file === 'CView.js' && /class: 'Int'/.test(l.code) && l.at === 'Int'; }),
+    "a property that writes class: 'Int' is listed, at the name");
+  test(lines.some(function(l) { return /\.jrl$/.test(l.file); }), 'a journal row that names Int is listed');
+  var dates = refs.referencesForClassId('foam.lang.Date').filter(function(l) {
+    var text = require('fs').readFileSync(l.uri.slice(7), 'utf8').split('\n')[l.range.start.line];
+    return /new Date\(/.test(text) && ! /['"]Date['"]|foam\.lang\.Date/.test(text);
+  });
+  test(dates.length === 0, "JavaScript's own Date is not listed (got " + dates.length + ')');
+})();
+
 // === referencesForClassId — no duplicate rows + javaCode consumer file ===
 //
 // Dup cause: a file defining multiple classes gets a full-file
@@ -987,7 +1007,7 @@ try {
   var stalled = runHarvestFull('models', [ stallFile ], { workers: 1, deadlineMs: 1000 });
   test(Date.now() - t0H < 60000, 'a stalled worker does not hold the coordinator past its deadline');
   test(! ( stallFile in stalled.results ), 'the stalled file is left for the LSP');
-  test(stalled.failed.length === 1 && /was killed with 1 files/.test(stalled.failed[0]),
+  test(stalled.failed.length === 1 && /over 1000 ms and was killed with 1 files/.test(stalled.failed[0]),
     'the result says the worker was killed holding the stalled file: ' + JSON.stringify(stalled.failed));
 
   // The LSP's blocking wait sees only the result file, so a coordinator stopped mid-run must still write one.
