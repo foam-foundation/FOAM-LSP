@@ -3893,16 +3893,14 @@ foam.CLASS({
     function findJavaOnlyTypes(name) {
       /**
        * What getJavaOnlyClasses has under this id or short name; else the member
-       * class of this id, known from the header that names its supertype.
+       * class of this id.
        */
       var found = this.getJavaOnlyClasses().filter(function(c) { return c.id === name || c.name === name; });
       if ( found.length ) return found;
       for ( var file in this.javaTypesCache_ ) {
         var parsed = this.javaTypesCache_[file].parsed;
-        // A top-level type left out above is a model's: it is no java-only class.
-        if ( ! parsed || parsed.types.some(function(t) { return t.id === name; }) ) continue;
-        var s = parsed.supers.find(function(s) { return s.of === name; });
-        if ( s ) found.push({ id: name, name: name.split('.').pop(), file: file, line: s.ofLine - 1, kind: this.JAVA_SYMBOL_KINDS[s.ofKind] || 5 });
+        var member = parsed && parsed.members.find(function(t) { return t.id === name; });
+        if ( member ) found.push({ id: name, name: name.split('.').pop(), file: file, line: member.line - 1, kind: this.JAVA_SYMBOL_KINDS[member.kind] || 5 });
       }
       return found;
     },
@@ -3910,27 +3908,40 @@ foam.CLASS({
     function resolveJavaOnlyRefs_() {
       /**
        * Class id → the spans that name it as a supertype, from javaTypesCache_.
-       * A name with no import is a class of the file's own package, else of one
-       * it imports whole; a name that is neither (java.lang's) is left out.
+       * A name with no import is a member of a class around the type that writes
+       * it, else a class of the file's package, else of one it imports whole; a
+       * name that is none of these (java.lang's) is left out. `Outer.Member` is
+       * resolved by `Outer`.
        */
       var byTarget = {};
       var self     = this;
       var scanned  = {};   // a file's second type has no file of its name for classDeclared to find
 
-      function resolve(name, parsed) {
-        if ( name.indexOf('.') !== -1 ) return name;
-        return [ parsed.package ].concat(parsed.wild).filter(Boolean)
-          .map(function(pkg) { return pkg + '.' + name; })
-          .find(function(id) { return scanned[id] || self.classDeclared(id); });
+      function known(id) { return scanned[id] || self.classDeclared(id); }
+
+      // `of` is the type whose header writes the name.
+      function resolve(name, of, parsed) {
+        var head   = name.split('.')[0], rest = name.slice(head.length);
+        // Only a dotted name can be full already: the registry also knows foam.lang's by short name.
+        if ( rest && known(name) ) return name;
+        var scopes = [];
+        for ( var outer = of.split('.').slice(0, -1) ; outer.length ; outer.pop() ) {
+          if ( scanned[outer.join('.')] ) scopes.push(outer.join('.'));
+        }
+        var found = scopes.concat(parsed.package, parsed.wild).filter(Boolean)
+          .map(function(scope) { return scope + '.' + head; })
+          .find(known);
+        // A dotted name that nothing here explains is a full one: a library's.
+        return found ? found + rest : rest ? name : undefined;
       }
 
       Object.values(this.javaTypesCache_).forEach(function(c) {
-        if ( c.parsed ) c.parsed.types.forEach(function(t) { scanned[t.id] = true; });
+        if ( c.parsed ) c.parsed.types.concat(c.parsed.members).forEach(function(t) { scanned[t.id] = true; });
       });
       Object.keys(this.javaTypesCache_).forEach(function(file) {
         var parsed = self.javaTypesCache_[file].parsed;
         ( parsed ? parsed.supers : [] ).forEach(function(s) {
-          var target = resolve(s.name, parsed);
+          var target = resolve(s.name, s.of, parsed);
           if ( ! target ) return;
           ( byTarget[target] || ( byTarget[target] = [] ) ).push({
             file: file, line: s.line - 1, character: s.col - 1, length: s.written.length,

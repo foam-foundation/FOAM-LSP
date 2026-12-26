@@ -37,7 +37,9 @@ foam.CLASS({
        * The implementors of an interface, or the direct subclasses of a class:
        * models first, then the classes only a hand-written .java file declares.
        */
-      var isInterface = this.index.isInterface(classId);
+      // The registry knows nothing of an interface that only a .java file declares.
+      var isInterface = this.index.isInterface(classId) ||
+        this.index.findJavaOnlyTypes(classId).some(function(t) { return t.kind === 11; });
       return this.index.getDirectSubtypes(classId).filter(function(s) {
         // An interface that extends this one is a subtype, not an implementor.
         return s.file && ( ! isInterface || s.via === 'implements' );

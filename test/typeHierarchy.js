@@ -103,7 +103,13 @@ section('Subtypes that only a .java file declares');
     'interface ProbeLoop extends ProbeBack {}',
     'interface ProbeBack extends ProbeLoop {}',
     'class ProbeLeaf extends Inner {}',
-    'class ProbeTask extends java.util.TimerTask {}'
+    'class ProbeTask extends java.util.TimerTask {}',
+    'class ProbeOuter {',
+    '  static class Base {}',
+    '  static class Sib extends Base {}',
+    '  static class Deep { static class Sib2 extends ProbeOuter.Base {} }',
+    '}',
+    'class ProbeUses extends ProbeOuter.Base {}'
   ].join('\n'));
   foam.poms.push(pom);
   try {
@@ -151,6 +157,16 @@ section('Subtypes that only a .java file declares');
       .concat(implHandler.locationsForClassId(PARSER).map(function(l) { return l.uri; }));
     test(index.getDirectSubtypes(PARSER).some(function(s) { return ! s.file; }) && listedAt.length > 0 &&
       listedAt.every(function(u) { return u !== 'file://null'; }), 'a subtype with no known file is not listed with an empty place');
+    var BASE = 'foam.lang.ProbeOuter.Base';
+    var users = index.getDirectSubtypes(BASE).map(function(s) { return s.id.replace('foam.lang.', ''); }).sort().join();
+    test(users === 'ProbeOuter.Deep.Sib2,ProbeOuter.Sib,ProbeUses', 'a member class is found as a parent, written short or as Outer.Member (got ' + users + ')');
+    test([ 'ProbeUses', 'ProbeOuter.Sib', 'ProbeOuter.Deep.Sib2' ].every(function(n) { return parentsOf(n) === 'ProbeOuter.Base'; }),
+      'and is their supertype, though it names none itself');
+    var bare = index.resolveSymbol(BASE);
+    test(!! bare && bare.classId === BASE, 'a member class that names no supertype resolves (got ' + JSON.stringify(bare) + ')');
+    var ofSvc = implHandler.locationsForClassId('foam.lang.ProbeSvc');
+    test(index.getDirectSubtypes('foam.lang.ProbeSvc').length === 1 && ofSvc.length === 0,
+      'an interface that extends a java interface is not its implementor (got ' + JSON.stringify(ofSvc) + ')');
     var inner = index.resolveSymbol('foam.lang.ProbeImpl.Inner');
     test(!! inner && inner.javaOnly.length === 1 && inner.line === 4 && inner.kind === 5,
       'a member class resolves by id, once though its header names two supertypes (got ' + JSON.stringify(inner) + ')');
@@ -166,6 +182,12 @@ section('Subtypes that only a .java file declares');
     index.javaOnlyRefIndex_ = null;
     fs_.rmSync(tmp, { recursive: true, force: true });
   }
+})();
+
+
+(function() {
+  var parsed = require('../lib/javaTypes')('package a.b;\nimport c.d.Outer;\nclass X extends Outer.Inner {}\n');
+  test(parsed.supers[0].name === 'c.d.Outer.Inner', 'a supertype named by an imported outer class is in full (got ' + parsed.supers[0].name + ')');
 })();
 
 
