@@ -571,7 +571,7 @@ var byNameHoverDone = h.withServerLane(async function() {
       process.stdin.emit('data', Buffer.from(
         'Content-Length: ' + Buffer.byteLength(json) + '\r\n\r\n' + json, 'utf8'));
       return new Promise(function(resolve, reject) {
-        var deadline = Date.now() + 20000;
+        var deadline = Date.now() + h.WAIT_MS;
         (function poll() {
           for ( var i = 0 ; i < frames.length ; i++ ) {
             if ( frames[i].id === msg.id ) return resolve(frames[i]);
