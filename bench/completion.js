@@ -17,6 +17,7 @@ const os   = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { serve, load, positionAt } = require('./hover');
+const { inputsKey } = require('./definition');
 
 const repo = path.join(__dirname, '..');
 // An order of the rows that says nothing about their files.
@@ -262,16 +263,17 @@ else (function() {
   const log = fs.openSync(file('boot.log'), 'a');
   const child = function(args) { execFileSync(process.execPath, [ '--max-old-space-size=3000', __filename ].concat(args), { stdio: [ 'ignore', 'inherit', log ] }); };
   const corpora = [ [ 'js', jsRoot, jsPositions ], [ 'java', javaRoot, javaPositions ] ];
-  // <ref>'s answers are kept in <out dir>.
-  if ( ! fs.existsSync(file('java.old.json')) ) {
+  // <ref>'s answers are kept in <out dir>, under a name that says what they were made from.
+  const kept = '.old-' + inputsKey(ref, [ jsRoot, javaRoot, per ], [ jsPositions, javaPositions ]) + '.json';
+  if ( ! fs.existsSync(file('java' + kept)) ) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-ref-'));
     execFileSync('tar', [ '-x', '-C', dir ], { input: execFileSync('git', [ '-C', repo, 'archive', ref ], { maxBuffer: 1 << 28 }) });
-    corpora.forEach(function(c) { child([ '--answers', c[1], dir, c[0], c[2], file(c[0] + '.old.json'), per ]); });
+    corpora.forEach(function(c) { child([ '--answers', c[1], dir, c[0], c[2], file(c[0] + kept), per ]); });
     fs.rmSync(dir, { recursive: true, force: true });
   }
   const results = corpora.map(function(c) {
     child([ '--answers', c[1], repo, c[0], c[2], file(c[0] + '.new.json'), per ]);
-    child([ '--judge', c[1], c[0], c[2], file(c[0] + '.old.json'), file(c[0] + '.new.json'), file(c[0] + '.judged.json'), per ]);
+    child([ '--judge', c[1], c[0], c[2], file(c[0] + kept), file(c[0] + '.new.json'), file(c[0] + '.judged.json'), per ]);
     return JSON.parse(fs.readFileSync(file(c[0] + '.judged.json')));
   });
   report(results, outDir, held);
