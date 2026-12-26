@@ -865,4 +865,14 @@ foam.CLASS({
   test(logged === 1, 'journalValues: a property whose javaInfoType throws logs once per call, not once per row (got ' + logged + ')');
 }
 
+// A references answer to another question than the one asked says so.
+{
+  var noteStub = { request: async function() { return { note: 'class references follow', locations: [
+    { uri: 'file://' + ROOT + '/a.js', range: { start: { line: 1, character: 0 }, end: { line: 1, character: 0 } } } ] }; } };
+  var noteDone = mcp.callTool(noteStub, ROOT, 'foam_references', { symbol: 'a.B.c' })
+    .then(function(out) { test(/^class references follow\na\.js:/.test(out), 'foam_references: the note comes first: ' + out); },
+          function(e) { test(false, 'foam_references note threw: ' + e.message); });
+  lintSyncDone = Promise.all([ lintSyncDone, noteDone ]);
+}
+
 module.exports = { done: lintSyncDone };

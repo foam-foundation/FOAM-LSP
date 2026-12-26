@@ -1160,3 +1160,23 @@ section('Completion — Deprecated tag, gated on completionItem.tagSupport');
   test(find(thisItems, 'wizardView') && JSON.stringify(find(thisItems, 'wizardView').tags) === '[1]',
     'typed-variable members: wizardView carries the Deprecated tag');
 })();
+
+// === Class ids are offered only inside an open requires/implements ===
+section('CompletionHandler — after a closed requires');
+(function() {
+  var labels = function(lines) {
+    var r = completionHandler.handle(lines.join('\n'), { line: lines.length - 1, character: lines[lines.length - 1].length });
+    return ( r && ( r.items || r ) || [] ).map(function(i) { return i.label; });
+  };
+  var closed = labels([ "foam.CLASS({", "  requires: [ 'foam.dao.ArraySink' ],", "  name: 'foam.lang.FObj" ]);
+  test(closed.indexOf('foam.lang.FObject') === -1, 'no class ids at name: under a closed requires (got ' + closed.length + ')');
+  var open = labels([ "foam.CLASS({", "  requires: [", "    'foam.dao.ArraySink',", "    'foam.lang.FObj" ]);
+  test(open.indexOf('foam.lang.FObject') !== -1, 'class ids inside an open requires');
+
+  var src = "foam.CLASS({\n  properties: [\n    {\n      class: 'String',\n      // don't\n      ";
+  test(completionHandler.findEnclosingBracePos_(src, src.length) === src.indexOf('{\n      class'),
+    'the enclosing brace is found past a comment with a quote');
+  var made = "foam.CLASS({\n  requires: [ 'foam.dao.ArraySink' ],\n  methods: [ function f() {\n    this.ArraySink.create({\n      // a } here\n      \n    });\n  } ]\n});";
+  test(analyzer.findCreateContext(made, 5, cache, index) === 'foam.dao.ArraySink',
+    'a } in a comment does not close a create({');
+})();

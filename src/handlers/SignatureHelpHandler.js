@@ -10,25 +10,54 @@ foam.CLASS({
 
   documentation: 'Parameter hints for method calls inside FOAM model files. Triggered by `(` or `,`.',
 
+  requires: [
+    'foam.parse.lsp.CursorAnalyzer',
+    'foam.parse.lsp.TypeTracker'
+  ],
+
   properties: [
     { name: 'index' },
-    { name: 'cache' }
+    { name: 'cache' },
+    {
+      class: 'FObjectProperty',
+      of: 'foam.parse.lsp.CursorAnalyzer',
+      name: 'analyzer',
+      factory: function() { return this.CursorAnalyzer.create(); }
+    },
+    {
+      class: 'FObjectProperty',
+      of: 'foam.parse.lsp.TypeTracker',
+      name: 'typeTracker',
+      factory: function() { return this.TypeTracker.create({ cache: this.cache }); }
+    }
   ],
 
   methods: [
     function handle(text, position, opt_uri) {
-      var lines  = text.split('\n');
-      var line   = lines[position.line] || '';
-      var prefix = line.substring(0, position.character);
+      var offset   = this.analyzer.positionToOffset(text, position);
+      var blockCtx = this.analyzer.getBacktickBlockContext(text, position);
+      var java     = blockCtx && blockCtx.blockKey !== 'css';
+      var code     = this.analyzer.blankCode(text.substring(java ? blockCtx.blockOffset : 0, offset));
 
-      var callMatch = prefix.match(/(?:this\.)?(\w+)\s*\(\s*[^)]*$/);
-      if ( ! callMatch ) return null;
-
-      var methodName = callMatch[1];
+      var call = this.openCall_(code);
+      if ( ! call ) return null;
+      var methodName = call.name;
 
       var model = this.cache.getModelAt(opt_uri || '', text, position.line);
+      if ( ! this.cache.getClassId(model) ) {
+        // A call still being typed rarely parses: read the models without its lines.
+        var lines = text.split('\n');
+        for ( var i = position.line - code.substring(call.at).split('\n').length + 1 ; i <= position.line ; i++ ) lines[i] = '';
+        model = this.cache.getModelAt('', lines.join('\n'), position.line);
+      }
       if ( ! model ) return null;
-      var classId = this.cache.getClassId(model);
+      var receiver = this.analyzer.receiverBefore(code, call.at);
+      var classId  = ! receiver || receiver === 'this' || receiver === 'self' ? this.cache.getClassId(model) :
+        java ? this.analyzer.resolveJavaExpressionType(text, position, receiver, model, this.index) :
+        this.receiverClass_(text, position, receiver, model) ||
+          // A view builder chain (`this.start().addClass(`) stays an Element.
+          ( /(^|\.)(start|startContext|end|tag|add|addClass|enableClass|style|attrs|E)\(/.test(receiver) ? 'foam.u2.Element' : null );
+      if ( ! classId ) return null;
 
       var methods = this.index.getMethods(classId);
       var method = null;
@@ -59,9 +88,6 @@ foam.CLASS({
       if ( params.length === 0 ) return null;
 
       var sig         = methodName + '(' + params.map(function(p) { return p.label; }).join(', ') + ')';
-      var afterParen  = prefix.substring(prefix.lastIndexOf('(') + 1);
-      var activeParam = (afterParen.match(/,/g) || []).length;
-
       return {
         signatures: [{
           label:         sig,
@@ -69,8 +95,50 @@ foam.CLASS({
           parameters:    params
         }],
         activeSignature: 0,
-        activeParameter: Math.min(activeParam, params.length - 1)
+        activeParameter: Math.min(call.commas, params.length - 1)
       };
+    },
+
+    function openCall_(code) {
+      /**
+       * The innermost call still open at the end of blankCode() output, as
+       * { name, at, commas }, or null. A callback's body is not an argument.
+       */
+      var keywords = [ 'if', 'for', 'while', 'switch', 'catch', 'function', 'return' ];
+      var depth = 0, commas = 0;
+      for ( var i = code.length - 1 ; i >= 0 ; i-- ) {
+        var c = code[i];
+        if ( c === ')' || c === ']' || c === '}' ) depth++;
+        else if ( c === ',' && ! depth ) commas++;
+        else if ( c === '(' || c === '[' || c === '{' ) {
+          if ( depth ) { depth--; continue; }
+          var before = code.substring(Math.max(0, i - 200), i);
+          if ( c === '{' && /(\)|=>)\s*$/.test(before) ) return null;
+          if ( c === '(' ) {
+            var m = before.match(/([A-Za-z_$][\w$]*)\s*$/);
+            if ( m && keywords.indexOf(m[1]) === -1 && ! /\bfunction\s+[\w$]+\s*$/.test(before) ) {
+              return { name: m[1], at: i - m[0].length, commas: commas };
+            }
+          }
+          commas = 0;
+        }
+      }
+      return null;
+    },
+
+    function receiverClass_(text, position, receiver, model) {
+      /** Class id of a JS receiver expression, or null. */
+      var classId  = this.cache.getClassId(model);
+      var requires = this.cache.buildRequiresMap(model);
+      var name     = receiver.replace(/^(this|self)\./, '');
+      var created  = name.match(/^([\w.]+)\.create\s*\([^]*\)$/);
+      if ( created ) name = created[1];
+      if ( requires[name] ) return requires[name];
+      if ( this.index.classExists(name) ) return name;
+      if ( ! /^[\w$]+$/.test(name) ) return null;
+      return name === receiver ?
+        this.typeTracker.resolveVariableType(text, position, name, model, this.index) :
+        this.index.resolvePropertyTypeClassId(classId, name);
     }
   ]
 });

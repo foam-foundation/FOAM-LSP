@@ -987,3 +987,77 @@ test(rcCommentTok >= 1,
   'comment inside a var-decl RHS emits a comment token');
 test(rcBadInComment === 0,
   'no code tokens (e.g. `while` keyword) inside a var-decl RHS comment');
+
+// === Java receivers, and which declaration types a JS variable ===
+section('Java block — the receiver decides');
+(function() {
+  var at = function(src, needle, off) {
+    var p = src.slice(0, src.indexOf(needle) + off).split('\n');
+    return { line: p.length - 1, character: p[p.length - 1].length };
+  };
+  var src = [ "foam.CLASS({", "  package: 'foam.core.logger', name: 'LogMessageDAO', extends: 'foam.dao.ProxyDAO',",
+    "  methods: [ { name: 'put_', javaCode: `", "    foam.dao.DAO d = null;", "    getDelegate().put_(x, obj);",
+    "    ((foam.dao.DAO) x.get(\"a\")).find_(x, 1);",
+    "    val = foam.util.SafetyUtil.compare(a, b); LogMessageDAO.this.put_(x, obj);", "    unknown().put_(x, obj);", "  ` } ]", "});" ].join('\n');
+  var uri = 'file:///tmp/JavaReceiver.js';
+  var go = function(needle, off) {
+    var r = defHandler.handle(src, at(src, needle, off), uri);
+    return r ? [].concat(r)[0].uri.replace(/.*\/src\//, '') : null;
+  };
+  var got = go('foam.dao.DAO d', 'foam.dao.'.length);
+  test(got === 'foam/dao/DAO.js', 'a class written in full opens that class (got ' + got + ')');
+  got = go('getDelegate().put_', 'getDelegate().'.length);
+  test(got === 'foam/dao/DAO.js', 'getDelegate().put_ opens the delegate\'s put_ (got ' + got + ')');
+  got = go('.find_', 1);
+  test(got === 'foam/dao/DAO.js', 'a cast receiver is followed (got ' + got + ')');
+  test(analyzer.resolveJavaExpressionType(src, { line: 4, character: 0 }, '((ArraySink) a).b) ((DAO) c',
+    { package: 'x', name: 'Y' }, index) === null, 'a receiver it cannot read answers null, not an error');
+  got = go('LogMessageDAO.this.put_', 'LogMessageDAO.this.'.length);
+  test(got && /LogMessageDAO/.test(got), 'Outer.this is the current class (got ' + got + ')');
+  got = go('unknown().put_', 'unknown().'.length);
+  test(got === null, 'an unknown receiver answers nothing, not the current class\'s member (got ' + got + ')');
+  var on = function(code, needle, off) {
+    var s = src.replace('unknown().put_(x, obj);', () => code);
+    var r = defHandler.handle(s, at(s, needle, off), uri);
+    return r ? [].concat(r)[0].uri.replace(/.*\/src\//, '') : null;
+  };
+  got = on('super.put_(x, obj);', 'super.put_', 6);
+  test(got === 'foam/dao/ProxyDAO.js', 'super.put_ opens the parent class\'s (got ' + got + ')');
+  got = on('return ((foam.mlang.sink.Count) s).getValue();', 'getValue', 1);
+  test(got === 'foam/mlang/sink/Count.js', 'a cast after return is followed (got ' + got + ')');
+  got = on('assert ((foam.core.auth.Subject) s).getRealUser() != null;', 'getRealUser', 1);
+  test(got === 'foam/core/auth/Subject.js', 'a cast after assert is followed (got ' + got + ')');
+  got = on('User u = (User) ((foam.core.auth.Subject) s).getRealUser();', 'getRealUser', 1);
+  test(got === 'foam/core/auth/Subject.js', 'a cast of the whole expression is not its receiver (got ' + got + ')');
+  got = on('foam.lang.FObject o = null;', 'foam.lang.FObject', 6);
+  test(got === 'foam/lang/FObject.js', 'the package part of a class written in full opens the class (got ' + got + ')');
+  got = on('foam.core.auth.User sub = null; sub.getEmail();', 'sub.getEmail', 1);
+  test(got === null, 'a variable named like a method of this class is not that method (got ' + got + ')');
+  got = on('String s = null; s.equals("a");', 's.equals', 3);
+  test(got === null, 'a Java String is not the property class String (got ' + got + ')');
+  var hover = hoverHandler.handle(src, at(src, 'getDelegate().put_', 'getDelegate().'.length), uri);
+  test(hover && /foam\.dao\.(Proxy)?DAO\b/.test(hover.contents.value) && ! /LogMessageDAO/.test(hover.contents.value),
+    'hover on it names the delegate\'s class too');
+})();
+
+section('TypeTracker — the declaration in scope');
+(function() {
+  var tt = foam.parse.lsp.TypeTracker.create();
+  var model = { package: 'test', name: 'S', requires: [ 'foam.mlang.sink.Count', 'foam.mlang.sink.GroupBy' ] };
+  var src = [ "function a() {", "  var v = this.Count.create();", "  var v = this.GroupBy.create();", "  v;",
+    "  var w = this.Count.create();", "  var w = nothing();", "  w;",
+    "  this.dao.select(this.Count.create()).then(function(s) { s; });", "  s;", "}" ].join('\n');
+  var types = tt.getVariableTypes(src, { line: 3, character: 3 }, model, index);
+  test(types.v === 'foam.mlang.sink.GroupBy', 'the nearer var wins (got ' + types.v + ')');
+  types = tt.getVariableTypes(src, { line: 6, character: 3 }, model, index);
+  test(! types.w, 'a nearer var of unknown type hides the earlier one (got ' + types.w + ')');
+  types = tt.getVariableTypes(src, { line: 8, character: 3 }, model, index);
+  test(! types.s, 'a .then parameter has no type outside its callback (got ' + types.s + ')');
+  types = tt.getVariableTypes(src, { line: 7, character: 60 }, model, index);
+  test(types.s === 'foam.mlang.sink.Count', 'and keeps it inside');
+  [ 'if ( x ) { let v = 3; }', '[].map(function() { var v = 1; });', '// let v be', "s = 'var v is';" ].forEach(function(other) {
+    var one = "function a() {\n  var v = this.Count.create();\n  " + other + "\n  v;\n}";
+    types = tt.getVariableTypes(one, { line: 3, character: 3 }, model, index);
+    test(types.v === 'foam.mlang.sink.Count', 'a declaration out of scope does not hide the type: ' + other + ' (got ' + types.v + ')');
+  });
+})();

@@ -228,7 +228,8 @@ foam.CLASS({
        *  or null when no superclass has one. */
       var prop = parent.getAxiomByName(name);
       if ( ! prop || ! foam.lang.Property.isInstance(prop) ) return null;
-      return prop.sourceCls_ ? prop.sourceCls_.name : parent.name;
+      var definer = this.index.findDefiner(parent, name, 'properties');
+      return definer ? definer.substring(definer.lastIndexOf('.') + 1) : parent.name;
     },
 
     function parentClass_(m) {

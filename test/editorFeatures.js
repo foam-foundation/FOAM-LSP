@@ -945,3 +945,35 @@ section('VS Code TextMate: FOAM css selectors (<< and ^)');
   test(JSON.stringify(rule.patterns) === JSON.stringify([ { include: 'source.css#selector-innards' } ]),
     'TextMate: the rest of the selector is read by source.css (pseudo-classes, combinators, .classes)');
 })();
+
+// === SignatureHelp: which call the cursor is in ===
+section('SignatureHelpHandler — the call under the cursor');
+(function() {
+  var help = function(body) {
+    var src = "foam.CLASS({\n  package: 'x', name: 'Y',\n  requires: [ 'foam.dao.ArraySink' ],\n  properties: [ { class: 'foam.dao.DAOProperty', name: 'dao' } ],\n" +
+      "  methods: [\n    function foo(a, b) {},\n    function bar() {\n      " + body + "▮\n    }\n  ]\n});";
+    var p = src.split('▮')[0].split('\n');
+    var handler = foam.parse.lsp.handlers.SignatureHelpHandler.create({
+      index: { getMethods: function(id) { return id === 'x.Y' ? [ { name: 'foo', args: [ { name: 'a' }, { name: 'b' } ] } ] : index.getMethods(id); },
+        classExists: function(id) { return index.classExists(id); },
+        resolvePropertyTypeClassId: function(c, n) { return c === 'x.Y' && n === 'dao' ? 'foam.dao.DAO' : null; },
+        getMethodReturnType: function(c, n) { return index.getMethodReturnType(c, n); } },
+      cache: cache });
+    var r = handler.handle(src.replace('▮', ''), { line: p.length - 1, character: p[p.length - 1].length });
+    return r ? r.signatures[0].label + ' @' + r.activeParameter : null;
+  };
+  var is = function(body, want, msg) { var got = help(body); test(got === want, 'SignatureHelp: ' + msg + ' (got ' + got + ')'); };
+  is('this.foo(bar(1), ', 'foo(a, b) @1', 'after a nested call');
+  is('this.foo(1,\n        ', 'foo(a, b) @1', 'over several lines');
+  is("this.foo('a,b)', ", 'foo(a, b) @1', 'commas and brackets in a string are not read');
+  is('this.foo([ 1, 2 ], { c: 3, d: 4 }', 'foo(a, b) @1', 'commas of a literal are not counted');
+  is('other.foo(', null, 'an unknown receiver shows nothing, not this class\'s method');
+  is('if ( ', null, 'a keyword is not a call');
+  var chain = help('this.start()\n        .addClass(');
+  test(chain && chain.indexOf('addClass(') === 0, 'SignatureHelp: a view builder chain is an Element (got ' + chain + ')');
+  var java = "foam.CLASS({\n  package: 'foam.core.logger', name: 'LogMessageDAO', extends: 'foam.dao.ProxyDAO',\n  methods: [ { name: 'put_', javaCode: `\n    return super.put_(x, \n  ` } ]\n});";
+  var sup = foam.parse.lsp.handlers.SignatureHelpHandler.create({ index: index, cache: cache }).handle(java, { line: 3, character: 25 });
+  test(sup && sup.signatures[0].label === 'put_(x, obj)' && sup.activeParameter === 1, 'SignatureHelp: super.put_( in Java shows the parent\'s');
+  var dao = help('this.dao.where(');
+  test(dao && dao.indexOf('where(') === 0, 'SignatureHelp: a property receiver is followed (got ' + dao + ')');
+})();

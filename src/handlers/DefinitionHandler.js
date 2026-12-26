@@ -77,6 +77,12 @@ foam.CLASS({
       if ( blockCtx && blockCtx.blockKey !== 'css' ) {
         var result = this.handleJavaDefinition_(text, position, word, uri);
         if ( result ) return result;
+        // Another object's member is never looked up on this class below.
+        var receiver = this.analyzer.javaReceiver(text, position, blockCtx);
+        // Nor is a name left of a '.': `sub.getKey()` has a variable, not this class's `sub`.
+        if ( ( receiver && receiver !== 'this' ) || ( ! receiver && this.isReceiver_(text, position) ) ) {
+          return this.resolveLibReference_(text, position, word);
+        }
       }
 
       // Try as full class ID
@@ -132,7 +138,7 @@ foam.CLASS({
             var methods = cls.getAxiomsByClass(foam.lang.Method);
             for ( var i = 0 ; i < methods.length ; i++ ) {
               if ( methods[i].name === segment ) {
-                var defClass = this.findMethodDefiner_(cls, segment);
+                var defClass = this.index.findDefiner(cls, segment, 'methods');
                 if ( defClass ) {
                   filePath = this.index.getFilePath(defClass);
                   if ( filePath ) return this.buildLocationAtMethod(filePath, defClass, segment);
@@ -150,7 +156,7 @@ foam.CLASS({
             // Check if it's a property
             var prop = cls.getAxiomByName(segment);
             if ( prop && foam.lang.Property.isInstance(prop) ) {
-              var defClass = this.findPropertyDefiner_(cls, segment);
+              var defClass = this.index.findDefiner(cls, segment, 'properties');
               if ( defClass ) {
                 filePath = this.index.getFilePath(defClass);
                 if ( filePath ) return this.buildLocationAtProperty(filePath, segment, defClass);
@@ -160,7 +166,7 @@ foam.CLASS({
             var msg = this.index.findMessage(classId, segment);
             if ( msg && msg.definerId ) {
               filePath = this.index.getFilePath(msg.definerId);
-              if ( filePath ) return this.buildLocationAtMessage_(filePath, segment);
+              if ( filePath ) return this.buildLocationAtMessage_(filePath, segment, msg.definerId);
             }
           }
         }
@@ -171,6 +177,10 @@ foam.CLASS({
           filePath = this.index.getFilePath(resolved);
           if ( filePath ) return this.buildLocation(filePath, resolved);
         }
+
+        var known = segment === word && foam.maybeLookup(word);
+        filePath = known && this.index.getFilePath(known.id);
+        if ( filePath ) return this.buildLocation(filePath, known.id);
       }
 
 
@@ -386,7 +396,7 @@ foam.CLASS({
       var methods = cls.getAxiomsByClass(foam.lang.Method);
       for ( var i = 0 ; i < methods.length ; i++ ) {
         if ( methods[i].name === name ) {
-          var defClass = this.findMethodDefiner_(cls, name);
+          var defClass = this.index.findDefiner(cls, name, 'methods');
           if ( defClass ) {
             var filePath = this.index.getFilePath(defClass);
             if ( filePath ) return this.buildLocationAtMethod(filePath, defClass, name);
@@ -404,7 +414,7 @@ foam.CLASS({
 
       var prop = cls.getAxiomByName(name);
       if ( prop && foam.lang.Property.isInstance(prop) ) {
-        var defClass = this.findPropertyDefiner_(cls, name);
+        var defClass = this.index.findDefiner(cls, name, 'properties');
         if ( defClass ) {
           var filePath = this.index.getFilePath(defClass);
           if ( filePath ) return this.buildLocationAtProperty(filePath, name, defClass);
@@ -414,37 +424,9 @@ foam.CLASS({
       var msg = this.index.findMessage(classId, name);
       if ( msg && msg.definerId ) {
         var filePath = this.index.getFilePath(msg.definerId);
-        if ( filePath ) return this.buildLocationAtMessage_(filePath, name);
+        if ( filePath ) return this.buildLocationAtMessage_(filePath, name, msg.definerId);
       }
 
-      return null;
-    },
-
-    function findMethodDefiner_(cls, methodName) {
-      /** Walk the class hierarchy to find which class defines the method. */
-      var seen = {};
-      while ( cls && ! seen[cls.id] ) {
-        seen[cls.id] = true;
-        var own = cls.getOwnAxiomsByClass(foam.lang.Method);
-        for ( var i = 0 ; i < own.length ; i++ ) {
-          if ( own[i].name === methodName ) return cls.id;
-        }
-        cls = cls.model_.extends ? this.index.getClass(cls.model_.extends) : null;
-      }
-      return null;
-    },
-
-    function findPropertyDefiner_(cls, propName) {
-      /** Walk the class hierarchy to find which class defines the property. */
-      var seen = {};
-      while ( cls && ! seen[cls.id] ) {
-        seen[cls.id] = true;
-        var own = cls.getOwnAxiomsByClass(foam.lang.Property);
-        for ( var i = 0 ; i < own.length ; i++ ) {
-          if ( own[i].name === propName ) return cls.id;
-        }
-        cls = cls.model_.extends ? this.index.getClass(cls.model_.extends) : null;
-      }
       return null;
     },
 
@@ -454,14 +436,7 @@ foam.CLASS({
        * Pure grammar-based: relies on `kind: 'method'` positions emitted
        * by `methodNameValue` in FoamClassGrammar.
        *
-       * Resolution order:
-       *   1. Grammar map constrained to the requested class's source range.
-       *      Wins when the file has multiple class blocks.
-       *   2. Unconstrained grammar map — for single-class files or when
-       *      parseFileModels didn't capture the class section under the
-       *      expected classId (refines, generic foam.<X> calls).
-       *
-       * If both miss, that means the grammar didn't emit a method
+       * A miss means the grammar didn't emit a method
        * position — a grammar bug to fix in FoamClassGrammar.js, not
        * something to paper over with a regex here.
        */
@@ -469,28 +444,10 @@ foam.CLASS({
         var fs_ = require('fs');
         var content = fs_.readFileSync(filePath, 'utf8');
 
-        var models = this.cache.parseFileModels(content);
-        var startLine = 0;
-        var endLine = content.split('\n').length;
-        for ( var i = 0 ; i < models.length ; i++ ) {
-          var m = models[i];
-          var id = this.cache.getClassId(m);
-          if ( id === classId ) {
-            startLine = m.sourceLine_ || 0;
-            endLine = (i + 1 < models.length && models[i + 1].sourceLine_) ? models[i + 1].sourceLine_ : endLine;
-            break;
-          }
-        }
-
         var map = this.grammar_().collectAxiomPositions(content);
-        var positions = map && map.method ? map.method : null;
-        var hit = positions ? positions[methodName] : null;
-        if ( hit && hit.line >= startLine && hit.line < endLine ) {
-          return this.buildMethodPosLocation_(filePath, hit, methodName);
-        }
-        if ( hit ) {
-          return this.buildMethodPosLocation_(filePath, hit, methodName);
-        }
+        var hit = this.index.sightingFor_(
+          map && map.method && map.method[methodName], filePath, classId);
+        if ( hit ) return this.buildMethodPosLocation_(filePath, hit, methodName);
       } catch ( e ) {}
       return this.buildLocation(filePath, classId);
     },
@@ -505,7 +462,7 @@ foam.CLASS({
       };
     },
 
-    function buildLocationAtMessage_(filePath, msgName) {
+    function buildLocationAtMessage_(filePath, msgName, classId) {
       /**
        * Jump to the `{ name: 'msgName', … }` entry inside messages:[…].
        * Grammar-only: FoamClassGrammar emits a `{kind: 'message'}` msg on
@@ -518,7 +475,8 @@ foam.CLASS({
       try {
         var fs_ = require('fs');
         var content = fs_.readFileSync(filePath, 'utf8');
-        var pos = this.grammar_().findAxiomPosition(content, 'message', msgName);
+        var pos = this.index.sightingFor_(
+          this.grammar_().findAxiomPosition(content, 'message', msgName), filePath, classId);
         if ( pos ) {
           return {
             uri: 'file://' + filePath,
@@ -555,7 +513,8 @@ foam.CLASS({
       try {
         var fs_ = require('fs');
         var content = fs_.readFileSync(filePath, 'utf8');
-        var pos = this.grammar_().findAxiomPosition(content, 'property', propName);
+        var pos = this.index.sightingFor_(
+          this.grammar_().findAxiomPosition(content, 'property', propName), filePath, opt_classId);
         if ( pos ) {
           return {
             uri: 'file://' + filePath,
@@ -597,65 +556,52 @@ foam.CLASS({
       if ( ! segment ) return null;
 
       // 1. Try as a Java type name → resolve via javaImports + registry
-      var typeClassId = this.analyzer.resolveJavaTypeName(segment, model, this.index);
+      var typeClassId = this.analyzer.javaTypeAt(text, position, model, this.index);
       if ( typeClassId ) {
         var filePath = this.index.getFilePath(typeClassId);
         if ( filePath ) return this.buildLocation(filePath, typeClassId);
       }
 
-      // 2. variable.method() — resolve variable type, then find method
-      //    definition. CRITICAL: when the click is a chained call
-      //    (`<recv>.<seg>` with a non-`this` receiver), this branch is
-      //    AUTHORITATIVE — we never fall through to step 3 because step 3
-      //    would search the *current* class (e.g., the enclosing FSM)
-      //    and silently land on the wrong file. Better to return null
-      //    (no navigation) than to navigate to an unrelated symbol.
-      if ( word && word.indexOf('.') !== -1 ) {
-        var parts = word.split('.');
-        var varName = parts[parts.length - 2];
-        var methodName = parts[parts.length - 1];
-
-        if ( varName !== 'this' ) {
-          var varClassId = this.analyzer.resolveJavaVariableType(text, position, varName, model, this.index);
-          if ( ! varClassId ) {
-            varClassId = this.analyzer.resolveJavaTypeName(varName, model, this.index);
-          }
-          if ( varClassId ) {
-            var gsMatch = methodName.match(/^(get|set)([A-Z]\w*)$/);
-            if ( gsMatch ) {
-              var propName = gsMatch[2].charAt(0).toLowerCase() + gsMatch[2].substring(1);
-              var cls = this.index.getClass(varClassId);
-              if ( cls ) {
-                var defClass = this.findPropertyDefiner_(cls, propName);
-                if ( defClass ) {
-                  var filePath = this.index.getFilePath(defClass);
-                  if ( filePath ) return this.buildLocationAtProperty(filePath, propName, defClass);
-                }
+      // 2. variable.method() — resolve the receiver's type, then find the
+      //    method. Any receiver but `this` settles it: searching the current
+      //    class instead would land on an unrelated symbol.
+      var blockCtx = this.analyzer.getBacktickBlockContext(text, position);
+      var receiver = blockCtx && this.analyzer.javaReceiver(text, position, blockCtx);
+      if ( receiver && receiver !== 'this' ) {
+        var methodName = segment;
+        var varClassId = this.analyzer.resolveJavaExpressionType(text, position, receiver, model, this.index);
+        if ( varClassId ) {
+          var gsMatch = methodName.match(/^(get|set)([A-Z]\w*)$/);
+          if ( gsMatch ) {
+            var propName = gsMatch[2].charAt(0).toLowerCase() + gsMatch[2].substring(1);
+            var cls = this.index.getClass(varClassId);
+            if ( cls ) {
+              var defClass = this.index.findDefiner(cls, propName, 'properties');
+              if ( defClass ) {
+                var filePath = this.index.getFilePath(defClass);
+                if ( filePath ) return this.buildLocationAtProperty(filePath, propName, defClass);
               }
             }
-
-            var cls2 = this.index.getClass(varClassId);
-            if ( cls2 ) {
-              var mDefClass = this.findMethodDefiner_(cls2, methodName);
-              if ( mDefClass ) {
-                var mFilePath = this.index.getFilePath(mDefClass);
-                if ( mFilePath ) return this.buildLocationAtMethod(mFilePath, mDefClass, methodName);
-              }
-            }
-
-            var javaLoc = this.findJavaMethodLocation_(varClassId, methodName);
-            if ( javaLoc ) return javaLoc;
           }
-          // Authoritative: a chained-call click never falls through to
-          // step 3 (current-model search). The receiver is what
-          // determines the target — even if we can't resolve it, the
-          // current model is almost certainly NOT the answer.
-          return null;
+
+          var cls2 = this.index.getClass(varClassId);
+          if ( cls2 ) {
+            var mDefClass = this.index.findDefiner(cls2, methodName, 'methods');
+            if ( mDefClass ) {
+              var mFilePath = this.index.getFilePath(mDefClass);
+              if ( mFilePath ) return this.buildLocationAtMethod(mFilePath, mDefClass, methodName);
+            }
+          }
+
+          var javaLoc = this.findJavaMethodLocation_(varClassId, methodName);
+          if ( javaLoc ) return javaLoc;
         }
+        return null;
       }
 
       // 3. Standalone method name (e.g., getProperty on current model)
       //    Only reached for non-chained clicks or `this.method` clicks.
+      if ( ! receiver && this.isReceiver_(text, position) ) return null;
       var currentClassId = this.cache.getClassId(model);
       if ( currentClassId ) {
         var javaLoc = this.findJavaMethodLocation_(currentClassId, segment);
@@ -663,6 +609,12 @@ foam.CLASS({
       }
 
       return null;
+    },
+
+    function isReceiver_(text, position) {
+      /** Whether the name under the cursor is followed by a '.'. */
+      var line = text.split('\n')[position.line] || '';
+      return /^[\w$]*\s*\./.test(line.substring(position.character));
     },
 
     function findJavaMethodLocation_(classId, methodName) {

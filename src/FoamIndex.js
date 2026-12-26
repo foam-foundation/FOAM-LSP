@@ -74,6 +74,10 @@ foam.CLASS({
       documentation: 'File path → the class ids its refinements target: the reverse of refinementIndex_, so re-indexing one file drops exactly its own rows.'
     },
     {
+      name: 'pomFiles_',
+      documentation: 'File path → true for every .js file the poms name that is on disk. See getIndexedFiles.'
+    },
+    {
       name: 'rawModelFiles_',
       documentation: 'Raw file models read for their deprecated: marker, keyed by file path: { mtimeMs, models }. See rawModelOf_.',
       factory: function() { return {}; }
@@ -1188,6 +1192,7 @@ foam.CLASS({
       this.refinedBy_ = {};
       this.pomProjectFlags_ = {};
       this.pathIndex_ = {};
+      this.pomFiles_ = {};
       var path_ = require('path');
       var fs_ = require('fs');
 
@@ -1301,6 +1306,8 @@ foam.CLASS({
       try {
         if ( ! fs_.existsSync(filePath) ) return;
         if ( this.collectedFiles_ ) { this.collectedFiles_.push(filePath); return; }
+        if ( ! this.pomFiles_ ) this.pomFiles_ = {};
+        this.pomFiles_[filePath] = true;
         if ( ! this.libIndex_ ) this.libIndex_ = {};
         var models = this.fileModelSummary_(filePath, fs_);
         if ( ! this.refinementIndex_ ) this.refinementIndex_ = {};
@@ -1336,19 +1343,22 @@ foam.CLASS({
           // member it declares. Rare (two files across foam3 and the app repo)
           // but the guard was in the wrong place, not doing a job.
           if ( m.refines ) {
+            // `refines: 'FObject'` must not file the short name as a class of its own.
+            var refined = foam.maybeLookup(m.refines);
+            var refines = refined ? refined.id : m.refines;
             var next    = models[i + 1];
             var endLine = next && typeof next.sourceLine_ === 'number'
               ? next.sourceLine_ : Infinity;
-            var refs = this.refinementIndex_[m.refines];
-            if ( ! refs ) refs = this.refinementIndex_[m.refines] = [];
+            var refs = this.refinementIndex_[refines];
+            if ( ! refs ) refs = this.refinementIndex_[refines] = [];
             if ( ! this.refinedBy_ ) this.refinedBy_ = {};
-            ( this.refinedBy_[filePath] || ( this.refinedBy_[filePath] = [] ) ).push(m.refines);
+            ( this.refinedBy_[filePath] || ( this.refinedBy_[filePath] = [] ) ).push(refines);
             refs.push({ path: filePath, line: m.sourceLine_ || 0, endLine: endLine });
 
             // The refined class keeps its own file as its definition site;
             // this only fills in when nothing else claims the id.
-            if ( ! this.fileIndex_[m.refines] ) {
-              this.fileIndex_[m.refines] = this.indexEntry_(
+            if ( ! this.fileIndex_[refines] ) {
+              this.fileIndex_[refines] = this.indexEntry_(
                 filePath, m.sourceLine_ || 0, fileFlags, pomFile, pomEntryName);
             }
           }
@@ -1968,7 +1978,8 @@ foam.CLASS({
       var character = 0;
 
       if ( memberName && filePath ) {
-        var rec = this.memberBucket_(this.getFilePosMap_(filePath), memberName, kind);
+        var rec = this.sightingFor_(
+          this.memberBucket_(this.getFilePosMap_(filePath), memberName, kind), filePath, classId);
         if ( rec ) {
           line = rec.line; character = rec.col || 0;
         } else {
@@ -1985,9 +1996,76 @@ foam.CLASS({
             var jp = this.getJavaMemberPosition_(classId, memberName);
             if ( jp ) return jp;
           }
+
+          var cls     = this.getClass(classId);
+          var definer = cls && ( kind === 6 || kind === 7 ) &&
+            this.findDefiner(cls, memberName, kind === 6 ? 'methods' : 'properties');
+          if ( definer && definer !== classId ) return this.getSymbolPosition(definer, memberName, kind);
         }
       }
       return { uri: uri, line: line, character: character };
+    },
+
+    function findDefiner(cls, name, list) {
+      /**
+       * Id of the class that declares `name` in its `list` ('methods' or
+       * 'properties'), or null. A member taken from a mixin or an interface is
+       * an own axiom of the class that takes it in, so `sourceCls_` and the own
+       * axioms name the wrong class: the models are asked first.
+       */
+      var self = this;
+      var type = list === 'methods' ? foam.lang.Method : foam.lang.Property;
+      var declares = function(c) {
+        return ( c.model_[list] || [] ).some(function(m) {
+          return ( typeof m === 'string' ? m : m.name ) === name;
+        });
+      };
+      var seen = {};
+      var fromTraits = function(c) {
+        var traits = [].concat(c.model_.mixins || [], c.model_.implements || []);
+        for ( var i = 0 ; i < traits.length ; i++ ) {
+          var t = self.getClass(traits[i].path || traits[i]);
+          if ( ! t || seen[t.id] ) continue;
+          seen[t.id] = true;
+          var id = declares(t) ? t.id : fromTraits(t);
+          if ( id ) return id;
+        }
+        return null;
+      };
+      var visited = {};
+      while ( cls && ! visited[cls.id] ) {
+        visited[cls.id] = true;
+        var own = cls.getOwnAxiomsByClass(type);
+        if ( own.some(function(a) { return a.name === name; }) ) {
+          return declares(cls) ? cls.id : ( fromTraits(cls) || cls.id );
+        }
+        cls = cls.model_.extends ? this.getClass(cls.model_.extends) : null;
+      }
+      return null;
+    },
+
+    function sightingFor_(rec, filePath, classId) {
+      /**
+       * A position record holds a file's first member of a name and `also` the
+       * later ones: the one inside `classId`'s own model, else the first.
+       */
+      if ( ! rec || ! rec.also ) return rec;
+      var models;
+      try {
+        models = this.fileModelSummary_(filePath, require('fs'));
+      } catch ( e ) {
+        require('./logError').logLspError('sightingFor_ ' + filePath, e);
+        return rec;
+      }
+      for ( var i = 0 ; i < models.length ; i++ ) {
+        var m = models[i];
+        if ( m.refines || ( m.package ? m.package + '.' : '' ) + m.name !== classId ) continue;
+        var end = i + 1 < models.length ? models[i + 1].sourceLine_ : Infinity;
+        return [ rec ].concat(rec.also).find(function(r) {
+          return r.line >= m.sourceLine_ && r.line < end;
+        }) || rec;
+      }
+      return rec;
     },
 
     function memberBucket_(posMap, memberName, kind) {
@@ -2021,6 +2099,13 @@ foam.CLASS({
         rows = rows.filter(function(r) { return r.path !== filePath; });
         if ( rows.length ) idx[targets[i]] = rows; else delete idx[targets[i]];
       }
+    },
+
+    function getIndexedFiles() {
+      /** Every .js file the poms name, loaded in this process or not, those with
+       *  no model (a script, a foam.LIB) included. */
+      if ( ! this.fileIndex_ ) this.buildFileIndex();
+      return Object.keys(this.pomFiles_ || {});
     },
 
     function getRefinements(classId) {
