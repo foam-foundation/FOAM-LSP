@@ -9,6 +9,10 @@
 // the classes that declare the member. The templates tune the binder; the .java files are
 // held back: their numbers are printed only with --held, and only the templates' misses
 // are written to <out dir>/misses.json. The answers of <ref> are kept in <out dir>.
+//
+// Two limits of the numbers. The judge accepts any line of the owner's file that has the
+// word, so answering the clicked line itself passes where that file is the owner's. And the
+// recording has no locals, parameters or pattern variables: they are not measured.
 'use strict';
 const { execFile, execFileSync } = require('child_process');
 const fs   = require('fs');
