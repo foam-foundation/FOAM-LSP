@@ -17,6 +17,7 @@ var test = h.test, section = h.section;
 var textStore = require('../lib/textStore');
 var factStore = require('../lib/factStore');
 var manifest  = require('../lib/manifest');
+var sourceHash = require('../src/sourceHash');
 
 function tmp() { return fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'foam-lsp-text-test-')); }
 function git(dir, args) { return cp.execFileSync('git', [ '-C', dir, '-c', 'protocol.file.allow=always' ].concat(args), { stdio: [ 'ignore', 'pipe', 'pipe' ] }).toString(); }
@@ -83,6 +84,21 @@ async function run() {
   var file = textStore.storeFile(path.join((await manifest.owner(r)).common, ''));
   test(fs.existsSync(file) && fs.readdirSync(path.dirname(file)).length === 1, 'one store file, no leftover');
   test(isPrivate(file), 'only its owner may read the store');
+
+  s = await open(r);
+  var shared = path.join(tmp(), 'texts.bin');
+  s.share(shared);
+  await s.close();
+  var child = textStore.attach(shared), got = child.text(at('src/a.js'));
+  test(got !== null && got.toString() === FILES['src/a.js'], 'a shared snapshot serves a child process the same texts');
+  var fnName = cp.execFileSync(process.execPath, [ '--require', path.join(__dirname, 'servedTexts.js'), '-e', 'process.stdout.write(require("fs").readFileSync.name)' ],
+    { env: Object.assign({}, process.env, { FOAM_LSP_TEST_TEXTS: shared }) }).toString();
+  test(fnName === 'served', '... and the preload puts it in front of fs.readFileSync (' + fnName + ')');
+  sneak(at('src/a.js'), 'var a = 9;\n');
+  test(child.text(at('src/a.js')) === null, '... and not a file edited since, same size and mtime');
+  await settle();
+  test(textStore.attach(shared).text(at('src/a.js')) === null, '... nor to a process started later');
+  fs.writeFileSync(at('src/a.js'), FILES['src/a.js']);
 
   section('text store - never a text the file does not hold');
   var wt = path.join(tmp(), 'wt');
@@ -309,8 +325,119 @@ async function run() {
   test(await textStore.open({ project: plain, foam3: plain }) === null, 'not a git checkout');
 }
 
+// The model rows of `file` as a server of this project finds them: a new index, so only the disk holds anything.
+function serverRows(file) {
+  var index = foam.parse.lsp.FoamIndex.create();
+  var rows  = index.fileModelSummary_(file, fs);
+  index.saveDiskCaches_();
+  return { index: index, evals: index.fileModelEvals_ || 0, names: rows.map(function(r) { return r.name; }).join() };
+}
+
+function sharedModels() {
+  section('text store - the model cache, one for all worktrees');
+  var init = globalThis.__foamLSPInitSourceHash__, repoWas = globalThis.__foamLSPRepo__;
+  globalThis.__foamLSPInitSourceHash__ = sourceHash(globalThis.__foamLSPRoots__.foam3);
+  globalThis.__foamLSPRepo__ = { id: tmp() };
+  var rootsWas = globalThis.__foamLSPRoots__;
+  var elsewhere = function(file) {
+    globalThis.__foamLSPRoots__ = Object.assign({}, rootsWas, { project: '/another/worktree' });
+    try { return serverRows(file); } finally { globalThis.__foamLSPRoots__ = rootsWas; }
+  };
+  var cache = process.env.FOAM_LSP_CACHE_DIR = tmp();
+  try {
+    var one = tmp(), two = tmp(), a = path.join(one, 'M.js'), b = path.join(two, 'sub', 'M.js'), c = path.join(one, 'N.js');
+    var model = function(n) { return "foam.CLASS({ package: 'm', name: '" + n + "' });\n"; };
+    write(one, 'M.js', model('One')); write(two, 'sub/M.js', model('One')); write(one, 'N.js', model('Nnn'));
+    var first = serverRows(a), second = elsewhere(b);
+    test(first.evals === 1 && second.evals === 0 && second.names === 'One', 'the same text in another worktree is not parsed again');
+    sneak(b, model('Two'));
+    var edited = serverRows(b);
+    test(edited.evals === 1 && edited.names === 'Two', 'an edit with the same size and mtime is');
+    var files = function() { return fs.readdirSync(cache).filter(function(n) { return n.startsWith('models-'); }); };
+    test(files().length === 1 && ( fs.statSync(path.join(cache, files()[0])).mode & 0o777 ) === 0o600, 'one file for the repository, readable by its owner only');
+
+    var live = foam.parse.lsp.FoamIndex.create();
+    live.fileModelSummary_(b, fs);
+    var changes = live.fileChanges_;
+    live.fileModelSummary_(b, fs);
+    var still = live.fileChanges_;
+    write(two, 'sub/M.js', model('One') + '\n'); live.fileModelSummary_(b, fs);
+    var evals = live.fileModelEvals_;
+    write(two, 'sub/M.js', model('Two')); live.fileModelSummary_(b, fs);
+    test(still === changes && live.fileChanges_ === changes + 2 && live.fileModelEvals_ === evals, 'an edit undone counts as a change, though its rows come from the cache');
+
+    // A whole-second time, which utimes puts back exactly.
+    fs.utimesSync(b, 1700000000, 1700000000); live.fileModelSummary_(b, fs);
+    var read = fs.readFileSync, reads = 0;
+    fs.readFileSync = function() { reads++; return read.apply(this, arguments); };
+    try { live.fileModelSummary_(b, fs); } finally { fs.readFileSync = read; }
+    sneak(b, model('Six'));
+    test(reads === 0 && live.fileModelSummary_(b, fs)[0].name === 'Six', 'a running server reads a file again only when it was touched, its mtime put back or not');
+    sneak(b, model('Two'));
+
+    var half = path.join(one, 'H.js');
+    write(one, 'H.js', model('H1') + 'foam.lspTestHelper_();\n' + model('H2'));
+    var early = serverRows(half), again = serverRows(half), full;
+    foam.lspTestHelper_ = function() {};
+    try { full = elsewhere(half); } finally { delete foam.lspTestHelper_; }
+    test(early.names === 'H1' && again.evals === 0 && full.names === 'H1,H2', 'the rows of an eval that stopped early are not another worktree\'s');
+
+    globalThis.__foamLSPRepo__.sha = function(f) { return f === c ? manifest.blobSha(Buffer.from(model('One'))) : null; };
+    var told = serverRows(c), untold = serverRows(a);
+    test(told.names === 'One' && told.evals === 0 && untold.names === 'One', 'a sha the text store is sure of saves reading the file');
+    globalThis.__foamLSPRepo__.sha = function(f) { return f === c ? manifest.blobSha(fs.readFileSync(c)) : null; };
+    live.fileModelSummary_(a, fs);
+    test(live.fileModelSummary_(c, fs)[0].name === 'Nnn', '... and a sha with no rows yet has the file itself parsed, not the one before it');
+    delete globalThis.__foamLSPRepo__.sha;
+
+    var x = foam.parse.lsp.FoamIndex.create(), y = foam.parse.lsp.FoamIndex.create();
+    x.diskCache_('file-models'); y.diskCache_('file-models');
+    write(one, 'X.js', model('Xx')); write(one, 'Y.js', model('Yy'));
+    x.fileModelSummary_(path.join(one, 'X.js'), fs); y.fileModelSummary_(path.join(one, 'Y.js'), fs);
+    x.saveDiskCaches_(); y.saveDiskCaches_();
+    test(serverRows(path.join(one, 'X.js')).evals === 0 && serverRows(path.join(one, 'Y.js')).evals === 0, 'two servers writing keep each other\'s rows');
+
+    var merged = foam.parse.lsp.FoamIndex.create(), worker = {};
+    var bytes = Buffer.from(model('Worker'));
+    worker['/gone/W.js'] = { mtimeMs: 1, size: 1, sha: manifest.blobSha(bytes), value: [ { name: 'Worker' } ] };
+    merged.diskCache_('file-models').merge(worker); merged.saveDiskCaches_();
+    write(one, 'W.js', String(bytes));
+    var w = serverRows(path.join(one, 'W.js'));
+    test(w.evals === 0 && w.names === 'Worker', 'a harvest worker\'s row is kept under the sha it parsed');
+
+    var file = path.join(cache, files()[0]), whole = fs.readFileSync(file);
+    fs.writeFileSync(file, whole.subarray(0, whole.length - 20));
+    var errors = console.error; console.error = function() {};
+    var cut; try { cut = serverRows(a); } finally { console.error = errors; }
+    test(cut.evals === 1 && cut.names === 'One', 'a cut-off file is read as empty');
+
+    serverRows(c);
+    var facts = path.join(cache, 'facts-x-' + require('crypto').createHash('sha1').update(globalThis.__foamLSPRepo__.id).digest('hex').slice(0, 12) + '.jsonl');
+    var used = path.join(cache, files()[0]), week = new Date(Date.now() - 6 * 864e5), old = used.replace(/-\w+\.json$/, '-000000000000.json');
+    fs.utimesSync(used, week, week); serverRows(a);
+    test(fs.statSync(used).mtimeMs > Date.now() - 864e5, 'a start that writes nothing still marks the cache as used');
+    fs.utimesSync(used, week, week);
+    fs.writeFileSync(old, '{"key":"","files":{"x":[]}}'); fs.utimesSync(old, new Date(0), new Date(0));
+    factStore.prune(facts, new Set([ manifest.blobSha(fs.readFileSync(a)) + ':js' ]));
+    test(! fs.existsSync(old) && Math.abs(fs.statSync(used).mtimeMs - week) < 1000, 'prune drops the cache of another version unused for a week, and a cut is not a use');
+    test(serverRows(a).evals === 0 && serverRows(c).evals === 1, 'prune drops the rows of texts no worktree holds');
+
+    delete globalThis.__foamLSPRepo__;
+    // A whole-second time, which utimes puts back exactly.
+    var past = new Date(1700000000000);
+    fs.utimesSync(a, past, past);
+    serverRows(a);
+    sneak(a, model('Six'));
+    test(serverRows(a).names === 'One', 'outside a git checkout: per project, by mtime and size, as before');
+  } finally {
+    globalThis.__foamLSPRoots__ = rootsWas;
+    globalThis.__foamLSPInitSourceHash__ = init;
+    if ( repoWas === undefined ) delete globalThis.__foamLSPRepo__; else globalThis.__foamLSPRepo__ = repoWas;
+  }
+}
+
 module.exports = {
-  done: run().finally(function() {
+  done: run().then(sharedModels).finally(function() {
     if ( cacheBefore === undefined ) delete process.env.FOAM_LSP_CACHE_DIR; else process.env.FOAM_LSP_CACHE_DIR = cacheBefore;
     if ( noCache !== undefined ) process.env.FOAM_LSP_NO_CACHE = noCache;
   })

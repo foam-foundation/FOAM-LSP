@@ -54,7 +54,7 @@ fs.writeFileSync(path.join(root, 'pom.js'), BAD_POM);
 var repoRoot   = h.roots.foam3;
 var serverPath = path.join(__dirname, '..', 'bin', 'lsp-start.js');
 var child = cp.spawn(process.execPath, [ serverPath, path.join(repoRoot, 'pom') ], {
-  cwd: repoRoot, stdio: [ 'pipe', 'pipe', 'pipe' ], env: Object.assign({}, process.env, { FOAM_LSP_TIMING: '1' })
+  cwd: repoRoot, stdio: [ 'pipe', 'pipe', 'pipe' ], env: Object.assign({}, process.env, { FOAM_LSP_TIMING: '1', FOAM_LSP_CACHE_DIR: path.join(root, 'cache') })
 });
 
 // stderr is KEPT (not 'ignore'): it carries the child's boot log and any
@@ -356,6 +356,26 @@ module.exports.done = (async function() {
       return r.location && r.location.uri === CREATED_URI; }),
     'workspace/symbol lists the class created after boot');
 
+  // A closed file the scan reaches gets the checks an open one gets: the
+  // CSS tokens, which only the server's own handler is given.
+  var CLOSED = path.join(root, 'E.js'), CLOSED_URI = 'file://' + CLOSED;
+  var CLOSED_SRC = "foam.CLASS({\n  package: 'd',\n  name: 'E',\n  extends: 'd.C',\n" +
+    "  css: `<< { color: $noSuchToken; }`\n});\n";
+  fs.writeFileSync(CLOSED, CLOSED_SRC);
+  send('textDocument/didOpen', { textDocument: {
+    uri: CLOSED_URI, languageId: 'javascript', version: 1, text: CLOSED_SRC } });
+  await diagsFor(CLOSED_URI, 'the didOpen push for the subclass');
+  send('textDocument/didSave', { textDocument: { uri: CLOSED_URI } });
+  await diagsFor(CLOSED_URI, 'the didSave push for the subclass');
+  send('textDocument/didClose', { textDocument: { uri: CLOSED_URI } });
+  await request('textDocument/hover', {
+    textDocument: { uri: PLAIN_URI }, position: { line: 0, character: 5 } });
+  backlog = backlog.filter(function(m) { return ! m.params || m.params.uri !== CLOSED_URI; });
+  send('textDocument/didSave', { textDocument: { uri: CREATED_URI } });
+  var scanned = await diagsFor(CLOSED_URI, 'the re-analysis of the closed subclass');
+  test(scanned.some(function(d) { return d.message.indexOf('noSuchToken') !== -1; }),
+    'the workspace scan reports the unknown CSS token the open file would');
+
   // Completion over the wire: server.js hands memberHandler its feature
   // config and the client's completionItem capability at initialize. This
   // client declared no capabilities, so the auto-require item (flag on by
@@ -437,6 +457,8 @@ module.exports.done = (async function() {
   var deeper = await request('foam/byName', { name: 'foam.lang.ContextAwareSupport', op: 'typeHierarchy' });
   test(!! deeper.result && deeper.result.subtypes.length > 0,
     'a java class that a hierarchy lists can be asked in turn, got: ' + JSON.stringify(deeper.result));
+  var caches = fs.readdirSync(path.join(root, 'cache'));
+  test(caches.some(function(n) { return /^models-/.test(n); }), 'the boot writes the model cache that worktrees share: ' + caches.join());
 })().catch(function(e) {
   test(false, 'dispatch tests failed — ' + e.message);
 }).then(function() {

@@ -104,8 +104,15 @@ foam.CLASS({
     },
 
     function getClass(id) {
-      /** Resolves a class by ID, returns null if not found. */
-      return foam.maybeLookup(id);
+      /** Resolves a class by ID, returns null if not found. FOAM throws on the
+       *  first lookup of a class it cannot build (its parent is not loaded)
+       *  and answers null from then on: null both times here. */
+      try {
+        return foam.maybeLookup(id);
+      } catch ( e ) {
+        require('./logError').logLspError('getClass ' + id, e);
+        return null;
+      }
     },
 
     function getGrammar() {
@@ -127,12 +134,16 @@ foam.CLASS({
       /**
        * Whether the class exists anywhere the server can run it, loaded here
        * or not: registered, in the POM file index (test and other flagged
-       * classes), or a hand-written .java file under a src/ folder (a pom's
-       * javaFiles). A journal row may name any of these; the registry alone
+       * classes), declared by a .js file under a src/ folder that no walked
+       * POM lists (another deployment's), or a hand-written .java file under
+       * one (a pom's javaFiles). A journal row may name any of these; the registry alone
        * knows only what this process loaded, which called 219 of foam3's
        * journal classes unknown.
        */
       if ( this.classExists(id) || this.getFilePath(id) != null ) return true;
+      // Once a save puts a file in the index, the index answers for it.
+      var listed = this.pathIndex_ || {}, fs_ = require('fs');
+      if ( ( this.unlistedClasses_()[id] || [] ).some(function(f) { return ! listed[f] && fs_.existsSync(f); }) ) return true;
       var memo = this.cache_.javaOnly || ( this.cache_.javaOnly = Object.create(null) );
       if ( ! ( id in memo ) ) {
         var roots = globalThis.__foamLSPRoots__ || {};
@@ -142,6 +153,68 @@ foam.CLASS({
         });
       }
       return memo[id];
+    },
+
+    function unlistedClasses_() {
+      /** Class id -> the files that declare it, for the .js files under src/
+       *  that the file index did not read. Built on the first id nothing else
+       *  knows. */
+      if ( this.cache_.unlisted ) return this.cache_.unlisted;
+      var ids   = this.cache_.unlisted = Object.create(null);
+      var fs_   = require('fs');
+      var path_ = require('path');
+      var roots = globalThis.__foamLSPRoots__ || {};
+      var walk  = function(dir) {
+        var entries;
+        try { entries = fs_.readdirSync(dir, { withFileTypes: true }); } catch ( e ) { return; }
+        for ( var i = 0 ; i < entries.length ; i++ ) {
+          var e    = entries[i];
+          var file = path_.join(dir, e.name);
+          if ( e.isDirectory() ) {
+            if ( e.name !== 'node_modules' && e.name.charAt(0) !== '.' ) walk(file);
+            continue;
+          }
+          if ( ! e.name.endsWith('.js') || ( this.pathIndex_ && this.pathIndex_[file] ) ) continue;
+          try {
+            // Only a file with a foam.X( call is worth evaluating. Any X: an
+            // app declares classes with calls of its own (foam.FSM).
+            if ( ! /foam\.(?!(?:POM|SCRIPT|LIB)\b)[A-Z][A-Z0-9_]*\s*\(/.test(fs_.readFileSync(file, 'utf8')) ) continue;
+            var models = this.fileModelSummary_(file, fs_);
+            for ( var m = 0 ; m < models.length ; m++ ) {
+              var model = models[m];
+              if ( ! model.name || model.type_ === 'LIB' ) continue;
+              var id = model.package ? model.package + '.' + model.name : model.name;
+              ( ids[id] || ( ids[id] = [] ) ).push(file);
+            }
+          } catch ( x ) {
+            require('./logError').logLspError('unlistedClasses ' + file, x);
+          }
+        }
+      }.bind(this);
+      [ roots.project, roots.foam3 ].filter(function(r, i, a) { return r && a.indexOf(r) === i; }).
+        forEach(function(r) { walk(path_.join(r, 'src')); });
+      this.saveDiskCaches_();
+      return ids;
+    },
+
+    function membersUnknown(classId, opt_model) {
+      /** True when the class, or one it takes members from, is declared in a
+       *  file but not loaded here, or cannot be built because a class above it
+       *  is not: what it has cannot be known, so nothing is reported missing
+       *  from it. With the class's own model at hand, only what that takes
+       *  members from counts (memberSources). */
+      var self = this;
+      return ( opt_model ? this.memberSources(classId, opt_model) : [ classId ] ).some(function(id) {
+        return self.classExists(id) ? ! self.getClass(id) : self.classDeclared(id);
+      });
+    },
+
+    function memberSources(classId, model) {
+      /** Ids of the classes whose members a file's model has besides its own:
+       *  the class itself when it is loaded, and what the model names. */
+      return ( this.classExists(classId) ? [ classId ] : [] ).concat(
+        model.extends || [], model.refines || [], model.implements || [], model.mixins || []).
+        map(function(id) { return typeof id === 'string' ? id : id && id.path; }).filter(Boolean);
     },
 
     function getPropertyTypes() {
@@ -377,10 +450,8 @@ foam.CLASS({
     function fullIdOf(name) {
       /** The full id of a class, also for the short name FOAM registers a foam.lang class under. */
       if ( name.indexOf('.') !== -1 ) return name;
-      try {
-        var cls = this.getClass(name);
-        return cls && cls.id || name;
-      } catch (e) { return name; }   // a class that does not build
+      var cls = this.getClass(name);   // null for a class that does not build
+      return cls && cls.id || name;
     },
 
     function registeredNamesOf(classId) {
@@ -394,8 +465,8 @@ foam.CLASS({
 
     function reverseMaps_() {
       /**
-       * { sub, req, of, impl }: target class id → ids of the classes that extend,
-       * require, type a property with or implement it, in getAllClassIds order.
+       * { sub, mix, req, of, impl }: target class id → ids of the classes that extend,
+       * mix in, require, type a property with or implement it, in getAllClassIds order.
        * One pass over the registry, kept until invalidate() or invalidateAll().
        */
       if ( this.cache_.reverseMaps ) return this.cache_.reverseMaps;
@@ -403,6 +474,7 @@ foam.CLASS({
       var self = this;
       var maps = {
         sub:  Object.create(null),
+        mix:  Object.create(null),
         req:  Object.create(null),
         of:   Object.create(null),
         impl: Object.create(null)
@@ -436,7 +508,10 @@ foam.CLASS({
         // FOAM did not build this one, so nothing else notices its file is gone.
         if ( declared && declared !== foam.USED[id] && declared.source &&
              ! require('fs').existsSync(declared.source) ) declared = null;
-        if ( declared ) add(maps.sub, declared.extends, id);
+        if ( declared ) {
+          add(maps.sub, declared.extends, id);
+          ( declared.mixins || [] ).forEach(function(x) { add(maps.mix, x.path || x, id); });
+        }
         if ( ! cls || ! cls.model_ ) continue;
         try {
           addRequires(cls.model_, id);
@@ -473,9 +548,15 @@ foam.CLASS({
       return this.cache_.reverseMaps = maps;
     },
 
-    function getSubclasses(classId) {
-      /** Returns all direct subclasses of a class. */
-      return ( this.reverseMaps_().sub[this.fullIdOf(classId)] || [] ).slice();
+    function getSubclasses(classId, opt_mixins) {
+      /** Returns all direct subclasses of a class, with opt_mixins also the
+       *  classes that mix it in. */
+      classId  = this.fullIdOf(classId);
+      var maps = this.reverseMaps_(), subs = ( maps.sub[classId] || [] ).slice();
+      if ( opt_mixins ) ( maps.mix[classId] || [] ).forEach(function(id) {
+        if ( subs.indexOf(id) === -1 ) subs.push(id);
+      });
+      return subs;
     },
 
     function getAffectedFiles(classIds) {
@@ -1380,18 +1461,35 @@ foam.CLASS({
       /**
        * The fields buildFileIndex reads from a file's models, one row per model:
        * { type_, name, package, refines, sourceLine_, methods, constants } (the last two
-       * for a LIB). Taken from the on-disk cache when the file's mtime and size match,
+       * for a LIB). Taken from the on-disk cache when it holds the file as it is now,
        * else from an eval of the file (FileModelCache.parseFileModels), which then
-       * refreshes the cache.
+       * refreshes the cache. fileChanges_ counts the files read for the first time or
+       * with another mtime or size than the last time, cached or not.
        */
-      var disk = this.diskCache_('file-models');
-      var st   = fs_.statSync(filePath);
+      var disk   = this.diskCache_('file-models');
+      var st     = fs_.statSync(filePath);
+      var stamps = this.fileStamps_ || ( this.fileStamps_ = {} ), stamp = st.mtimeMs + ':' + st.size;
+      if ( stamps[filePath] !== stamp ) {
+        stamps[filePath]  = stamp;
+        this.fileChanges_ = ( this.fileChanges_ || 0 ) + 1;
+      }
       var hit  = disk && disk.get(filePath, st);
       if ( hit ) return hit;
       this.fileModelEvals_ = ( this.fileModelEvals_ || 0 ) + 1;
-      var rows = this.modelRows_(fs_.readFileSync(filePath, 'utf8'));
-      if ( disk ) disk.put(filePath, st, rows);
+      var text = disk ? disk.read(filePath) : fs_.readFileSync(filePath, 'utf8');
+      var rows = this.modelRows_(text);
+      if ( disk ) disk.put(filePath, st, rows, this.isWhole_(text, rows));
       return rows;
+    },
+
+    function isWhole_(text, rows) {
+      /**
+       * Whether modelRows_ got a row for every model of the text. An eval that stops
+       * early may do so for want of a class or function that another process has loaded.
+       */
+      return rows.length === foam.parse.lsp.FileClassifier.create().significantCalls(text).filter(function(c) {
+        return c.name !== 'POM' && c.name !== 'SCRIPT';
+      }).length;
     },
 
     function modelRows_(text) {
@@ -1420,6 +1518,12 @@ foam.CLASS({
        * size match st; missing(files) lists the files get misses; merge(rows)
        * adds rows a harvest worker wrote; saveDiskCaches_ writes the changed
        * ones. Null when FOAM_LSP_NO_CACHE is set or the cache can't be set up.
+       *
+       * file-models rows depend on the file's text alone when the eval reached every
+       * model (isWhole_), so in a git checkout (__foamLSPRepo__, bin/lsp-start.js) they
+       * are keyed by blob sha in models-<repo>-<key>.json, one for all worktrees; the
+       * key of an eval that stopped early ends in the project. The other caches depend
+       * on the registry or are keyed by path, and stay per project.
        */
       var caches = this.diskCaches_ || ( this.diskCaches_ = {} );
       if ( caches[name] !== undefined ) return caches[name];
@@ -1435,15 +1539,39 @@ foam.CLASS({
         var key   = h.digest('hex');
         var roots = globalThis.__foamLSPRoots__ || {};
         var dir   = process.env.FOAM_LSP_CACHE_DIR || path_.join(os.homedir(), '.cache', 'foam-lsp');
-        var file  = path_.join(dir, name + '-' + crypto.createHash('sha1').update(String(roots.project)).digest('hex').slice(0, 12) + '.json');
+        var sha12 = function(s) { return crypto.createHash('sha1').update(s).digest('hex').slice(0, 12); };
+        var repo  = name === 'file-models' && globalThis.__foamLSPRepo__;
+        // The key is in a shared file's name, so worktrees on different sources do not overwrite each other.
+        var file  = path_.join(dir, repo ?
+          'models-' + sha12(repo.id) + '-' + key.slice(0, 12) + '.json' :
+          name + '-' + sha12(String(roots.project)) + '.json');
+        var own   = ':' + sha12(String(roots.project));
+        // What get() or read() read of the file asked for last: put() goes by these bytes, not by a second read.
+        var last, shas = {};
+        var blob = function(f) {
+          var buf = fs_.readFileSync(f);
+          return last = { buf: buf, sha: require('../lib/manifest').blobSha(buf) };
+        };
         var cache = {
           files: {}, dirty: true, loaded: false,
           get: function(f, st) {
+            if ( repo ) {
+              last = null;
+              // A daemon asks for every file at each connect: one untouched since is not read again.
+              // During the boot the text store knows the sha without a read.
+              var stamp = st.mtimeMs + ':' + st.ctimeMs + ':' + st.size, seen = shas[f];
+              if ( ! seen || seen.stamp !== stamp ) seen = shas[f] = { stamp: stamp, sha: repo.sha && repo.sha(f) || blob(f).sha };
+              return this.files[seen.sha] || this.files[seen.sha + own];
+            }
             var hit = this.files[f];
             return hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size ? hit.value : undefined;
           },
-          put: function(f, st, value) {
-            this.files[f] = { mtimeMs: st.mtimeMs, size: st.size, value: value };
+          read: function(f) {
+            return repo ? ( last || blob(f) ).buf.toString('utf8') : fs_.readFileSync(f, 'utf8');
+          },
+          put: function(f, st, value, opt_whole) {
+            if ( repo ) this.files[last.sha + ( opt_whole ? '' : own )] = value;
+            else this.files[f] = { mtimeMs: st.mtimeMs, size: st.size, value: value };
             this.dirty = true;
           },
           missing: function(files) {
@@ -1453,14 +1581,19 @@ foam.CLASS({
             });
           },
           merge: function(rows) {
-            for ( var f in rows ) { this.files[f] = rows[f]; this.dirty = true; }
+            for ( var f in rows ) {
+              if ( repo ) this.files[rows[f].sha] = rows[f].value; else this.files[f] = rows[f];
+              this.dirty = true;
+            }
           },
           save: function() {
             if ( ! this.dirty ) return;
             try {
               fs_.mkdirSync(dir, { recursive: true });
               var tmp = file + '.' + process.pid + '.tmp';
-              fs_.writeFileSync(tmp, JSON.stringify({ key: key, files: this.files }));
+              // Another worktree may have added to a shared file since it was read.
+              if ( repo ) this.files = Object.assign({}, saved_(), this.files);
+              fs_.writeFileSync(tmp, JSON.stringify({ key: key, files: this.files }), { mode: 0o600 });
               fs_.renameSync(tmp, file);
               this.dirty = false;
             } catch ( e ) {
@@ -1468,12 +1601,21 @@ foam.CLASS({
             }
           }
         };
-        try {
-          var saved = JSON.parse(fs_.readFileSync(file, 'utf8'));
-          if ( saved.key === key ) { cache.files = saved.files; cache.dirty = false; cache.loaded = true; }
-        } catch ( e ) {
-          if ( e.code !== 'ENOENT' ) require('./logError').logLspError(name + ' cache read', e);
-        }
+        // The entries on disk under this key, or {}: a file cut off or gone is read as empty.
+        var saved_ = function() {
+          try {
+            var saved = JSON.parse(fs_.readFileSync(file, 'utf8'));
+            if ( saved.key === key ) return saved.files;
+          } catch ( e ) {
+            if ( e.code !== 'ENOENT' ) require('./logError').logLspError(name + ' cache read', e);
+          }
+          return null;
+        };
+        var found = saved_();
+        if ( found ) { cache.files = found; cache.dirty = false; cache.loaded = true; }
+        // The mtime says a shared file is in use, for a prune.
+        if ( found && repo ) try { var now = new Date(); fs_.utimesSync(file, now, now); }
+        catch ( e ) { require('./logError').logLspError(name + ' cache touch', e); }
         caches[name] = cache;
       } catch ( e ) {
         require('./logError').logLspError(name + ' cache setup', e);
