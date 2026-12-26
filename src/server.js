@@ -294,7 +294,7 @@ function start(opts) {
     }
     switch ( op ) {
       case 'definition':
-        return [ locationOf(info) ];
+        return ( info.all || [ info ] ).map(locationOf);
       case 'hover': {
         // buildMethodHover_ returns a raw markdown string (wrap it);
         // buildClassHover already returns a { contents: {...} } hover (pass
