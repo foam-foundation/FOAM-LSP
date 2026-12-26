@@ -73,6 +73,7 @@ function run(names, jobs, alone) {
   // A stopped run takes its processes with it, and shows how far each got.
   [ 'SIGINT', 'SIGTERM', 'SIGHUP' ].forEach(function(s) {
     process.on(s, function() {
+      queue.length = 0;   // a process that ends starts no other
       children.forEach(function(c) { c.child.kill(); });
       process.stderr.write(children.map(function(c) {
         return '\n##### ' + c.names.join(',') + ' (stopped)\n' + Buffer.concat(c.out).toString();
