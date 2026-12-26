@@ -811,6 +811,7 @@ section('Go to definition in Java (JavaBinder)');
   };
   none(mixed('^EQ(null, null);'), 'a function only JavaScript has does not answer a Java call');
   none(mixed('new User().^equals(null);'), 'nor does equals');
+  none(mixed('new User().^initArgs();'), 'nor a method of the loaded class with no Java');
   check(go(mixed('new User().^toString();')), 'refinements.js', "name: 'toString'", 'toString is where Java declares it');
 
   // Declarations.

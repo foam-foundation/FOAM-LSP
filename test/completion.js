@@ -1220,4 +1220,18 @@ section('Member completion — the receiver decides');
   has("foam.CLASS({\n  package: 'mc', name: 'Child', extends: 'foam.core.auth.User',\n  methods: [\n    { name: 'run', javaCode: `this.^` }\n  ]\n});",
     'getEmail', 'Java: a class FOAM did not load has what it extends');
   has(java('get^', "  properties: [ 'title' ],\n"), 'getTitle', 'Java: a bare get lists the class\'s own');
+
+  // Only what Java can call.
+  var user = java('User u = null;\nu.^');
+  [ 'ABS', 'AND', 'initArgs', 'hasOwnProperty', 'axiomMap_', 'setTickets' ].forEach(function(n) {
+    lacks(user, n, 'Java: ' + n + ' is JavaScript only');
+  });
+  [ 'equals', 'hashCode', 'toString', 'getTickets', 'toSummary' ].forEach(function(n) { has(user, n, 'Java: every ' + n); });
+  lacks(java('foam.core.auth.LifecycleState s = null;\ns.^'), 'ORDINAL', 'Java: an enum has no PropertyInfo constant');
+  lacks(java('foam.core.logger.Logger l = null;\nl.^'), 'getClassInfo', 'Java: an interface has no FObject methods');
+
+  // A global of JavaScript is no foam.lang class.
+  [ 'Object', 'Array', 'String', 'Date', 'Map', 'URL', 'Image' ].forEach(function(n) {
+    test(names(method(n + '.^')).length === 0, n + '. lists nothing');
+  });
 })();

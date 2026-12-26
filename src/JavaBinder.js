@@ -113,19 +113,32 @@ foam.CLASS({
       var walk = function(id) {
         if ( done.has(id) ) return;
         done.add(id);
-        var cls = self.index.classExists(id) && self.index.getClass(id);
+        var java = self.javaFile_(id);
+        // Kept out of the Java build, the loaded class and its models are only JavaScript:
+        // the .java file says what there is. With neither, list what is asked about.
+        var jsOnly = self.jsOnly_(id) && ( java || id !== type.id );
+        // With no file at all, what it extends is no Java either.
+        if ( jsOnly && ! java ) return;
+        var cls = ! jsOnly && self.index.classExists(id) && self.index.getClass(id);
         if ( cls && cls.getAxiomsByClass ) {
-          cls.getAxiomsByClass(foam.lang.Property).forEach(function(a) {
+          // An enum's properties get no PropertyInfo constant.
+          var isEnum = foam.lang.AbstractEnum.isSubClass(cls);
+          var made = function(type) { return cls.getAxiomsByClass(type).filter(self.generated_); };
+          made(foam.lang.Property).forEach(function(a) {
             add(a.name, id, 'method', a);
-            add(foam.String.constantize(a.name), id, 'field');
+            if ( ! isEnum ) add(foam.String.constantize(a.name), id, 'field');
           });
-          cls.getAxiomsByClass(foam.lang.Method).forEach(function(a) { add(a.name, id, 'method'); });
-          cls.getAxiomsByClass(foam.lang.Action).forEach(function(a) { add(a.name, id, 'method'); });
-          cls.getAxiomsByClass(foam.lang.Constant).forEach(function(a) { add(a.name, id, 'field'); });
+          made(foam.lang.Method).forEach(function(a) { add(a.name, id, 'method'); });
+          made(foam.lang.Constant).forEach(function(a) { add(a.name, id, 'field'); });
         }
-        self.world.modelsOf(id).forEach(function(d) {
+        var models = jsOnly ? [] : self.world.modelsOf(id), filtered = self.madeFromModels_(id);
+        models.forEach(function(d) {
           d.model.members.forEach(function(m) {
-            if ( m.kind === 'properties' ) add(m.name, id, 'method', { name: m.name });
+            if ( filtered && ! self.written_(m) ) return;
+            var axiom = cls && cls.getAxiomByName && cls.getAxiomByName(m.name);
+            if ( m.kind === 'properties' ) {
+              if ( ! axiom || self.generated_(axiom) ) add(m.name, id, 'method', { name: m.name });
+            }
             else if ( /^(methods|actions|listeners)$/.test(m.kind) ) add(m.name, id, 'method');
             else if ( m.kind === 'constants' || m.kind === 'values' || m.kind === 'messages' ) add(m.name, id, 'field');
           });
@@ -133,12 +146,29 @@ foam.CLASS({
           var ctx = self.classCode_(id, d);
           if ( ctx ) self.declsOf_(ctx, null, id, add);
         });
-        var java = self.javaFile_(id);
         if ( java ) self.declsOf_(java.ctx, java.type, id, add);
         self.supersOf_(id).forEach(walk);
       };
       walk(type.id);
+      // Every Java object has these, whether or not a model writes them.
+      [ 'equals', 'hashCode', 'toString' ].forEach(function(name) { add(name, 'java.lang.Object', 'method'); });
       return out;
+    },
+
+    function generated_(axiom) {
+      /** Whether FOAM writes Java for a member of the loaded class, as the buildJavaClass refinements do. */
+      if ( ! axiom.buildJavaClass || ! foam.util.flagFilter([ 'java' ])(axiom) ) return false;
+      if ( foam.lang.Property.isInstance(axiom) ) return axiom.generateJava !== false && !! axiom.javaType && !! axiom.javaInfoType;
+      if ( foam.lang.Constant.isInstance(axiom) ) return !! axiom.javaType;
+      if ( ! foam.lang.Method.isInstance(axiom) ) return true;
+      return axiom.javaSupport !== false && ( foam.lang.internal.InterfaceMethod.isInstance(axiom) || !! axiom.javaCode || !! axiom.abstract );
+    },
+
+    function written_(h) {
+      /** The same for a member read from a file: an action is never Java, a method only with javaCode or abstract. */
+      if ( ! /^(methods|listeners)$/.test(h.kind) ) return h.kind !== 'actions';
+      // Every Java object has these, so a typed declaration of one is what Java calls.
+      return !! h.java || /^(equals|hashCode|toString)$/.test(h.name) && !! ( h.args || h.javaType || h.typeName );
     },
 
     function declsOf_(ctx, type, id, add) {
@@ -540,7 +570,7 @@ foam.CLASS({
         });
       });
       // What FOAM's generated class gets without writing it.
-      if ( models.length && ! extended && id !== 'foam.lang.FObject' ) {
+      if ( models.length && ! extended && id !== 'foam.lang.FObject' && type !== 'INTERFACE' ) {
         if ( type === 'ENUM' || type === 'FSM' ) out.push('foam.lang.AbstractEnum', 'foam.lang.FEnum');
         else out.push('foam.lang.FObject');
       }
@@ -566,8 +596,7 @@ foam.CLASS({
       var direct = this.world.declared_(models, name);
       var made_ = call && this.madeFromModels_(id);
       var found = direct.find(function(h) {
-        // A method that says nothing for Java, in a class whose Java is something else: Java cannot call it.
-        if ( made_ && h.kind === 'methods' && ! ( h.java || h.args || h.javaType || h.typeName ) ) return false;
+        if ( made_ && ! self.written_(h) ) return false;
         return call ? /^(methods|actions|listeners)$/.test(h.kind) : ! /^(methods|requires|imports)$/.test(h.kind);
       });
       if ( found ) {
@@ -759,7 +788,7 @@ foam.CLASS({
       var axiom = null;
       for ( var i = 0 ; i < names.length && ! axiom ; i++ ) axiom = cls.getAxiomByName(names[i]);
       var kind = axiom && ( foam.lang.Property.isInstance(axiom) ? 'properties' : foam.lang.Method.isInstance(axiom) && 'methods' );
-      if ( ! kind ) return null;
+      if ( ! kind || kind === 'methods' && ! this.generated_(axiom) && this.madeFromModels_(id) ) return null;
       var place = kind === 'properties' ? this.relationshipPlace_(cls, axiom) : null;
       var verb = kind === 'properties' && accessor ? accessor[1] : 'get';
       if ( verb !== 'get' && ! place ) return null;
