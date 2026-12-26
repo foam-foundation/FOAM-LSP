@@ -1341,9 +1341,7 @@ foam.CLASS({
       /** A journal save changes journal references but re-registers no
           classes, so reindexFile calls this instead of the full
           invalidateSymbolIndex_ drop — the class-keyed indexes stay warm.
-          A services.jrl additionally feeds the string-usage index (its
-          CSpec entries are read through JrlLoader in
-          serviceRows_), so those rows drop with it. */
+          The rows of a services.jrl (serviceRows_) drop with it. */
       this.jrlUsageIndex_ = null;
       if ( savedPath && /(^|[\/\\])services\.jrl$/.test(savedPath) ) {
         this.services_ = null;
