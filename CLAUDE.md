@@ -23,7 +23,6 @@ m=>m
 | `logError.js` | The one logging idiom for a degraded-but-not-fatal failure — see "A fallback leaves a trace" below | `logLspError(context, err)` |
 | `FileModelCache.js` | The questions handlers ask about a text's models, answered from `lib/read/models.js` | `getModels()`, `getModelAt()`, `buildRequiresMap()`, `resolveShortName()` |
 | `FoamIndex.js` | Query layer over FOAM registry | `getAllClassIds()`, `getProperties()`, `getFilePath()`, `getClassLine()`, `getSymbolPosition()`, `resolveSymbol()` (a short name means the class FOAM registers under it, a `foam.lang` one; `all` lists every class of that name, and a definition by name answers with all), `buildFileIndex()`, `getRefinements()`, `getRelationshipProperty()`, `getDeprecation()` (the `deprecated:` marker every surface reads — see "Diagnostic tags and related locations"), `classDeclared()` (registered, in the file index, or declared by a `.js` or hand-written `.java` file under a `src/` folder: what a journal row may name), `membersUnknown()` (it, or with its model a class it takes members from (`memberSources()`), is declared but not loaded or cannot be built, so nothing is reported missing from it), `getPermissions()` / `isPermissioned()` / `getPermissionSurface()` (permission flags — see "Permission flags") |
-| `FoamClassGrammar.js` | Grammar parser: completion `sug()` and the usage harvest | Skip-and-match pattern, dynamic `sug()` from registry; `collectAxiomPositions()`, `collectInstantiations()` |
 | `ModelCompletion.js` | Completion inside a model: keys, class ids, property types, enum and boolean values, name lists. Likely classes first: how the typed text meets the id, the sort the slot asks for, then package closeness, use in the loaded models and in this file. `bench/keys.js` judges it | `complete()` |
 | `lib/read/place.js` | Where in a model the cursor is, from the syntax tree, with a stand-in name in place of the word being typed | `at()` |
 | `CursorAnalyzer.js` | Shared text/position utilities | `offsetToPosition()`, `offsetMapper()` (many offsets, one text) |
@@ -94,7 +93,7 @@ Known gaps against the LSP: a class or member that code makes is not read (`lib/
 | `PomValidator.js` | `foam/validatePoms` (+ called by Diagnostics on pom.js files) | Orphan files, missing POM entries, duplicate registrations; `validateEntries(text, pomPath)` adds entry-level checks — whitespace in name/flags values (`pom-name-whitespace`/`pom-flag-whitespace` ERROR), unknown flag tokens (`pom-flag-unknown` WARNING, vocabulary drifts), entries pointing at missing files (`pom-file-missing` ERROR). Positions come from the grammar harvest (`pomFileName`/`pomJavaFileName`/`pomFlagValue` kinds), never regex; `validate()` rolls them up as `entryIssues`. An OPEN pom is re-pushed on EVERY save (`reindexFile`), not gated on the affected-class set the class lane uses: `pom-file-missing` resolves each entry against disk, so the save that clears one is the save creating a file the pom names — a file whose class the pom's axiom state knows nothing about |
 | `CodeLensHandler.js` | `textDocument/codeLens` | Two independent, feature-toggled lenses: `codeLens.i18n` (missing-translation counts, delegates to `I18nHandler.scanMissingLanguages` — so it inherits that entry point's `translationReady` gate AND its test/demo/mock URI exemption; also requires `hints.i18nMissingLanguage`, since clicking translates) and `codeLens.hierarchy` (subclass counts, informational — anchored on the advertised no-op command `foam.lens.info`; a click is answered with null). Both bail on a multi-model file. |
 | `DocumentColorHandler.js` | `textDocument/{documentColor,colorPresentation}` | Swatches for `$token`s and raw colour values inside `css:` blocks. Block spans come from `outline.cssSpans`, not `text.indexOf(model.css)`; tokens resolve through `CSSTokenResolver.resolveTokenValue` against the class whose `css:` block uses them (Tabs and SegmentedTabs both declare `tabActiveColor`, with different values), and a token that does not resolve to a colour gets no swatch. A raw literal counts only on the value side of a declaration and outside `url(...)` and quoted strings, so `#add` selectors, `url(#abc)` and `content: '#fff'` get no swatch. Raw literals are offered back as hex, rgb and hsl, with the author's current form first. `colorPresentation` on a `$token` answers the token's own text, so picking a colour never rewrites a token into a literal |
-| `DocumentLinkHandler.js` | `textDocument/documentLink` | Clickable class ids, target `file://<class file>#L<declaration line>`. Model files: the grammar's `classRef` + `instClassRef` records, kept only when the span is a WHOLE quoted string (a requires rename, `'foam.u2.DetailView as DV'`, counts: the alias sits between id and quote) — the grammar records a registered prefix before it checks the closing quote, so `'foam.u2.ViewXYZ'` leaves a `foam.u2.View` record that would link the wrong class. Journals: `FoamIndex.scanJrlClassRefs` (the semantic-token refs) plus `JrlGrammar` string refs that name a registered class, deduped by span. The `JrlGrammar` pass is skipped (and logged) above `maxJrlGrammarSize` (1 MB, the `JournalEntryIndex.maxFileSize` line): on a 4.6 MB data journal it cost ~5.5 s per request; the scan-only path takes ~120 ms. The grammar instance is JrlHandler's, so both share one parse cache. No file on record, no link |
+| `DocumentLinkHandler.js` | `textDocument/documentLink` | Clickable class ids, target `file://<class file>#L<declaration line>`. Model files: every string of the tree that is a registered class id (`outline.strings`), a requires rename `'foam.u2.DetailView as DV'` included. Journals: `FoamIndex.scanJrlClassRefs` (the semantic-token refs) plus `JrlGrammar` string refs that name a registered class, deduped by span. The `JrlGrammar` pass is skipped (and logged) above `maxJrlGrammarSize` (1 MB, the `JournalEntryIndex.maxFileSize` line): on a 4.6 MB data journal it cost ~5.5 s per request; the scan-only path takes ~120 ms. The grammar instance is JrlHandler's, so both share one parse cache. No file on record, no link |
 | `JournalValuesHandler.js` | `foam/journalValues` (custom request; MCP `foam_journal_values`) | The effective value of one property per journal row, SET or DEFAULT, read as the server replays the file: short names read as full names, rows of one id merge as `mergeFObject` does, the id comes from the class (`IDAlias`, `MultiPartID`), triple-quoted values keep their text. Rows it cannot answer for are listed: no class, class not registered, no such property, entries that do not evaluate |
 | `LintHandler.js` | `foam/lint` (custom request; also MCP `foam_lint`, `lint-cli.js`) | Registration checks across files: `pom-membership` (delegates to `PomValidator`), `rule-group`, `strategy-ref`; and two per-file checks run only when named (`lintChecks.OPT_IN`): `typing` (`TypingChecker`) and `journal-rows` (`JrlHandler`'s `jrl-*` diagnostics), which in a `paths` run read only the given files, and leave out the files of the foam3 a project builds with. 18 s for both over a 1144-file app, boot included. Findings are `{ check, severity: 'error'\|'warn', path, line, message, fix? }`, line = where the jrl entry starts (`JrlLoader.loadStringWithLines`); `scope: 'paths'` keeps findings in the given files plus every finding of a check whose input file (`CHECK_INPUTS`) is among them, so a renamed group reports the `rules.jrl` files still naming it. One workspace walk per `lint()` for all the journals the selected checks read. No `featureConfig` — it runs only when asked; VS Code's `foam.lint.*` settings gate the client side. Suppression marker: `foam-lint-ignore: strategy-ref` |
 | `ScaffoldHandler.js` | `workspace/executeCommand` `foam.scaffold.newClass` | Builds a `WorkspaceEdit` (new class file + pom.js `files:` append) from `{ dir, name }`. Nothing written to disk server-side — the client applies the edit. No `featureConfig` — the command only runs when explicitly invoked. Containment: `wsRoot` and the target dir are both `fs.realpathSync`'d before comparison (a lexical compare let `ln -s / <ws>/escape` target `/etc`), and with `requireWsRoot` set and no `rootUri` from the client it refuses outright rather than inheriting `process.cwd()`. The derived package is validated as a dotted identifier path — a folder named `it's` is refused, not emitted into `package: '…'`. |
@@ -162,7 +161,7 @@ when the file does not parse.
 
 A refined class keeps its OWN file as its definition site — `fileIndex_` only
 falls back to a refining file when nothing else claims the id. So a member that
-only a refinement declares has no entry in the class's own position map, and
+only a refinement declares is not written in the class's own file, and
 `getSymbolPosition` used to fall back to the class's declaration line: every one
 of them landed at the top of the wrong file.
 
@@ -205,11 +204,6 @@ server has no `workspace/didChangeWatchedFiles` handler.
 Cost: a lookup that misses parses each refining file once, mtime-cached.
 `foam.lang.Property` is the worst case in this repo at 26 refining files —
 181ms cold, 0ms warm, 0.11ms per warm hit.
-
-Known residue (not this machinery): members whose refining file never reaches
-the grammar's whole-file parse. Concentrated in `Element2.js`,
-`java/refinements.js`, `u2/view/TableCellFormatter.js` and
-`swift/refines/Method.js`.
 
 ### Services are symbols too
 
@@ -315,7 +309,7 @@ baseline (`node <FOAM-LSP>/test/run.js bareCatch`); a file opts out with a
 
 The same rule shapes the counters: `WorkspaceAnalyzer` reports a file it could
 not analyze as `filesFailed` rather than counting it scanned, and a failed
-grammar parse retries instead of caching a null position map, since a cached
+read of member positions is not cached, since a cached
 null is a permanent silent empty.
 
 Reference rows pass `References.unique_()`, which keeps one row per position.
@@ -331,7 +325,7 @@ Reference rows pass `References.unique_()`, which keeps one row per position.
 cd <foam3 or app root> && node <FOAM-LSP>/test/run.js
 
 # One category (see test/run.js CATEGORIES for the full list —
-# foamIndex, grammar, utilities, completion, hover, diagnostics, i18n,
+# foamIndex, utilities, completion, hover, diagnostics, i18n,
 # navigation, java, jrl, lint, vscodeLint, bareCatch, editorFeatures, typeHierarchy, usageIndex,
 # callHierarchy, pomValidation, pomNavigation, mcp, typing, ftypechecks, infer, inferServer):
 node <FOAM-LSP>/test/run.js i18n
@@ -382,7 +376,7 @@ see neither.
 | Code / message | tags | relatedInformation |
 |---|---|---|
 | `Unused CSS class '^x'` | UNNECESSARY | — |
-| `deprecated-class` (HINT) — any class reference the grammar sees (extends/requires/of/implements/class:) to a class whose source model has `deprecated:` | DEPRECATED | the class declaration |
+| `deprecated-class` (HINT) — any class reference in a model (extends/requires/of/implements/class:) to a class whose source model has `deprecated:` | DEPRECATED | the class declaration |
 | `deprecated-property` (HINT) — a key of `X.create({…})` / `.tag(this.X, {…})` naming a property declared `deprecated:` on X or an ancestor | DEPRECATED | the property declaration |
 | `deprecated-property` (HINT, `JrlHandler`) — a journal row key (`"wizardView": …`, bare `wizardView: …`, nested objects with their own `class` included) naming such a property | DEPRECATED | — |
 | `'V' is not a valid <Enum> value` | — | the enum declaration |
@@ -474,15 +468,7 @@ property's expression/factory/getter/default) and never creates an object.
 Gated by `diagnostics.journalRows` (default on). `evalJrlObject_` evaluates a
 row's text: the `journal-rows` lint check does that for every journal it reads.
 
-### Adding to the grammar
-1. Add rule in `FoamClassGrammar.buildGrammar_()`
-2. Use `P.sym()` for rule references; `P.sug()` only for what a `pom.js` offers
-3. Dynamic parsers built from registry in `buildDynamicParsers_()`
-
-### Grammar-harvested positions (single-parse `P.msg` records)
-`FoamClassGrammar` emits position-tagged `P.msg` records harvested by the `apply` hook in one parse, for the usage indexes (`collectAxiomPositions`) and for values:
-- `collectInstantiations(text)` → grouped `X.create({…})` / `.tag(this.X,{…})` calls with receiver class + key/value spans (`instCall`/`instCreateReceiver`/`instTagClass`/`instKey`/`instValue` kinds; `instValueRest` marks a value that is only the start of an expression, which gets no value). The rules use `P.seq0`: `P.repeat0` answers with the value before it, so a `P.seq` copies a nested call's value many times per level (6 nested calls took 29 s). Their closing brackets are optional (`instBraces`, `instFunction`, the groups): a group that fails at the end of half-typed code is read again by the next rule, at each level. The receiver chain uses `P.not` negative lookahead so only real create/tag calls match — generic `foo.bar(...)` emits nothing. Drives enum value completion (`MemberCompletionHandler`) and value diagnostics (`DiagnosticsHandler`).
-
+### Relationship properties
 A relationship's `sourceProperty` / `targetProperty` objects are found by `outline.relationshipPropertyAt`, because foam3 installs each as a property of the source or target model (#10). `FoamIndex.getRelationshipProperty(rel, side)` says what it becomes, `{ hostClassId, propertyClassId }`: a 1:* target is a `foam.lang.Reference`, a 1:* source a `foam.dao.OneToManyRelationshipProperty`, either side of a *:* a `foam.dao.ManyToManyRelationshipProperty`; a `class:` written in the object is ignored by foam3 and here.
 
 - `FoamIndex.getRelationships(classId)` (relationship hover, #5091) and `FoamIndex.getPropertyInfo(classId, prop)` (enum/primitive value resolution, #5093) back the index-side lookups.

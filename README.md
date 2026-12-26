@@ -56,7 +56,6 @@ editors/vscode/                    src/
   FoamTreeProvider.ts                │
   FoamAnalysisRunner.ts              ├── FileModelCache.js (models of a file, from its tree)
                                      ├── FoamIndex.js (class registry queries)
-                                     ├── FoamClassGrammar.js (FOAM grammar parser)
                                      ├── CursorAnalyzer.js (shared text utilities)
                                      └── handlers/
                                          ├── CompletionHandler.js
@@ -75,7 +74,7 @@ editors/vscode/                    src/
 1. `lsp-start.js` redirects console.log to stderr, sets buildlib globals
 2. `pmake` loads FOAM runtime via `foam_node.js`, walks all POMs, loads all models
 3. `LSPMaker.js` runs after POM traversal — builds file index, starts server
-4. `server.js` creates FoamIndex, FileModelCache, grammar, handlers — listens on stdio for JSON-RPC
+4. `server.js` creates FoamIndex, FileModelCache, handlers — listens on stdio for JSON-RPC
 
 ### Key Components
 
@@ -95,17 +94,6 @@ The query layer over the FOAM runtime. All handlers go through FoamIndex, never 
 - **Properties**: `getProperties()`, `getOwnProperties()`, `getInheritedProperties()`
 - **Java mappings**: `getJavaImportMappings()`, `getPropertyJavaType()`
 - **Documentation**: `getClassDoc()`, `getPropertyDoc()`
-
-#### FoamClassGrammar (`src/FoamClassGrammar.js`)
-FOAM grammar that parses entire `.js` files using a skip-and-match pattern, for the positions of names, values and spans. Its `sug()` suggestions are for `pom.js` only.
-
-```
-START = repeat(alt(foamCall, ignoredContent))
-foamCall = foam.CLASS/ENUM/INTERFACE + classBody
-ignoredContent = anyChar()  // skip one character, try again
-```
-
-Dynamic parsers built from FOAM registry: property type names (subclasses of `foam.lang.Property`) and class ids.
 
 #### CursorAnalyzer (`src/CursorAnalyzer.js`)
 Shared text/position utilities used by handlers.
@@ -516,7 +504,6 @@ cd <foam3 or app root> && node <FOAM-LSP>/test/run.js
 
 123 tests covering:
 - FoamIndex queries (class discovery, property types, file index)
-- Grammar parsing (5 real FOAM files)
 - FileModelCache (single/multi-class, enums, refines, implements, broken files)
 - Completion (property types, class names, partial values, this., .create({}))
 - Hover (class, property type, short names, create, methods)
@@ -554,7 +541,6 @@ FOAM-LSP/
 │   ├── pom.js
 │   ├── FileModelCache.js          # Models of a file, from its tree
 │   ├── FoamIndex.js               # Class registry queries
-│   ├── FoamClassGrammar.js        # FOAM grammar parser
 │   ├── CursorAnalyzer.js          # Shared text utilities
 │   ├── server.js                  # JSON-RPC main loop (500+ lines)
 │   ├── lintChecks.js              # foam-lint check names (one list for every surface)
@@ -575,7 +561,6 @@ FOAM-LSP/
 │       ├── pom.js
 │       ├── tests.jrl
 │       ├── FoamIndexTest.js
-│       ├── FoamClassGrammarTest.js
 │       ├── HandlersTest.js
 │       ├── JavaBlockValidatorTest.js
 │       └── LSPIntegrationTest.js
