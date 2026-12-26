@@ -11,7 +11,7 @@ foam.CLASS({
   requires: [
     'foam.parse.lsp.FoamIndex',
     'foam.parse.lsp.FileModelCache',
-        'foam.parse.lsp.CursorAnalyzer',
+    'foam.parse.lsp.CursorAnalyzer',
     'foam.parse.lsp.Diagnostic',
     'foam.parse.lsp.handlers.JavaBlockValidator',
     'foam.parse.lsp.handlers.TypingChecker'
