@@ -4,6 +4,9 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// textDocument/signatureHelp, for the method NameResolver names; none for an unknown
+// receiver.
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'SignatureHelpHandler',

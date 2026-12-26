@@ -4,6 +4,11 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// Block spans come from outline.cssSpans. A token resolves against the class whose css:
+// block uses it (CSSTokenResolver.resolveTokenValue). A raw literal counts only on the
+// value side of a declaration, outside url() and quoted strings. Raw colours are offered
+// back as hex, rgb and hsl, the current form first.
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'DocumentColorHandler',

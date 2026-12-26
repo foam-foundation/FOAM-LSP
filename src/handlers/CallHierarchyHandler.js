@@ -4,6 +4,8 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// Its rows come from References.
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'CallHierarchyHandler',

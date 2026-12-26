@@ -4,6 +4,17 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// Diagnostics typing-property-no-class, typing-untyped-args, typing-import-no-type and
+// typing-dao-import-no-of. check(m, text) returns each finding with its fixes, so the
+// warning and the quick fix are one answer.
+//
+// A property with a literal value: gets one preferred fix (Float, String, Boolean,
+// Array). A whole number gets Int, Long and Float and none preferred, because Int
+// truncates. No fix when the value does not say.
+//
+// The gate is explicit, not featureOn_: a handler with no config gives no typing
+// warnings.
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'TypingChecker',

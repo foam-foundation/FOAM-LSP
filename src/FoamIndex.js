@@ -4,6 +4,8 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// How it finds classes, refinements, services and journals: docs/index.md.
+
 foam.CLASS({
   package: 'foam.parse.lsp',
   name: 'FoamIndex',

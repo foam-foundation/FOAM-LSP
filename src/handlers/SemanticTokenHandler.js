@@ -4,6 +4,18 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// textDocument/semanticTokens/full: a token for each member after a dot and each variable
+// whose class Binder knows, and for every word of Java (JavaBinder.spans).
+//
+// u2 builder calls (semanticTokens.u2) are method tokens whose modifier names the intent:
+// u2Pair (start/end), u2Content (add/tag), u2Styling, u2Reactive. They are found by name
+// in a walk of the tree (U2_BUILDER_CALLS), so a call on a non-Element is marked too. A
+// plain method token on the same span gives way. TOKEN_MODIFIERS is the legend server.js
+// advertises; editors/vscode/package.json maps each to a colour (semanticTokenScopes).
+//
+// A this.<property> token whose property needs a permission carries permissioned
+// (semanticTokens.permissions).
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'SemanticTokenHandler',

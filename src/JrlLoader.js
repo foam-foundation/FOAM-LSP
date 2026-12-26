@@ -4,6 +4,10 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// readEntries(content, { keepTriples: true }) keeps the triple-quoted text, read with
+// StringParser's escapes, and returns every p/c/r call unmerged plus the lines that did
+// not evaluate.
+
 foam.CLASS({
   package: 'foam.parse.lsp',
   name: 'JrlLoader',

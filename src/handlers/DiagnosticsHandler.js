@@ -4,6 +4,9 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// textDocument/publishDiagnostics and the pull request textDocument/diagnostic. Tags,
+// related locations and how to add a check: docs/diagnostics.md.
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'DiagnosticsHandler',

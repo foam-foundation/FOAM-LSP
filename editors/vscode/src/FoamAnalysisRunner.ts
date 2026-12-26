@@ -4,6 +4,8 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// Sends the workspace analysis request and reports progress.
+
 import { LanguageClient } from 'vscode-languageclient/node';
 import { FoamTreeProvider, AnalysisResults } from './FoamTreeProvider';
 

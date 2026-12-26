@@ -4,6 +4,8 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// The class is the one NameResolver names; for a variable, its class.
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'TypeDefinitionHandler',

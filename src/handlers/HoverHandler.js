@@ -4,6 +4,13 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// textDocument/hover for .js and .java. Names come from NameResolver: a name it is unsure
+// of says nothing, or says it is a guess.
+//
+// A property type carries its of: target, except the primitive of: an array class already
+// implies. deprecated: adds a "Deprecated." line and a permission flag a "Needs
+// permission." line (FoamIndex.deprecationLine, permissionLine).
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'HoverHandler',

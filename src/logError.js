@@ -9,6 +9,10 @@
  * that catches an error and falls back MUST leave this trace — a broken
  * feature must never be indistinguishable from an empty result.
  */
+
+// bareCatch (test/bareCatch.js) counts the empty catches and fails when there are more
+// than its baseline.
+
 function logLspError(context, err) {
   console.error('[foam-lsp] ' + context + ': ' + (err && err.message ? err.message : String(err)));
 }

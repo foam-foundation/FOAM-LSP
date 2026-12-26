@@ -4,6 +4,8 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// The sidebar tree: analysis, files, patterns, flags.
+
 import * as vscode from 'vscode';
 import { LintFinding, summarize } from './lintModel';
 

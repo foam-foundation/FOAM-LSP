@@ -11,6 +11,10 @@
 // booted index. The daemon exits after FOAM_LSP_DAEMON_IDLE_MS (default 30
 // min) with no client, when git HEAD changes (FOAM_LSP_EXIT_ON_HEAD_CHANGE),
 // and when a client connects after an edit the registry cannot follow.
+//
+// socketPath(root) is keyed by project root, resolved foam3 and lib/lspVersion.js.
+// listen() refreshes the registry on each connect (FoamIndex.reregisterChanged,
+// refreshJournals) and exits when registryStaleReason() names an edit it cannot follow.
 
 var net  = require('net');
 var fs   = require('fs');

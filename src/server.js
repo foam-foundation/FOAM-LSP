@@ -8,6 +8,11 @@
 // Started by LSPMaker.end() after all FOAM models are loaded.
 
 // Per process, not per server: a daemon starts one server per client.
+//
+// start({ input, output, quit }) serves one client over any stream pair and returns {
+// stop }, which clears its timers and hands the one FTypechecks watcher of the process to
+// the next server. Request routing: docs/dispatch.md.
+
 var headWatched = false;
 
 // One FTypechecks watcher per process: the first server that wants one owns it,

@@ -4,6 +4,8 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// Go to definition answers from it. bench/definition.js judges it.
+
 foam.CLASS({
   package: 'foam.parse.lsp',
   name: 'Binder',

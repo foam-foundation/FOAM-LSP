@@ -4,6 +4,13 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// textDocument/completion: css and Java blocks and pom.js here; a model goes to
+// ModelCompletion.
+//
+// Every list leaves through CompletionItem.toLSPItems, which drops labelDetails unless
+// the client declared labelDetailsSupport, and keeps tags only as far as
+// tagSupport.valueSet lists them. Column-name items carry no Deprecated tag.
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'CompletionHandler',

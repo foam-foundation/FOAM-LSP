@@ -4,6 +4,10 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// The target is file://<class file>#L<line>. The JrlGrammar pass is skipped above
+// maxJrlGrammarSize (1 MB), because it costs seconds on a data journal; JrlHandler's
+// grammar is shared, so both use one parse cache.
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'DocumentLinkHandler',
