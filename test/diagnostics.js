@@ -1522,6 +1522,16 @@ section('Diagnostics: no warning for what cannot be known');
       "  tableColumns: [ 'fromMid' ],\n  properties: [ { name: 'a', expression: function(fromMid) { return fromMid; } } ]\n});");
     test(kid.length === 0, 'nothing is missing from a class whose parent cannot be built (got ' + kid.join(' / ') + ')');
 
+    var listed = index.getFilePath('foam.u2.DetailView');
+    var inBuild = diagHandler.handle("foam.CLASS({\n  package: 'foam.u2', name: 'DetailView',\n" +
+      "  requires: [ 'test.unlisted.Life', 'foam.util.SafetyUtil' ]\n});", 'file://' + listed).map(function(d) { return d.message; });
+    test(inBuild.indexOf("Unknown class: 'test.unlisted.Life'") !== -1 && inBuild.indexOf("Unknown class: 'foam.util.SafetyUtil'") !== -1,
+      'a file a POM lists cannot name a class no POM lists, nor one only java has (got ' + inBuild.join(' / ') + ')');
+
+    test(index.classDeclared('test.unlisted.Life'), 'sanity: Life is declared');
+    fs.unlinkSync(path.join(dir, 'src', 'Life.js'));
+    test(! index.classDeclared('test.unlisted.Life'), 'a class goes with its file, when no POM lists that');
+
     // The same text answers differently once the class it names exists.
     var later = "foam.CLASS({\n  package: 'test.later', name: 'User',\n  extends: 'test.later.Dep',\n" +
       "  properties: [ { name: 'a', expression: function(dep) { return dep; } } ]\n});";
@@ -1549,7 +1559,13 @@ section('Diagnostics: no warning for what cannot be known');
     'CSS: a name built in a template hides the warning');
   test(unused('<<status-done { }', "function render(x) { this.addClass(this.myClass() + '-' + x); }") === 0,
     'CSS: a name built on myClass() hides the warning');
-  test(unused('<<done { }', "function render() { this.addClass(this.myClass() + ' done'); }") === 0,
+  test(unused('<<level-1 { }', "function render(x) { this.addClass(`${this.myClass()}-level-${x}`); }") === 0,
+    'CSS: a name built in a template that holds myClass() hides the warning');
+  test(unused('<<label { }', "function render() { this.addClass(this.myClass('no-label')); }") === 1,
+    'CSS: the name of another class that ends the same way is no use');
+  test(unused('<<total { }', "function render() { return 'a' + this.total + 'b'; }") === 1,
+    'CSS: a word of the code between two strings is no use');
+  test(unused('<<done { }', "function render() { this.addClass('x done'); }") === 0,
     'CSS: a name in a string is used');
   test(unused('<<done { }', "function render() {}",
     "  properties: [ { name: 'p', tableCellFormatter: function() { this.addClass(this.myClass('done')); } } ],\n") === 0,
@@ -1605,11 +1621,13 @@ section('Diagnostics: no warning for what cannot be known');
 
 (function() {
   i18nHandler.targetLanguages = [ 'fr' ];
-  var commented = "foam.CLASS({\n  name: 'C',\n  messages: [\n    // the user's name\n" +
-    "    { name: 'HELLO', message: 'Hello' }\n  ]\n});";
-  test(i18nHandler.scanMissingLanguages_('file:///C.js', commented).length === 1 &&
-       !! i18nHandler.buildMessageMapEdit(commented, 'HELLO', { fr: 'Bonjour' }, 'file:///C.js'),
-    'i18n: an apostrophe in a comment does not hide the entry');
+  [ "// the user's name", "/* the user's name */" ].forEach(function(comment) {
+    var commented = "foam.CLASS({\n  name: 'C',\n  messages: [\n    " + comment +
+      "\n    { name: 'HELLO', message: 'Hello' }\n  ]\n});";
+    test(i18nHandler.scanMissingLanguages_('file:///C.js', commented).length === 1 &&
+         !! i18nHandler.buildMessageMapEdit(commented, 'HELLO', { fr: 'Bonjour' }, 'file:///C.js'),
+      'i18n: an apostrophe in a comment does not hide the entry: ' + comment);
+  });
   var inMap = "foam.CLASS({\n  name: 'C',\n  messages: [ { name: 'HELLO', message: 'Hello', messageMap: {\n" +
     "    // don't\n    en: 'Hello' } } ]\n});";
   test(!! i18nHandler.buildMessageMapEdit(inMap, 'HELLO', { fr: 'Bonjour' }, 'file:///C.js'),

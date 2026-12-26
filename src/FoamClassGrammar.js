@@ -361,7 +361,8 @@ foam.CLASS({
         var creator = firstIn(creators, span);
         if ( tag && tag.startPos !== span.startPos ) tag = null;
         if ( creator && creator.startPos !== span.startPos ) creator = null;
-        var classText = tag ? tag.text : ( classRef ? classRef.text : ( creator ? creator.text : null ) );
+        // The receiver before { class: 'X' }, which can be of an object further in.
+        var classText = tag ? tag.text : ( creator ? creator.text : ( classRef ? classRef.text : null ) );
         if ( ! classText ) continue;
         if ( classText.indexOf('this.') === 0 ) classText = classText.substring(5);
         // keys/values that belong to THIS call (innermost containing call)
@@ -1127,7 +1128,7 @@ foam.CLASS({
       // It is read whole: a quote or bracket inside it opens nothing.
       var optionalRegex = P.seq(wsc, P.optional(regexLiteral));
       function regexAfter(chars) { return P.seq(P.chars(chars), wsc, regexLiteral); }
-      var regexInCode = regexAfter(',=:!&|?;');
+      var regexInCode = P.alt(regexAfter(',=:!&|?;>'), P.seq(P.literal('return'), wsc, regexLiteral));
       // The rest of a word no rule before it took. Read whole, or each rule is
       // tried again at every letter of it.
       var word = P.repeat0(identChars, null, 1);
@@ -1140,7 +1141,7 @@ foam.CLASS({
         return P.alt(
           P.sym('instClassObject'), P.sym(braces), stringLiteral, backtickString,
           lineComment, blockComment, P.sym('instantiationCall'), P.sym('thisMemberRef'),
-          P.sym('u2Call'), word, regexAfter('(,=:!&|?;['), P.notChars('{}'));
+          P.sym('u2Call'), regexInCode, word, regexAfter('(['), P.notChars('{}'));
       }
 
       return {
@@ -1888,7 +1889,7 @@ foam.CLASS({
         // desyncing the rest of the object literal.
         instValueExpr: P.seq0(
           P.alt(P.sym('instantiationCall'), stringLiteral, number, booleanLiteral, P.sym('instFunction'),
-            P.sym('instBraces'), P.sym('instBracketGroup'), regexLiteral, dottedId),
+            P.sym('instBraces'), P.sym('instBracketGroup'), regexLiteral, P.sym('thisMemberRef'), dottedId),
           P.repeat0(P.alt(P.sym('instParenGroup'), P.sym('instBracketGroup'),
             P.seq(P.literal('.'), dottedId)))
         ),
@@ -1913,7 +1914,7 @@ foam.CLASS({
           P.sym('instClassObject'), P.sym('instBraces'),
           P.sym('instantiationCall'), P.sym('thisMemberRef'), P.sym('u2Call'),
           P.sym('instParenGroup'), P.sym('instBracketGroup'),
-          word, regexInCode, P.notChars(',{}()[]'))
+          regexInCode, word, P.notChars(',{}()[]'))
       };
     }
   ]

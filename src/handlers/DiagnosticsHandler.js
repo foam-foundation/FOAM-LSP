@@ -885,7 +885,8 @@ foam.CLASS({
       if ( order.length === 0 ) return;
 
       var hay = this.codeText_(model);
-      var unused = order.filter(function(name) { return ! this.namesCSSClass_(hay, name); }, this);
+      var used   = this.cssNamesIn_(hay);
+      var unused = order.filter(function(name) { return ! used(name); });
       if ( unused.length === 0 ) return;
 
       // myClass() names the class of the object it runs on, so a parent's
@@ -909,11 +910,13 @@ foam.CLASS({
       // myClass() takes no name or one whole literal; anything else is built.
       // The spaces are inside the lookaheads, or backtracking skips them.
       if ( /myClass\s*\((?!\s*\))(?!\s*(['"`])(?:(?!\1)[^\\$\n])*\1\s*\))/.test(hay) ||
-           /myClass\s*\(\s*\)\s*\+/.test(hay) ) return;
+           // A bare myClass() is the start of a built name, unless it is a whole argument.
+           /myClass\s*\(\s*\)/.test(hay.replace(/[(,\[]\s*(?:[\w$]+\.)*myClass\s*\(\s*\)\s*(?=[,)\]])/g, '')) ) return;
 
+      used = this.cssNamesIn_(hay);
       for ( var i = 0 ; i < order.length ; i++ ) {
         var name = order[i];
-        if ( unused.indexOf(name) === -1 || this.namesCSSClass_(hay, name) ) continue;
+        if ( unused.indexOf(name) === -1 || used(name) ) continue;
         for ( var j = 0 ; j < defs[name].length ; j++ ) {
           // UNNECESSARY: the rule is dead CSS, so the editor fades it out
           // on top of the warning squiggle.
@@ -941,7 +944,7 @@ foam.CLASS({
           var o = ( Object.getOwnPropertyDescriptor(obj, key) || {} ).value;
           if ( typeof o !== 'string' ) walk(o, depth + 1);
           else if ( key === 'code' ) out += '\n' + o;
-          else if ( key === 'value' ) out += "\n'" + o + "'";
+          else if ( key === 'value' ) out += "\n'" + o.replace(/[\\'"`\n]/g, ' ') + "'";
         }
       };
       [ 'properties', 'methods', 'listeners', 'actions', 'constants', 'values' ].forEach(function(k) {
@@ -950,10 +953,19 @@ foam.CLASS({
       return out.replace(/\b(?:start|tag|E|on|setAttribute|addClass|enableClass)\s*\(\s*(['"`])[\w-]*\1/g, '');
     },
 
-    function namesCSSClass_(code, name) {
-      /** True when a string in codeText_()'s answer holds the class name. */
-      return new RegExp("['\"`](?:[^'\"`\\n]*[\\s.\\-])?" + this.escapeRegex_(name) +
-        "(?:\\s[^'\"`\\n]*)?['\"`]").test(code);
+    function cssNamesIn_(code) {
+      /** Whether codeText_()'s answer names a class: a function of the name.
+       *  myClass('no-label') names 'no-label' only; in any other string the
+       *  name may follow a space, a dot or a dash ('x done', '.x-done'). */
+      var named = Object.create(null);
+      code = code.replace(/myClass\s*\(\s*(['"`])([\w-]+)\1\s*\)/g, function(_, q, name) { named[name] = true; return ''; });
+      var strings = require('../../lib/jsScan').scan(code).strings.
+        map(function(s) { return code.substring(s[0], s[1]); }).join('\n');
+      var self = this;
+      return function(name) {
+        return !! named[name] ||
+          new RegExp("[\\s.\\-'\"`]" + self.escapeRegex_(name) + "[\\s'\"`]").test(strings);
+      };
     },
 
     function validateCSSSyntax_(text, css, diagnostics) {
@@ -1288,8 +1300,11 @@ foam.CLASS({
     },
 
     function classKnown_(classId) {
-      /** Whether any file declares the class, loaded here or not. */
-      return this.index.classDeclared(classId);
+      /** Whether the file being checked can name the class. One a POM lists runs
+       *  with the classes POMs list; any other may run with any declared class. */
+      if ( this.index.classExists(classId) || this.index.getFilePath(classId) ) return true;
+      var path = decodeURIComponent(( this.uri_ || '' ).replace(/^file:\/\//, ''));
+      return ! this.index.findOwnerEntry_(path) && this.index.classDeclared(classId);
     },
 
     function findInText_(text, key, value, opt_startOffset) {

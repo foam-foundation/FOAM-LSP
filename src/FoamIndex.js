@@ -142,8 +142,8 @@ foam.CLASS({
        */
       if ( this.classExists(id) || this.getFilePath(id) != null ) return true;
       // Once a save puts a file in the index, the index answers for it.
-      var listed = this.pathIndex_ || {};
-      if ( ( this.unlistedClasses_()[id] || [] ).some(function(f) { return ! listed[f]; }) ) return true;
+      var listed = this.pathIndex_ || {}, fs_ = require('fs');
+      if ( ( this.unlistedClasses_()[id] || [] ).some(function(f) { return ! listed[f] && fs_.existsSync(f); }) ) return true;
       var memo = this.cache_.javaOnly || ( this.cache_.javaOnly = Object.create(null) );
       if ( ! ( id in memo ) ) {
         var roots = globalThis.__foamLSPRoots__ || {};
