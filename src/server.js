@@ -628,10 +628,10 @@ function start(opts) {
   // cases. Each one is answered the same way: look up the open document,
   // answer the empty value if it is not a document this request applies to,
   // call one handler inside a try, and answer the empty value again on a
-  // throw. Only three things actually differ between them — which handler to
+  // throw. Only four things actually differ between them — which handler to
   // call, whether the empty answer is [] or null, and whether the request
-  // needs a FOAM class file or merely any open document — so only those three
-  // are written per request. The shape itself is written once, in
+  // needs a FOAM class file or merely any open document, and whether a .java
+  // file is answered too — so only those four are written per request. The shape itself is written once, in
   // answerDocRequest_. Adding a request of this kind is one row.
   //
   //   list:   true  -> the empty answer is a fresh [], otherwise null
@@ -1138,7 +1138,7 @@ function start(opts) {
         // docs are allowed through alongside class docs and .java files;
         // everything else still bails.
         var defKind = fileClassifier.classify(params.textDocument.uri, doc.text);
-        if ( defKind !== 'class' && defKind !== 'pom' && ! /\.java$/.test(params.textDocument.uri) ) {
+        if ( defKind !== 'class' && defKind !== 'pom' && ! isJavaDoc(params.textDocument.uri, doc) ) {
           respond(id, null); break;
         }
         try {
