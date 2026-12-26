@@ -27,9 +27,8 @@ foam.CLASS({
                                 or interface sets it, and a re-declaration
                                 keeps it (FoamIndex.getPermissions).
 
-    Positions come from the grammar's model extents
-    (FoamClassGrammar.collectModelExtents), the same harvest the document
-    outline uses. Types and overrides come from the BOOTED registry, so they
+    Positions come from the syntax tree (lib/read/outline.js), as the document
+    outline's do. Types and overrides come from the BOOTED registry, so they
     describe the class as last loaded: a property added since then has no
     axiom yet and gets no hint, rather than a guessed one.
 
@@ -72,13 +71,6 @@ foam.CLASS({
       of: 'foam.parse.lsp.CursorAnalyzer',
       name: 'analyzer',
       factory: function() { return this.CursorAnalyzer.create(); }
-    },
-    {
-      name: 'grammar',
-      documentation: `Source of model and member extents. server.js passes
-        its shared instance; the factory reuses the index's own, since building
-        one walks every class id.`,
-      factory: function() { return this.index.getGrammar(); }
     }
   ],
 
@@ -100,11 +92,8 @@ foam.CLASS({
       for ( var i = 0 ; i < models.length ; i++ ) {
         var m = models[i];
         if ( m.type_ === 'LIB' || m.type_ === 'RELATIONSHIP' ) continue;
-        var extent = this.grammar.modelEntryFor(text, m);
-        if ( ! extent || ! extent.closed ) continue;
-
-        this.refinementHint_(text, m, extent, path, pos, hints);
-        this.propertyHints_(text, m, extent, pos, hints);
+        this.refinementHint_(text, m, path, pos, hints);
+        this.propertyHints_(text, m, pos, hints);
       }
 
       if ( ! range ) return hints;
@@ -117,7 +106,7 @@ foam.CLASS({
       }
     },
 
-    function refinementHint_(text, m, extent, path, pos, hints) {
+    function refinementHint_(text, m, path, pos, hints) {
       /**
        * "×N refinements" after the class's name (or its foam.CLASS( when it
        * has none). Only for a class's own declaration — on a refinement the
@@ -132,7 +121,8 @@ foam.CLASS({
       });
       if ( ! refs.length ) return;
 
-      var at = extent.nameStart !== null ? this.afterQuote_(text, extent.nameEnd) : extent.headEnd;
+      var name = require('../../lib/read/outline').stringSpan(m, 'name');
+      var at   = name ? this.afterQuote_(text, name.end) : text.indexOf('(', m.call_.start) + 1;
       hints.push({
         position:    pos(at),
         label:       '×' + refs.length + ( refs.length === 1 ? ' refinement' : ' refinements' ),
@@ -143,7 +133,7 @@ foam.CLASS({
       });
     },
 
-    function propertyHints_(text, m, extent, pos, hints) {
+    function propertyHints_(text, m, pos, hints) {
       /**
        * The inherited type and the override note, after each property's name.
        * Both read the registry, so a class that is not loaded gets neither.
@@ -165,8 +155,9 @@ foam.CLASS({
       });
 
       var seen = Object.create(null);
-      for ( var i = 0 ; i < extent.properties.length ; i++ ) {
-        var e = extent.properties[i];
+      var written = require('../../lib/read/outline').members(m, 'properties');
+      for ( var i = 0 ; i < written.length ; i++ ) {
+        var e = written[i];
         if ( seen[e.name] || ! raw[e.name] ) continue;
         seen[e.name] = true;
         var at = pos(this.afterQuote_(text, e.nameEnd));

@@ -9,7 +9,7 @@
 // pom checks, class ids, file index rows and class rename answer over the .js files git
 // tracks under a project and its foam3, and how long each takes.
 //
-//   node bench/rest.js rows   <root> <out.json> [--checkout <dir>] [--shard i/n] [--cut 300]
+//   node bench/rest.js rows   <root> <out.json> [--checkout <dir>] [--shard i/n] [--cut 300] [--only a,b]
 //   node bench/rest.js rename <root> <out.json> [--checkout <dir>] [--classes 300]
 //   node bench/rest.js diff   <before.json,...> <after.json,...> [--show 40] [--only feature]
 //
@@ -99,6 +99,7 @@ function rows(root, out, checkout) {
     list = list.map(function(f) { return [ next(), f ]; }).sort().slice(0, cut).map(function(x) { return x[1]; });
   }
   const result = {}, time = {}, failed = {};
+  const only = opt('--only', '').split(',').filter(Boolean);
   const at = random(11);
   list.forEach(function(rel, n) {
     const point = at();
@@ -108,6 +109,7 @@ function rows(root, out, checkout) {
     if ( cut ) text = text.slice(0, Math.floor(text.length * point));
     const row = result[rel] = {};
     const ask = function(name, f) {
+      if ( only.length && only.indexOf(name) === -1 ) return;
       const t = process.hrtime.bigint();
       try { row[name] = f(); }
       catch ( e ) { failed[name] = failed[name] || []; failed[name].push(rel + ': ' + e.message); }

@@ -328,7 +328,7 @@ test(lockOffTok['5:18'] && lockOffTok['5:18'][0].modifiers === 0,
 // must sit inside it — the LSP spec's own requirement.
 
 section('DocumentSymbol extents');
-var symExtHandler = foam.parse.lsp.handlers.SymbolHandler.create({ cache: cache, grammar: h.grammar });
+var symExtHandler = foam.parse.lsp.handlers.SymbolHandler.create({ cache: cache });
 var extText =
   "// foam.CLASS({ name: 'InAComment' })\n" +               // line 0
   "foam.CLASS({\n" +                                         // line 1
@@ -403,7 +403,7 @@ test(extAdded && extAdded.range.start.line === 18 && contains(extRef.range, extA
 // its own — exactly the case where the type is invisible in the source.
 
 section('InlayHintHandler');
-var inlayHandler = foam.parse.lsp.handlers.InlayHintHandler.create({ index: index, cache: cache, grammar: h.grammar });
+var inlayHandler = foam.parse.lsp.handlers.InlayHintHandler.create({ index: index, cache: cache });
 var inlayText =
   "foam.CLASS({\n" +                                        // line 0
   "  package: 'foam.dao',\n" +                               // line 1
@@ -507,65 +507,25 @@ test(lockHints(6).length === 0, 'a property needing no permission gets no lock h
 
 // === DocumentSymbol: a parse that stops early is not a finished range ===
 //
-// The grammar's closing `}` / `)` are optional (completion needs that
-// mid-edit), so a parse that gives up partway used to record a span ending
-// wherever it stopped — a class "ending" halfway through its methods. `new
-// Date(0)` is a value shape the grammar has no arm for: the property holding
-// it and the class around it both stop there. Neither may claim an extent.
+section('DocumentSymbol: a file with a syntax error keeps its outline');
+var halfText =
+  "foam.CLASS({\n" +                                        // line 0
+  "  name: 'Half',\n" +                                     // line 1
+  "  properties: [ { name: 'when', value: new Date(0) } ],\n" + // line 2
+  "  methods: [\n" +                                        // line 3
+  "    function go() { this.when.\n" +                        // line 4
+  "    },\n" +                                               // line 5
+  "    function after() {}\n" +                              // line 6
+  "  ]\n" +                                                  // line 7
+  "});\n";
+var half = symExtHandler.handle(halfText, 'file:///Half.js')[0];
+var after = half && childNamed(half, 'after');
+test(after && after.selectionRange.start.line === 6 && childNamed(half, 'when') && childNamed(half, 'go'),
+  'members before and after the error are listed: ' + JSON.stringify(half && half.children.map(function(c) { return c.name; })));
+test(half && half.children.every(function(c) { return contains(half.range, c.range) && contains(c.range, c.selectionRange); }),
+  'and their ranges stay inside the class');
 
-section('DocumentSymbol: early-stopping parses keep a point range');
-var stopText =
-  "foam.CLASS({\n" +                                         // line 0
-  "  package: 'test.ext',\n" +                               // line 1
-  "  name: 'Stops',\n" +                                     // line 2
-  "  properties: [\n" +                                      // line 3
-  "    { name: 'fine' },\n" +                                 // line 4
-  "    { name: 'when', value: new Date(0) },\n" +             // line 5
-  "    'after'\n" +                                           // line 6
-  "  ],\n" +                                                  // line 7
-  "  methods: [\n" +                                         // line 8
-  "    function go() {}\n" +                                  // line 9
-  "  ]\n" +                                                   // line 10
-  "});\n" +                                                   // line 11
-  "foam.CLASS({ name: 'Next', properties: [ 'n' ] });\n" +    // line 12
-  "foam.CLASS({ name: 'Third', constants: { T: new Date(0) }, methods: [ function go() {} ] });\n"; // line 13
-var stopSyms = symExtHandler.handle(stopText, 'file:///Stops.js');
-function isPoint(r) { return r.start.line === r.end.line && r.start.character === r.end.character; }
-var stopCls = stopSyms[0];
-// With no closed extent the class range is synthesized — its call to the
-// furthest member — rather than the partial span the grammar stopped at
-// (0:0-5:31, which ended in the middle of `when`).
-test(stopCls && stopCls.range.start.line === 0 && stopCls.range.start.character === 0 &&
-  stopCls.range.end.line === 9 && stopCls.range.end.character === 4,
-  'a class whose parse stopped before its closing }) spans its call to its last member, not the partial parse: ' +
-  JSON.stringify(stopCls && stopCls.range));
-var stopFine = stopCls && childNamed(stopCls, 'fine');
-var stopGo   = stopCls && childNamed(stopCls, 'go');
-test(stopFine && stopFine.range.start.line === 4 && stopFine.range.start.character === 13 &&
-  stopGo && stopGo.range.start.line === 9 && stopGo.range.start.character === 4,
-  'members of a class with no extent keep their own positions, not the class line: ' +
-  JSON.stringify([ stopFine && stopFine.range.start, stopGo && stopGo.range.start ]));
-var stopWhen = stopCls && childNamed(stopCls, 'when');
-test(stopWhen && stopWhen.range.start.line === 5 && stopWhen.range.start.character === 13 &&
-  stopWhen.range.end.line === 5 && stopWhen.range.end.character === 17,
-  'a property whose parse stopped before its } gets just its name, not the partial span: ' +
-  JSON.stringify(stopWhen && stopWhen.range));
-test(stopSyms[1] && stopSyms[1].range.start.line === 12 && stopSyms[1].range.end.line === 12 &&
-  ! isPoint(stopSyms[1].range),
-  'the next, well-formed model in the same file still gets its full extent');
-
-var third = stopSyms[2];
-var thirdGo = third && childNamed(third, 'go');
-var thirdGoCol = stopText.split('\n')[13].indexOf('function go');
-test(thirdGo && thirdGo.range.start.line === 13 && thirdGo.range.start.character === thirdGoCol,
-  'a no-extent member is searched for in its own model: Third.go is at 13:' + thirdGoCol +
-  ', not Stops.go on line 9 nor Third\'s call: ' + JSON.stringify(thirdGo && thirdGo.range.start));
-
-// An extent can "close" on a `}))` that belongs to one of its own methods:
-// the arrow function below throws the grammar's brace matching off, and the
-// class call appeared to end after send(), with resetIdle still to come
-// (src/foam/box/KeepAliveBox.js, 86:8 against 88:4). Code after an extent's
-// end is what gives that away, so such an extent is refused.
+// A `}))` inside an arrow function of a method ends neither the class nor its members.
 var arrowText =
   "foam.CLASS({\n" +                                                   // 0
   "  name: 'KA',\n" +                                                  // 1
@@ -587,15 +547,12 @@ var arrowText =
 var arrowSyms = symExtHandler.handle(arrowText, 'file:///KA.js');
 var arrowReset = arrowSyms[0] && childNamed(arrowSyms[0], 'resetIdle');
 test(arrowReset && arrowReset.range.start.line === 14 && arrowReset.range.start.character === 4,
-  'a member after an extent that closed too early keeps its own position: ' +
+  'a member after a nested }) keeps its own position: ' +
   JSON.stringify(arrowReset && arrowReset.range.start));
 test(arrowSyms[0] && arrowSyms[0].range.end.line >= 14,
   'and the class range reaches it: ' + JSON.stringify(arrowSyms[0] && arrowSyms[0].range));
 
-// Models pair with extents by name, not by position. A foam.CLASS run inside
-// a method is a top-level-looking call the model cache never captures (or
-// captures out of order), which shifted every later model onto the call before
-// it (src/foam/dao/Relationship.js:329, junctionDAO 517:6 -> 396:0).
+// A foam.CLASS run inside a method is that method's code, not a model of the file.
 var runtimeText =
   "foam.CLASS({\n" +                                                   // 0
   "  name: 'Maker',\n" +                                               // 1
@@ -612,14 +569,10 @@ var later = runtimeSyms.filter(function(x) { return x.name === 'Later'; })[0];
 var deep  = later && childNamed(later, 'deep');
 test(later && later.range.start.line === 6 && later.selectionRange.start.line === 7 &&
   deep && deep.selectionRange.start.line === 8 && deep.selectionRange.start.character === 25,
-  'a class after a runtime foam.CLASS pairs with its own call: ' +
+  'a class after a runtime foam.CLASS has its own range: ' +
   JSON.stringify([ later && later.range, deep && deep.selectionRange ]));
 
-// Shaped like src/foam/core/reflow/Mapping.js and src/foam/core/Boot.js: a
-// model whose parse stopped early (no extent) and one of whose methods builds
-// a class at runtime. That inner foam.CLASS( is a significant call, but it is
-// the model's own code — ending the member search there put every later member
-// on the model's own line (Mapping.js `process` at L136 instead of L415).
+// Members after a runtime foam.CLASS in the same model stay the outer model's.
 var nestedText =
   "foam.CLASS({\n" +                                                   // 0
   "  name: 'Mapping',\n" +                                             // 1
@@ -643,12 +596,9 @@ test(prop && prop.selectionRange.start.line === 9,
   'and so does a property declared after it: ' + JSON.stringify(prop && prop.selectionRange.start));
 var afterEnd = nestedSyms[1] && childNamed(nestedSyms[1], 'end');
 test(afterEnd && afterEnd.range.start.line === 11,
-  'the next top-level model is still where the window ends');
+  'the next top-level model keeps its own member');
 
-// A class followed by ordinary script code is a finished class. Refusing its
-// extent for the code after it cost 16 such models their extents and inlay
-// hints (src/foam/lang/stdlib.js, most demos). Only a member of the model
-// sitting past the extent's end (the KeepAliveBox shape above) refuses it.
+// A class followed by ordinary script code is a finished class.
 var scriptText =
   "foam.CLASS({\n" +                                                   // 0
   "  name: 'Scripted',\n" +                                            // 1
@@ -661,7 +611,7 @@ test(scriptSyms[0] && scriptSyms[0].range.start.line === 0 && scriptSyms[0].rang
   scriptSyms[0].range.end.character === 2,
   'a class followed by script code keeps its extent: ' + JSON.stringify(scriptSyms[0] && scriptSyms[0].range));
 
-var allSyms = extSyms.concat(stopSyms, arrowSyms, runtimeSyms, nestedSyms, scriptSyms);
+var allSyms = extSyms.concat([ half ], arrowSyms, runtimeSyms, nestedSyms, scriptSyms);
 test(allSyms.every(function(s) {
   return ( s.children || [] ).every(function(c) {
     return contains(s.range, c.range) && contains(c.range, c.selectionRange);
