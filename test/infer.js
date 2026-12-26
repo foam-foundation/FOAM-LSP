@@ -597,3 +597,25 @@ r = run({ 'b.js': B, 'a.js': methods(`function f() { this.helper(this.B.create()
 is(r, 'a.js', 'p.bName', 't.B', 'with the call, the parameter has a class');
 r = run({ 'b.js': B, 'a.js': methods(`function f() { }, function helper(p) { p.bName; }`) });
 is(r, 'a.js', 'p.bName', 'guess t.B', 'with the call gone, nothing is sure any more');
+
+section('infer — a class written short');
+
+// '0.js' is read before the classes it refines.
+r = run({ '0.js': `foam.CLASS({ refines: 'Property', properties: [ 'added' ],
+    classes: [ { name: 'In', properties: [ 'inName' ] } ] });
+foam.CLASS({ refines: 'FObject', methods: [ function mine() { this.clone(); } ] });`,
+  'a.js': `foam.CLASS({ package: 't', name: 'P', extends: 'Property' });
+foam.CLASS({ package: 't', name: 'A', requires: [ 't.P', 'foam.lang.Property.In' ], methods: [ function f() {
+  var p = this.P.create();
+  p.label;
+  p.added;
+  this.In.create().inName;
+} ] });` });
+is(r, 'a.js', 'p.label', 't.P', 'a refinement of Property leaves the property classes foam.lang.Property');
+is(r, 'a.js', 'p.added', 't.P', 'and adds to it');
+is(r, 'a.js', 'inName', 'foam.lang.Property.In', 'a class written inside one is inside foam.lang.Property');
+is(r, '0.js', 'this.clone', 'foam.lang.FObject', 'this in a refinement written short is that class');
+
+r = run({ 'b.js': `foam.CLASS({ name: 'Slot', properties: [ 'own' ] });
+foam.CLASS({ refines: 'Slot', properties: [ 'more' ] });`, 'a.js': `foam.CLASS({ package: 't', name: 'A', requires: [ 'Slot' ], methods: [ function f() { this.Slot.create().more; } ] });` });
+is(r, 'a.js', 'more', 'Slot', 'a short id that a class is declared by stays that class');
