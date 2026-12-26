@@ -51,6 +51,7 @@ globalThis.NOP     = '';
 
 var path_       = require('path');
 var resolveFoam = require('../lib/resolveFoam');
+var textStore   = require('../lib/textStore');
 
 var pomPath = path_.resolve(process.argv[2] || path_.join(process.cwd(), 'pom'));
 
@@ -75,4 +76,24 @@ buildlib.error = function() {
 // it from foam3's tools/ at this repo's LSPMaker.js. Quoted so a path with
 // spaces stays one argument (foam3 tools/processArgs.js).
 var makerDir = path_.relative(path_.join(roots.foam3, 'tools'), path_.join(__dirname, '..'));
-pmake.bind(buildlib, "-makers=LSP -path='" + makerDir + "' -pom='" + pomPath + "'")();
+// The boot reads thousands of sources: they come from the text store, and the
+// disk is read as usual once it is over.
+function boot(store) {
+  var undo = store && store.serve();
+  try {
+    pmake.bind(buildlib, "-makers=LSP -path='" + makerDir + "' -pom='" + pomPath + "'")();
+  } finally {
+    if ( store ) {
+      undo();
+      if ( process.env.FOAM_LSP_TIMING ) console.error('[LSP] [timing] textStore ' + JSON.stringify(store.stats()));
+      store.close();
+    }
+  }
+}
+
+var opened = Date.now();
+textStore.open(roots).then(function(store) {
+  if ( process.env.FOAM_LSP_TIMING ) console.error('[LSP] [timing] textStore.open ' + (Date.now() - opened) + ' ms');
+  // Out of the promise, so that a throw reaches uncaughtException as before.
+  setImmediate(boot, store);
+});
