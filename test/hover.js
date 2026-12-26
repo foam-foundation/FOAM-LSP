@@ -40,6 +40,8 @@ var requiresHoverText = 'foam.CLASS({ package: ' + Q + 'x' + Q + ', name: ' + Q 
 var docText = "foam.CLASS({\n  documentation: 'foam.u2.View',\n  requires: [ 'foam.u2.View' ]\n})";
 test(! hoverHandler.handle(docText, { line: 1, character: 22 }) && hoverHandler.handle(docText, { line: 2, character: 22 }),
   'nothing hovers inside a documentation string');
+var joinedDoc = "foam.CLASS({\n  documentation: 'see ' +\n    'foam.u2.View'\n})";
+test(! hoverHandler.handle(joinedDoc, { line: 2, character: 8 }), 'nothing hovers inside a documentation string joined with +');
 var shortNameHover = hoverHandler.handle(requiresHoverText, { line: 6, character: 12 });
 test(shortNameHover != null, 'Hover on required short name resolves');
 test(shortNameHover && shortNameHover.contents.value.indexOf('foam.parse.Suggestion') !== -1, 'Short name hover shows full class info');
