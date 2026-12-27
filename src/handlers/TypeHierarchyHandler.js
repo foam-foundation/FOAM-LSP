@@ -8,7 +8,7 @@ foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'TypeHierarchyHandler',
 
-  documentation: 'Type hierarchy for FOAM classes — handles textDocument/prepareTypeHierarchy + typeHierarchy/{supertypes,subtypes}. Maps to FoamIndex.getInheritanceChain and getDirectSubtypes.',
+  documentation: 'Type hierarchy for FOAM classes — handles textDocument/prepareTypeHierarchy + typeHierarchy/{supertypes,subtypes}. Maps to FoamIndex.getSuperIds and getDirectSubtypes.',
 
   requires: [
     'foam.parse.lsp.CursorAnalyzer'
@@ -55,13 +55,8 @@ foam.CLASS({
         if ( it ) out.push(it);
         return true;
       }
-      // A class only a .java file declares has no chain: walk its java parents until a model.
       while ( queue.length ) {
-        var next  = queue.shift();
-        var chain = this.index.getInheritanceChain(next);
-        // First entry of getInheritanceChain is the class itself; add() skips it.
-        if ( chain.length ) chain.forEach(add);
-        else queue = queue.concat(this.index.getJavaOnlySuperclasses(next).filter(add));
+        queue = queue.concat(this.index.getSuperIds(queue.shift()).filter(add));
       }
       return out;
     },
@@ -100,7 +95,8 @@ foam.CLASS({
 
     function resolveClassId_(text, position, word, opt_uri) {
       // Already a full classId
-      if ( this.index.classExists(word) ) return word;
+      // A bare word is a short name: some demo file declares a class of it with no package.
+      if ( word.indexOf('.') !== -1 && ( this.index.classExists(word) || this.index.declaredClass(word) ) ) return word;
       // Short-name resolution via the cached model
       if ( this.cache ) {
         var resolved = this.cache.resolveShortName(opt_uri, text, word.split('.').pop(), position.line);
@@ -109,7 +105,7 @@ foam.CLASS({
         var selfId = this.cache.getClassIdAt(opt_uri || '', text, position.line);
         if ( selfId && ( selfId === word || selfId.split('.').pop() === word ) ) return selfId;
       }
-      return null;
+      return this.index.classExists(word) ? word : null;
     }
   ]
 });

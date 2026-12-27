@@ -984,6 +984,7 @@ try {
   // The cache key moves when either harvest worker file changes: their rows are cached too.
   var keyRoot = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-key-'));
   fsH.cpSync(pathH.join(__dirname, '..', 'src'), pathH.join(keyRoot, 'src'), { recursive: true });
+  fsH.cpSync(pathH.join(__dirname, '..', 'lib'), pathH.join(keyRoot, 'lib'), { recursive: true });
   fsH.mkdirSync(pathH.join(keyRoot, 'bin'));
   fsH.copyFileSync(pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(keyRoot, 'bin', 'harvest.js'));
   fsH.copyFileSync(pathH.join(__dirname, '..', 'HarvestMaker.js'), pathH.join(keyRoot, 'HarvestMaker.js'));
@@ -993,9 +994,12 @@ try {
   var key1 = keyOf();
   fsH.appendFileSync(pathH.join(keyRoot, 'HarvestMaker.js'), '\n');
   var key2 = keyOf();
+  fsH.appendFileSync(pathH.join(keyRoot, 'lib', 'read', 'declarations.js'), '\n');
+  var key3 = keyOf();
   fsH.rmSync(keyRoot, { recursive: true, force: true });
   test(key0 === require('../src/sourceHash')(globalThis.__foamLSPRoots__.foam3) && key1 !== key0 && key2 !== key1,
     'the source key covers bin/harvest.js and HarvestMaker.js');
+  test(key3 !== key2, 'and lib/read, which writes cached rows');
 
   var grid = index.getFilePath('foam.demos.grid.Controller');
   if ( grid ) test(! ( grid in runHarvest('models', [ grid ], {}) ),

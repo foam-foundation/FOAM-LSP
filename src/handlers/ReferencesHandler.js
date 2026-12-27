@@ -81,6 +81,8 @@ foam.CLASS({
       var names = this.index.registeredNamesOf(classId);
       for ( var i = 0 ; i < subs.length ; i++ )   add(subs[i]);
       for ( var i = 0 ; i < impls.length ; i++ )  add(impls[i]);
+      // Also what the registry does not hold: a class not loaded.
+      this.index.getDirectSubtypes(classId).forEach(function(s) { add(s.id); });
       for ( var i = 0 ; i < reqs.length ; i++ )   add(reqs[i]);
       for ( var i = 0 ; i < ofs.length ; i++ )    add(ofs[i]);
 
@@ -582,7 +584,7 @@ foam.CLASS({
        * line-0 fallback is returned so the user can still navigate (e.g.
        * the referencer uses an `as` alias and the literal id never appears).
        */
-      var filePath = this.index.getFilePath(refClassId);
+      var filePath = this.index.getDeclaringFile(refClassId);
       if ( ! filePath ) return [];
 
       var fs_ = require('fs');

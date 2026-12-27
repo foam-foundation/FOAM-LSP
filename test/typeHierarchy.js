@@ -80,6 +80,18 @@ var noImpl = implHandler.handle('var x;', { line: 0, character: 5 }, '');
 test(noImpl.length === 0, 'implementation: empty when cursor not on a class');
 
 
+// At a class's own name, not the foam.lang class of the same short name.
+(function() {
+  var file = index.getFilePath('foam.core.script.Script'), text = require('fs').readFileSync(file, 'utf8');
+  var lines = text.split('\n'), line = lines.findIndex(function(l) { return /^\s*name: 'Script'/.test(l); });
+  var at = { line: line, character: lines[line].indexOf("'Script'") + 2 };
+  var item = tyHandler.prepare(text, at, 'file://' + file);
+  test(item && item[0] && item[0].uri === 'file://' + file, 'type hierarchy at name: opens the file\'s own class (got ' + ( item && item[0] && item[0].uri ) + ')');
+  var found = implHandler.handle(text, at, 'file://' + file);
+  test(found.some(function(r) { return /\/core\/test\/Test\.js$/.test(r.uri); }), 'and implementation lists its subclasses (got ' + found.length + ')');
+})();
+
+
 // A class only a hand-written .java file declares is no class of the registry, but it
 // extends and implements like one.
 section('Subtypes that only a .java file declares');
@@ -141,7 +153,9 @@ section('Subtypes that only a .java file declares');
     // `proxy: true` makes ProxyParser: a class outside the file index.
     var proxyParents = tyHandler.supertypes({ data: { classId: 'foam.lib.json.AnyParser' } }).map(function(s) { return s.detail; });
     test(proxyParents[0] === 'foam.lib.parse.ProxyParser', 'a direct parent made by proxy: true is listed (got ' + proxyParents + ')');
-    test(tyHandler.itemFor_('foam.core.menu.MenuMenuChildrenRelationship') === null, 'a class made by a relationship has no known place');
+    var relationship = tyHandler.itemFor_('foam.core.menu.MenuMenuChildrenRelationship');
+    test(!! relationship && /\/menu\/Menu\.js$/.test(relationship.uri) && relationship.range.start.line > 0,
+      'a class made by a relationship is at its declaration (got ' + JSON.stringify(relationship && [ relationship.uri, relationship.range.start.line ]) + ')');
     // FObject's model names no supertype; FObject.java extends Freezable.
     var viaJava = tyHandler.subtypes(tyHandler.itemFor_('foam.lang.Freezable')).filter(function(s) { return s.detail === 'foam.lang.FObject'; });
     test(viaJava.length === 1 && /\/FObject\.js$/.test(viaJava[0].uri), 'a model that only its .java file puts here is listed at its model');
@@ -163,8 +177,9 @@ section('Subtypes that only a .java file declares');
     var PARSER = 'foam.lib.parse.Parser';
     var listedAt = tyHandler.subtypes(tyHandler.itemFor_(PARSER)).map(function(s) { return s.uri; })
       .concat(implHandler.locationsForClassId(PARSER).map(function(l) { return l.uri; }));
-    test(index.getDirectSubtypes(PARSER).some(function(s) { return ! s.file; }) && listedAt.length > 0 &&
-      listedAt.every(function(u) { return u !== 'file://null'; }), 'a subtype with no known file is not listed with an empty place');
+    var proxy = index.getDirectSubtypes(PARSER).find(function(s) { return s.id === 'foam.lib.parse.ProxyParser'; });
+    test(!! proxy && /\/Parser\.js$/.test(proxy.file) && listedAt.every(function(u) { return u !== 'file://null'; }),
+      'a class FOAM makes from an interface is at the interface (got ' + JSON.stringify(proxy) + ')');
     var BASE = 'foam.lang.ProbeOuter.Base';
     var users = index.getDirectSubtypes(BASE).map(function(s) { return s.id.replace('foam.lang.', ''); }).sort().join();
     test(users === 'ProbeOuter.Deep.Sib2,ProbeOuter.Sib,ProbeUses', 'a member class is found as a parent, written short or as Outer.Member (got ' + users + ')');
@@ -270,3 +285,175 @@ if ( index.getClass(BYID_CLASS) ) {
 } else {
   test(true, 'buildClassHover/itemFor_ name-address test skipped (class not loaded)');
 }
+
+// === Classes FOAM did not load: answered from their files ===
+
+section('Classes that are not loaded');
+
+(function() {
+  var fs_ = require('fs'), path_ = require('path');
+  var roots = globalThis.__foamLSPRoots__, saved = roots.project;
+  var dir = fs_.mkdtempSync(path_.join(require('os').tmpdir(), 'lsp-declared-'));
+  fs_.mkdirSync(path_.join(dir, 'src'));
+  var write = function(name, lines) {
+    var file = path_.join(dir, 'src', name);
+    fs_.writeFileSync(file, lines.join('\n') + '\n');
+    return file;
+  };
+  write('Shape.js', [
+    "foam.INTERFACE({ package: 'test.decl', name: 'Shape' });" ]);
+  write('Unpackaged.js', [ "foam.CLASS({ name: 'LspUnpackaged' });" ]);
+  write('Twin.js', [ "foam.CLASS({ package: 'test.decl', name: 'Twin' });" ]);
+  write('Twin.java', [ 'package test.decl;', 'public class Twin {}' ]);
+  write('Base.js', [
+    "foam.CLASS({ package: 'test.decl', name: 'Base', methods: [ function fromBase() {} ] });" ]);
+  write('Leaf.js', [
+    "foam.CLASS({ package: 'test.decl', name: 'Leaf', extends: 'test.decl.Base' });" ]);
+  var square = write('Square.js', [
+    "foam.CLASS({",
+    "  package: 'test.decl', name: 'Square', extends: 'foam.dao.ProxyDAO',",
+    "  implements: [ 'test.decl.Shape' ],",
+    "  properties: [",
+    "    { class: 'Int', name: 'sideLength' }",
+    "  ],",
+    "  methods: [ function measureArea() {} ]",
+    "});" ]);
+  write('Refine.js', [
+    "foam.CLASS({ package: 'test.decl', name: 'Plain' });",
+    "foam.CLASS({ refines: 'test.decl.Plain', implements: [ 'test.decl.Shape' ] });" ]);
+  write('Tools.java', [
+    'package test.decl;',
+    'public class Tools {',
+    '  public static class Compass implements test.decl.Shape {}',
+    '}' ]);
+
+  // Registered, as a demo with no package: is, and so in no list of dotted ids.
+  foam.CLASS({ name: 'LspUnpackaged' });
+  var reset = function() {
+    index.declFiles_ = index.declIndex_ = index.unlisted_ = index.symbolIndex_ = index.javaOnlyRefIndex_ = null;
+  };
+  // As some demo files do: a class with no package, under the short name of another.
+  write('Demo.js', [ "foam.CLASS({ name: 'Base' });" ]);
+  // In no POM, and so not what runs under these ids.
+  write('Stray.js', [
+    "foam.CLASS({ package: 'foam.dao', name: 'ArraySink', extends: 'test.decl.Base' });",
+    "foam.CLASS({ refines: 'foam.dao.ArraySink', implements: [ 'test.decl.Shape' ] });" ]);
+  // Listed by a POM: a refinement with no name, and a class a file no POM lists declares too.
+  var nameless = write('Nameless.js', [ "foam.CLASS({ refines: 'foam.dao.NullDAO', implements: [ 'test.decl.Shape' ] });" ]);
+  write('ATwice.js', [ "foam.CLASS({ package: 'test.decl', name: 'Twice', extends: 'test.decl.Base' });" ]);
+  var twice = write('Twice.js', [ "foam.CLASS({ package: 'test.decl', name: 'Twice', extends: 'foam.dao.NullDAO' });" ]);
+  roots.project = dir;
+  reset();
+  try {
+    index.classDeclared('test.decl.Unread');
+    write('Early.js', [ "foam.CLASS({ package: 'test.decl', name: 'Early' });" ]);
+    index.refreshDeclarations();
+    test(! index.declFiles_ && index.classDeclared('test.decl.Early'), 'a refresh before the full read finds a new class too');
+    fs_.unlinkSync(path_.join(dir, 'src', 'Early.js'));
+    [ nameless, twice ].forEach(function(f) {
+      index.indexFileClasses_(f, [ 'js', 'test' ], path_.join(dir, 'pom.js'), path_.basename(f, '.js'), fs_);
+    });
+    test(index.getDirectSubtypes('test.decl.Shape').some(function(s) { return s.id === 'foam.dao.NullDAO'; }),
+      'a refinement with no name in a file a POM lists makes its class an implementor');
+    test(index.getSuperIds('test.decl.Twice').join() === 'foam.dao.NullDAO', 'the parent of a class two files declare is the listed one\'s (got ' + index.getSuperIds('test.decl.Twice') + ')');
+    [ nameless, twice, path_.join(dir, 'src', 'ATwice.js') ].forEach(function(f) { fs_.unlinkSync(f); index.dropRefinementsFrom_(f); delete index.pathIndex_[f]; delete index.pomFiles_[f]; });
+    delete index.fileIndex_['test.decl.Twice'];
+    reset();
+    var SQUARE = 'test.decl.Square';
+    var ids = function(list) { return list.map(function(s) { return s.id; }).sort().join(); };
+    test(index.getDirectSubtypes('foam.dao.ProxyDAO').some(function(s) { return s.id === SQUARE && s.file === square; }),
+      'a loaded class lists a subclass that is not loaded');
+    var shapes = ids(index.getDirectSubtypes('test.decl.Shape'));
+    test(shapes === 'test.decl.Plain,test.decl.Square,test.decl.Tools.Compass',
+      'implementors by implements:, by a refinement and by a java member class (got ' + shapes + ')');
+    test(implHandler.locationsForClassId('test.decl.Shape').length === 3, 'implementation has the three');
+
+    var supers = tyHandler.supertypes({ data: { classId: SQUARE } }).map(function(s) { return s.detail; });
+    test(supers[0] === 'foam.dao.ProxyDAO' && supers[supers.length - 1] === 'foam.lang.FObject',
+      'supertypes go from the written parent up the loaded chain (got ' + supers + ')');
+
+    var byShort = index.resolveSymbol('Square');
+    test(!! byShort && byShort.classId === SQUARE && byShort.uri === 'file://' + square && byShort.line === 0,
+      'a class that is not loaded resolves by its short name (got ' + JSON.stringify(byShort) + ')');
+    var property = index.resolveSymbol(SQUARE + '.sideLength');
+    test(!! property && property.kind === 7 && property.line === 4, 'and its property by name (got ' + JSON.stringify(property) + ')');
+    var method = index.resolveSymbol('Square.measureArea');
+    test(!! method && method.kind === 6 && method.line === 6, 'and its method (got ' + JSON.stringify(method) + ')');
+    var inherited = index.resolveSymbol(SQUARE + '.delegate');
+    test(!! inherited && /\/ProxyDAO\.js$/.test(inherited.uri), 'and a member it inherits (got ' + JSON.stringify(inherited) + ')');
+    var fromBase = index.resolveSymbol('test.decl.Leaf.fromBase');
+    test(!! fromBase && /\/Base\.js$/.test(fromBase.uri), 'a member of a parent no pom lists and FOAM did not load (got ' + JSON.stringify(fromBase) + ')');
+    test(index.getDirectSubtypes('foam.lang.FObject').some(function(s) { return s.id === 'test.decl.Base'; }),
+      'a class that writes no extends: is a subtype of FObject');
+    var twin = index.resolveSymbol('Twin');
+    test(!! twin && ! twin.all && ! twin.javaOnly && /Twin\.js$/.test(twin.uri), 'the .java file of a model that is not loaded is not a second class (got ' + JSON.stringify(twin) + ')');
+    test(index.searchSymbols('LspUnpackaged').length === 1, 'symbol search finds a class with no package');
+    var member = index.resolveSymbol('Compass');
+    test(!! member && member.javaOnly && member.line === 2, 'a java member class resolves by its short name (got ' + JSON.stringify(member) + ')');
+
+    var hover = h.hoverHandler.buildClassHover(SQUARE);
+    test(!! hover && /sideLength/.test(hover.contents.value) && /Not loaded/.test(hover.contents.value), 'it has a hover');
+    var propertyHover = h.hoverHandler.buildDeclaredHover(SQUARE, 'sideLength');
+    test(!! propertyHover && /test\.decl\.Square\.sideLength/.test(propertyHover.contents.value) && /Int/.test(propertyHover.contents.value),
+      'and so has its property (got ' + JSON.stringify(propertyHover) + ')');
+
+    var found = index.searchSymbols('measureArea').concat(index.searchSymbols('Square'));
+    test(found.some(function(s) { return s.name === 'measureArea' && s.classId === SQUARE && s.line === 6; }) &&
+      found.some(function(s) { return s.name === 'Square' && s.classId === SQUARE && s.line === 0; }),
+      'symbol search finds the class and its method');
+    var refs = refHandler.referencesForClassId('test.decl.Shape').map(function(l) { return l.uri; });
+    test(refs.indexOf('file://' + square) !== -1, 'references has an implementor that is not loaded');
+
+    var named = "foam.CLASS({\n  package: 'test.decl',\n  name: 'Base'\n});", at = { line: 2, character: 10 };
+    var uri = 'file://' + path_.join(dir, 'src', 'Base.js');
+    var item = tyHandler.prepare(named, at, uri);
+    test(!! item && item[0].detail === 'test.decl.Base', 'a bare name is the file\'s class, not a demo\'s with no package (got ' + JSON.stringify(item && item[0].detail) + ')');
+    var under = implHandler.handle("requires: [ 'test.decl.Base' ]\nthis.Base", { line: 1, character: 7 }, uri).map(function(l) { return l.uri; });
+    test(under.length === 1 && /Leaf\.js$/.test(under[0]), 'implementation too (got ' + under + ')');
+    test(index.getWorld().classId('Base') === null, 'and a written extends: or class: does not name the demo');
+
+    test(ids(index.getDirectSubtypes('test.decl.Base')) === 'test.decl.Leaf', 'a loaded class is listed by its own file only, not by one no POM lists');
+    test(ids(index.getDirectSubtypes('test.decl.Shape')).indexOf('ArraySink') === -1, 'nor does a refinement in such a file make it an implementor');
+
+    // Between two clients of the daemon: a changed, a new and a deleted file, .js and .java.
+    write('Leaf.js', [ "foam.CLASS({ package: 'test.decl', name: 'Leaf' });" ]);
+    write('Later.js', [ "foam.CLASS({ package: 'test.decl', name: 'Later', extends: 'test.decl.Base' });" ]);
+    var tools = path_.join(dir, 'src', 'Tools.java');
+    write('Tools.java', [ 'package test.decl;', 'public class Tools {}' ]);
+    write('Fresh.java', [ 'package test.decl;', 'public class Fresh implements test.decl.Shape {}' ]);
+    fs_.unlinkSync(square);
+    test(index.refreshDeclarations() === 3, 'the changed, the new and the deleted .js file are read again');
+    test(ids(index.getDirectSubtypes('test.decl.Base')) === 'test.decl.Later', 'what a changed file no longer writes is gone, a new file is found');
+    var later = ids(index.getDirectSubtypes('test.decl.Shape'));
+    test(later === 'test.decl.Fresh,test.decl.Plain', 'a deleted file and a changed or new .java file too (got ' + later + ')');
+    test(index.resolveSymbol(SQUARE) === null && index.searchSymbols('Later').some(function(s) { return s.classId === 'test.decl.Later'; }), 'and symbol search');
+    fs_.unlinkSync(tools);
+    fs_.unlinkSync(path_.join(dir, 'src', 'Fresh.java'));
+    write('Leaf.js', [ "foam.CLASS({ package: 'test.decl', name: 'Leaf', extends: 'test.decl.Base' });" ]);
+    index.invalidateAll();
+    test(ids(index.getDirectSubtypes('test.decl.Base')) === 'test.decl.Later,test.decl.Leaf' &&
+      ids(index.getDirectSubtypes('test.decl.Shape')) === 'test.decl.Plain', 'a full reset drops them too');
+
+    var added = write('Circle.js', [ "foam.CLASS({ package: 'test.decl', name: 'Circle', implements: [ 'test.decl.Shape' ] });" ]);
+    index.reindexPath(added, 'class');
+    test(ids(index.getDirectSubtypes('test.decl.Shape')).indexOf('test.decl.Circle') !== -1, 'a file saved later is read');
+  } finally {
+    roots.project = saved;
+    reset();
+    fs_.rmSync(dir, { recursive: true, force: true });
+  }
+})();
+
+// A relationship, and an interface's own implements:, are in the files only.
+var membership = index.resolveSymbol('foam.core.menu.MenuMenuChildrenRelationship');
+test(!! membership && /\/menu\/Menu\.js$/.test(membership.uri), 'a relationship is defined where it is declared (got ' + JSON.stringify(membership && membership.uri) + ')');
+test(index.searchSymbols('MenuMenuChildrenRelationship').length > 0, 'and symbol search finds it');
+// ProxyX and ClientX are written by the interface itself.
+['foam.core.auth.resetPassword.ResetPasswordService', 'foam.core.notification.push.PushRegistry'].forEach(function(id) {
+  var found = implHandler.locationsForClassId(id).map(function(l) { return l.uri + ':' + l.range.start.line; });
+  var own = 'file://' + index.getDeclaringFile(id) + ':' + index.getClassLine(id);
+  test(found.length === 1 && found[0] !== own, 'implementation of ' + id + ' lists each place once and not its own (got ' + found + ')');
+});
+
+var capable = index.getDirectSubtypes('foam.core.crunch.lite.CapableCompatibleCapability').map(function(s) { return s.id; });
+test(capable.indexOf('foam.core.crunch.MinMaxCapability') !== -1, 'implements: that the live class does not keep is read from the file (got ' + capable + ')');

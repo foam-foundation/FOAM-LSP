@@ -1173,11 +1173,12 @@ function main() {
             'class name), substring symbol search, hover docs/types, javaCode usages, ' +
             'member call-site lines, journal (.jrl) class references. Blind spots — ' +
             'grep instead for: property-usage sweeps, refined property types. ' +
-            'Hand-written .java files: foam_definition and foam_workspace_symbols find their top-level ' +
+            'Hand-written .java files: foam_definition and foam_workspace_symbols find their ' +
             'classes (not their methods), foam_references, foam_type_hierarchy and foam_implementation list ' +
             'the ones that extend or implement X, but not its other uses in them; grep *.java for those. ' +
-            'Test-flagged classes are not loaded: by full id only their definition is found, and ' +
-            'foam_references does not search their code. ' +
+            'Test-flagged classes are not loaded: they are answered from their files (definition, hover, ' +
+            'hierarchy, implementation, symbol search), with no call hierarchy or permissions. ' +
+            'foam_references lists the ones that extend or implement X, but does not search their code for other uses. ' +
             'foam_references also skips journals over 2 MB. Grep those. ' +
             'Name-addressable: symbol: "DetailView", a class id, or ' +
             '"Class.member". First call boots the LSP (~10-15s). Index reflects the ' +
