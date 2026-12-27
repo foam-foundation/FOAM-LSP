@@ -911,7 +911,8 @@ var done = manifestLib.manifest(roots).then(function(files) {
   write(app, 'pom.js', "foam.POM({ name: 'app' });\n");
   var doctor = function(more) {
     var r = cp.spawnSync(process.execPath, [ path.join(__dirname, '..', 'bin', 'doctor.js'), '--root', app ].concat(more), {
-      cwd: other, encoding: 'utf8', timeout: 60000, env: Object.assign({}, process.env, { FOAM3_ROOT: require('../lib/resolveFoam')(process.cwd()).foam3 }) });
+      // test/mcp.js sets a 200 ms limit while it loads, in this process when both groups run.
+      cwd: other, encoding: 'utf8', timeout: 60000, env: Object.assign({}, process.env, { FOAM3_ROOT: require('../lib/resolveFoam')(process.cwd()).foam3, FOAM_LSP_REQUEST_TIMEOUT_MS: '' }) });
     return r.stdout + r.stderr;
   };
   [ [ app, true ], [ '.', true ], [ '${PWD}', true ], [ other, false ], [ path.join(app, 'gone'), false ] ].forEach(function(c) {

@@ -265,7 +265,7 @@ var lintSyncDone = Promise.resolve();
   var sent = [];
   var client = Object.create(mcp.FoamLSPClient.prototype);
   client.openedUris = new Map();
-  client.diagnosticsByUri = new Map();
+  client.pushedUris = new Set();
   client.whenReady = async function() {};
   client._notify = function(m) { sent.push(m); };
   var syncDone = client.syncFiles([ 'file://' + syncTmp ]).then(function() {
@@ -923,7 +923,7 @@ foam.CLASS({
   var busy = function(answer) {
     var c = Object.create(mcp.FoamLSPClient.prototype);
     c.openedUris = new Map();
-    c.diagnosticsByUri = new Map();   // nothing is ever pushed
+    c.pushedUris = new Set();   // nothing is ever pushed
     c.whenReady = async function() {};
     c._notify = function() {};
     c.request = answer;
@@ -988,7 +988,7 @@ foam.CLASS({
   require('fs').writeFileSync(diagTmp, 'x');
   var slow = Object.create(mcp.FoamLSPClient.prototype);
   slow.openedUris = new Map();
-  slow.diagnosticsByUri = new Map();
+  slow.pushedUris = new Set();
   slow.whenReady = async function() {};
   slow._notify = function() {};
   slow._rawRequest = function() {
@@ -1009,19 +1009,40 @@ foam.CLASS({
   lintSyncDone = Promise.all([ lintSyncDone, slowDone ]);
 }
 
-// One file whose check fails does not hide the others.
+// Without uri: every open file and every file a save pushed, each asked for.
 {
-  var half = Object.create(mcp.FoamLSPClient.prototype);
-  half.openedUris = new Map([ [ 'file://' + ROOT + '/bad.js', 1 ], [ 'file://' + ROOT + '/good.js', 1 ] ]);
-  half.diagnosticsByUri = new Map([ [ 'file://' + ROOT + '/pushed.js', [ { range: { start: { line: 0, character: 0 } }, severity: 1, message: 'pushed' } ] ] ]);
-  half.whenReady = half.ensureOpen = async function() {};
+  var allDir = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'foam-diag-all-'));
+  var at_ = function(n) { return 'file://' + require('path').join(allDir, n); };
+  [ 'bad.js', 'good.js', 'pushed.js', 'deleted.js' ].forEach(function(n) { require('fs').writeFileSync(require('path').join(allDir, n), 'x'); });
+  var diag = function(message) { return { range: { start: { line: 0, character: 0 } }, severity: 1, message: message }; };
+  var half = new mcp.FoamLSPClient(ROOT), wire = [];
+  half.child = { stdin: { write: function() {} } };
+  half.openedUris = new Map([ 'bad.js', 'good.js' ].map(function(n) { return [ at_(n), { mtimeMs: 0, version: 1 } ]; }));
+  half.whenReady = async function() {};
+  half._notify = function(method) { wire.push(method); };
   half._rawRequest = async function(method, params) {
-    if ( /bad\.js$/.test(params.textDocument.uri) ) throw new Error('diagnostics failed: boom');
-    return { kind: 'full', items: [ { range: { start: { line: 0, character: 0 } }, severity: 1, message: 'found it' } ] };
+    var u = params.textDocument.uri;
+    wire.push(method);
+    if ( /bad\.js$/.test(u) ) throw new Error('diagnostics failed: boom');
+    return { kind: 'full', items: [ diag('asked ' + u.slice(u.lastIndexOf('/') + 1)) ] };
   };
+  [ 'good.js', 'pushed.js', 'deleted.js' ].forEach(function(n) {
+    half._onMessage({ method: 'textDocument/publishDiagnostics', params: { uri: at_(n), diagnostics: [ diag('stale') ] } });
+  });
+  require('fs').unlinkSync(require('path').join(allDir, 'deleted.js'));
   lintSyncDone = Promise.all([ lintSyncDone, mcp.callTool(half, ROOT, 'foam_diagnostics', {})
-    .then(function(out) { test(/bad\.js: check failed: diagnostics failed: boom/.test(out) && /good\.js:.*found it/.test(out) && /pushed\.js:.*pushed/.test(out), 'foam_diagnostics: a failed check names its file, the rest are checked, and a file that is not open is listed from what a save pushed: ' + out); },
-          function(e) { test(false, 'foam_diagnostics stopped at a failed check: ' + e.message); }) ]);
+    .then(function(out) {
+      test(/bad\.js: check failed: diagnostics failed: boom/.test(out) && /good\.js:.*asked good\.js/.test(out), 'foam_diagnostics: a failed check names its file, the rest are checked: ' + out);
+      test(/pushed\.js:.*asked pushed\.js/.test(out) && out.indexOf('stale') === -1, 'foam_diagnostics: a pushed file is listed with what it is asked now, not what was pushed: ' + out);
+      test(out.indexOf('deleted.js') === -1, 'foam_diagnostics: a pushed file that is deleted is not listed: ' + out);
+      test(wire.join().indexOf('textDocument/diagnostic') > wire.join().lastIndexOf('textDocument/didSave'),
+        'foam_diagnostics: every edit is sent before the first check: ' + wire.join());
+      half._onExit(half.child, 0, null);
+      return mcp.callTool(half, ROOT, 'foam_diagnostics', {});
+    })
+    .then(function(out) { test(/^No file checked/.test(out), 'foam_diagnostics: a server that exited takes its pushed names along: ' + out); })
+    .catch(function(e) { test(false, 'foam_diagnostics without uri threw: ' + e.message); })
+    .then(function() { require('fs').rmSync(allDir, { recursive: true, force: true }); }) ]);
 }
 
 // A server that dies and does not come back: every open file is named, a deleted one is not.
@@ -1031,12 +1052,14 @@ foam.CLASS({
   [ 'one.js', 'two.js' ].forEach(function(n) { require('fs').writeFileSync(inDir(n), 'x'); });
   var dies = Object.create(mcp.FoamLSPClient.prototype), dead = false;
   dies.openedUris = new Map([ 'gone.js', 'one.js', 'two.js' ].map(function(n) { return [ 'file://' + inDir(n), { mtimeMs: 0, version: 1 } ]; }));
-  dies.diagnosticsByUri = new Map();
+  dies.pushedUris = new Set();
   dies._notify = function() {};
   dies.whenReady = async function() { if ( dead ) throw new Error('LSP exited during init'); };
-  dies._rawRequest = async function() { dead = true; throw new Error('LSP exited'); };
+  require('fs').writeFileSync(inDir('pushed.js'), 'x');
+  dies._onMessage({ method: 'textDocument/publishDiagnostics', params: { uri: 'file://' + inDir('pushed.js'), diagnostics: [] } });
+  dies._rawRequest = async function() { dead = true; dies.pushedUris.clear(); throw new Error('LSP exited'); };
   lintSyncDone = Promise.all([ lintSyncDone, mcp.callTool(dies, ROOT, 'foam_diagnostics', {})
-    .then(function(out) { test(/one\.js: check failed/.test(out) && /two\.js: check failed: LSP exited during init/.test(out) && out.indexOf('gone.js') === -1,
+    .then(function(out) { test(/one\.js: check failed/.test(out) && /two\.js: check failed: LSP exited during init/.test(out) && /pushed\.js: check failed/.test(out) && out.indexOf('gone.js') === -1,
             'foam_diagnostics: a server that stays down is told for every file: ' + out); },
           function(e) { test(false, 'foam_diagnostics threw for a dead server: ' + e.message); })
     .then(function() { require('fs').rmSync(diesDir, { recursive: true, force: true }); }) ]);

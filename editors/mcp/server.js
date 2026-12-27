@@ -356,7 +356,7 @@ function toolSchemas() {
     },
     {
       name:        'foam_diagnostics',
-      description: 'FOAM-aware diagnostics for a file: unknown class references, wrong foam.nanos.* imports, CSS-token violations, invalid getters/setters in javaCode blocks. Without uri: only the files this session has opened, not the whole workspace. Answers after the check is done; the first one of a session can take some 20 s.',
+      description: 'FOAM-aware diagnostics for a file: unknown class references, wrong foam.nanos.* imports, CSS-token violations, invalid getters/setters in javaCode blocks. Without uri: the files this session has opened and those a save of one of them checked again, not the whole workspace. Answers after the check is done; the first one of a session can take some 20 s.',
       inputSchema: {
         type: 'object', properties: { uri: target.uri }
       }
@@ -453,7 +453,7 @@ class FoamLSPClient {
     this.nextId            = 1;
     this.pending           = new Map();       // id -> { resolve, reject }
     this.openedUris        = new Map();       // uri -> { mtimeMs, version }
-    this.diagnosticsByUri  = new Map();       // uri -> diagnostics[] the server pushed, for files that are not open
+    this.pushedUris        = new Set();       // files the server pushed diagnostics for, open or not
     this.buffer            = Buffer.alloc(0);
     this.isReady           = false;
     this.child             = null;
@@ -579,7 +579,7 @@ class FoamLSPClient {
     this.isReady = false;
     this.buffer  = Buffer.alloc(0);
     this.openedUris.clear();
-    this.diagnosticsByUri.clear();
+    this.pushedUris.clear();
     for ( const p of this.pending.values() ) {
       p.reject(new Error('LSP exited (code=' + code + ', signal=' + signal + ')'));
     }
@@ -636,7 +636,7 @@ class FoamLSPClient {
     }
     if ( msg.method === 'textDocument/publishDiagnostics' ) {
       const params = msg.params || {};
-      if ( params.uri ) this.diagnosticsByUri.set(params.uri, params.diagnostics || []);
+      if ( params.uri ) this.pushedUris.add(params.uri);
       return;
     }
     // Ignore server-initiated window/* and other notifications.
@@ -704,7 +704,7 @@ class FoamLSPClient {
     const gone = (e) => {
       if ( this.openedUris.has(uri) ) {
         this.openedUris.delete(uri);
-        this.diagnosticsByUri.delete(uri);
+        this.pushedUris.delete(uri);
         this._notify('textDocument/didClose', { textDocument: { uri: uri } });
       }
       return new Error(e.code === 'ENOENT' ? 'file not found: ' + fsPath : 'cannot read ' + fsPath + ': ' + e.message);
@@ -777,8 +777,12 @@ class FoamLSPClient {
       await this.ensureOpen(uri);
       return check(uri);
     }
-    const out = {};
-    for ( const u of Array.from(this.openedUris.keys()) ) {
+    const out = {}, opened = Array.from(this.openedUris.keys());
+    // Every edit is sent first: a check reads the classes of the other files.
+    for ( const u of opened ) await this.ensureOpen(u).catch(function() {});
+    // A save also checks files that are not open. A server that dies takes the names along.
+    const pushed = Array.from(this.pushedUris);
+    for ( const u of opened ) {
       try { await this.ensureOpen(u); }
       catch (e) {
         // Deleted from disk: ensureOpen already closed it. Any other failure is told.
@@ -788,9 +792,11 @@ class FoamLSPClient {
       try { out[u] = await check(u); }
       catch (e) { out[u] = { failed: e.message }; }   // the other files are still checked
     }
-    // A save also checks files that are not open and pushes what it found.
-    for ( const entry of this.diagnosticsByUri ) {
-      if ( ! ( entry[0] in out ) ) out[entry[0]] = entry[1];
+    // What was pushed may no longer be true, so only its file names are used.
+    for ( const u of pushed ) {
+      if ( u in out || ! fs.existsSync(uriToPath(u)) ) continue;
+      try { out[u] = await check(u); }
+      catch (e) { out[u] = { failed: e.message }; }
     }
     return out;
   }

@@ -51,7 +51,7 @@ positions 0-based; `foam_lint` and `foam_journal_values` lines are 1-based) rath
 | `foam_call_hierarchy` | `symbol` \| position, `direction` (`incoming`/`outgoing`/`both`) | Method callers and/or callees, each at its method's declaration |
 | `foam_document_symbols` | `uri` | Outline of a file (classes, properties, methods, actions) with lines |
 | `foam_workspace_symbols` | `query` | Ranked class/property/method matches (capped at 60; narrow to see more) |
-| `foam_diagnostics` | `uri` (optional) | Unknown classes, bad `foam.nanos.*` imports, CSS-token violations, invalid getters/setters in javaCode. Without `uri`, only the files the session has opened. A `.java` or other unchecked file says `not checked` |
+| `foam_diagnostics` | `uri` (optional) | Unknown classes, bad `foam.nanos.*` imports, CSS-token violations, invalid getters/setters in javaCode. Without `uri`, the files the session has opened and those a save of one of them checked again. A `.java` or other unchecked file says `not checked` |
 | `foam_code_actions` | `uri`, `line` (optional) | The titles of the quick fixes (not applied): extract hardcoded strings to `messages:` (i18n), raw color → `$token`, wrong Java package, did-you-mean class suggestions |
 | `foam_i18n_translate` | `file`, `messageName` (optional), `languages` (optional) | Translates `messages:` entries missing configured languages. Provider up: translates + writes the edit to disk. Provider down: a `needs-translations` payload for the agent to translate itself and hand back via `foam_i18n_apply` |
 | `foam_i18n_apply` | `file`, `translations` (`{ NAME: { lang: '...' } }`) | Applies agent-supplied translations, validating every placeholder survives, and writes the edit to disk |

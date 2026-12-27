@@ -1522,7 +1522,9 @@ function start(opts) {
           }
           respond(id, { kind: 'full', items: items, foamUnchecked: unchecked });
         } catch (e) {
-          failed(id, 'textDocument/diagnostic', e, { kind: 'full', items: [] });
+          // Every client gets the error: an empty list would say the file is clean.
+          console.error('[LSP] textDocument/diagnostic error:', e.message);
+          respondError(id, -32603, 'textDocument/diagnostic failed: ' + e.message);
         }
         break;
 
