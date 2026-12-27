@@ -369,6 +369,15 @@ function contains(outer, inner) { return posLE(outer.start, inner.start) && posL
 function childNamed(sym, n) { return ( sym.children || [] ).filter(function(c) { return c.name === n; })[0]; }
 
 test(extSyms.length === 2, 'two models, the commented foam.CLASS not among them: ' + extSyms.length);
+var scriptSyms = symExtHandler.handle(
+  "foam.SCRIPT({\n  package: 'test.ext',\n  name: 'Setup',\n  code: function() {\n" +
+  "    function one() { function inner() {} }\n" +
+  "    foam.LIB({ name: 'test.lib', methods: [ function two() {} ] });\n  }\n});\n" +
+  "foam.CLASS({ name: 'After' });\n", 'file:///Setup.js');
+test(scriptSyms.map(function(s) { return s.name; }).join() === 'test.ext.Setup,After' &&
+  scriptSyms[0].children.map(function(c) { return c.name; }).join() === 'one,two' &&
+  scriptSyms[0].selectionRange.start.line === 2 && scriptSyms[0].range.end.line === 7,
+  'a foam.SCRIPT is in the outline with the functions its code writes: ' + JSON.stringify(scriptSyms));
 var extCls = extSyms[0];
 test(extCls && extCls.range.start.line === 1 && extCls.range.start.character === 0,
   'class range starts at foam.CLASS( on line 1: ' + JSON.stringify(extCls && extCls.range.start));

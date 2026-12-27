@@ -1033,8 +1033,8 @@ foam.CLASS({
 
     function getRelationshipProperty(rel, side) {
       /** What a foam.RELATIONSHIP's `sourceProperty` / `targetProperty`
-       *  object (side 'source' / 'target') becomes, for `rel`, the model
-       *  FileModelCache read from the file: { hostClassId, propertyClassId }, or null
+       *  object (side 'source' / 'target') becomes, for `rel`, a relationship's
+       *  model: { hostClassId, propertyClassId }, or null
        *  when `rel` is not a relationship. The host is the class the property
        *  is installed on, so code inside the object runs on it. The property
        *  class decides which axiom keys the object accepts:
@@ -2165,6 +2165,11 @@ foam.CLASS({
 
       if ( memberName && filePath ) {
         var rec = this.memberPosition(filePath, classId, memberName, kind);
+        if ( rec && rec.id !== classId ) {
+          // Written by another class of the file: a refinement of this one comes first.
+          var own = this.refinementMemberPosition_(classId, memberName, kind);
+          if ( own ) return own;
+        }
         if ( rec ) {
           line = rec.line; character = rec.col || 0;
         } else {

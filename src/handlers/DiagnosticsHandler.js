@@ -847,7 +847,8 @@ foam.CLASS({
       // in inherits it. Element has the myClass() all of them share.
       var ids = this.index.getInheritanceChain(model.refines || model.extends);
       if ( ids.indexOf('foam.u2.Element') !== -1 ) ids.length = ids.indexOf('foam.u2.Element');
-      var down = [ this.cache.getClassId(model) ];
+      // A class whose name is still empty has no id, and nothing below it.
+      var down = [ this.cache.getClassId(model) ].filter(Boolean);
       for ( var s = 0 ; s < down.length ; s++ ) {
         // A half-typed class can extend or mix in itself.
         this.index.getSubclasses(down[s], true).forEach(function(id) {

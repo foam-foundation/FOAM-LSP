@@ -111,7 +111,7 @@ module.exports.done = (async function() {
         flagged: ( diagnostics[uses] || [] ).some(function(d) { return d.message.indexOf('late.Gone') !== -1; })
       };
     };
-    var got, until = Date.now() + 30000;
+    var got, until = Date.now() + h.WAIT_MS;
     do {
       got = await answers();
       if ( got.edited && got.added && got.removed && got.renamed && got.flagged ) break;

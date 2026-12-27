@@ -195,7 +195,7 @@ foam.CLASS({
 
       Array.prototype.push.apply(items, this.restItems_(classId));
 
-      // Required classes (model-first, text fallback) — this.ShortName is available
+      // Required classes — this.ShortName is available
       var layout = this.requiresLayout_(text, this.analyzer.positionToOffset(text, position));
       // The cache knows top-level models only; an inner class has lists of its own.
       var innerList = layout && layout.inner && function(key) {

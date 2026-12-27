@@ -459,6 +459,12 @@ test(buttonStyle && buttonStyle.file === 'Action.js' && buttonStyle.line === 46,
   'own declaration wins: Action.buttonStyle stays at Action.js:46 though ActionView.js refines it'
   + ' (got ' + ( buttonStyle ? buttonStyle.file + ':' + buttonStyle.line : 'null' ) + ')');
 
+// types.js, the file of foam.lang.String, declares displayWidth on another class.
+var displayWidth = refPos('foam.lang.String', 'displayWidth');
+test(displayWidth && displayWidth.file === 'Element2.js',
+  'a refinement comes before another class of the same file: String.displayWidth is in Element2.js'
+  + ' (got ' + ( displayWidth ? displayWidth.file + ':' + displayWidth.line : 'null' ) + ')');
+
 // FromCsvRefines.js declares `fromCSV` six times, once per refined class, and
 // the file's position map recorded only the first (line 14, the
 // foam.lang.Property refinement). Both assertions below would land on 14

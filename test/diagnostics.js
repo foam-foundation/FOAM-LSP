@@ -195,6 +195,9 @@ test(unusedWarns.some(function(d) { return d.message.indexOf("'^bar'") !== -1; }
 test(! unusedWarns.some(function(d) { return d.message.indexOf("'^foo'") !== -1; }),
   'Unused ^classname: ^foo (applied via myClass) is NOT flagged');
 
+test(diagWithTokens.handle(unusedSrc.replace("'UnusedCss'", "''")).some(function(d) { return d.message.indexOf("'^bar'") !== -1; }),
+  'Unused ^classname: a class whose name is still empty keeps its diagnostics');
+
 var protoCss = diagWithTokens.handle(unusedSrc.replace('^bar', '^toString'));
 test(protoCss.some(function(d) { return d.message.indexOf("'^toString'") !== -1; }),
   'Unused ^classname: a name of Object.prototype is flagged like any other');
