@@ -1153,3 +1153,21 @@ section('FoamIndex — a class that cannot build is still listed under its paren
     fsx.rmSync(tmpDir, { recursive: true, force: true });
   }
 })();
+
+// === Class-typed slot names ===
+section('FoamIndex: class-typed slot names');
+
+var classTypedNames = index.getClassTypedPropertyNames();
+test(classTypedNames.indexOf('of') >= 0, 'getClassTypedPropertyNames includes "of"');
+test(classTypedNames.indexOf('extends') >= 0, 'getClassTypedPropertyNames includes "extends"');
+test(classTypedNames.indexOf('view') >= 0, 'getClassTypedPropertyNames includes "view"');
+test(classTypedNames.indexOf('refines') >= 0, 'getClassTypedPropertyNames includes "refines"');
+test(classTypedNames.indexOf('sourceModel') >= 0, 'getClassTypedPropertyNames includes "sourceModel"');
+test(classTypedNames.indexOf('targetModel') >= 0, 'getClassTypedPropertyNames includes "targetModel"');
+test(classTypedNames.length === 8,
+  'getClassTypedPropertyNames returns the canonical 8 (no over-broad registry walk that would false-positive on `label`/`name`/etc.)');
+['label', 'name', 'documentation'].forEach(function(n) {
+  test(classTypedNames.indexOf(n) === -1,
+    'getClassTypedPropertyNames does NOT include "' + n + '" (would mis-flag plain-string slots)');
+});
+
