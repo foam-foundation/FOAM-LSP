@@ -1030,6 +1030,20 @@ async function childCases() {
     await c.idle();
     is_(ask(c, root, two), 'a guess: t.B', 'a save the helper cannot read is followed by a run');
 
+    // Its first process answers once, then closes its channel and takes a while to end.
+    var closing = path.join(root, '..', path.basename(root) + '-closing');
+    roots.push(closing);
+    c = await brokenHelper(`var fs = require('fs'), closing = ${JSON.stringify(closing)};
+      if ( fs.existsSync(closing) ) require(${JSON.stringify(require.resolve('../lib/infer/helper.js'))});
+      else process.once('message', function(m) {
+        fs.writeFileSync(closing, '');
+        process.send({ id: m.id, rows: {} }, function() { process.disconnect(); setTimeout(function() {}, 2000); });
+      });`);
+    await new Promise(function(done) { setTimeout(done, 300); });
+    ask(c, root, '// more\n' + two);
+    await c.idle();
+    is_(ask(c, root, '// more\n' + two), 'a guess: t.B', 'a question sent to a helper that is closing goes to a new one');
+
     section('infer — a child whose server is gone, or whose time is up');
     // The real child and helper with a main thread that never comes back.
     var busy = function(script, module, name) {
