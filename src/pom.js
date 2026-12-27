@@ -11,6 +11,7 @@ foam.POM({
     { name: 'Binder', flags: 'js' },
     { name: 'JavaBinder', flags: 'js' },
     { name: 'NameResolver', flags: 'js' },
+    { name: 'References', flags: 'js' },
     { name: 'JrlGrammar',       flags: 'js' },
     { name: 'CursorAnalyzer', flags: 'js' },
     { name: 'FileClassifier', flags: 'js' },

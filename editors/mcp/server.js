@@ -136,9 +136,20 @@ function posOf(range) {
   return s.line + ':' + s.character;
 }
 
+var UNSURE_LISTED = 40;
+
 function shapeLocations(res, projectRoot) {
-  // { note, locations }: an answer to another question than the one asked.
-  if ( res && res.note ) return res.note + '\n' + shapeLocations(res.locations, projectRoot);
+  // { locations, unsure }: an agent must know what may be missing.
+  if ( res && res.locations ) {
+    var sure = shapeLocations(res.locations, projectRoot);
+    var doubt = res.unsure || [];
+    if ( ! doubt.length ) return sure;
+    return sure + '\n\n' + doubt.length + ' more may refer to it, but what they are read from is not known' +
+      ( doubt.length > UNSURE_LISTED ? ' (the first ' + UNSURE_LISTED + ')' : '' ) + ':\n' +
+      doubt.slice(0, UNSURE_LISTED).map(function(loc) {
+        return relPath(loc.uri, projectRoot) + ':' + posOf(loc.range) + ' (' + loc.why + ')';
+      }).join('\n');
+  }
   var arr = ! res ? [] : ( Array.isArray(res) ? res : [ res ] );
   if ( arr.length === 0 ) return 'No results.';
   return arr.map(function(loc) {
@@ -271,7 +282,7 @@ function toolSchemas() {
     },
     {
       name:        'foam_references',
-      description: 'Who uses class X? Use instead of grep for "who extends X", "who implements X", "what uses / references X", "where is X required or imported": returns the direct subclasses and implementors (not their subclasses) and the JS usages, javaCode blocks, context-key strings and .jrl journal rows that name X, in one call, with path:line:character. Address by symbol name ("foam.core.ruler.RuleAction") or cursor position.',
+      description: 'Who uses class X, or member Class.member? Use instead of grep for "who extends X", "what uses / references X", "where is X required", "who reads / sets property X.y": returns the places in JS, javaCode, .java files and (for a class) .jrl journals that name it, in one call, with path:line:character. Places whose receiver nothing says are listed apart with the reason. Address by symbol name ("foam.core.ruler.RuleAction", "Class.member") or cursor position.',
       inputSchema: { type: 'object', properties: target }
     },
     {
@@ -296,7 +307,7 @@ function toolSchemas() {
     },
     {
       name:        'foam_call_hierarchy',
-      description: 'Who calls method Class.method, and what does it call? Use instead of grep for "callers of X.y", "who calls y", "what does y call": returns call-site lines across JS and javaCode blocks, resolving overrides that a text search cannot tell apart. Address by symbol name (Class.method) or cursor position.',
+      description: 'Who calls method Class.method, and what does it call? Use instead of grep for "callers of X.y", "who calls y", "what does y call": returns the calling and called methods (each line is that method\'s declaration, not the call; an inner class has no such line and shows the call) across JS, javaCode and .java files, resolving overrides that a text search cannot tell apart. Address by symbol name (Class.method) or cursor position.',
       inputSchema: {
         type: 'object',
         properties: Object.assign({}, target, {
@@ -656,19 +667,20 @@ class FoamLSPClient {
   async ensureOpen(uri) {
     await this.whenReady();
     const fsPath = uriToPath(uri);
-    let st;
-    try { st = fs.statSync(fsPath); }
-    catch (e) {
-      // File gone from disk (deleted, or branch switched away): close our
-      // copy so the server drops its document and a later recreate starts
-      // from a clean didOpen.
+    // File gone from disk (deleted, or branch switched away) or unreadable: close our
+    // copy so the server drops its old text and a later recreate starts
+    // from a clean didOpen.
+    const gone = (e) => {
       if ( this.openedUris.has(uri) ) {
         this.openedUris.delete(uri);
         this.diagnosticsByUri.delete(uri);
         this._notify('textDocument/didClose', { textDocument: { uri: uri } });
       }
-      throw new Error('file not found: ' + fsPath);
-    }
+      return new Error(e.code === 'ENOENT' ? 'file not found: ' + fsPath : 'cannot read ' + fsPath + ': ' + e.message);
+    };
+    let st;
+    try { st = fs.statSync(fsPath); }
+    catch (e) { throw gone(e); }
 
     const entry = this.openedUris.get(uri);
     if ( entry && entry.mtimeMs === st.mtimeMs ) return;
@@ -682,7 +694,7 @@ class FoamLSPClient {
 
     let text;
     try { text = fs.readFileSync(fsPath, 'utf8'); }
-    catch (e) { throw new Error('file not found: ' + fsPath); }
+    catch (e) { throw gone(e); }
 
     if ( ! entry ) {
       this._notify('textDocument/didOpen', {
@@ -925,8 +937,10 @@ async function callTool(lsp, projectRoot, name, args) {
     case 'foam_definition':
       return shapeLocations(await navRaw(lsp, projectRoot, args, 'definition', 'textDocument/definition'), projectRoot);
     case 'foam_references':
+      // References read the open documents: bring them up to date with the disk.
+      await lsp.syncFiles([]);
       return shapeLocations(await navRaw(lsp, projectRoot, args, 'references', 'textDocument/references',
-        { context: { includeDeclaration: false } }), projectRoot);
+        { context: { includeDeclaration: false, unsure: true } }), projectRoot);
     case 'foam_implementation':
       return shapeLocations(await navRaw(lsp, projectRoot, args, 'implementation', 'textDocument/implementation'), projectRoot);
     case 'foam_type_definition':
@@ -954,6 +968,7 @@ async function callTool(lsp, projectRoot, name, args) {
       return out.join('\n\n');
     }
     case 'foam_call_hierarchy': {
+      await lsp.syncFiles([]);
       const hr = await hierarchyRaw(lsp, projectRoot, args, 'call');
       if ( ! hr ) return 'No call hierarchy at this target (point at a method).';
       const dir = args.direction || 'both';
@@ -1166,23 +1181,23 @@ function main() {
             'Prefer foam_* over grep/find for FOAM structure questions: who extends or ' +
             'implements X (foam_type_hierarchy, foam_implementation), where is X defined ' +
             '(foam_definition, foam_workspace_symbols), who calls Class.method ' +
-            '(foam_call_hierarchy), who uses X across JS, javaCode and .jrl (foam_references). ' +
+            '(foam_call_hierarchy), who uses class X or property Class.x across JS, javaCode, .java and .jrl (foam_references). ' +
             'One call replaces a grep sweep and does not miss classes whose file name differs from the class. ' +
             'Use grep and Read afterwards for behaviour. They answer from the live registry: ' +
             'hierarchy (subclasses/implementors), definitions (even when filename != ' +
-            'class name), substring symbol search, hover docs/types, javaCode usages, ' +
-            'member call-site lines, journal (.jrl) class references. Blind spots — ' +
-            'grep instead for: property-usage sweeps, refined property types. ' +
+            'class name), substring symbol search, hover docs/types, the uses of classes and members, ' +
+            'journal (.jrl) class references. Blind spots — ' +
+            'grep instead for: refined property types, and member names written in journals. ' +
             'Hand-written .java files: foam_definition and foam_workspace_symbols find their ' +
-            'classes (not their methods), foam_references, foam_type_hierarchy and foam_implementation list ' +
-            'the ones that extend or implement X, but not its other uses in them; grep *.java for those. ' +
+            'classes (not their methods), foam_references lists the uses in them, and foam_type_hierarchy and ' +
+            'foam_implementation list the ones that extend or implement X. ' +
             'Test-flagged classes are not loaded: they are answered from their files (definition, hover, ' +
             'hierarchy, implementation, symbol search), with no call hierarchy or permissions. ' +
-            'foam_references lists the ones that extend or implement X, but does not search their code for other uses. ' +
             'foam_references also skips journals over 2 MB. Grep those. ' +
             'Name-addressable: symbol: "DetailView", a class id, or ' +
-            '"Class.member". First call boots the LSP (~10-15s). Index reflects the ' +
-            'checkout, not uncommitted edits — read changed files directly.'
+            '"Class.member". First call boots the LSP (~10-15s). ' +
+            'foam_references and foam_call_hierarchy read the files as they are on disk; the other ' +
+            'answers reflect the checkout, not uncommitted edits — read changed files directly.'
         });
         return;
       }

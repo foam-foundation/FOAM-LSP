@@ -26,7 +26,11 @@ foam.CLASS({
     // Globals that a browser has and node does not.
     BROWSER_GLOBALS: [ 'Image', 'Element', 'Node', 'Range', 'Option', 'Audio', 'Notification', 'History', 'Location', 'Document', 'Window' ],
     // Lists of member names of the class that holds them.
-    NAME_LISTS: [ 'tableColumns', 'searchColumns', 'ids' ]
+    NAME_LISTS: [ 'tableColumns', 'searchColumns', 'ids', 'exports' ],
+    // Keys of a model whose strings may name a class by its short name.
+    CLASS_KEYS: [ 'class', 'extends', 'of', 'type', 'javaType', 'implements', 'mixins', 'refines', 'requires', 'javaExtends', 'javaImplements', 'javaThrows' ],
+    // Those a Java type is written in, where String and its like are Java's own.
+    JAVA_KEYS: [ 'type', 'javaType', 'javaExtends', 'javaImplements', 'javaThrows' ]
   },
 
   properties: [
@@ -134,6 +138,142 @@ foam.CLASS({
         }
       });
       return out;
+    },
+
+    function names(text, path, wanted) {
+      /**
+       * The rows of the names of the file that are in `wanted` (all of them when null), for
+       * find references: what occurrences reads, keys of create(), strings and the
+       * parameters FOAM fills. `call` marks what is called, `at` is its path.
+       */
+      this.nodesAt_(text, 0, path);
+      var tree = require('../lib/read/tree'), out = [], at = [];
+      var stack = [ { node: this.last_.root, depth: 0 } ];
+      var has = function(n) { return ! wanted || wanted.has(n.endsWith('$') ? n.slice(0, -1) : n); };
+      // `requires: [ 'a.B as C' ]`: this.C is a use of B.
+      if ( wanted ) {
+        var aliases = [];
+        this.last_.models.forEach(function(m) {
+          var keys = require('../lib/read/declarations').keys(m.node);
+          var list = keys.get('requires') && keys.get('requires').value;
+          ( list && list.elements || [] ).forEach(function(e) {
+            var p = e && typeof e.value === 'string' && e.value.split(/\s+as\s+/);
+            if ( p && p[1] && wanted.has(p[0].slice(p[0].lastIndexOf('.') + 1)) ) aliases.push(p[1]);
+          });
+        });
+        if ( aliases.length ) { wanted = new Set(wanted); aliases.forEach(function(a) { wanted.add(a); }); }
+      }
+      var add = function(row, node) {
+        if ( ! row ) return;
+        var parent = at[at.length - 2], call = at[at.length - 1];
+        row.call = !! parent && parent.type === 'CallExpression' && parent.callee === call;
+        row.at = at.slice();
+        out.push(row);
+      };
+      while ( stack.length ) {
+        var item = stack.pop(), node = item.node;
+        at.length = item.depth;
+        at.push(node);
+        var parent = at[at.length - 2], row = null;
+        if ( node.type === 'MemberExpression' && ! node.computed ) {
+          if ( has(node.property.name) ) {
+            row = this.memberAccess_(at.concat(node.property));
+            var model = row && row.why === 'this unknown' && this.modelAt_(at);
+            if ( model && model.id ) row = this.memberRow_(node.property, model.id, node.property.name, 'ref');
+            add(row, node);
+          }
+        } else if ( node.type === 'Property' && ! node.computed ) {
+          var key = node.key.name || node.key.value;
+          if ( has(String(key)) ) add(this.key_(at.concat(node.key)), node);
+        } else if ( node.type === 'Literal' && typeof node.value === 'string' && node.value.length < 500 ) {
+          var first = node.value.split(/\s/)[0];
+          if ( has(first.slice(first.lastIndexOf('.') + 1)) || has(first.split('.')[0]) ) row = this.string_(at);
+          if ( row ) add(row, node);
+          else this.namedClasses_(at, has).forEach(function(r) { add(r, node); });
+        } else if ( node.type === 'Identifier' && parent && /Function/.test(parent.type) && parent.params.indexOf(node) !== -1 && has(node.name) ) {
+          add(this.filled_(at), node);
+        }
+        tree.children(node).forEach(function(c) { stack.push({ node: c, depth: item.depth + 1 }); });
+      }
+      return out;
+    },
+
+    function namedClasses_(path, has) {
+      /** The rows of the classes a string names by short name: `of: 'X'`, or a type in `args: 'X x'`. */
+      var node = path[path.length - 1], parent = path[path.length - 2];
+      var prop = parent && parent.type === 'ArrayExpression' ? path[path.length - 3] : parent;
+      if ( ! prop || prop.type !== 'Property' || prop.computed || prop === parent && prop.value !== node ) return [];
+      var key = prop.key.name || prop.key.value, self = this, out = [];
+      var add = function(written, start, end, typeKey) {
+        var name = written.replace(/<.*>/, '').replace(/(\[\])+$|\.\.\.$/, '');
+        var id = has(name.slice(name.lastIndexOf('.') + 1)) && self.shortClass_(name, path, typeKey);
+        if ( id ) out.push({ start: start, end: end === undefined ? start + name.length : end, symbol: { id: id }, role: 'ref', sure: true });
+      };
+      var generic = this.JAVA_KEYS.indexOf(key) !== -1 && node.value.indexOf('<') !== -1;
+      if ( key === 'args' || generic ) {
+        // 'Context x, List<FObject> objs': all but the names, which end an argument.
+        var raw = this.last_.text.slice(node.start + 1, node.end - 1), words = /[\w$.]+|[<>]/g, depth = 0, m;
+        while ( ( m = words.exec(raw) ) ) {
+          if ( m[0] === '<' ) depth++;
+          else if ( m[0] === '>' ) depth--;
+          else if ( generic || depth || ! /^\s*(,|$)/.test(raw.slice(words.lastIndex)) ) add(m[0], node.start + 1 + m.index, undefined, 'type');
+        }
+      } else if ( this.CLASS_KEYS.indexOf(key) !== -1 && node.value.indexOf('.') === -1 ) {
+        // The row covers the quotes.
+        add(node.value, node.start, node.end - ( node.value.length - node.value.replace(/(\[\])+$/, '').length ), key);
+      }
+      return out;
+    },
+
+    function shortClass_(name, path, key) {
+      /** The class a short name means where it is written, or null. */
+      if ( name.indexOf('.') !== -1 ) return this.world.classId(name);
+      if ( key === 'class' ) return this.world.classId(name) || this.world.classId('foam.lang.' + name);
+      // In a Java type, String and its like are Java's own unless imported.
+      var jdk = this.JAVA_KEYS.indexOf(key) !== -1 && foam.parse.lsp.JavaBinder.JDK_NAMES.indexOf(name) !== -1;
+      // An inner class sees what the class around it does.
+      for ( var p = path, at ; ( at = this.modelAt_(p) ) ; p = path.slice(0, at.depth) ) {
+        var model = this.last_.models.find(function(m) { return m.node.start === at.node.start; });
+        var required = model.members.get(name), imports = model.javaImports || [];
+        var written = required && required.kind === 'requires' ? required.target :
+          imports.find(function(i) { return i.endsWith('.' + name); });
+        if ( written ) return this.world.classId(written);
+        if ( jdk ) continue;
+        var pkgs = [ at.id, at.id.slice(0, Math.max(0, at.id.lastIndexOf('.'))) ]
+          .concat(imports.filter(function(i) { return /^[\w.]+\.\*$/.test(i); }).map(function(i) { return i.slice(0, -2); }));
+        for ( var i = 0 ; i < pkgs.length ; i++ ) {
+          var id = this.world.classId(pkgs[i] ? pkgs[i] + '.' + name : name);
+          if ( id ) return id;
+        }
+      }
+      return jdk ? null : this.world.classId('foam.lang.' + name);
+    },
+
+    function filled_(path) {
+      /** A parameter of an expression or slot(), which FOAM fills with the property of its name. */
+      var node = path[path.length - 1], up = path[path.length - 3];
+      if ( ! up ) return null;
+      var call = up.type === 'CallExpression' && up.callee.property;
+      if ( ! ( up.type === 'Property' && up.key.name === 'expression' || call && this.SAME_THIS_CALLS.indexOf(call.name) !== -1 ) ) return null;
+      var model = this.modelAt_(path);
+      if ( ! model || ! model.id ) return null;
+      var row = this.memberRow_(node, model.id, node.name, 'ref');
+      return row.sure ? row : null;
+    },
+
+    function inside_(path) {
+      /** { id, member } of the method, listener, action or property whose body holds the path. */
+      var model = this.modelAt_(path);
+      if ( ! model || ! model.id ) return null;
+      var rest = path.slice(model.depth + 1);
+      var holder = rest[2], name = null;
+      if ( ! holder ) return null;
+      if ( holder.type === 'FunctionExpression' ) name = holder.id && holder.id.name;
+      else if ( holder.type === 'ObjectExpression' ) {
+        var n = require('../lib/read/declarations').keys(holder).get('name');
+        name = n && n.value.value;
+      } else if ( holder.type === 'Property' ) name = holder.key.name;
+      return name ? { id: model.id, member: name } : null;
     },
 
     function nameAt(text, offset, path) {
@@ -302,9 +442,9 @@ foam.CLASS({
       // tableColumns: [ 'firstName' ]
       var list = path[path.length - 3];
       if ( parent.type === 'ArrayExpression' && list && list.type === 'Property' && this.NAME_LISTS.indexOf(list.key.name) !== -1 ) {
-        var model = this.modelAt_(path), first = value.split('.')[0];
+        var model = this.modelAt_(path), first = parts[0].split('.')[0];
         // 'createdBy.userName': the second name is a member of another class.
-        if ( opt_at > first.length + 1 ) return this.row_(node, { member: value.slice(first.length + 1) }, 'ref', 'receiver unknown');
+        if ( parts[0] !== first && opt_at > first.length + 1 ) return this.row_(node, { member: parts[0].slice(first.length + 1) }, 'ref', 'receiver unknown');
         if ( model ) return this.memberRow_(node, model.id, first, 'ref');
       }
       return null;
