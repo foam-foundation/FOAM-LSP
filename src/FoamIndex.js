@@ -126,7 +126,9 @@ foam.CLASS({
        *  first lookup of a class it cannot build (its parent is not loaded)
        *  and answers null from then on: null both times here. */
       try {
-        return this.classExists(id) ? foam.maybeLookup(id) : null;
+        var cls = this.classExists(id) ? foam.maybeLookup(id) : null;
+        // A relationship's id is registered and is no class.
+        return cls && cls.getAxiomByName ? cls : null;
       } catch ( e ) {
         require('./logError').logLspError('getClass ' + id, e);
         return null;
@@ -317,7 +319,8 @@ foam.CLASS({
     function scriptDeclared(id) {
       /** Whether a foam.SCRIPT has or registers this id, which `requires:` may name. */
       this.declarations_();
-      return Object.values(this.scripts_).some(function(ids) { return ids.indexOf(id) !== -1; });
+      // Of the files declarations_ holds: a reading before it may have read one that is gone.
+      return Object.keys(this.declFiles_).some(function(f) { return ( this.scripts_[f] || [] ).indexOf(id) !== -1; }, this);
     },
 
     function fileStamp_(file) {
@@ -528,16 +531,14 @@ foam.CLASS({
     function getProperties(classId) {
       /** Returns property axioms for a class. */
       var cls = this.getClass(classId);
-      // A relationship's id is registered and is no class.
-      if ( ! cls || ! cls.getAxiomsByClass ) return [];
+      if ( ! cls ) return [];
       return cls.getAxiomsByClass(foam.lang.Property);
     },
 
     function getMethods(classId) {
       /** Returns method axioms for a class. */
       var cls = this.getClass(classId);
-      // A relationship's id is registered and is no class.
-      if ( ! cls || ! cls.getAxiomsByClass ) return [];
+      if ( ! cls ) return [];
       return cls.getAxiomsByClass(foam.lang.Method);
     },
 
@@ -610,8 +611,7 @@ foam.CLASS({
     function getActions(classId) {
       /** Returns action axioms for a class. */
       var cls = this.getClass(classId);
-      // A relationship's id is registered and is no class.
-      if ( ! cls || ! cls.getAxiomsByClass ) return [];
+      if ( ! cls ) return [];
       return cls.getAxiomsByClass(foam.lang.Action);
     },
 

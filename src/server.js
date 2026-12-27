@@ -1112,9 +1112,9 @@ function start(opts) {
         // reaches index.invalidate only for a file that classifies as a
         // class, so a journal save reaches none of these on its own:
         //   - journalEntryIndex — entry positions for go-to-definition
-        //   - symbol + string-usage indexes — these carry the services.jrl
-        //     rows, and a renamed service kept answering workspace symbol
-        //     search under its old name until an unrelated .js save
+        //   - symbol index: it carries the services.jrl rows, and a renamed
+        //     service would keep answering workspace symbol search under its
+        //     old name until an unrelated .js save
         //   - jrl usage index — journal references in find-references
         if ( isJrlFile(params.textDocument.uri) ) {
           journalEntryIndex.invalidate();
