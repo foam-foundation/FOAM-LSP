@@ -228,6 +228,20 @@ module.exports.done = (async function() {
     'signatureHelp answers in a .java file (got ' + JSON.stringify(sigJava.result) + ')');
 
   // Unknown method: -32601, the JSON-RPC method-not-found contract.
+  // References read the open documents, named by their real paths.
+  var link = path.join(root, 'link'), real = path.join(root, 'held');
+  fs.mkdirSync(real);
+  fs.writeFileSync(path.join(real, 'Held.js'), '');
+  fs.symlinkSync(real, link);
+  var HELD = 'file://' + path.join(link, 'Held.js');
+  send('textDocument/didOpen', { textDocument: { uri: HELD, languageId: 'javascript', version: 1,
+    text: "foam.CLASS({\n  package: 'd',\n  name: 'Held',\n  extends: 'foam.u2.tag.Image'\n});\n" } });
+  var refs = await request('textDocument/references', { textDocument: { uri: HELD },
+    position: { line: 3, character: 22 }, context: { includeDeclaration: false } });
+  var mine = ( refs.result || [] ).filter(function(l) { return /Held\.js$/.test(l.uri); });
+  test(mine.length === 1 && mine[0].uri === 'file://' + fs.realpathSync(path.join(real, 'Held.js')),
+    'references list the unsaved text of an open document, once (got ' + JSON.stringify(mine) + ')');
+
   var unknown = await request('foam/noSuchMethod', {});
   test(!! unknown.error && unknown.error.code === -32601,
     'unknown request method answers -32601');
@@ -483,8 +497,8 @@ module.exports.done = (async function() {
   var unloadedCalls = await request('foam/byName', { name: 'foam.core.test.Test.passed', op: 'callHierarchy' });
   test(!! unloadedCalls.result && /not loaded/.test(unloadedCalls.result.unresolved), 'call hierarchy says it is not loaded, got: ' + JSON.stringify(unloadedCalls.result));
   var unloadedRefs = await request('foam/byName', { name: 'foam.core.test.Test.passed', op: 'references' });
-  test(!! unloadedRefs.result && /is not loaded in this server, so uses of passed are not searched/.test(unloadedRefs.result.note),
-    'references of its member say the uses are not searched, got: ' + JSON.stringify(unloadedRefs.result && unloadedRefs.result.note));
+  var passedIn = ( unloadedRefs.result && unloadedRefs.result.locations || [] ).map(function(l) { return l.uri.split('/').pop(); });
+  test(passedIn.indexOf('Test.js') !== -1 && passedIn.length > 1, 'and the uses of its member, from the files, got: ' + JSON.stringify(unloadedRefs.result).slice(0, 300));
   var refinement = 'foam.layout.PropertySectionRefine';
   var refDef = await request('foam/byName', { name: refinement, op: 'definition' });
   test(!! refDef.result && refDef.result.length === 1, 'a refinement has its definition, got: ' + JSON.stringify(refDef.result));
@@ -495,6 +509,13 @@ module.exports.done = (async function() {
   test(!! made.result && /\/Parser\.js$/.test(made.result[0].uri), 'a class that proxy: true makes is defined where its source is, got: ' + JSON.stringify(made.result));
   var detach = await request('foam/byName', { name: 'foam.core.partition.PartitionedDAO.DetachableSink', op: 'typeHierarchy' });
   test(!! detach.result && detach.result.supertypes.length > 0, 'a member class can be asked for, got: ' + JSON.stringify(detach.result));
+  // toArray is in SimpleQueryParser.java only; AScriptParser inherits it.
+  var uses = async function(cls) {
+    var r = ( await request('foam/byName', { name: cls + '.toArray', op: 'references' }) ).result;
+    return r && r.locations.map(function(l) { return l.uri.split('/').pop() + ':' + l.range.start.line; }).join();
+  };
+  var own = await uses('foam.parse.SimpleQueryParser'), inherited = await uses('foam.ascript.AScriptParser');
+  test(/^SimpleQueryParser\.java:/.test(own) && inherited === own, 'foam/byName references of a method only a .java file has are its uses, also asked of a subclass (got ' + own + ' / ' + inherited + ')');
   var deeper = await request('foam/byName', { name: 'foam.lang.ContextAwareSupport', op: 'typeHierarchy' });
   test(!! deeper.result && deeper.result.subtypes.length > 0,
     'a java class that a hierarchy lists can be asked in turn, got: ' + JSON.stringify(deeper.result));

@@ -33,7 +33,16 @@ foam.CLASS({
       value: null
     },
     {
+      name: 'openFiles',
+      documentation: 'real path → text of the files an editor holds, set while find references reads.',
+      value: null
+    },
+    {
       name: 'files_',
+      factory: function() { return new Map(); }
+    },
+    {
+      name: 'openModels_',
       factory: function() { return new Map(); }
     },
     {
@@ -58,6 +67,17 @@ foam.CLASS({
       // A request that sets memo looks at each file once.
       var seen = this.memo && this.memo.get(path);
       if ( seen ) return seen;
+      var text = this.openText_(path);
+      if ( text !== undefined ) {
+        var open = this.openModels_.get(path);
+        if ( ! open || open.text !== text ) {
+          open = { path: path, text: text, models: this.readText(text).models };
+          open.models.forEach(function(m) { delete m.node; });
+          this.openModels_.set(path, open);
+        }
+        if ( this.memo ) this.memo.set(path, open);
+        return open;
+      }
       var fs_ = require('fs'), stat;
       try { stat = fs_.statSync(path); } catch ( e ) { return null; }
       var hit = this.files_.get(path);
@@ -69,6 +89,15 @@ foam.CLASS({
       }
       if ( this.memo ) this.memo.set(path, hit);
       return hit;
+    },
+
+    function openText_(path) {
+      /** The editor's text of a file, else undefined. */
+      var open = this.openFiles;
+      if ( ! open || ! open.size ) return undefined;
+      if ( open.has(path) ) return open.get(path);
+      try { return open.get(require('fs').realpathSync(path)); }
+      catch ( e ) { if ( e.code !== 'ENOENT' && e.code !== 'ENOTDIR' ) throw e; }
     },
 
     function readText(text) {
@@ -357,10 +386,26 @@ foam.CLASS({
     },
 
     function member(id, name) {
-      if ( ! this.memo ) return this.member_(id, name);
+      // What only the open file declares is found while it is the open one, so an answer
+      // made then, or without it, is not another file's.
+      if ( ! this.memo || this.opened && this.openedAlone_() ) return this.member_(id, name);
       var key = id + ' ' + name, hit = this.memo.get(key);
       if ( ! hit ) this.memo.set(key, hit = this.member_(id, name));
       return hit;
+    },
+
+    function openedAlone_() {
+      /** Whether the open file declares or refines a class that modelsOf reads it for only while it is open. */
+      var o = this.opened;
+      if ( o.alone === undefined ) {
+        var index = this.index;
+        o.alone = o.models.some(function(m) {
+          if ( m.refines ) return ! index.getRefinements(m.refines).some(function(r) { return r.path === o.path; });
+          var own = index.getDeclaringFile(m.id) || index.getDeclaringFile(m.id.slice(0, m.id.lastIndexOf('.')));
+          return own !== o.path;
+        });
+      }
+      return o.alone;
     },
 
     function member_(id, name) {

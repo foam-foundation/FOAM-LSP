@@ -125,7 +125,7 @@ foam.CLASS({
       if ( row.why === 'class not found' && ! s.member && this.index.classExists(s.id) ) return { java: true, id: s.id };
       if ( ! row.sure && ! loaded ) return { java: true, unknown: true };
       var builder = function() { var t = row.type && row.type(); return !! ( t && t.builder ); };
-      return { java: true, id: s.id, member: s.member, type: type, builder: builder };
+      return { java: true, id: s.id, member: s.member, sure: !! row.sure, type: type, builder: builder };
     },
 
     function js_(row, text, position, uri) {

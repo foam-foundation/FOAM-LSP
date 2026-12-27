@@ -44,6 +44,12 @@ foam.CLASS({
       documentation: 'Java file path → { mtime, size, ctx }.',
       factory: function() { return new Map(); }
     },
+    { name: 'lines_', documentation: 'The line starts of the last text a place was made in.' },
+    {
+      name: 'texts_',
+      documentation: "World's file entry → its text.",
+      factory: function() { return new Map(); }
+    },
     {
       name: 'poms_',
       documentation: 'What readPoms_ made of the loaded poms, read again when their count changes.'
@@ -183,17 +189,10 @@ foam.CLASS({
 
     function spans(text, path) {
       /** [ { start, end, kind } ] of the Java in a model file: keyword, number, string, comment, class, variable or method. */
-      var javaScan = require('../lib/javaScan'), tree = require('../lib/read/tree');
+      var javaScan = require('../lib/javaScan');
       this.ctxAt_(text, -1, path);
-      var out = [], stack = [ this.last_.root ], blocks = [];
-      while ( stack.length ) {
-        var n = stack.pop();
-        if ( n.type === 'Property' && this.CODE_KEY.test(n.key.name || n.key.value) &&
-             ( n.value.type === 'TemplateLiteral' || n.value.type === 'Literal' && typeof n.value.value === 'string' ) ) blocks.push(n.value);
-        else tree.children(n).forEach(function(c) { stack.push(c); });
-      }
-      var self = this;
-      blocks.forEach(function(code) {
+      var out = [], self = this;
+      this.codeBlocks_().forEach(function(code) {
         try {
           var ctx = self.blockCtx_(text, code.start + 1, path);
           if ( ! ctx ) return;
@@ -206,6 +205,71 @@ foam.CLASS({
             if ( kind ) out.push({ start: ctx.base + t.s, end: ctx.base + t.e, kind: kind });
           });
         } catch ( e ) { require('./logError').logLspError('Java tokens of ' + path, e); }
+      });
+      return out;
+    },
+
+    function codeBlocks_() {
+      /** The string and template nodes of the open model file that hold Java. */
+      var tree = require('../lib/read/tree'), stack = [ this.last_.root ], blocks = [];
+      var isText = function(v) { return v.type === 'TemplateLiteral' || v.type === 'Literal' && typeof v.value === 'string'; };
+      while ( stack.length ) {
+        var n = stack.pop();
+        var made = this.madeJava_(n);
+        if ( made ) made.properties.forEach(function(p) { if ( p.type === 'Property' && /^(body|data)$/.test(p.key.name) && isText(p.value) ) blocks.push(p.value); });
+        if ( n.type === 'Property' && this.CODE_KEY.test(n.key.name || n.key.value) && isText(n.value) ) blocks.push(n.value);
+        else tree.children(n).forEach(function(c) { if ( blocks.indexOf(c) === -1 ) stack.push(c); });
+      }
+      return blocks;
+    },
+
+    function madeJava_(node) {
+      /** The object of a `foam.java.X.create({ ... })`, whose body and data are Java, else null. */
+      var c = node.type === 'CallExpression' && node.callee, of = c && c.type === 'MemberExpression' && c.object;
+      var made = of && c.property.name === 'create' && of.type === 'MemberExpression' && of.object.type === 'MemberExpression' &&
+        of.object.object.name === 'foam' && of.object.property.name === 'java' && node.arguments[0];
+      return made && made.type === 'ObjectExpression' ? made : null;
+    },
+
+    function names(text, path, wanted) {
+      /**
+       * The rows of the words of the file's Java that are in `wanted` (all when null), for
+       * find references. `call` marks a method call, `declaration` the written name,
+       * `inside` the { id, member } whose body it is in.
+       */
+      var out = [], self = this;
+      var read = function(ctx) {
+        ctx.u.toks.forEach(function(t, i) {
+          var word = t.v === '"' ? ctx.text.slice(ctx.base + t.s + 1, ctx.base + t.e - 1) : null;
+          if ( word !== null ) {
+            if ( word.indexOf('.') === -1 || wanted && ! wanted.has(word.slice(word.lastIndexOf('.') + 1)) || ! self.known_(word) ) return;
+            out.push(self.classRow_(ctx, i, word));
+            return;
+          }
+          if ( ! t.word || wanted && ! wanted.has(t.v) ) return;
+          var row = self.resolve_(ctx, i);
+          if ( ! row ) return;
+          row.call = !! ctx.u.toks[i + 1] && ctx.u.toks[i + 1].v === '(';
+          row.declaration = ctx.u.decls.some(function(d) { return d.at === i; });
+          row.ctx = ctx;
+          row.token = i;
+          out.push(row);
+        });
+      };
+      if ( /\.java$/.test(path) ) {
+        read(this.ctxAt_(text, 0, path));
+        return out;
+      }
+      // Reads the model, and starts the request.
+      this.ctxAt_(text, -1, path);
+      this.codeBlocks_().forEach(function(code) {
+        // A block that holds none of the words is not read.
+        var block = text.slice(code.start, code.end);
+        if ( wanted && ! Array.from(wanted).some(function(w) { return block.indexOf(w) !== -1; }) ) return;
+        try {
+          var ctx = self.blockCtx_(text, code.start + 1, path);
+          if ( ctx ) read(ctx);
+        } catch ( e ) { require('./logError').logLspError('Java names of ' + path, e); }
       });
       return out;
     },
@@ -309,7 +373,8 @@ foam.CLASS({
         var n = nodes[k], p = nodes[k - 1];
         if ( p.type !== 'Property' || p.value !== n ) continue;
         var key = p.key.name || p.key.value;
-        if ( ! this.CODE_KEY.test(key) ) continue;
+        var made = /^(body|data)$/.test(key) && nodes[k - 3] && this.madeJava_(nodes[k - 3]) === nodes[k - 2];
+        if ( ! made && ! this.CODE_KEY.test(key) ) continue;
         if ( n.type === 'TemplateLiteral' || n.type === 'Literal' && typeof n.value === 'string' ) code = n;
         break;
       }
@@ -339,6 +404,8 @@ foam.CLASS({
       /** The names a javaCode body gets from the method, action or property around it. */
       var decl = require('../lib/read/declarations'), self = this;
       var keys = decl.keys(holder);
+      // The body of a foam.java.Method takes its args: as javaCode does.
+      if ( key === 'body' ) key = 'javaCode';
       var name = keys.get('name') && decl.str(keys.get('name').value);
       if ( ! name ) return;
       var add = function(param, type, node) {
@@ -486,8 +553,12 @@ foam.CLASS({
 
     function readJava_(path) {
       var fs_ = require('fs'), stat;
+      var open = this.world.openText_(path), hit = this.files_.get(path);
+      if ( open !== undefined ) {
+        if ( ! hit || hit.ctx.text !== open ) this.files_.set(path, hit = { ctx: this.fileCtx_(open, path) });
+        return hit.ctx;
+      }
       try { stat = fs_.statSync(path); } catch ( e ) { return null; }
-      var hit = this.files_.get(path);
       if ( ! hit || hit.mtime !== stat.mtimeMs || hit.size !== stat.size ) {
         hit = { mtime: stat.mtimeMs, size: stat.size, ctx: this.fileCtx_(fs_.readFileSync(path, 'utf8'), path) };
         this.files_.set(path, hit);
@@ -679,8 +750,15 @@ foam.CLASS({
 
     function textOf_(file) {
       if ( file.text !== undefined ) return file.text;
-      try { return require('fs').readFileSync(file.path, 'utf8'); }
+      // The World makes a new entry for a changed file, so an entry's text holds.
+      var text = this.texts_.get(file);
+      if ( text !== undefined ) return text;
+      try { text = require('fs').readFileSync(file.path, 'utf8'); }
       catch ( e ) { require('./logError').logLspError('Java definition: ' + file.path, e); return null; }
+      // A few hundred classes are asked for again and again.
+      if ( this.texts_.size >= 200 ) this.texts_.delete(this.texts_.keys().next().value);
+      this.texts_.set(file, text);
+      return text;
     },
 
     function classCode_(id, d) {
@@ -1008,8 +1086,18 @@ foam.CLASS({
     // ---- the answer -------------------------------------------------------------------
 
     function place_(path, text, offset, length) {
-      var before = text.slice(0, offset).split('\n');
-      return { path: path, line: before.length - 1, character: before[before.length - 1].length, length: length };
+      // Splitting all that stands before each place takes the most of a large file.
+      if ( ! this.lines_ || this.lines_.text !== text ) {
+        var starts = [ 0 ];
+        for ( var i = text.indexOf('\n') ; i !== -1 ; i = text.indexOf('\n', i + 1) ) starts.push(i + 1);
+        this.lines_ = { text: text, starts: starts };
+      }
+      var lines = this.lines_.starts, lo = 0, hi = lines.length - 1;
+      while ( lo < hi ) {
+        var mid = ( lo + hi + 1 ) >> 1;
+        if ( lines[mid] <= offset ) lo = mid; else hi = mid - 1;
+      }
+      return { path: path, line: lo, character: offset - lines[lo], length: length };
     },
 
     function declPlace_(ctx, token) {

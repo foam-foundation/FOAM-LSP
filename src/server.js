@@ -95,7 +95,7 @@ function start(opts) {
   var memberHandler      = foam.parse.lsp.handlers.MemberCompletionHandler.create({ fileClassifier: fileClassifier, index: index, cache: fileModelCache, resolver: nameResolver });
 
   var semanticTokenHandler = foam.parse.lsp.handlers.SemanticTokenHandler.create({ index: index, cache: fileModelCache, resolver: nameResolver, cssTokenResolver: cssTokenResolver });
-  var referencesHandler = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index });
+  var referencesHandler = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: fileModelCache, resolver: nameResolver });
   var documentHighlightHandler = foam.parse.lsp.handlers.DocumentHighlightHandler.create();
   var renameHandler = foam.parse.lsp.handlers.RenameHandler.create({ index: index });
   var jrlHandler = foam.parse.lsp.handlers.JrlHandler.create({
@@ -117,7 +117,7 @@ function start(opts) {
   var typeHierarchyHandler   = foam.parse.lsp.handlers.TypeHierarchyHandler.create({ index: index, cache: fileModelCache });
   var implementationHandler  = foam.parse.lsp.handlers.ImplementationHandler.create({ index: index, cache: fileModelCache });
   var typeDefinitionHandler  = foam.parse.lsp.handlers.TypeDefinitionHandler.create({ index: index, cache: fileModelCache, resolver: nameResolver });
-  var callHierarchyHandler   = foam.parse.lsp.handlers.CallHierarchyHandler.create({ index: index, cache: fileModelCache });
+  var callHierarchyHandler   = foam.parse.lsp.handlers.CallHierarchyHandler.create({ index: index, cache: fileModelCache, references: referencesHandler.references });
   var pomValidator           = foam.parse.lsp.handlers.PomValidator.create({ index: index });
   diagnosticsHandler.pomValidator = pomValidator;
   // No featureConfig: scaffolding has no toggle. It only ever runs because
@@ -132,6 +132,17 @@ function start(opts) {
   var journalValuesHandler   = foam.parse.lsp.handlers.JournalValuesHandler.create({ index: index });
 
   var documents = {};
+  referencesHandler.references.openTexts = function() {
+    var open = new Map();
+    for ( var u in documents ) {
+      // By real path, as the files searched are named.
+      var p = uriToPath_(u);
+      try { p = require('fs').realpathSync(p); }
+      catch ( e ) { if ( e.code !== 'ENOENT' && e.code !== 'ENOTDIR' ) throw e; }
+      open.set(p, documents[u].text);
+    }
+    return open;
+  };
   var rawBuffer = Buffer.alloc(0);
 
   // === JSON-RPC over stdio ===
@@ -349,18 +360,7 @@ function start(opts) {
         return hoverHandler.buildClassHover(classId);
       }
       case 'references': {
-        // Class.member: return the member's call-site lines when the member
-        // scan recognizes it (own property/message/constant); otherwise the
-        // class's references, with a note saying so.
-        if ( ! info.memberName ) return referencesHandler.referencesForClassId(classId);
-        return referencesHandler.memberReferencesForClassId(classId, info.memberName) || {
-          note: ( index.getClass(classId) ?
-            info.memberName + ' is not a property, message or constant declared by ' + classId +
-              ', so these are the references of the class (for a method, use call hierarchy).' :
-            classId + ' is not loaded in this server, so uses of ' + info.memberName +
-              ' are not searched; these are the references of the class.' ),
-          locations: referencesHandler.referencesForClassId(classId)
-        };
+        return referencesHandler.referencesFor({ id: classId, member: info.memberName }, { includeDeclaration: false, unsure: true });
       }
       case 'typeDefinition': {
         // Distinct from 'definition': for a property member, jump to the
@@ -389,10 +389,8 @@ function start(opts) {
       case 'callHierarchy': {
         if ( ! info.memberName ) return { incoming: [], outgoing: [] };
         var chItem = callHierarchyHandler.itemFor_(classId, info.memberName);
-        return {
-          incoming: callHierarchyHandler.incomingCalls(chItem),
-          outgoing: callHierarchyHandler.outgoingCalls(chItem)
-        };
+        return Promise.all([ callHierarchyHandler.incomingCalls(chItem), callHierarchyHandler.outgoingCalls(chItem) ])
+          .then(function(both) { return { incoming: both[0], outgoing: both[1] }; });
       }
       case 'permissions': {
         // Not an LSP shape: the MCP foam_permissions tool is the only
@@ -694,7 +692,7 @@ function start(opts) {
     'textDocument/documentSymbol':       { list: true,
       run: function(doc, p) { return symbolHandler.handle(doc.text, p.textDocument.uri); } },
     'textDocument/references':           { list: true,
-      run: function(doc, p) { return referencesHandler.handle(doc.text, p.position, p.textDocument.uri); } },
+      run: function(doc, p) { return referencesHandler.handle(doc.text, p.position, p.textDocument.uri, p.context); } },
     'textDocument/codeLens':             { list: true,
       run: function(doc, p) { return codeLensHandler.handle(doc.text, p.textDocument.uri); } },
     'textDocument/inlayHint':            { list: true,
@@ -739,11 +737,18 @@ function start(opts) {
     var empty = route.list ? [] : null;
 
     if ( ! ( route.anyDoc ? !! doc : isClassDoc(uri, doc) || route.java && isJavaDoc(uri, doc) ) ) { respond(id, empty); return; }
+    var routeFailed = function(e) { failed(id, method.split('/').pop(), e, empty); };
     try {
-      respond(id, route.run(doc, params));
+      answer_(id, route.run(doc, params), routeFailed);
     } catch (e) {
-      failed(id, method.split('/').pop(), e, empty);
+      routeFailed(e);
     }
+  }
+
+  // Sends a handler's answer, which may be a promise of one.
+  function answer_(id, result, onError) {
+    if ( ! result || typeof result.then !== 'function' ) return respond(id, result);
+    result.then(function(r) { respond(id, r); }).catch(onError);
   }
 
   // The grammar holds the list of class ids (completion, unknown-class
@@ -1068,7 +1073,6 @@ function start(opts) {
           notify('window/showMessage', { type: 2 /* Warning */,
             message: 'FOAM LSP config: ' + featureConfig.warnings.join('; ') });
         }
-        index.prewarmUsageIndexes();
         catchUpWithBoot_();
         break;
 
@@ -1283,6 +1287,7 @@ function start(opts) {
         break;
 
       case 'foam/byName':
+        var byNameFailed = function(e) { failed(id, 'foam/byName', e, null); };
         // Custom request: name-addressed navigation by class id. params:
         // { name, op } where op ∈ definition|typeDefinition|hover|references|
         // implementation|typeHierarchy|callHierarchy|permissions. Returns the same shapes as the
@@ -1290,9 +1295,9 @@ function start(opts) {
         // name can't be resolved.
         try {
           var bnInfo = index.resolveSymbol(params && params.name);
-          respond(id, bnInfo ? byNameResult(bnInfo, params && params.op) : null);
+          answer_(id, bnInfo ? byNameResult(bnInfo, params && params.op) : null, byNameFailed);
         } catch (e) {
-          failed(id, 'foam/byName', e, null);
+          byNameFailed(e);
         }
         break;
 
@@ -1535,18 +1540,20 @@ function start(opts) {
         break;
 
       case 'callHierarchy/incomingCalls':
+        var incomingCallsFailed = function(e) { failed(id, 'callHierarchy/incomingCalls', e, []); };
         try {
-          respond(id, callHierarchyHandler.incomingCalls(params.item));
+          answer_(id, callHierarchyHandler.incomingCalls(params.item), incomingCallsFailed);
         } catch (e) {
-          failed(id, 'callHierarchy/incomingCalls', e, []);
+          incomingCallsFailed(e);
         }
         break;
 
       case 'callHierarchy/outgoingCalls':
+        var outgoingCallsFailed = function(e) { failed(id, 'callHierarchy/outgoingCalls', e, []); };
         try {
-          respond(id, callHierarchyHandler.outgoingCalls(params.item));
+          answer_(id, callHierarchyHandler.outgoingCalls(params.item), outgoingCallsFailed);
         } catch (e) {
-          failed(id, 'callHierarchy/outgoingCalls', e, []);
+          outgoingCallsFailed(e);
         }
         break;
 
