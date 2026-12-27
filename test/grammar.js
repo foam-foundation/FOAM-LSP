@@ -12,7 +12,7 @@
 var h = require('./_harness');
 var test = h.test, section = h.section;
 var index = h.index, grammar = h.grammar;
-var cache = h.cache, typeTracker = h.typeTracker, analyzer = h.analyzer;
+var cache = h.cache, analyzer = h.analyzer;
 var completionHandler = h.completionHandler, memberHandler = h.memberHandler;
 var hoverHandler = h.hoverHandler, diagHandler = h.diagHandler;
 var defHandler = h.defHandler, semanticHandler = h.semanticHandler;
@@ -936,7 +936,7 @@ test(gateSymbol.handle(REAL_MODEL, 'file:///GateProbe.js').length === 0,
 // Character 6 sits where hover answers null whichever gate is in force, so
 // the refusing half alone passed against a handler with no gate at all.
 // Character 13 answers, which makes the pair mean something.
-var hoverArgs = { index: index, cache: cache, typeTracker: typeTracker,
+var hoverArgs = { index: index, cache: cache,
   cssTokenResolver: cssTokenResolver };
 var gateHoverOn = foam.parse.lsp.handlers.HoverHandler.create(
   Object.assign({ fileClassifier: classifier }, hoverArgs));
@@ -961,7 +961,7 @@ var MEMBER_MODEL = 'foam.CLASS({\n  package: ' + Q + 'test' + Q + ',\n  name: ' 
   '\n  ],\n  imports: [\n    ' + Q + 'userDAO' + Q + '\n  ],\n  properties: [\n    { class: ' +
   Q + 'String' + Q + ', name: ' + Q + 'bar' + Q + ' }\n  ],\n  methods: [\n    function doStuff() {\n      this.\n    }\n  ]\n})';
 var MEMBER_AT = { line: 14, character: 11 };
-var memberArgs = { index: index, cache: cache, typeTracker: typeTracker };
+var memberArgs = { index: index, cache: cache };
 var gateMemberOn = foam.parse.lsp.handlers.MemberCompletionHandler.create(
   Object.assign({ fileClassifier: classifier }, memberArgs));
 var gateMember = foam.parse.lsp.handlers.MemberCompletionHandler.create(

@@ -68,7 +68,7 @@ foam.CLASS({
       if ( ! classId || this.index.membersUnknown(classId, model) ) return;
 
       // Own properties, and those of every class the model takes members from.
-      var propNames = {};
+      var propNames = Object.create(null);
 
       (model.properties || []).forEach(function(p) {
         var name = typeof p === 'string' ? p : p.name;

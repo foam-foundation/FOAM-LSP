@@ -28,6 +28,11 @@ foam.CLASS({
       value: null
     },
     {
+      name: 'memo',
+      documentation: "Set for the length of one request that asks the same members many times.",
+      value: null
+    },
+    {
       name: 'files_',
       factory: function() { return new Map(); }
     },
@@ -39,9 +44,20 @@ foam.CLASS({
   ],
 
   methods: [
+    function request(f) {
+      /** Runs `f` as one request: each file and member is looked up once. A nested call shares the memo. */
+      if ( this.memo ) return f();
+      this.memo = new Map();
+      try { return f(); }
+      finally { this.memo = null; }
+    },
+
     function file(path) {
       /** { models } of a file on disk, or of the open one, or null. Only what member() and place() read is kept. */
       if ( this.opened && this.opened.path === path ) return this.opened;
+      // A request that sets memo looks at each file once.
+      var seen = this.memo && this.memo.get(path);
+      if ( seen ) return seen;
       var fs_ = require('fs'), stat;
       try { stat = fs_.statSync(path); } catch ( e ) { return null; }
       var hit = this.files_.get(path);
@@ -51,6 +67,7 @@ foam.CLASS({
         hit = { path: path, mtime: stat.mtimeMs, size: stat.size, models: models };
         this.files_.set(path, hit);
       }
+      if ( this.memo ) this.memo.set(path, hit);
       return hit;
     },
 
@@ -124,22 +141,7 @@ foam.CLASS({
         var p = keys.get(list);
         if ( ! p ) return;
         if ( list === 'imports' || list === 'requires' ) {
-          decl.items(p.value).forEach(function(el) {
-            var written = decl.str(el) || '', parts = written.trim().split(/\s+as\s+/), type;
-            // { path: 'a.B', name: 'C' } or, of imports:, { key: 'a', name: 'b' }
-            if ( el.type === 'ObjectExpression' ) {
-              var of = function(k) { var v = decl.keys(el).get(k); return v && decl.str(v.value); };
-              parts = [ list === 'requires' ? of('path') : of('key') || of('name'), of('name') ];
-              type = of('javaType') || of('type');
-            } else if ( list === 'imports' ) {
-              var imp = require('../lib/importEntry')(written);
-              parts = imp ? [ imp.key, imp.name ] : [];
-              type = imp && imp.type;
-            }
-            if ( ! parts[0] ) return;
-            var alias = parts[1] || ( list === 'requires' ? parts[0].split('.').pop() : parts[0] );
-            add(alias, list, el.start, type ? { target: parts[0], typeName: type } : { target: parts[0] });
-          });
+          decl.aliases(p.value, list === 'requires').forEach(function(e) { add(e.name, list, e.at, e.type ? { target: e.target, typeName: e.type } : { target: e.target }); });
           return;
         }
         decl.elements(p.value, list !== 'methods', list === 'constants').forEach(function(e) {
@@ -355,6 +357,13 @@ foam.CLASS({
     },
 
     function member(id, name) {
+      if ( ! this.memo ) return this.member_(id, name);
+      var key = id + ' ' + name, hit = this.memo.get(key);
+      if ( ! hit ) this.memo.set(key, hit = this.member_(id, name));
+      return hit;
+    },
+
+    function member_(id, name) {
       /**
        * The member `name` of a class: { state: 'yes', owner, kind, target, file, name, line, column },
        * or state 'no' (no file writes it) or 'not loaded' (a class it extends is
