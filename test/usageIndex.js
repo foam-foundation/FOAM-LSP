@@ -288,6 +288,21 @@ module.exports.done = (async function() {
       'declarations: read in turns they hold the classes of the project');
     test(!! fresh.declaredClass('test.refs.Late'), 'declarations: a file saved while the others are read is not missed');
 
+    // A pull or another client's edit, looked for while the files are read.
+    for ( var unlisted of [ false, true ] ) {
+      var pulled = refsFile('Pulled.js', model('Before', '')), late = foam.parse.lsp.FoamIndex.create();
+      if ( unlisted ) late.classDeclared('test.refs.Nowhere');
+      late.sourceFiles_ = function() { var files = fresh.sourceFiles_(); return { js: [ pulled ].concat(files.js), java: files.java }; };
+      if ( unlisted ) late.refreshDeclarations();
+      reading = late.readDeclarationsInTurns();
+      refsFile('Pulled.js', model('Afterwards', ''));
+      late.refreshDeclarations();
+      test(! late.declFiles_, 'declarations: the refresh comes while they are read');
+      await reading;
+      test(!! late.declaredClass('test.refs.Afterwards') && ! late.declaredClass('test.refs.Before'),
+        'declarations: a file that changed while the others are read is read again' + ( unlisted ? ', after classDeclared too' : '' ));
+    }
+
     var again = foam.parse.lsp.FoamIndex.create(), failed = null;
     again.sourceFiles_ = function() { throw new Error('no list'); };
     await again.readDeclarationsInTurns().catch(function(e) { failed = e.message; });

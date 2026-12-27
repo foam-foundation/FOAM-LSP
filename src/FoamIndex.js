@@ -262,8 +262,9 @@ foam.CLASS({
           self.srcJava_   = files.java;
           self.declFiles_ = into;
           saved.forEach(function(f) { self.readDeclarations_(f); });
+          if ( self.declMoved_ ) self.refreshDeclarations();
         }
-      } )().finally(function() { self.declSaved_ = self.declReading_ = null; }));
+      } )().finally(function() { self.declSaved_ = self.declReading_ = null; self.declMoved_ = false; }));
     },
 
     function unlistedClasses_() {
@@ -318,6 +319,8 @@ foam.CLASS({
        * and new ones. Returns how many changed.
        */
       delete this.cache_.javaOnly;   // a .java file may be new or gone
+      // What readDeclarationsInTurns has read so far may be older than the disk.
+      if ( this.declReading_ ) this.declMoved_ = true;
       var store = this.declFiles_ || ( this.unlisted_ && this.unlisted_.files );
       if ( ! store ) return 0;
       var files = this.sourceFiles_(), listed = this.pathIndex_ || {}, changed = 0;
@@ -328,6 +331,8 @@ foam.CLASS({
         try { if ( this.fileStamp_(f) === this.declStamps_[f] && f in store ) return; }
         catch ( e ) { if ( e.code === 'ENOENT' ) { live.delete(f); return; } }
         this.readDeclarations_(f, store);
+        // Its stamp is new now, and would hide the old text from the refresh after the reading.
+        if ( this.declSaved_ ) this.declSaved_.add(f);
         changed++;
       }, this);
       for ( var file in store ) {
