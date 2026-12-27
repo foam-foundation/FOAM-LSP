@@ -70,8 +70,8 @@ foam.CLASS({
       if ( ! model ) return null;
       if ( model.type_ === 'LIB' ) return model.name;
       if ( model.refines ) return model.refines;
-      // A name a loop or a variable gives is only known by running the file.
-      if ( ! model.name ) return null;
+      // A name, package or refines a loop or a variable gives is only known by running the file.
+      if ( ! model.name || 'package' in model && model.package === undefined || 'refines' in model ) return null;
       return model.package ? model.package + '.' + model.name : model.name;
     },
 

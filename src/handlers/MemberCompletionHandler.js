@@ -123,7 +123,7 @@ foam.CLASS({
       var prefix = line.substring(0, position.character);
 
       // Value-mode (F3): cursor on an enum-typed property value inside
-      // X.create({…}) / .tag(this.X, {…}). Grammar-driven detection.
+      // X.create({…}) / .tag(this.X, {…}), found in the syntax tree.
       var instItems = this.instantiationValueItems_(text, position, opt_uri);
       if ( instItems ) return instItems;
 

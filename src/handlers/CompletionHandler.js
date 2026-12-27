@@ -170,7 +170,8 @@ foam.CLASS({
       var whole = ! /[\[,]\s*$/.test(text.slice(0, offset)) ? text :
         text.slice(0, offset) + text.slice(offset).replace(/^(?=(\s|\/\/.*\n)*[{'"])/, ',');
       var place = require('../../lib/read/place').at(whole, offset);
-      if ( ! place ) return [];
+      // Right after a value, with no comma, anything offered would break the file.
+      if ( ! place || ! place.quote && ! this.startsItem_(text, place.from) ) return [];
       var path = place.path, list = path[0];
       var files = list === 'files' || list === 'javaFiles' || list === 'projects';
       var range = { start: this.analyzer.offsetToPosition(text, place.from), end: position };
@@ -178,25 +179,36 @@ foam.CLASS({
       if ( place.role === 'key' ) {
         var keys = ! path.length ? this.AxiomCatalog.create().byScope('pomKey') :
           files && path.length === 2 ? [ { name: 'name' }, { name: 'flags' } ] : [];
+        var tail = place.quote || /^[\w$]*\s*:/.test(text.slice(offset)) ? '' : ': ';
         return keys.filter(function(k) { return ! place.object.has(k.name); }).map(function(k) {
-          return this.pomItem_(k.name + ': ', 14, k.hint);
+          return this.pomItem_(k.name + ': ', 14, k.hint, k.name + tail);
         }, this);
       }
 
       if ( path.length === 2 && files && ! place.quote ) {
-        return [ this.pomItem_(list === 'files' ? "{ name: '', flags: 'js' }" : "{ name: '' }", 1, 'new entry') ];
+        var entry = list === 'files' ? "{ name: '', flags: 'js' }" : "{ name: '' }";
+        return [ this.pomItem_(entry, 1, 'new entry', whole === text ? entry : entry + ',') ];
       }
-      if ( files && path[2] === 'flags' ) return this.pomFlagItems_(place.partial, range);
-      if ( files && path[2] === 'name' ) {
-        return list === 'projects' ? this.pomProjectSuggestions_(text, place.partial, range) :
-          this.pomFileNameSuggestions_(text, place.partial, range, list === 'javaFiles');
-      }
-      return list === 'javaDependencies' ? this.pomJavaDependencySuggestions_(place.partial, range) : [];
+      var items = files && path[2] === 'flags' ? this.pomFlagItems_(place.partial, range) :
+        files && path[2] === 'name' ?
+          ( list === 'projects' ? this.pomProjectSuggestions_(text, place.partial, range) :
+            this.pomFileNameSuggestions_(text, place.partial, range, list === 'javaFiles') ) :
+        list === 'javaDependencies' && path[1] === '[]' ? this.pomJavaDependencySuggestions_(place.partial, range) : [];
+      if ( ! place.quote ) items.forEach(function(i) { i.textEdit.newText = "'" + i.textEdit.newText + ( whole === text ? "'" : "'," ); });
+      return items;
     },
 
-    function pomItem_(label, kind, detail) {
+    function startsItem_(text, offset) {
+      /** Whether a new key or value can stand at `offset`: after a bracket, a comma or a colon. */
+      require('../../lib/jsScan').commentSpans(text).reverse().forEach(function(c) {
+        if ( c[1] <= offset && ! text.slice(c[1], offset).trim() ) offset = c[0];
+      });
+      return /[{\[,:]\s*$/.test(text.slice(0, offset));
+    },
+
+    function pomItem_(label, kind, detail, insert) {
       // '!' sorts our items above the editor's own JS suggestions.
-      return this.CompletionItem.create({ label: label, kind: kind, detail: detail || '', insertText: label,
+      return this.CompletionItem.create({ label: label, kind: kind, detail: detail || '', insertText: insert,
         sortText: '!' + label.toLowerCase(), preselect: kind === 14 });
     },
 

@@ -191,6 +191,23 @@ var parsedAt = Date.now();
 var openModels = cache.parseFileModels(openTemplate);
 test(openModels.length === 1 && openModels[0].name === 'Big' && Date.now() - parsedAt < 2000,
   'a long template literal left open is read without going over it again for each character');
+var errorFirst = "foam.CLASS({ name: 'Big', order: , css: `" + 'a b\n'.repeat(20000);
+parsedAt = Date.now();
+openModels = cache.parseFileModels(errorFirst);
+test(openModels.length === 1 && openModels[0].name === 'Big' && Date.now() - parsedAt < 2000,
+  'and with another syntax error before it: ' + ( Date.now() - parsedAt ) + ' ms');
+var fnLib = index.getLibEntry('foam.Function');
+test(fnLib && [ 'setName', 'memoize1', 'argNames' ].every(function(n) { return fnLib.methods.indexOf(n) !== -1; }),
+  'a LIB written in several calls of a file keeps the functions of each: ' + ( fnLib && fnLib.methods.length ));
+var relText = "foam.RELATIONSHIP({ sourceModel: 'test.rel.Group', targetModel: 'test.rel.User', forwardName: 'users' });";
+var relRow = index.modelRows_(relText)[0];
+test(cache.getClassIdAt('', relText, 0) === 'test.rel.GroupUserUsersRelationship' && relRow.package + '.' + relRow.name === 'test.rel.GroupUserUsersRelationship',
+  'a relationship has one id, in its file and in the index: ' + cache.getClassIdAt('', relText, 0));
+test(index.getClass('foam.core.auth.GroupUserUsersRelationship') === null && ! index.getProperties('foam.core.auth.GroupUserUsersRelationship').length,
+  'a relationship is registered as an object, so it is no class to read members of');
+[ "foam.CLASS({ package: PKG, name: 'Coded' });", "foam.CLASS({ package: 'test', name: 'Coded', refines: TARGET });" ].forEach(function(t) {
+  test(cache.getClassIdAt('', t, 0) === null && ! index.modelRows_(t)[0].name, 'a package or refines given by a variable leaves no id, not a wrong one: ' + t);
+});
 
 // Real file
 var realText2 = fs.readFileSync(path.resolve(process.cwd(), 'foam3/src/foam/core/controller/ApplicationController.js'), 'utf8');
@@ -1178,3 +1195,21 @@ section('FoamIndex — a class that cannot build is still listed under its paren
     fsx.rmSync(tmpDir, { recursive: true, force: true });
   }
 })();
+
+// === Class-typed slot names ===
+section('FoamIndex: class-typed slot names');
+
+var classTypedNames = index.getClassTypedPropertyNames();
+test(classTypedNames.indexOf('of') >= 0, 'getClassTypedPropertyNames includes "of"');
+test(classTypedNames.indexOf('extends') >= 0, 'getClassTypedPropertyNames includes "extends"');
+test(classTypedNames.indexOf('view') >= 0, 'getClassTypedPropertyNames includes "view"');
+test(classTypedNames.indexOf('refines') >= 0, 'getClassTypedPropertyNames includes "refines"');
+test(classTypedNames.indexOf('sourceModel') >= 0, 'getClassTypedPropertyNames includes "sourceModel"');
+test(classTypedNames.indexOf('targetModel') >= 0, 'getClassTypedPropertyNames includes "targetModel"');
+test(classTypedNames.length === 8,
+  'getClassTypedPropertyNames returns the canonical 8 (no over-broad registry walk that would false-positive on `label`/`name`/etc.)');
+['label', 'name', 'documentation'].forEach(function(n) {
+  test(classTypedNames.indexOf(n) === -1,
+    'getClassTypedPropertyNames does NOT include "' + n + '" (would mis-flag plain-string slots)');
+});
+

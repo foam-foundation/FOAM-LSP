@@ -118,7 +118,7 @@ foam.CLASS({
 
       // Axiom key hover: cursor on `requires:`, `properties:`, `messages:`,
       // `sections:`, `searchColumns:`, etc. — show the description from
-      // AxiomCatalog (single source of truth shared with the grammar).
+      // AxiomCatalog (single source of truth shared with completion).
       var axiomKeyHover = this.axiomKeyHover_(text, position);
       if ( axiomKeyHover ) return axiomKeyHover;
 

@@ -279,15 +279,7 @@ var REAL_MODEL = 'foam.CLASS({ package: ' + Q + 'com.example' + Q +
 test(classifier.classify('file:///GateProbe.js', REAL_MODEL) === 'class',
   'gate probe: the real model classifies as a class file');
 
-// classify is the gate. significantCalls is reached only past it, from
-// DiagnosticsHandler's model-offset scan, so a stub carrying classify alone
-// still passes every test below — but a handler sabotaged to ignore the gate
-// then dies on the missing method instead of answering, and the red run that
-// is supposed to prove these tests proves nothing. Both stay.
-var refusingClassifier = {
-  classify:         function() { return 'other'; },
-  significantCalls: function() { return []; }
-};
+var refusingClassifier = { classify: function() { return 'other'; } };
 
 var gateSymbol = foam.parse.lsp.handlers.SymbolHandler.create({
   cache: cache, fileClassifier: refusingClassifier });
