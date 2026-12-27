@@ -4,6 +4,8 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// Starts the LSP server, registers the commands and runs the workspace analysis on start.
+
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';

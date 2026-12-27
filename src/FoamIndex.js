@@ -4,6 +4,8 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// How it finds classes, refinements, services and journals: docs/index.md.
+
 foam.CLASS({
   package: 'foam.parse.lsp',
   name: 'FoamIndex',
@@ -2164,6 +2166,8 @@ foam.CLASS({
 
       if ( memberName && filePath ) {
         var rec = this.memberPosition(filePath, classId, memberName, kind);
+        // Another class of the file may write the same name. Only one above this class counts, and last.
+        if ( rec && rec.id !== classId && ! this.isSelfOrAbove_(classId, rec.id || rec.refines) ) rec = null;
         if ( ! rec || rec.id !== classId ) {
           // Not in the class's own file. A member is just as often declared in
           // a refinement of the class, living in another file entirely —
@@ -2172,6 +2176,9 @@ foam.CLASS({
           // the top of the wrong file.
           var refPos = this.refinementMemberPosition_(classId, memberName, kind);
           if ( refPos ) return refPos;
+
+          var relPos = kind === 7 && this.relationshipPosition_(classId, memberName);
+          if ( relPos ) return relPos;
 
           var cls     = this.getClass(classId);
           var definer = cls && ( kind === 6 || kind === 7 ) &&
@@ -2187,10 +2194,34 @@ foam.CLASS({
 
           if ( definer && definer !== classId && this.getFilePath(definer) ) return this.getSymbolPosition(definer, memberName, kind);
         }
-        // At worst the same name in another class of the file.
         if ( rec ) { line = rec.line; character = rec.col || 0; }
       }
       return { uri: uri, line: line, character: character };
+    },
+
+    function isSelfOrAbove_(classId, other, opt_seen) {
+      /** Whether `other` is classId, a class above it, or a trait one of those takes in, itself or through another. */
+      var self = this, full = other && this.fullIdOf(other), seen = opt_seen || new Set();
+      if ( classId === full ) return true;
+      if ( seen.has(classId) ) return false;
+      seen.add(classId);
+      return this.getInheritanceChain(classId).some(function(id) {
+        var model = self.getClass(id).model_;
+        return id === full || [].concat(model.mixins || [], model.implements || []).some(function(t) {
+          return self.isSelfOrAbove_(self.fullIdOf(t.path || t), full, seen);
+        });
+      });
+    },
+
+    function relationshipPosition_(classId, memberName) {
+      /** { uri, line, character } of the foam.RELATIONSHIP that gives the class this property, or null. */
+      var chain = this.getInheritanceChain(classId);
+      var rel = chain.length && this.getClass(classId).getAxiomsByClass(foam.dao.Relationship).find(function(r) {
+        return r.forwardName === memberName && chain.indexOf(r.sourceModel) !== -1 ||
+          r.inverseName === memberName && chain.indexOf(r.targetModel) !== -1;
+      });
+      var found = rel && this.declaredClass(rel.id);
+      return found ? { uri: 'file://' + found.file, line: found.row.ln - 1, character: 0 } : null;
     },
 
     function findDefiner(cls, name, list) {

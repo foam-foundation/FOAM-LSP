@@ -4,6 +4,9 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// Called by DiagnosticsHandler, CodeActionHandler and the foam/i18n* methods of
+// server.js. Gating and the two-step MCP flow: docs/i18n.md.
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'I18nHandler',

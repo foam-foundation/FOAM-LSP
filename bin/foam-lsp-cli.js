@@ -69,6 +69,25 @@ function flag(name, hasValue) {
   argv.splice(i, hasValue ? 2 : 1);
   return v;
 }
+var HELP = [
+  'Answers where-is and who-uses questions about a FOAM checkout, with no server and no FOAM boot.',
+  '',
+  'usage: foam-lsp-cli.js [--root <dir>] [--text] [--limit N] [--subtypes] <command> [argument]',
+  '',
+  '  def <Class|Class.member>    where it is declared (and, for a class, refined)',
+  '  refs <Class|Class.member>   where it is used; --subtypes adds files naming a subtype',
+  '  symbols <query>             classes and members whose name contains the query (--limit, default 20)',
+  '  hierarchy <Class>           supertypes, interfaces, direct subtypes, mixins',
+  '  changes [path...]           classes a file defines and who mentions them (default: uncommitted files)',
+  '  status [--prune]            files, cache hits, timings; --prune drops unused cache entries',
+  '',
+  '--root <dir>  the project (default: the current folder)   --text  one line per result',
+  'Output is JSON. Lines and columns are 1-based. Not here: hover, diagnostics (use the MCP tools).',
+  'Exit: 0 found, 1 nothing, 2 usage or an ambiguous short name, 3 needs the server.',
+  '',
+  'example: node foam-lsp-cli.js --root ~/myapp --text refs foam.dao.ProxyDAO'
+].join('\n');
+if ( argv.indexOf('--help') !== -1 || argv.indexOf('-h') !== -1 ) { console.log(HELP); process.exit(0); }
 var root  = path.resolve(flag('--root', true) || process.cwd());
 var text  = flag('--text');
 var subtypes = flag('--subtypes');

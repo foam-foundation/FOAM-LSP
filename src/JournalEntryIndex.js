@@ -4,6 +4,10 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// Service lookups read every services.jrl in the workspace, nearest the asking file
+// first; entry lookups read only the journals beside poms and sources (docs/index.md,
+// "Journals and services").
+
 foam.CLASS({
   package: 'foam.parse.lsp',
   name: 'JournalEntryIndex',

@@ -4,6 +4,9 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// Gated by inlayHints. Type hints are LSP kind 1; the others have no kind. Only hints
+// inside the requested range.
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'InlayHintHandler',

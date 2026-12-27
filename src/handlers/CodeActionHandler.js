@@ -4,6 +4,8 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// textDocument/codeAction. The translating actions are gated as docs/i18n.md describes.
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'CodeActionHandler',

@@ -4,6 +4,8 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// Its rows come from References.
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'CallHierarchyHandler',
@@ -124,9 +126,10 @@ foam.CLASS({
       var held = m.state === 'yes' && refs.withOpen_(open, function() { return world.openText_(m.file.path); }) !== undefined;
       var info = ! held && this.index.symbolInfo_(classId, memberName);
       // The index answers with the class's own line where it does not find the member's.
-      if ( info && info.line !== this.index.getClassLine(classId) ) return info;
+      if ( info && info.uri && info.line !== this.index.getClassLine(classId) ) return info;
+      // An inner class, or one neither loaded nor declared here: its file still says where the member is.
       if ( m.state === 'yes' ) return { uri: 'file://' + m.file.path, line: m.line, character: m.column };
-      if ( info ) return info;
+      if ( info && info.uri ) return info;
       return this.index.getSymbolPosition(classId, memberName, this.SYMBOL_KIND_METHOD);
     },
 
@@ -136,8 +139,7 @@ foam.CLASS({
       // line with the file it came from.
       var filePath = this.index.getDeclaringFile(classId);
       // A call can be in a property's factory, which symbolInfo_ finds and a method's place does not.
-      var pos      = opt_at || ( filePath ? this.memberPlace_(classId, memberName, opt_open || this.references.openTexts())
-                                          : { line: 0, character: 0 } );
+      var pos      = opt_at || this.memberPlace_(classId, memberName, opt_open || this.references.openTexts());
       var uri      = pos.uri || ( filePath ? 'file://' + filePath
                                            : 'file:///' + classId.replace(/\./g, '/') );
       var range    = { start: { line: pos.line, character: pos.character }, end: { line: pos.line, character: pos.character } };

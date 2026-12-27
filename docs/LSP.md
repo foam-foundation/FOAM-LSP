@@ -52,20 +52,17 @@ open a file to count columns first.
 
 ## First start
 
-The server loads every FOAM model on boot, which takes 10 to 15 seconds. In an
+The server loads every FOAM model on boot, which takes 10 to 30 seconds. In an
 editor that shows as a short delay before the first completion. In an agent
 session only the first tool call pays it, and the first call after 30 idle
 minutes or a `git checkout` pays it again.
 
-To check the server itself without an editor, run one test category (about
-half a minute; the full suite takes two to three minutes):
+To check the install, run this from the project root. It prints each problem
+with its fix:
 
 ```bash
-node <FOAM-LSP>/test/run.js hover
+~/.foam/lsp/install.sh check
 ```
-
-A healthy run ends with a `SUMMARY` section and `N passed, 0 failed`. A run
-that ends without the `SUMMARY` line failed to boot.
 
 ## Team settings
 
@@ -102,6 +99,7 @@ The file is read once at start, so restart the server after editing it.
 
 ## More
 
-- `README.md`: features, architecture, i18n translation setup
+- `README.md`: install and first use; `docs/features.md`, `docs/i18n.md`
 - `docs/IDE-INTEGRATION.md`: wiring any LSP client by hand
 - `editors/mcp/README.md`: the full MCP tool table
+- `editors/mcp/SKILL.md`: which question goes to which tool

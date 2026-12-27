@@ -4,6 +4,9 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// Direct only: not the subclasses of an implementor. Includes hand-written .java classes.
+// locationsForClassId answers foam/byName too.
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'ImplementationHandler',

@@ -12,6 +12,7 @@
 #   ./install.sh cursor       # register MCP server with Cursor
 #   ./install.sh pi           # register MCP server with the Pi coding agent
 #   ./install.sh all          # install all detected editors
+#   ./install.sh check        # does the install work? prints each problem and its fix
 #   ./install.sh --help       # show this help
 #
 # Can also be invoked via the build system:
@@ -45,6 +46,10 @@ show_help() {
   echo "  $0 [editor]         Install for a specific editor"
   echo "  $0 all              Install for all detected editors"
   echo "  $0                  Auto-detect and prompt"
+  echo "  $0 check            Check the install: node, foam3, server, MCP config (run from the project root)"
+  echo ""
+  echo "Example, from your FOAM project root:"
+  echo "  ~/.foam/lsp/install.sh claude-code && ~/.foam/lsp/install.sh check"
   echo ""
   echo "Editors:"
   echo "  vscode              VS Code (builds .vsix and installs)"
@@ -133,6 +138,10 @@ case "${1:-}" in
   --help|-h|help)
     show_help
     exit 0
+    ;;
+  check|doctor)
+    shift
+    exec node "$SCRIPT_DIR/bin/doctor.js" "$@"
     ;;
   all)
     echo -e "${BOLD}FOAM LSP — Installing for all detected editors${RESET}"

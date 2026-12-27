@@ -96,7 +96,7 @@ node ~/.foam/lsp/bin/lsp-start.js <pom-path>
 ```
 
 Communication uses JSON-RPC 2.0 over stdio. The server boots the full FOAM
-runtime (~10-15 seconds), then serves language features.
+runtime (10 to 30 seconds), then serves language features.
 
 ### Activation
 

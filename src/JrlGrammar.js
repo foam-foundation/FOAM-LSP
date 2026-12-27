@@ -4,6 +4,9 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// A key record needs a closing quote and a colon, so a value, a dotted or spaced key, or
+// text inside a string leaves none.
+
 foam.CLASS({
   package: 'foam.parse.lsp',
   name: 'JrlGrammar',

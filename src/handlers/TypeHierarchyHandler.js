@@ -4,6 +4,8 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// Includes interface implementors and the classes of hand-written .java files.
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'TypeHierarchyHandler',

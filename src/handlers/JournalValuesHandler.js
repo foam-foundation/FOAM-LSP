@@ -4,6 +4,8 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// Also the MCP tool foam_journal_values.
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'JournalValuesHandler',

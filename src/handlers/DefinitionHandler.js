@@ -4,6 +4,9 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// textDocument/definition. A position in a .js file or in Java answers from its binder,
+// only when sure; class ids, journals and the rest come from FoamIndex.
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'DefinitionHandler',

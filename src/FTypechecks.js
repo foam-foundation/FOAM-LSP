@@ -24,6 +24,19 @@
 // the same checks the editor shows.
 //
 // Plain Node module (no FOAM boot cost), like FeatureConfig.js.
+//
+// Off unless the workspace has foam-check.config.json. It writes after an editor save, or
+// after fs.watch sees an edit made outside the editor. Files that change together (a
+// branch switch) get one write.
+//
+// Findings are kept per file while its mtime is unchanged; a journal's are dropped when a
+// class changes. They live per process, not per server (states), so the next daemon
+// client does not check every file again, and its full write is skipped when nothing the
+// files depend on changed.
+//
+// A full write names a changed file in lsp.json only when FOAM built its classes
+// (FoamIndex.holdsFile): a file FOAM refused has no findings, and the plugin must not
+// read that as clean. The style list holds only classes this process loaded.
 
 var fs   = require('fs');
 var path = require('path');

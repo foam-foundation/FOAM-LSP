@@ -4,6 +4,8 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// foam/analyzeWorkspace. A file it cannot analyse counts as filesFailed, not as scanned.
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'WorkspaceAnalyzer',

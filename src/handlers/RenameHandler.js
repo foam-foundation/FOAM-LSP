@@ -4,6 +4,15 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// textDocument/prepareRename and rename: every .js file the poms name (open buffers in
+// place of the disk), the class's package: and name:, this.Short where a model requires
+// it unaliased or inherits that, and the short name in the Java code, args and type of
+// models that import it.
+//
+// Null when the declaration cannot be edited, the class has no package, or the new name
+// is no class id, is taken, or is another class in a file that uses the old one. Journals
+// and hand-written .java files are left as they are.
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'RenameHandler',

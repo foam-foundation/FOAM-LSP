@@ -4,6 +4,10 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// Which class or member hover, type definition, parameter help and member completion are
+// about: the rows of the two binders, and what to answer where they are unsure.
+// bench/hover.js and bench/completion.js judge it.
+
 foam.CLASS({
   package: 'foam.parse.lsp',
   name: 'NameResolver',
