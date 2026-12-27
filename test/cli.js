@@ -930,6 +930,75 @@ var done = manifestLib.manifest(roots).then(function(files) {
   test(/Error Loading: .*pom\.js/.test(broken) && /SyntaxError/.test(broken), 'a broken pom.js is named with its error, got: ' + broken.slice(broken.indexOf('server:')));
 })();
 
+// A config that install.sh cannot rewrite whole is left byte for byte, and the check does not call it empty.
+(function() {
+  var app = tmp(), home = tmp(), repo = path.join(__dirname, '..');
+  write(app, 'pom.js', "foam.POM({ name: 'app' });\n");
+  var server = path.join(repo, 'editors', 'mcp', 'server.js');
+  var env = Object.assign({}, process.env, { HOME: home, FOAM_PROJECT_ROOT: app, FOAM3_ROOT: require('../lib/resolveFoam')(process.cwd()).foam3 });
+  var install = function(agent) {
+    return cp.spawnSync('bash', [ path.join(repo, 'editors', 'mcp', 'install.sh'), agent ], { encoding: 'utf8', timeout: 60000, env: env });
+  };
+  var doctor = function() {
+    return cp.spawnSync(process.execPath, [ path.join(repo, 'bin', 'doctor.js'), '--root', app, '--no-server' ], { encoding: 'utf8', timeout: 60000, env: env }).stdout;
+  };
+  var read = function(rel) { return fs.readFileSync(path.join(app, rel), 'utf8'); };
+
+  section('install.sh - a config it cannot rewrite whole');
+  var toml = '.codex/config.toml';
+  [
+    [ 'claude', '.mcp.json', '{ "mcpServers": { "mine": {} }, }\n' ],
+    [ 'gemini', '.gemini/settings.json', '{\n  // mine\n  "theme": "x"\n}\n' ],
+    [ 'cursor', '.cursor/mcp.json', '{ "mcpServers": {} } /* mine */\n' ],
+    [ 'pi', '.pi/mcp.json', '[ "mine" ]\n' ],
+    [ 'codex', toml, '[mcp_servers.foam-lsp]\ncommand = "node" # mine\n' ],
+    [ 'codex', toml, 'mcp_servers.foam-lsp.command = "node"\n' ],
+    [ 'codex', toml, '[mcp_servers]\nfoam-lsp = { command = "node" }\n' ]
+  ].forEach(function(c) {
+    write(app, c[1], c[2]);
+    var r = install(c[0]);
+    test(r.status !== 0 && read(c[1]) === c[2] && /by hand/.test(r.stderr),
+      c[1] + ' is left as it was: ' + JSON.stringify(c[2]) + ', exit ' + r.status + ' ' + r.stderr);
+    fs.unlinkSync(path.join(app, c[1]));
+  });
+  [ '', '\uFEFF{ "theme": "x" }' ].forEach(function(text) {
+    write(app, '.mcp.json', text);
+    var r = install('claude'), got = r.status === 0 && JSON.parse(read('.mcp.json'));
+    test(got && got.mcpServers['foam-lsp'] && ( ! text || got.theme === 'x' ), 'an empty file or one with a BOM is merged: ' + r.stderr);
+  });
+  fs.unlinkSync(path.join(app, '.mcp.json'));
+  write(app, toml, '\uFEFF[mcp_servers."foam-lsp"]\n# about foam\ncommand = "old"\n\n# about other\n[mcp_servers.other]\ncommand = "o"\n');
+  var r = install('codex'), got = read(toml);
+  test(r.status === 0 && /# about foam/.test(got) && /# about other\n\[mcp_servers\.other\]/.test(got) && got.split('foam-lsp]').length === 2 && got.indexOf('"old"') === -1,
+    'the old Codex table is replaced and comment lines are kept: ' + got + r.stderr);
+  fs.unlinkSync(path.join(app, toml));
+
+  section('doctor - configs read as their agent reads them');
+  var entry = function(arg) { return JSON.stringify({ mcpServers: { 'foam-lsp': { command: 'node', args: [ arg ] } } }); };
+  var one = function(rel, text, want, what) {
+    write(app, rel, text);
+    var out = doctor();
+    test(want.test(out) && ! /no foam-lsp entry/.test(out), what + ', got: ' + out);
+    fs.unlinkSync(path.join(app, rel));
+  };
+  one('.mcp.json', '{ "mcpServers": {}, }', /FAIL  \.mcp\.json does not parse/, 'a broken file is told once, with no advice to overwrite it');
+  one('.gemini/settings.json', '{\n  // mine\n  "u": "http://x", /* c */ ' + entry(server).slice(1), /MCP registered in \.gemini/, 'Gemini CLI settings may hold comments');
+  fs.symlinkSync(path.join(repo, 'editors'), path.join(home, 'editors'));
+  one('.mcp.json', entry('${HOME}/editors/mcp/server.js'), /MCP registered in \.mcp/, 'a variable in args is filled in');
+  one('.mcp.json', entry('${FOAM_NO_SUCH:-' + repo + '}/editors/mcp/server.js'), /MCP registered in \.mcp/, 'a default is filled in');
+  one(toml, "[mcp_servers.foam-lsp]\nenabled_tools = [ 'a' ]\nargs = [\n  # the server\n  '" + server + "',\n]\n", /MCP registered in \.codex/,
+    'config.toml with args over several lines in single quotes');
+  write(app, '.mcp.json', entry(server));
+  fs.chmodSync(path.join(app, '.mcp.json'), 0);
+  // root reads any file
+  if ( process.getuid && process.getuid() !== 0 ) {
+    test(/\.mcp\.json cannot be read/.test(doctor()), 'an unreadable config is told, not a crash');
+    var u = install('claude');
+    fs.chmodSync(path.join(app, '.mcp.json'), 0o600);
+    test(u.status !== 0 && read('.mcp.json') === entry(server), 'install.sh leaves an unreadable config alone');
+  }
+})();
+
 module.exports = { done: Promise.all([ done, Promise.all([ took, mixed ]).catch(function(e) { test(false, 'cli tests threw - ' + ( e && e.stack ? e.stack : e )); }) ]).finally(function() {
   if ( foamWas !== undefined ) process.env.FOAM3_ROOT = foamWas;
 }) };

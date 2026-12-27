@@ -123,7 +123,9 @@ MCP agent ──NDJSON──► server.js ──Content-Length JSON-RPC──►
 - `install.sh` — resolves the project root, then writes or merges the
   chosen agent's project-scoped MCP config. JSON-config agents (Claude
   Code, Gemini, Cursor, Pi) share one merge path; Codex gets a
-  `[mcp_servers.foam-lsp]` block in `.codex/config.toml`.
+  `[mcp_servers.foam-lsp]` block in `.codex/config.toml`. A file it cannot
+  rewrite whole (it does not parse, or comments would be lost) is left as it
+  is, and the entry to add by hand is printed.
 
 ## Troubleshooting
 

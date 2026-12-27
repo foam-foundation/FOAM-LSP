@@ -26,5 +26,5 @@ Work from a foam3 or app root. Stop at the first step that shows the fault.
    console.log(h.index.getFilePath('foam.dao.ProxyDAO'));
    ```
 
-   A handler is `foam.parse.lsp.handlers.<Name>.create({ root: process.cwd() })`. See the group in `test/` for its arguments.
+   A handler is `foam.parse.lsp.handlers.<Name>.create({ index: h.index })`. `src/server.js` shows the other arguments each one takes.
 6. Write the failing case as a test in `test/<group>.js` first, then fix ([add-feature](../add-feature/SKILL.md)).

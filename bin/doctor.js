@@ -96,33 +96,52 @@ var CONFIGS = [
   [ '.cursor/mcp.json', 'cursor' ], [ '.pi/mcp.json', 'pi' ]
 ];
 
+// The agents fill in ${VAR} and ${VAR:-default} in a JSON config (Gemini CLI $VAR too), in the project they start in.
+function fill(text, agent) {
+  var vars = Object.assign({}, process.env, { PWD: root, CLAUDE_PROJECT_DIR: root, workspaceFolder: root });
+  return String(text).replace(/\$(?:\{(?:env:)?(\w+)(?::-([^}]*))?\}|(\w+))/g, function(all, name, fallback, bare) {
+    if ( bare && agent !== 'gemini' ) return all;
+    var value = vars[name || bare];
+    return value !== undefined ? value : fallback !== undefined ? fallback : all;
+  });
+}
+
+function isServer(arg) { return /server\.js$/.test(arg); }
+
 function checkRegistered() {
   var install = path.join(LSP, 'editors', 'mcp', 'install.sh');
   var found = 0;
   CONFIGS.forEach(function(c) {
     var file = path.join(root, c[0]);
     if ( ! fs.existsSync(file) ) return;
-    var text = fs.readFileSync(file, 'utf8'), server = null, project = null;
+    var server = null, project = null;
     try {
+      var text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
       if ( c[0].endsWith('.json') ) {
-        var entry = ( JSON.parse(text).mcpServers || {} )['foam-lsp'];
-        server = entry && ( entry.args || [] ).filter(function(a) { return /server\.js$/.test(a); })[0];
+        // Gemini CLI reads comments in its settings.json.
+        if ( c[1] === 'gemini' ) text = text.replace(/("(?:\\.|[^"\\])*")|\/\/.*|\/\*[\s\S]*?\*\//g, '$1');
+        var entry = text.trim() ? ( JSON.parse(text).mcpServers || {} )['foam-lsp'] : null;
+        server = entry && ( entry.args || [] ).map(function(a) { return fill(a, c[1]); }).filter(isServer)[0];
         project = entry && ( entry.env || {} ).FOAM_PROJECT_ROOT;
+        project = project && fill(project, c[1]);
       } else {
-        var m = text.match(/\[mcp_servers\.foam-lsp\][^\[]*args\s*=\s*\["([^"]*server\.js)"/);
-        server = m && m[1];
-        // Its own table, or an inline `env = { ... }`.
-        m = text.split(/^(?=\[)/m).filter(function(s) { return /^\[mcp_servers\.foam-lsp(\.env)?\]/.test(s); }).join('')
-          .match(/^[^#\n]*\bFOAM_PROJECT_ROOT"?\s*=\s*"([^"]*)"/m);
-        project = m && m[1];
+        var toml = text.replace(/("(?:\\.|[^"\\\n])*"|'[^'\n]*')|#.*/g, '$1');
+        // The server's own table and its env table; env may also be inline, `env = { ... }`.
+        var tables = toml.split(/^(?=\[)/m).filter(function(s) { return /^\[mcp_servers\.["']?foam-lsp["']?(\.env)?\]/.test(s); }).join('');
+        var m = tables.match(/^\s*args\s*=\s*\[((?:\s|,|"[^"\n]*"|'[^'\n]*')*)\]/m);
+        server = m && ( m[1].match(/"[^"]*"|'[^']*'/g) || [] ).map(function(s) { return s.slice(1, -1); }).filter(isServer)[0];
+        m = tables.match(/\bFOAM_PROJECT_ROOT["']?\s*=\s*(?:"([^"]*)"|'([^']*)')/);
+        project = m && ( m[1] || m[2] );
       }
     } catch ( e ) {
-      fail(c[0] + ' does not parse: ' + e.message, 'repair the file, then ' + install + ' ' + c[1]);
+      // The file may well hold the entry, so "no foam-lsp entry" is not said too.
+      found++;
+      fail(c[0] + ( e.code ? ' cannot be read: ' : ' does not parse: ' ) + e.message, 'repair the file, then ' + install + ' ' + c[1]);
       return;
     }
     if ( ! server ) return;
     found++;
-    // The agent fills in a ${VARIABLE}, and starts the server in the project.
+    // A variable nothing here fills in names no folder to compare.
     project = project && project.indexOf('${') === -1 ? path.resolve(root, project) : null;
     if ( ! fs.existsSync(path.resolve(root, server)) ) fail(c[0] + ' points at a missing server: ' + server, install + ' ' + c[1]);
     // A config copied from another checkout: every answer would be about that one.

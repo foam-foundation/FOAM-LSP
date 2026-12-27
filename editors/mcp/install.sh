@@ -94,16 +94,23 @@ merge_mcp_json() {
       const server = process.argv[2];
       const root   = process.argv[3];
       const name   = process.argv[4];
+      const entry    = { command: "node", args: [server], env: { FOAM_PROJECT_ROOT: root } };
+      const isObject = v => !! v && typeof v === "object" && ! Array.isArray(v);
       let cfg = {};
+      // A file that cannot be rewritten whole is left alone: it holds other servers and settings.
       if ( fs.existsSync(p) ) {
-        try { cfg = JSON.parse(fs.readFileSync(p, "utf8")); } catch (e) { cfg = {}; }
+        try {
+          const text = fs.readFileSync(p, "utf8").replace(/^\uFEFF/, "");
+          if ( text.trim() ) cfg = JSON.parse(text);
+          if ( ! isObject(cfg) || ( cfg.mcpServers && ! isObject(cfg.mcpServers) ) ) throw new Error("not an object with an mcpServers object");
+        } catch (e) {
+          console.error("ERROR: left " + p + " as it is (comments and trailing commas cannot be kept): " + e.message);
+          console.error("       Add this under \"mcpServers\" by hand:" + JSON.stringify({ [name]: entry }, null, 2).slice(1, -2));
+          process.exit(1);
+        }
       }
       if ( ! cfg.mcpServers ) cfg.mcpServers = {};
-      cfg.mcpServers[name] = {
-        command: "node",
-        args:    [server],
-        env:     { FOAM_PROJECT_ROOT: root }
-      };
+      cfg.mcpServers[name] = entry;
       process.stdout.write(JSON.stringify(cfg, null, 2) + "\n");
     ' "$file" "$SERVER_JS" "$PROJECT_ROOT" "$SERVER_NAME"
   )"
@@ -132,7 +139,7 @@ merge_codex_toml() {
       const root   = process.argv[3];
       const name   = process.argv[4];
       let text = "";
-      if ( fs.existsSync(p) ) text = fs.readFileSync(p, "utf8");
+      if ( fs.existsSync(p) ) text = fs.readFileSync(p, "utf8").replace(/^\uFEFF/, "");
       const block =
         "[mcp_servers." + name + "]\n" +
         "command = \"node\"\n" +
@@ -145,8 +152,21 @@ merge_codex_toml() {
       // new [table] header (a bare [^\[]* would stop at the [ inside an
       // args = ["..."] value and leave half the old block behind).
       const re = new RegExp(
-        "^\\[mcp_servers\\." + name + "(\\.env)?\\][^\\n]*\\n(?:(?!\\[)[^\\n]*\\n?)*", "gm");
-      text = text.replace(re, "");
+        "^\\[mcp_servers\\.[\"\\x27]?" + name + "[\"\\x27]?(\\.env)?\\][^\\n]*\\n?(?:(?!\\[)[^\\n]*\\n?)*", "gm");
+      // Comment lines stay; a comment after a value would go with its line, so that file is refused.
+      let lost = false;
+      text = text.replace(re, old => old.split("\n").filter(line => {
+        if ( /^\s*#/.test(line) ) return true;
+        if ( ( line.match(/"(?:\\.|[^"\\])*"|\x27[^\x27]*\x27|#/g) || [] ).includes("#") ) lost = true;
+        return false;
+      }).map(line => line + "\n").join(""));
+      // Appending beside another spelling of the same entry would define it twice.
+      const other = /^\s*(\[\s*mcp_servers\s*\.\s*["\x27]?foam-lsp["\x27]?\s*(\.\s*env\s*)?\]|(mcp_servers\s*\.\s*)?["\x27]?foam-lsp["\x27]?\s*[.=]|mcp_servers\s*=)/m;
+      if ( lost || other.test(text) ) {
+        console.error("ERROR: left " + p + " as it is: " + ( lost ? "a comment in the " + name + " tables would be lost" : name + " or mcp_servers is written in a form this script does not rewrite" ));
+        console.error("       Set this by hand:\n" + block);
+        process.exit(1);
+      }
       text = text.replace(/\n{3,}/g, "\n\n");
       if ( text && ! text.endsWith("\n\n") ) text += text.endsWith("\n") ? "\n" : "\n\n";
       process.stdout.write(text + block);
