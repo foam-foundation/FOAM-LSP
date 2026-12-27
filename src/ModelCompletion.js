@@ -313,7 +313,7 @@ foam.CLASS({
         if ( ! m ) return;
         count(m.extends, 'extends');
         [ 'implements', 'requires' ].forEach(function(k) {
-          ( m[k] || [] ).forEach(function(r) { count(typeof r === 'string' ? r.split(' ')[0] : r && r.path, k); });
+          ( Array.isArray(m[k]) ? m[k] : [] ).forEach(function(r) { count(typeof r === 'string' ? r.split(' ')[0] : r && r.path, k); });
         });
         ( Array.isArray(m.imports) ? m.imports : [] ).forEach(function(e) {
           var entry = typeof e === 'string' && require('../lib/importEntry')(e);

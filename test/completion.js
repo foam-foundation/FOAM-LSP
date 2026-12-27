@@ -1284,6 +1284,13 @@ section('Completion — the place in the model');
   has(head + "  imports: [ 'stack^' ]\n});", 'stack', 'imports: offers the names classes export');
   lacks(head + "  imports: [ 'stack?', '^' ]\n});", 'stack', 'and not the one already imported');
   lacks(head + "  imports: [ 'foam.u2.stack.Stack stack?', '^' ]\n});", 'stack', 'nor one imported with its type');
+  // A model saved half way: its list is no list yet.
+  foam.UNUSED['lsptest.HalfSaved'] = { package: 'lsptest', name: 'HalfSaved', requires: 'foam.u2.View', implements: { a: 1 } };
+  var allIds = index.getAllClassIds;
+  index.getAllClassIds = function() { return allIds.call(this).concat('lsptest.HalfSaved'); };
+  delete index.cache_.completionUsage;
+  try { has(head + "  imports: [ 'stack^' ]\n});", 'stack', 'a model whose requires: is no list does not stop completion'); }
+  finally { index.getAllClassIds = allIds; delete foam.UNUSED['lsptest.HalfSaved']; delete index.cache_.completionUsage; }
 
   // A key that is retyped has its colon.
   var insert = function(handler, src, label) {
