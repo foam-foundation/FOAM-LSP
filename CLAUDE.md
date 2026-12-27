@@ -14,7 +14,7 @@ The LSP boots the FOAM runtime via `pmake` (same as `build.sh`), loading all mod
 | File | Purpose | Key Functions |
 |---|---|---|
 | `Binder.js` | What the name at a position of a `.js` file means, from the syntax tree (`lib/read`): rows with `sure`/`why`. Definition answers from it; `bench/definition.js` judges it, against what `bench/record.js <root> <truth dir>` recorded while FOAM ran | `at()`, `place()` |
-| `NameResolver.js` | Which class or member hover, type definition and parameter help are about: the two binders' rows, and what to answer where they are unsure. `bench/hover.js` judges it | `at()` |
+| `NameResolver.js` | Which class or member hover, type definition, parameter help and member completion are about: the two binders' rows, and what to answer where they are unsure. `bench/hover.js` and `bench/completion.js` judge it | `at()`, `membersAt()` |
 | `JavaBinder.js` | What the name at a position in Java means, in a `javaCode` template or a `.java` file, over the token scan of `lib/javaScan`: the same rows. Definition, completion (`membersOf`) and semantic tokens (`spans`) answer from it; `bench/java.js` judges it against names a compiler resolved |
 | `References.js` | Which places mean a class or member: rows of the two binders over the candidate files, sliced so other requests run between. References and call hierarchy answer from it; `bench/references.js` judges it against the places hover and definition truth recorded | `find()`, `rowsOf_()` |
 | `lib/importEntry.js` | The one reader of an `imports:` entry written as a string, `[Type ]key[?][ as name]`, with the pattern of FOAM's own adapter |
