@@ -951,3 +951,18 @@ section('SignatureHelpHandler — the call under the cursor');
   var dao = help('this.dao.where(');
   test(dao && dao.indexOf('where(') === 0, 'SignatureHelp: a property receiver is followed (got ' + dao + ')');
 })();
+
+// === Document outline ===
+
+section('SymbolHandler: what a member list names');
+(function() {
+  var symbols = foam.parse.lsp.handlers.SymbolHandler.create({ cache: cache });
+  var names = function(body) {
+    return symbols.handle("foam.CLASS({ name: 'O', " + body + " });", 'file:///tree/O.js')[0]
+      .children.map(function(c) { return c.name; }).join();
+  };
+  var got = names("properties: [ 'a', 'Text left where a name goes' ]");
+  test(got === 'a', 'outline: a string with spaces is no property (got ' + got + ')');
+  got = names("methods: [ 'b', function c() {} ], listeners: [ 'd' ]");
+  test(got === 'c', 'outline: a string declares no method or listener (got ' + got + ')');
+})();
