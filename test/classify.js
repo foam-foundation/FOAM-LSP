@@ -87,5 +87,5 @@ test(c.classify(CACHED_URI, 'foam.CLASS({ name: "New" });') === 'class',
 
 test(c.classify('file:///a/re.js', "var r = /foam.CLASS(x)/;\n") === 'other',
   'a foam call written in a regex literal is not a class file');
-test(c.classify('file:///a/reTick.js', "var r = /`/;\nfoam.CLASS({ name: 'A' });\n") === 'class',
+test(c.classify('file:///a/reTick.js', "var r = /`/;\nfoam.CLASS({ name: 'A', css: `x` });\n") === 'class',
   'a backtick in a regex literal opens no template string');

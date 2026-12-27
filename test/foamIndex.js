@@ -196,6 +196,12 @@ parsedAt = Date.now();
 openModels = cache.parseFileModels(errorFirst);
 test(openModels.length === 1 && openModels[0].name === 'Big' && Date.now() - parsedAt < 2000,
   'and with another syntax error before it: ' + ( Date.now() - parsedAt ) + ' ms');
+[ [ 'a comment', '// it`s\n' + errorFirst ], [ 'a regex', 'var r = /`/;\n' + errorFirst ], [ 'an escape', 'var s = `\\``;\n' + errorFirst ] ].forEach(function(c) {
+  parsedAt = Date.now();
+  openModels = cache.parseFileModels(c[1]);
+  test(openModels.length === 1 && openModels[0].name === 'Big' && Date.now() - parsedAt < 2000,
+    'and with one more backtick in ' + c[0] + ': ' + ( Date.now() - parsedAt ) + ' ms');
+});
 var fnLib = index.getLibEntry('foam.Function');
 test(fnLib && [ 'setName', 'memoize1', 'argNames' ].every(function(n) { return fnLib.methods.indexOf(n) !== -1; }),
   'a LIB written in several calls of a file keeps the functions of each: ' + ( fnLib && fnLib.methods.length ));
@@ -1195,6 +1201,8 @@ section('FoamIndex — a class that cannot build is still listed under its paren
     fsx.rmSync(tmpDir, { recursive: true, force: true });
   }
 })();
+var codedPkg = index.modelRows_("foam.CLASS({ package: PKG, name: 'Coded', refines: 'foam.u2.View' });")[0];
+test(codedPkg.refines === 'foam.u2.View' && ! codedPkg.name, 'a refinement with a package given by a variable still refines its class: ' + codedPkg.refines);
 
 // === Class-typed slot names ===
 section('FoamIndex: class-typed slot names');

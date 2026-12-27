@@ -63,7 +63,7 @@ foam.CLASS({
           });
         };
         return {
-          name: cache.getClassId(m) || 'Unknown',
+          name: cache.getClassId(m) || m.name || 'Unknown',
           kind: m.type_ === 'ENUM' ? 10 : m.type_ === 'INTERFACE' ? 11 : 5,
           range: range(call.start, call.end),
           // A refinement's name is optional; without one `foam.CLASS` names the model.

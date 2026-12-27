@@ -963,6 +963,11 @@ section('SymbolHandler: what a member list names');
   };
   var got = names("properties: [ 'a', 'Text left where a name goes' ]");
   test(got === 'a', 'outline: a string with spaces is no property (got ' + got + ')');
-  got = names("methods: [ 'b', function c() {} ], listeners: [ 'd' ]");
-  test(got === 'c', 'outline: a string declares no method or listener (got ' + got + ')');
+  got = names("methods: [ 'b', function c() {} ]");
+  test(got === 'c', 'outline: a string declares no method (got ' + got + ')');
+  got = require('../lib/read/outline').members(cache.parseFileModels("foam.CLASS({ name: 'O', listeners: [ 'd', function e() {} ] });")[0], 'listeners')
+    .map(function(e) { return e.name; }).join();
+  test(got === 'e', 'outline: a string declares no listener (got ' + got + ')');
+  got = symbols.handle("foam.CLASS({ package: , name: 'O' });", 'file:///tree/O.js')[0].name;
+  test(got === 'O', 'outline: a class with its package half typed keeps its name (got ' + got + ')');
 })();
