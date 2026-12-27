@@ -13,14 +13,14 @@ foam.CLASS({
     async function runTest(x) {
       var index     = foam.parse.lsp.FoamIndex.create();
       var cache     = foam.parse.lsp.FileModelCache.create();
+      var read      = require('../../lib/read/models').read;
       var validator = foam.parse.lsp.handlers.JavaBlockValidator.create({ index: index });
 
       // Validate one file's text the way DiagnosticsHandler does: parse it
       // into models, then check each one.
       function validate(text) {
         var diags  = [];
-        var models = cache.getModels('file:///JavaBlockValidatorTest_' + Math.random() + '.js', text);
-        models.forEach(function(m) { validator.validateModel(m, cache.getClassId(m), diags, text); });
+        read(text).models.forEach(function(m) { validator.validateModel(m, cache.getClassId(m), diags, text); });
         return diags;
       }
 
