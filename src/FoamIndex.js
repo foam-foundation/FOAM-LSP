@@ -827,7 +827,8 @@ foam.CLASS({
     function getEnumValues(classId) {
       /** Returns enum values for an enum class. */
       var cls = this.getClass(classId);
-      if ( ! cls || ! cls.VALUES ) return [];
+      // A class that is no enum may have a constant of this name.
+      if ( ! cls || ! Array.isArray(cls.VALUES) ) return [];
       return cls.VALUES.map(function(v) {
         return { name: v.name, label: v.label, ordinal: v.ordinal };
       });

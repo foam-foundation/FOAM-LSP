@@ -106,7 +106,8 @@ foam.CLASS({
 
     function buildRequiresMap(model) {
       /** Build { alias: fullClassId } from model.requires, handling 'as' aliases. */
-      var map = {};
+      // No prototype: a name from source may be `toString`.
+      var map = Object.create(null);
       var requires = model ? model.requires || [] : [];
       for ( var i = 0 ; i < requires.length ; i++ ) {
         var parsed = this.parseRequiresEntry(requires[i]);

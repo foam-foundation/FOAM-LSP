@@ -938,6 +938,15 @@ section('DefinitionHandler — the right class for a name');
   test(index.getRefinements('foam.lang.FObject').some(function(r) { return /ReactiveDetailView/.test(r.path); }),
     "a `refines: 'FObject'` is filed under foam.lang.FObject");
 
+  // A method may end in `$`, and `data$` is the slot of the property data.
+  var dollar = "foam.CLASS({\n  package: 'x', name: 'Dollar',\n  properties: [ 'data' ],\n  methods: [\n    function getTitle$() {},\n    function f() { this.getTitle$(); this.data$.sub(); }\n  ]\n});";
+  var lineOf = function(needle) {
+    var r = defHandler.handle(dollar, at(dollar, needle, 5), 'file:///tmp/Dollar.js');
+    return r ? [].concat(r)[0].range.start.line : null;
+  };
+  test(lineOf('this.getTitle$') === 4, 'definition of a method whose name ends in $ (got ' + lineOf('this.getTitle$') + ')');
+  test(lineOf('this.data$') === 2, 'definition of x$ opens the property x (got ' + lineOf('this.data$') + ')');
+
   var mixed = "foam.CLASS({\n  package: 'foam.core.auth.email', name: 'EmailVerificationCode',\n  methods: [ function f() { this.created; } ]\n});";
   var got = go(mixed, 'this.created', 6);
   test(got === 'foam/core/auth/CreatedAware.js', 'a member taken from a mixin or interface opens the class declaring it (got ' + got + ')');
