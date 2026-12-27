@@ -36,17 +36,21 @@ refsFile('Short.js', model('Short', "  extends: 'Base',\n  properties: [\n    { 
 refsFile('Number.js', model('Number', "  extends: 'Int',\n  properties: [ { name: 'text',\n    javaType: 'String' } ]"));
 refsFile('Elsewhere.js', "foam.CLASS({\n  package: 'test.other',\n  name: 'Elsewhere',\n  properties: [ { class: 'FObjectProperty', of: 'Base', name: 'held' } ]\n});\n");
 refsFile('Imports.js', "foam.CLASS({\n  package: 'test.other',\n  name: 'Imports',\n  javaImports: [ 'test.refs.Base' ],\n  properties: [ { name: 'held',\n    javaType: 'Base' } ]\n});\n");
+refsFile('Forms.js', model('Forms', "  methods: [\n    { name: 'a', args: [ 'Base c' ] },\n    { name: 'b',\n      args: 'List<Base> d' },\n    { name: 'c', javaType: 'java.util.ArrayList<Base>' },\n    { name: 'd', javaThrows: [ 'Base' ] } ]"));
+refsFile('Whole.js', "foam.CLASS({\n  package: 'test.other',\n  name: 'Whole',\n  javaImports: [ 'test.refs.*' ],\n  properties: [ { name: 'held',\n    type: 'Base' } ]\n});\n");
+refsFile('Nest.js', model('Nest', "  classes: [ { name: 'Inner', properties: [\n    { class: 'FObjectProperty', of: 'Base', name: 'held' } ] } ]"));
+refsFile('LangType.js', "foam.CLASS({\n  package: 'foam.lang',\n  name: 'LangTypeRefs',\n  methods: [ { name: 'a',\n    type: 'String' } ]\n});\n");
 refsFile('Exports.js', model('Exports', "  extends: 'test.refs.Base',\n  exports: [ 'doIt as go' ]"));
 refsFile('Lone.js', model('Lone', "  properties: [ 'lonely' ],\n  methods: [ function go(x) { x.lonely; } ]"));
 refsFile('Gen.js', model('Gen', "  javaImports: [ 'test.refs.Base' ],\n  methods: [\n    function build(cls) {\n      cls.methods.push(foam.java.Method.create({ name: 'x', args: 'Base b',\n        body: `b.doIt();` }));\n      cls.extras.push(foam.java.Code.create({\n        data: `void y(Base z) { z.doIt(); }` }));\n    }\n  ]"));
 refsFile('Outer.js', model('Outer', "  classes: [\n    { name: 'Inner', methods: [ function run() { test.refs.Base.create().doIt(); } ] }\n  ]"));
 
 fsR.mkdirSync(pathR.join(refsDir, 'test', 'refs'), { recursive: true });
-refsFile('test/refs/Maker.java', 'package test.refs;\npublic class Maker {\n}\n');
-refsFile('test/refs/Made.js', model('Made', "  javaImports: [ 'test.refs.Maker' ],\n  methods: [\n    { name: 'go', javaCode: `new Maker().make().doIt();` }\n  ]"));
+refsFile('test/refs/Maker.java', 'package test.refs;\npublic class Maker {\n  void stir() {}\n}\n');
+refsFile('test/refs/Made.js', model('Made', "  javaImports: [ 'test.refs.Maker' ],\n  methods: [\n    { name: 'go', javaCode: `new Maker().make().doIt();` },\n    { name: 'mix', javaCode: `new Maker().stir();` }\n  ]"));
 
 var refsPom = refsFile('pom.js', "foam.POM({\n  name: 'refs',\n  files: [ " +
-  [ 'Base', 'Sub', 'Over', 'Unrelated', 'User', 'Server', 'Short', 'Number', 'Elsewhere', 'Imports', 'Exports', 'Lone', 'Gen', 'Outer', 'test/refs/Made' ].map(function(n) { return "{ name: '" + n + "', flags: 'js' }"; }).join(', ') + " ],\n  javaFiles: [ { name: 'test/refs/Maker' } ]\n});\n");
+  [ 'Base', 'Sub', 'Over', 'Unrelated', 'User', 'Server', 'Short', 'Number', 'Elsewhere', 'Imports', 'Exports', 'Lone', 'Gen', 'Outer', 'Forms', 'Whole', 'Nest', 'LangType', 'test/refs/Made' ].map(function(n) { return "{ name: '" + n + "', flags: 'js' }"; }).join(', ') + " ],\n  javaFiles: [ { name: 'test/refs/Maker' } ]\n});\n");
 
 var refsOf = function(symbol, context) {
   var handler = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: cache });
@@ -116,6 +120,11 @@ module.exports.done = (async function() {
     var strings = placesOf(await refsOf({ id: 'foam.lang.String' }, { includeDeclaration: false }));
     test(strings.indexOf(lineOf('Number.js', "javaType: 'String'")) === -1, "references: String of javaType: is Java's");
 
+    var forms = [ "args: [ 'Base c'", "List<Base> d", "ArrayList<Base>", "javaThrows: [ 'Base' ]" ].map(function(n) { return lineOf('Forms.js', n); })
+      .concat(lineOf('Whole.js', "type: 'Base'"), lineOf('Nest.js', "of: 'Base'"));
+    test(! lines(base, forms), 'references: args: as a list, generics, javaThrows, a whole-package import and an inner class name a class (missing ' + lines(base, forms) + ')');
+    test(strings.indexOf('LangType.js:' + lineOf('LangType.js', "type: 'String'").split(':')[1]) === -1, "references: String of type: is Java's in foam.lang too");
+
     var uses = placesOf(await refsOf({ id: 'test.refs.Base', member: 'doIt' }));
     test(uses.indexOf(lineOf('Exports.js', "'doIt as go'")) !== -1, 'references: a name in exports: is a use');
     test(uses.indexOf(lineOf('Over.js', 'function doIt')) !== -1 && ! uses.some(function(p) { return p.indexOf('Unrelated.js') === 0; }),
@@ -155,6 +164,32 @@ module.exports.done = (async function() {
     test(from('test.refs.Outer.Inner') === lineOf('Outer.js', 'function run'),
       'call hierarchy: a caller in an inner class is where the call is (got ' + from('test.refs.Outer.Inner') + ')');
 
+    var stirs = await calls.incomingCalls({ data: { classId: 'test.refs.Maker', memberName: 'stir' } });
+    test(stirs.length === 1 && stirs[0].from.name === 'mix', 'call hierarchy: the callers of a method only a .java file has (got ' + stirs.map(function(c) { return c.from.name; }).join() + ')');
+    var made = fsR.readFileSync(pathR.join(refsDir, 'test/refs/Made.js'), 'utf8').split('\n'), stirLine = made.findIndex(function(l) { return l.indexOf('stir') !== -1; });
+    var onStir = await openRefs.handle(made.join('\n'), { line: stirLine, character: made[stirLine].indexOf('stir') + 1 }, 'file://' + pathR.join(refsDir, 'test/refs/Made.js'), {});
+    test(placesOf(onStir).indexOf(lineOf('test/refs/Made.js', 'stir').replace('test/refs/', '')) !== -1, 'references: asked at a method only a .java file has (got ' + placesOf(onStir).join(' ') + ')');
+    var user = calls.itemFor_('foam.core.auth.User', 'authorizeOnDelete');
+    test(/authorizeOnDelete/.test(fsR.readFileSync(user.uri.slice(7), 'utf8').split('\n')[user.selectionRange.start.line]),
+      'call hierarchy: a method of a loaded class is at its own line (got ' + ( user.selectionRange.start.line + 1 ) + ')');
+
+    // Outside git, with as many listed files as a project has: git ends before it reads them.
+    var noGit = fsR.realpathSync(fsR.mkdtempSync(pathR.join(require('os').tmpdir(), 'foam-lsp-nogit-'))), broken = [];
+    var onError = function(e) { broken.push(e.code); };
+    process.prependListener('uncaughtException', onError);
+    try {
+      fsR.writeFileSync(pathR.join(noGit, 'a.js'), 'x.walrus();\n');
+      var many = foam.parse.lsp.References.create({ index: index });
+      many.roots = [ noGit ];
+      many.listed_ = function() { return Array.from({ length: 4000 }, function(_, i) { return pathR.join(noGit, 'a_file_with_a_long_name_that_a_pom_lists_' + i + '.js'); }); };
+      var outside = await many.find({ id: 'test.refs.Base', member: 'walrus' });
+      await new Promise(function(r) { setTimeout(r, 100); });
+      test(! broken.length && outside.unsure.length === 1, 'references: a project outside git is searched, and nothing breaks (got ' + outside.unsure.length + ' ' + broken.join() + ')');
+    } finally {
+      process.removeListener('uncaughtException', onError);
+      fsR.rmSync(noGit, { recursive: true, force: true });
+    }
+
     // git does not search a submodule from the folder around it, nor a file it ignores.
     var outer = fsR.realpathSync(fsR.mkdtempSync(pathR.join(require('os').tmpdir(), 'foam-lsp-sub-')));
     try {
@@ -179,8 +214,25 @@ module.exports.done = (async function() {
       await within(words.prepare(sub));
       var asked2 = await inSub();
       test(asked1 === 'inside.js' && asked2 === 'inside.js', 'candidates: a submodule is searched (got ' + asked1 + ' / ' + asked2 + ')');
-      var hidden = await words.ignored([ outer ], [ pathR.join(sub, 'hidden.js'), pathR.join(sub, 'inside.js'), pathR.join(outer, 'gone.js') ]);
-      test(hidden.join() === pathR.join(sub, 'hidden.js'), 'candidates: the listed files git ignores (got ' + hidden.join() + ')');
+      var listed = [ pathR.join(sub, 'hidden.js'), pathR.join(sub, 'plain.js'), pathR.join(__dirname, 'mcp.js') ];
+      fsR.writeFileSync(pathR.join(sub, 'plain.js'), 'a.heron();\n');
+      var hidden = async function() { return ( await words.find([ outer ], [ 'walrus' ], listed) ).map(function(f) { return pathR.basename(f); }).join(' '); };
+      var hidden1 = await hidden();
+      fsR.writeFileSync(pathR.join(sub, '.gitignore'), 'hidden.js\nplain.js\n');
+      var hidden2 = await hidden();
+      test(hidden1 === 'hidden.js inside.js' && hidden2 === 'hidden.js inside.js plain.js',
+        'candidates: the listed files git ignores, as .gitignore is now (got ' + hidden1 + ' / ' + hidden2 + ')');
+
+      // A listing that failed once is asked for again.
+      var cpS = require('child_process'), runS = cpS.execFile, loggedS = console.error;
+      var copy = pathR.join(outer, 'copy');
+      cpS.execFileSync('cp', [ '-R', outer + '/.git', outer + '/sub', fsR.mkdirSync(copy, { recursive: true }) ]);
+      cpS.execFile = function(cmd, args, opts, done) { return args[3] === '-s' ? setImmediate(done, { code: 1 }, '') : runS.apply(cpS, arguments); };
+      console.error = function() {};
+      var inCopy = async function() { return ( await words.find([ copy ], [ 'walrus' ]) ).map(function(f) { return pathR.basename(f); }).join(); };
+      try { await inCopy(); } finally { cpS.execFile = runS; console.error = loggedS; }
+      var retried = await inCopy();
+      test(retried === 'inside.js', 'candidates: a failed list of submodules is not kept (got ' + retried + ')');
 
       var listing = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: cache }).references;
       listing.roots = [ outer ];

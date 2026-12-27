@@ -496,6 +496,13 @@ module.exports.done = (async function() {
   test(!! made.result && /\/Parser\.js$/.test(made.result[0].uri), 'a class that proxy: true makes is defined where its source is, got: ' + JSON.stringify(made.result));
   var detach = await request('foam/byName', { name: 'foam.core.partition.PartitionedDAO.DetachableSink', op: 'typeHierarchy' });
   test(!! detach.result && detach.result.supertypes.length > 0, 'a member class can be asked for, got: ' + JSON.stringify(detach.result));
+  // toArray is in SimpleQueryParser.java only; AScriptParser inherits it.
+  var uses = async function(cls) {
+    var r = ( await request('foam/byName', { name: cls + '.toArray', op: 'references' }) ).result;
+    return r && r.locations.map(function(l) { return l.uri.split('/').pop() + ':' + l.range.start.line; }).join();
+  };
+  var own = await uses('foam.parse.SimpleQueryParser'), inherited = await uses('foam.ascript.AScriptParser');
+  test(/^SimpleQueryParser\.java:/.test(own) && inherited === own, 'foam/byName references of a method only a .java file has are its uses, also asked of a subclass (got ' + own + ' / ' + inherited + ')');
   var deeper = await request('foam/byName', { name: 'foam.lang.ContextAwareSupport', op: 'typeHierarchy' });
   test(!! deeper.result && deeper.result.subtypes.length > 0,
     'a java class that a hierarchy lists can be asked in turn, got: ' + JSON.stringify(deeper.result));

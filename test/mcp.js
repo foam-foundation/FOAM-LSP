@@ -275,8 +275,14 @@ var lintSyncDone = Promise.resolve();
     return client.syncFiles([ 'file://' + syncTmp ]);
   }).then(function() {
     test(sent.length === 0, 'syncFiles: an unchanged open file sends nothing');
+    // It is there and cannot be read: a folder stands in its place.
+    require('fs').unlinkSync(syncTmp);
+    require('fs').mkdirSync(syncTmp);
+    return client.syncFiles([]);
+  }).then(function() {
+    test(sent.join() === 'textDocument/didClose', 'syncFiles: a file that cannot be read any more is closed (got ' + sent.join() + ')');
   }).catch(function(e) { test(false, 'syncFiles test threw: ' + e.message); })
-    .then(function() { require('fs').unlinkSync(syncTmp); });
+    .then(function() { require('fs').rmSync(syncTmp, { recursive: true, force: true }); });
   lintSyncDone = Promise.all([ lintSyncDone, syncDone ]);
 }
 
@@ -886,12 +892,7 @@ foam.CLASS({
   }).then(function() {
     test(seen[1] === 'sync', 'foam_call_hierarchy: open documents are brought up to date first (got ' + seen.join() + ')');
   }, function(e) { test(false, 'open documents test threw: ' + e.message); });
-  var noteStub = { syncFiles: async function() {}, request: async function() { return { note: 'class references follow', locations: [
-    { uri: 'file://' + ROOT + '/a.js', range: { start: { line: 1, character: 0 }, end: { line: 1, character: 0 } } } ] }; } };
-  var noteDone = mcp.callTool(noteStub, ROOT, 'foam_references', { symbol: 'a.B.c' })
-    .then(function(out) { test(/^class references follow\na\.js:/.test(out), 'foam_references: the note comes first: ' + out); },
-          function(e) { test(false, 'foam_references note threw: ' + e.message); });
-  lintSyncDone = Promise.all([ lintSyncDone, noteDone, staleDone ]);
+  lintSyncDone = Promise.all([ lintSyncDone, staleDone ]);
 }
 
 module.exports = { done: lintSyncDone };

@@ -139,8 +139,6 @@ function posOf(range) {
 var UNSURE_LISTED = 40;
 
 function shapeLocations(res, projectRoot) {
-  // { note, locations }: an answer to another question than the one asked.
-  if ( res && res.note ) return res.note + '\n' + shapeLocations(Object.assign({}, res, { note: null }), projectRoot);
   // { locations, unsure }: an agent must know what may be missing.
   if ( res && res.locations ) {
     var sure = shapeLocations(res.locations, projectRoot);
@@ -637,18 +635,19 @@ class FoamLSPClient {
   async ensureOpen(uri) {
     await this.whenReady();
     const fsPath = uriToPath(uri);
-    let st;
-    try { st = fs.statSync(fsPath); }
-    catch (e) {
-      // File gone from disk (deleted, or branch switched away): close our
-      // copy so the server drops its document and a later recreate starts
-      // from a clean didOpen.
+    // File gone from disk (deleted, or branch switched away) or unreadable: close our
+    // copy so the server drops its old text and a later recreate starts
+    // from a clean didOpen.
+    const gone = (e) => {
       if ( this.openedUris.has(uri) ) {
         this.openedUris.delete(uri);
         this._notify('textDocument/didClose', { textDocument: { uri: uri } });
       }
-      throw new Error('file not found: ' + fsPath);
-    }
+      return new Error(e.code === 'ENOENT' ? 'file not found: ' + fsPath : 'cannot read ' + fsPath + ': ' + e.message);
+    };
+    let st;
+    try { st = fs.statSync(fsPath); }
+    catch (e) { throw gone(e); }
 
     const entry = this.openedUris.get(uri);
     if ( entry && entry.mtimeMs === st.mtimeMs ) return;
@@ -662,7 +661,7 @@ class FoamLSPClient {
 
     let text;
     try { text = fs.readFileSync(fsPath, 'utf8'); }
-    catch (e) { throw new Error('file not found: ' + fsPath); }
+    catch (e) { throw gone(e); }
 
     if ( ! entry ) {
       this._notify('textDocument/didOpen', {
@@ -1158,8 +1157,9 @@ function main() {
             'hierarchy, implementation, symbol search), with no call hierarchy or permissions. ' +
             'foam_references also skips journals over 2 MB. Grep those. ' +
             'Name-addressable: symbol: "DetailView", a class id, or ' +
-            '"Class.member". First call boots the LSP (~10-15s). Index reflects the ' +
-            'checkout, not uncommitted edits — read changed files directly.'
+            '"Class.member". First call boots the LSP (~10-15s). ' +
+            'foam_references and foam_call_hierarchy read the files as they are on disk; the other ' +
+            'answers reflect the checkout, not uncommitted edits — read changed files directly.'
         });
         return;
       }

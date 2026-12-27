@@ -114,7 +114,7 @@ foam.CLASS({
     function symbolAt_(text, position, opt_uri) {
       /** The { id, member } the cursor is on, or null. */
       var at = this.resolver.at(text, position, opt_uri);
-      if ( at && at.id && at.member && this.isMember(at.id, at.member) ) return { id: at.id, member: at.member };
+      if ( at && at.id && at.member && ( at.sure || this.isMember(at.id, at.member) ) ) return { id: at.id, member: at.member };
       if ( at && at.id && ! at.member && ! at.local && ! at.rules ) return { id: at.id };
       var word = this.analyzer.getDottedWordAtPosition(text, position);
       var classId = word && this.resolveClassAtCursor_(text, position, word, opt_uri);

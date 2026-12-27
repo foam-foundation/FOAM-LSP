@@ -23,7 +23,9 @@ foam.CLASS({
     // Lists of member names of the class that holds them.
     NAME_LISTS: [ 'tableColumns', 'searchColumns', 'ids', 'exports' ],
     // Keys of a model whose strings may name a class by its short name.
-    CLASS_KEYS: [ 'class', 'extends', 'of', 'type', 'javaType', 'implements', 'mixins', 'refines', 'javaExtends', 'javaImplements' ]
+    CLASS_KEYS: [ 'class', 'extends', 'of', 'type', 'javaType', 'implements', 'mixins', 'refines', 'requires', 'javaExtends', 'javaImplements', 'javaThrows' ],
+    // Those a Java type is written in, where String and its like are Java's own.
+    JAVA_KEYS: [ 'type', 'javaType', 'javaExtends', 'javaImplements', 'javaThrows' ]
   },
 
   properties: [
@@ -202,10 +204,15 @@ foam.CLASS({
         var id = has(name.slice(name.lastIndexOf('.') + 1)) && self.shortClass_(name, path, typeKey);
         if ( id ) out.push({ start: start, end: end === undefined ? start + name.length : end, symbol: { id: id }, role: 'ref', sure: true });
       };
-      if ( key === 'args' && prop === parent ) {
-        // 'Context x, FObject obj'
-        var raw = this.last_.text.slice(node.start + 1, node.end - 1), types = /(?:^|,)\s*([\w$.]+)/g, m;
-        while ( ( m = types.exec(raw) ) ) add(m[1], node.start + 1 + m.index + m[0].length - m[1].length, undefined, 'type');
+      var generic = this.JAVA_KEYS.indexOf(key) !== -1 && node.value.indexOf('<') !== -1;
+      if ( key === 'args' || generic ) {
+        // 'Context x, List<FObject> objs': all but the names, which end an argument.
+        var raw = this.last_.text.slice(node.start + 1, node.end - 1), words = /[\w$.]+|[<>]/g, depth = 0, m;
+        while ( ( m = words.exec(raw) ) ) {
+          if ( m[0] === '<' ) depth++;
+          else if ( m[0] === '>' ) depth--;
+          else if ( generic || depth || ! /^\s*(,|$)/.test(raw.slice(words.lastIndex)) ) add(m[0], node.start + 1 + m.index, undefined, 'type');
+        }
       } else if ( this.CLASS_KEYS.indexOf(key) !== -1 && node.value.indexOf('.') === -1 ) {
         // The row covers the quotes.
         add(node.value, node.start, node.end - ( node.value.length - node.value.replace(/(\[\])+$/, '').length ), key);
@@ -217,19 +224,24 @@ foam.CLASS({
       /** The class a short name means where it is written, or null. */
       if ( name.indexOf('.') !== -1 ) return this.world.classId(name);
       if ( key === 'class' ) return this.world.classId(name) || this.world.classId('foam.lang.' + name);
-      var at = this.modelAt_(path);
-      var model = at && this.last_.models.find(function(m) { return m.node.start === at.node.start; });
-      if ( model ) {
-        var required = model.members.get(name);
+      // In a Java type, String and its like are Java's own unless imported.
+      var jdk = this.JAVA_KEYS.indexOf(key) !== -1 && foam.parse.lsp.JavaBinder.JDK_NAMES.indexOf(name) !== -1;
+      // An inner class sees what the class around it does.
+      for ( var p = path, at ; ( at = this.modelAt_(p) ) ; p = path.slice(0, at.depth) ) {
+        var model = this.last_.models.find(function(m) { return m.node.start === at.node.start; });
+        var required = model.members.get(name), imports = model.javaImports || [];
         var written = required && required.kind === 'requires' ? required.target :
-          ( model.javaImports || [] ).find(function(i) { return i.endsWith('.' + name); });
+          imports.find(function(i) { return i.endsWith('.' + name); });
         if ( written ) return this.world.classId(written);
-        var near = this.world.classId(at.id.slice(0, at.id.lastIndexOf('.') + 1) + name);
-        if ( near ) return near;
+        if ( jdk ) continue;
+        var pkgs = [ at.id, at.id.slice(0, Math.max(0, at.id.lastIndexOf('.'))) ]
+          .concat(imports.filter(function(i) { return /^[\w.]+\.\*$/.test(i); }).map(function(i) { return i.slice(0, -2); }));
+        for ( var i = 0 ; i < pkgs.length ; i++ ) {
+          var id = this.world.classId(pkgs[i] ? pkgs[i] + '.' + name : name);
+          if ( id ) return id;
+        }
       }
-      // In a Java type, String and its like are Java's own.
-      if ( ( key === 'type' || key === 'javaType' ) && foam.parse.lsp.JavaBinder.JDK_NAMES.indexOf(name) !== -1 ) return null;
-      return this.world.classId('foam.lang.' + name);
+      return jdk ? null : this.world.classId('foam.lang.' + name);
     },
 
     function filled_(path) {

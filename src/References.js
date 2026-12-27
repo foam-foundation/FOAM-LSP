@@ -69,11 +69,8 @@ foam.CLASS({
       var self = this, open = this.openTexts();
       var target = this.withOpen_(open, function() { return self.target_(symbol); });
       var out = { rows: [], unsure: [] };
-      var files = await require('../lib/candidates').find(this.roots, target.words);
-      var candidates = require('../lib/candidates');
-      var ignored = await candidates.ignored(this.roots, this.listed_());
-      var more = ignored.concat(Array.from(open.keys()).filter(function(p) { return /\.(js|java)$/.test(p); }));
-      more.forEach(function(p) { if ( files.indexOf(p) === -1 ) files.push(p); });
+      var files = await require('../lib/candidates').find(this.roots, target.words, this.listed_());
+      open.forEach(function(text, p) { if ( /\.(js|java)$/.test(p) && files.indexOf(p) === -1 ) files.push(p); });
       var wanted = new Set(target.words);
       var texts = await this.readAll_(files, open);
       await this.sliced_(files, function(path) {
@@ -92,9 +89,9 @@ foam.CLASS({
 
     function withOpen_(open, fn) {
       /** `fn` with the classes read from the editor's text where a file is open. */
-      var world = this.binder.world;
+      var world = this.binder.world, before = world.openFiles;
       world.openFiles = open;
-      try { return fn(); } finally { world.openFiles = null; }
+      try { return fn(); } finally { world.openFiles = before; }
     },
 
     function listed_() {
@@ -154,6 +151,8 @@ foam.CLASS({
         if ( key.name !== target.member || ! this.means_(key.owner, target.owner) ) return doubt === 'one of several classes' ? doubt : false;
         return doubt === null || doubt;
       }
+      // A hand-written Java class has no members the World reads: the binder's word is all there is.
+      if ( doubt === null && s.id === target.owner && name === target.member ) return true;
       return doubt === 'class not loaded' && target.wanted.has(name) && doubt;
     },
 
@@ -178,7 +177,7 @@ foam.CLASS({
       var short = id.slice(id.lastIndexOf('.') + 1);
       if ( ! symbol.member ) return { id: id, short: short, words: [ short ], wanted: new Set([ short ]) };
       this.binder.world.opened = null;
-      var key = this.key_(id, symbol.member) || { owner: id, name: symbol.member };
+      var key = this.key_(id, symbol.member) || { owner: this.javaOwner_(id, symbol.member), name: symbol.member };
       var name = key.name, words = [ name ];
       var cap = name.charAt(0).toUpperCase() + name.slice(1);
       // What Java and mlang write for a property.
@@ -187,6 +186,14 @@ foam.CLASS({
       [ 'get', 'set', 'is', 'has', 'clear' ].forEach(function(p) { words.push(p + cap); });
       words.push(name + '_');
       return { id: id, member: name, owner: key.owner, short: short, words: words, wanted: new Set(words) };
+    },
+
+    function javaOwner_(id, name) {
+      /** The class whose .java file has a method that no model declares; the class itself when none does. */
+      var index = this.index;
+      return index.getInheritanceChain(id).find(function(c) {
+        return index.scanJavaFile_(c).some(function(m) { return m.name === name; });
+      }) || id;
     },
 
     function declarations_(target) {

@@ -110,19 +110,14 @@ foam.CLASS({
 
     function memberPlace_(classId, memberName, open) {
       var refs = this.references, world = refs.binder.world;
-      // An open file says where the member is now.
       world.opened = null;
-      var held = refs.withOpen_(open, function() {
-        var m = world.member(classId, memberName);
-        return m.state === 'yes' && world.openText_(m.file.path) !== undefined &&
-          { uri: 'file://' + m.file.path, line: m.line, character: m.column };
-      });
-      if ( held ) return held;
-      var info = this.index.symbolInfo_(classId, memberName);
-      if ( info ) return info;
-      // A class neither loaded nor declared here: its files still say where the member is.
-      var m = this.index.getWorld().member(classId, memberName);
+      var m    = refs.withOpen_(open, function() { return world.member(classId, memberName); });
+      var held = m.state === 'yes' && refs.withOpen_(open, function() { return world.openText_(m.file.path); }) !== undefined;
+      var info = ! held && this.index.symbolInfo_(classId, memberName);
+      // The index answers with the class's own line where it does not find the member's.
+      if ( info && info.line !== this.index.getClassLine(classId) ) return info;
       if ( m.state === 'yes' ) return { uri: 'file://' + m.file.path, line: m.line, character: m.column };
+      if ( info ) return info;
       return this.index.getSymbolPosition(classId, memberName, this.SYMBOL_KIND_METHOD);
     },
 

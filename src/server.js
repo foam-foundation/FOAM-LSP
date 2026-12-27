@@ -357,17 +357,7 @@ function start(opts) {
         return hoverHandler.buildClassHover(classId);
       }
       case 'references': {
-        // A member answers with where it is used; a name that is no member of the class
-        // answers with the class's references and says so.
-        var context = { includeDeclaration: false, unsure: true };
-        if ( ! info.memberName ) return referencesHandler.referencesFor({ id: classId }, context);
-        if ( referencesHandler.isMember(classId, info.memberName) ) {
-          return referencesHandler.referencesFor({ id: classId, member: info.memberName }, context);
-        }
-        return referencesHandler.referencesFor({ id: classId }, context).then(function(found) {
-          found.note = info.memberName + ' is not a member of ' + classId + ', so these are the references of the class.';
-          return found;
-        });
+        return referencesHandler.referencesFor({ id: classId, member: info.memberName }, { includeDeclaration: false, unsure: true });
       }
       case 'typeDefinition': {
         // Distinct from 'definition': for a property member, jump to the
