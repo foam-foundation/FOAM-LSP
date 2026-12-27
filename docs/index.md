@@ -79,7 +79,7 @@ build: FOAM keeps none. Such a class stays listed under its parent
 refinement no table holds (two share one id) and for a class refused before the
 index looked. `foam.lang`, the LSP's own classes and what they extend are never
 rebuilt (`lspRuns_`), since the server runs on them. A saved one is registered
-again by itself, and the old one stays when the new one does not build
+again with its refinements but without its subclasses, and the old one stays when the new one does not build
 (`replaceRunning_`). The classes `foam.boot` makes (`isBootClass_`: `FObject`,
 `Property`, `Model` ...) are left alone, since a second one breaks every class
 made after it: their edit shows after a restart. A save of `foam.u2.View`

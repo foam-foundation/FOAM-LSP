@@ -1219,6 +1219,19 @@ section('FoamIndex — a save rebuilds what was built from the saved classes');
     test(foam.lookup('foam.lang.Currency').getAxiomByName('LSP_NEW') && foam.lang.Currency === foam.lookup('foam.lang.Currency') && foam.lookup('foam.lang.Currency') !== currency,
       'and once it builds the new one answers');
     saveLang('Currency');
+
+    // FOAM registered String before it made the context the LSP looks in, which only inherits it.
+    var string = foam.lang.String, listening = function() {
+      for ( var n = 0, at = foam.lang.Property.pubsub_.private_.listeners.children.installAxiom.next ; at ; at = at.next ) n++;
+      return n;
+    };
+    var many = function() { return foam.lang.String.getAxiomsByClass(foam.lang.Property).map(function(a) { return a.name; }).sort().join(); };
+    var before = listening(), all = many();
+    saveLang('types', function(t) { return t.replace("name: 'String',", "name: 'String', implements: [ 'lsp.rebuild.Typo' ],"); });
+    test(foam.lang.String === string && listening() === before, 'String saved with a typo stays, and still hears of its parent (' + before + ', got ' + listening() + ')');
+    saveLang('types');
+    test(foam.lang.String !== string && many() === all, 'saved whole it is a new class, with the refinements of other files');
+    test(listening() === before, 'and the parent forgets the class it replaced (' + before + ', got ' + listening() + ')');
     save('AfterImport', model('AfterImport', "imports: [ 'user?' ], properties: [ { class: 'String', name: 'x', value: 'v' } ]"));
     test(foam.lookup('lsp.rebuild.AfterImport').create().x === 'v', 'a class with imports saved after them still works');
   } finally {

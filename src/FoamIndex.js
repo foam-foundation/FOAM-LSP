@@ -3214,9 +3214,10 @@ foam.CLASS({
       return out;
     },
 
-    function registerAgain_(m) {
+    function registerAgain_(m, opt_out) {
       /**
-       * foam.CLASS / ENUM / INTERFACE for a model whose id may be registered already.
+       * foam.CLASS / ENUM / INTERFACE for a model whose id may be registered already, unless
+       * opt_out says the caller took the old class out.
        * True if that took out inner classes, which are back once the class is built.
        */
       var had = false;
@@ -3225,7 +3226,7 @@ foam.CLASS({
       if ( ! this.registeredModels_[m.id] ) this.registeredModels_[m.id] = m;
       delete foam.USED[m.id];
       // FOAM asserts on a second registration of an id.
-      if ( ! m.refines ) had = this.dropClass_(m.id);
+      if ( ! m.refines && ! opt_out ) had = this.dropClass_(m.id);
       try {
         // A custom type (foam.FSM) must go through its own function, which builds the class.
         ( foam[m.type_] || foam.CLASS )(m);
@@ -3294,7 +3295,7 @@ foam.CLASS({
 
     function replaceRunning_(m) {
       /**
-       * registerAgain_ for a class the LSP runs on, or a refinement of one. When the new one
+       * registerAgain_ for a class the LSP runs on, with its refinements, or for a refinement of one. When the new one
        * does not build (a typo, or foam.lang.Import, which FOAM needs to build it), the old one
        * stays: without it nothing else builds.
        */
@@ -3311,8 +3312,18 @@ foam.CLASS({
         filter(function(a) { return a.cls_ && a.cls_.id === 'foam.lang.InnerClass'; }).
         map(function(a) { return m.id + '.' + a.name; })).
         forEach(function(k) { if ( k in cache ) held[k] = cache[k]; delete cache[k]; });
-      this.registerAgain_(m);
-      if ( this.build_(m.id) ) { this.unrelay_(old); return; }
+      this.registerAgain_(m, true);
+      if ( this.build_(m.id) ) {
+        this.unrelay_(old);
+        var only = {}, self = this;
+        only[m.id] = true;
+        this.refinementsOf_(only, this.latestModels_()).forEach(function(r) {
+          var order = r.order;
+          self.registerAgain_(r);
+          if ( order !== Infinity ) r.order = order;
+        });
+        return;
+      }
       Object.assign(cache, held);
       Object.defineProperty(pkg, m.name, slot);
       foam.USED[m.id] = used;
