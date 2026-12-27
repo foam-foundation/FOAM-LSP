@@ -497,8 +497,8 @@ module.exports.done = (async function() {
   var unloadedCalls = await request('foam/byName', { name: 'foam.core.test.Test.passed', op: 'callHierarchy' });
   test(!! unloadedCalls.result && /not loaded/.test(unloadedCalls.result.unresolved), 'call hierarchy says it is not loaded, got: ' + JSON.stringify(unloadedCalls.result));
   var unloadedRefs = await request('foam/byName', { name: 'foam.core.test.Test.passed', op: 'references' });
-  test(!! unloadedRefs.result && /is not loaded in this server, so uses of passed are not searched/.test(unloadedRefs.result.note),
-    'references of its member say the uses are not searched, got: ' + JSON.stringify(unloadedRefs.result && unloadedRefs.result.note));
+  var passedIn = ( unloadedRefs.result && unloadedRefs.result.locations || [] ).map(function(l) { return l.uri.split('/').pop(); });
+  test(passedIn.indexOf('Test.js') !== -1 && passedIn.length > 1, 'and the uses of its member, from the files, got: ' + JSON.stringify(unloadedRefs.result).slice(0, 300));
   var refinement = 'foam.layout.PropertySectionRefine';
   var refDef = await request('foam/byName', { name: refinement, op: 'definition' });
   test(!! refDef.result && refDef.result.length === 1, 'a refinement has its definition, got: ' + JSON.stringify(refDef.result));
