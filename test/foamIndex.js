@@ -1316,6 +1316,10 @@ section('FoamIndex — a save next to a class that does not build, inner classes
     test(index.hasClassesFrom(file('CR')), 'the index knows the file holds classes');
     save('CR', refine('CR', 'C', "'refined' 'typo'") + model('C', "properties: [ 'id', 'moved' ]"));
     test(has('C', 'moved') && has('C', 'refined'), 'the same when the class it refines is saved in the same file');
+    save('CR', refine('CR', 'C', "'refined'") + 'nope();\n' + model('D', "properties: [ 'd' ]"));
+    test(has('C', 'refined') && has('D', 'd'), 'a line that throws keeps the classes after it');
+    save('CR', refine('CR', 'C', "{ name: 'refined', value: NOPE.x }") + model('D', "properties: [ 'd' ]"));
+    test(has('C', 'refined') && has('D', 'd'), 'a name nothing defines in a class keeps that class and those after it');
     save('CR', refine('CR', 'C', "'refined'") + model('D', "properties: [ 'd' ]"));
     save('C', model('C', "properties: [ 'id' ]"));
     save('CR', '// all commented out');

@@ -230,7 +230,7 @@ foam.CLASS({
       }
 
       // Imports — model-first (preserves shape), text fallback
-      // Imports list (model.imports when available, mid-edit regex fallback otherwise).
+      // Imports list (the innermost model's, else those of the model around the line).
       var importNames = innerList ? innerList('imports').map(function(a) { return a.name; }) :
         this.cache.resolveImports(opt_uri, text, position.line);
       for ( var i = 0 ; i < importNames.length ; i++ ) {

@@ -1032,8 +1032,8 @@ foam.CLASS({
 
     function getRelationshipProperty(rel, side) {
       /** What a foam.RELATIONSHIP's `sourceProperty` / `targetProperty`
-       *  object (side 'source' / 'target') becomes, for `rel`, the raw model
-       *  FileModelCache captured: { hostClassId, propertyClassId }, or null
+       *  object (side 'source' / 'target') becomes, for `rel`, the model
+       *  FileModelCache read from the file: { hostClassId, propertyClassId }, or null
        *  when `rel` is not a relationship. The host is the class the property
        *  is installed on, so code inside the object runs on it. The property
        *  class decides which axiom keys the object accepts:
@@ -2003,8 +2003,8 @@ foam.CLASS({
     },
 
     function getClassLine(classId) {
-      /** 0-based line of a class's foam.CLASS/ENUM/INTERFACE call, captured
-       *  from FileModelCache sourceLine_ at index-build time. 0 if unknown. */
+      /** 0-based line of a class's foam.CLASS/ENUM/INTERFACE call, from the
+       *  file index. 0 if unknown. */
       if ( ! this.fileIndex_ ) this.buildFileIndex();
       var entry = this.fileIndex_[classId];
       if ( entry ) return entry.line || 0;
@@ -2321,7 +2321,7 @@ foam.CLASS({
     },
 
     function relationshipFiles(id) {
-      /** The files that may declare the relationship: its id adds the forward name to the name an eval gives it. */
+      /** The files that may declare the relationship of this id: what is read from a file can lack the forward name. */
       var files = this.relationshipFiles_ || {};
       return Object.keys(files).filter(function(f) {
         return files[f].some(function(own) { return own === id || id.indexOf(own.replace(/Relationship$/, '')) === 0; });
@@ -2540,7 +2540,7 @@ foam.CLASS({
        * 2. Properties from implements: interfaces (e.g., CreatedByAware)
        * 3. Properties from the refines: target class
        *
-       * fileText: the raw file text — used via eval-intercept to read the
+       * fileText: the raw file text, whose syntax tree gives the
        * model's own implements and refines arrays directly. Falls back to
        * runtime-only when fileText isn't provided.
        */
@@ -2947,6 +2947,8 @@ foam.CLASS({
       var run = function(code) { with ( context ) { eval(code); } };
       try { run(text); }
       catch ( e ) {
+        // A reader must not take a class missing from them as removed.
+        models.partial = true;
         // A syntax error stops all of it; a later error leaves what ran before.
         if ( e instanceof SyntaxError && ! models.length ) {
           var tree = require('../lib/read/tree').parse(text).tree;
@@ -2954,8 +2956,6 @@ foam.CLASS({
             try { run(text.slice(c.node.start, c.node.end)); }
             catch ( e2 ) { require('./logError').logLspError('reindex: a block of a broken file', e2); }
           });
-          // A reader must not take a class missing from them as removed.
-          models.partial = true;
         }
       }
       // The functions run later and look names up here: emptied, they find the real foam,

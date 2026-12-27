@@ -877,7 +877,7 @@ foam.CLASS({
     function liveMember_(id, name, call) {
       /**
        * A member only the loaded class has, as one of a class that proxy: made, with a type to
-       * go on from but no written place, or one a relationship made, written there.
+       * go on from but no written place.
        */
       var cls = this.index.classExists(id) && this.index.getClass(id);
       if ( ! cls ) return null;
@@ -887,36 +887,9 @@ foam.CLASS({
       for ( var i = 0 ; i < names.length && ! axiom ; i++ ) axiom = cls.getAxiomByName(names[i]);
       var kind = axiom && ( foam.lang.Property.isInstance(axiom) ? 'properties' : foam.lang.Method.isInstance(axiom) && 'methods' );
       if ( ! kind ) return null;
-      var place = kind === 'properties' ? this.relationshipPlace_(cls, axiom) : null;
-      var verb = kind === 'properties' && accessor ? accessor[1] : 'get';
-      if ( verb !== 'get' && ! place ) return null;
+      if ( kind === 'properties' && accessor && accessor[1] !== 'get' ) return null;
       var self = this;
-      var type = verb === 'get' ? function() { return self.memberType_({ name: axiom.name, kind: kind }, id); } :
-        function() { return verb === 'set' ? { id: id, self: true } : { jdk: 'boolean' }; };
-      return { id: id, name: axiom.name, place: place, type: type };
-    },
-
-    function relationshipPlace_(cls, axiom) {
-      /** Where foam.RELATIONSHIP writes the forwardName or inverseName that made this property, or null. */
-      var host = axiom.sourceCls_ && axiom.sourceCls_.id, side, end;
-      var rel = cls.getAxioms().find(function(r) {
-        if ( ! r.cls_ || r.cls_.id !== 'foam.dao.Relationship' ) return false;
-        if ( r.forwardName === axiom.name && r.sourceModel === host ) side = 'forwardName', end = 'sourceModel';
-        else if ( r.inverseName === axiom.name && r.targetModel === host ) side = 'inverseName', end = 'targetModel';
-        return !! side;
-      });
-      if ( ! rel ) return null;
-      var short_ = function(id) { return id.slice(id.lastIndexOf('.') + 1); };
-      // The file index knows a relationship by its two classes alone.
-      var pkg = rel.package || rel.sourceModel.slice(0, rel.sourceModel.lastIndexOf('.'));
-      var path = this.index.getFilePath(pkg + '.' + short_(rel.sourceModel) + short_(rel.targetModel) + 'Relationship');
-      var text = path && this.textOf_({ path: path });
-      if ( ! text ) return null;
-      var decl = require('../lib/read/declarations');
-      var said = function(keys, key) { return keys.get(key) && decl.str(keys.get(key).value); };
-      var found = decl.calls(this.world.readText(text).root).map(function(c) { return c.type === 'RELATIONSHIP' && decl.keys(c.model); })
-        .find(function(keys) { return keys && said(keys, side) === axiom.name && said(keys, end) === host; });
-      return found ? this.place_(path, text, found.get(side).value.start + 1, axiom.name.length) : null;
+      return { id: id, name: axiom.name, place: null, type: function() { return self.memberType_({ name: axiom.name, kind: kind }, id); } };
     },
 
     function thisId_(ctx, i) {
