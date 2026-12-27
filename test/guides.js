@@ -4,8 +4,9 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
-// The guides stay true: the paths, files, tool names, test groups, command flags and feature
-// toggles they name exist, and every tool, entry point and test group is named in one.
+// The guides stay true: the paths, files, headings, tool names and arguments, test groups, command
+// flags, environment variables and feature toggles they name exist, no home folder is written in one,
+// and every tool, entry point and test group is named in one.
 
 var h = require('./_harness');
 var test = h.test, section = h.section;
@@ -78,6 +79,42 @@ files.filter(function(p) { return /^(src|lib|bin|editors\/mcp)\/.*\.js$/.test(p)
 });
 test(! comments.length, 'every page a source comment points at exists — missing: ' + comments.join(', '));
 
+// A heading named beside its page: page.md#anchor, or page.md, "Heading".
+function headings(page) {
+  return ( fs.readFileSync(page, 'utf8').match(/^#+ .+$/gm) || [] ).map(function(h) { return h.replace(/^#+ /, ''); });
+}
+function slug(h) { return h.toLowerCase().replace(/[^\w\- ]/g, '').replace(/ /g, '-'); }
+var badHeadings = [];
+files.filter(function(p) { return guides.indexOf(p) !== -1 || /^(src|lib|bin|editors\/mcp)\/.*\.js$/.test(p); }).forEach(function(p) {
+  // A name may wrap, in a comment too.
+  var t = read(p).replace(/\n\s*(?:\/\/|\*)?\s*/g, ' '), m;
+  var anchor = /\]\(([^)#\s]*)#([\w-]+)\)/g;
+  while ( ( m = anchor.exec(t) ) ) {
+    if ( /^https?:/.test(m[1]) ) continue;
+    var page = path.resolve(ROOT, path.dirname(p), m[1] || path.basename(p));
+    if ( fs.existsSync(page) && headings(page).map(slug).indexOf(m[2]) === -1 ) badHeadings.push(p + ': #' + m[2]);
+  }
+  var named = /([\w./-]+\.md)\)?, "([^"]+)"/g;
+  while ( ( m = named.exec(t) ) ) {
+    var found = [ path.resolve(ROOT, m[1]), path.resolve(ROOT, path.dirname(p), m[1]) ].filter(fs.existsSync)[0];
+    if ( found && headings(found).indexOf(m[2]) === -1 ) badHeadings.push(p + ': "' + m[2] + '" of ' + m[1]);
+  }
+});
+test(! badHeadings.length, 'every heading named beside its page exists — missing: ' + badHeadings.join(', '));
+
+var homes = [];
+guides.forEach(function(g) {
+  ( read(g).match(/\/(?:Users|home)\/(?!you\b)[\w.-]+/g) || [] ).forEach(function(p) { homes.push(g + ': ' + p); });
+});
+test(! homes.length, 'no guide has a home folder of one machine (write /home/you) — found: ' + homes.join(', '));
+
+var code = files.filter(function(p) { return /^(bin|src|lib|editors)\/.*\.(js|ts|sh|el|rs|json)$|^[^/]+\.(sh|js)$/.test(p); })
+  .map(read).join('\n');
+var badVars = ( text.match(/\bFOAM3?_[A-Z0-9_]+/g) || [] ).filter(function(v) {
+  return ! new RegExp('\\b' + v + ( v.endsWith('_') ? '' : '(?![A-Z0-9_])' )).test(code);
+});
+test(! badVars.length, 'every environment variable a guide names is read — unknown: ' + badVars.join(', '));
+
 section('guides — MCP tools, entry points, test groups');
 
 var tools = mcp.toolSchemas().map(function(t) { return t.name; });
@@ -90,6 +127,24 @@ test(! unknownTools.length, 'every foam_ tool a guide names exists — unknown: 
   var absent = tools.filter(function(n) { return read(g).indexOf(n) === -1; });
   test(! absent.length, g + ' names every MCP tool — missing: ' + absent.join(', '));
 });
+
+// Arguments, as a call writes them and as the README's table lists them.
+var args = {};
+mcp.toolSchemas().forEach(function(t) { args[t.name] = Object.keys(t.inputSchema.properties || {}); });
+var badToolArgs = [];
+function toolArg(tool, a) {
+  if ( args[tool] && args[tool].indexOf(a) === -1 ) badToolArgs.push(tool + ' ' + a);
+}
+var call = /\b(foam_\w+) \{([^}]*)\}/g, c;
+while ( ( c = call.exec(text) ) ) {
+  ( c[2].replace(/"[^"]*"/g, '').match(/\w+(?=:)/g) || [] ).forEach(toolArg.bind(null, c[1]));
+}
+read('editors/mcp/README.md').split('\n').forEach(function(row) {
+  var cells = row.split(/(?<!\\)\|/), tool = /^ `(foam_\w+)` $/.exec(cells[1] || '');
+  if ( ! tool ) return;
+  ( cells[2].replace(/\([^()]*\)/g, '').match(/`\w+`/g) || [] ).forEach(function(a) { toolArg(tool[1], a.slice(1, -1)); });
+});
+test(! badToolArgs.length, 'every tool argument a guide names exists — unknown: ' + badToolArgs.join(', '));
 
 var entries = files.filter(function(p) { return /^bin\/.*\.js$/.test(p); });
 var unnamed = entries.filter(function(p) { return text.indexOf(path.basename(p)) === -1; });
