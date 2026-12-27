@@ -507,16 +507,14 @@ foam.CLASS({
     function getProperties(classId) {
       /** Returns property axioms for a class. */
       var cls = this.getClass(classId);
-      // A relationship's id is registered and is no class.
-      if ( ! cls || ! cls.getAxiomsByClass ) return [];
+      if ( ! cls ) return [];
       return cls.getAxiomsByClass(foam.lang.Property);
     },
 
     function getMethods(classId) {
       /** Returns method axioms for a class. */
       var cls = this.getClass(classId);
-      // A relationship's id is registered and is no class.
-      if ( ! cls || ! cls.getAxiomsByClass ) return [];
+      if ( ! cls ) return [];
       return cls.getAxiomsByClass(foam.lang.Method);
     },
 
@@ -589,8 +587,7 @@ foam.CLASS({
     function getActions(classId) {
       /** Returns action axioms for a class. */
       var cls = this.getClass(classId);
-      // A relationship's id is registered and is no class.
-      if ( ! cls || ! cls.getAxiomsByClass ) return [];
+      if ( ! cls ) return [];
       return cls.getAxiomsByClass(foam.lang.Action);
     },
 

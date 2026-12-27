@@ -1391,7 +1391,7 @@ section('Completion — the place in the model');
   test(threw === null, 'names in a relationship do not throw (' + threw + ')');
   var shipped;
   index.getAllClassIds().some(function(id) {
-    var c = index.getClass(id);
+    var c = foam.maybeLookup(id);
     if ( ! c || c.getAxiomsByClass ) return false;
     shipped = id;
     return true;
