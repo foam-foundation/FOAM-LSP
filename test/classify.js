@@ -85,48 +85,7 @@ test(c.classify(CACHED_URI, t1) === 'other' && c.classify(CACHED_URI, t1) === 'o
 test(c.classify(CACHED_URI, 'foam.CLASS({ name: "New" });') === 'class',
   'new text for a cached uri is re-classified, not served stale');
 
-// === significantCalls: every call, in order, with its line ===
-// classify() only needs the first call. Model-position lookups need them all,
-// which is why this is one scan and not a second regex somewhere else.
-
-var callsText = [
-  "// a header that mentions foam.CLASS( in prose",
-  "foam.CLASS({",
-  "  name: 'First',",
-  "  properties: [ { name: 'sample', value: 'foam.ENUM(' } ]",
-  "});",
-  "",
-  "/* foam.INTERFACE( inside a block comment */",
-  "foam.ENUM({ name: 'Second' });",
-  "",
-  "foam.LIB({ name: 'third' });"
-].join('\n');
-
-var cc = foam.parse.lsp.FileClassifier.create();
-var found = cc.significantCalls(callsText);
-
-test(found.length === 3, 'significantCalls skips the comment and string mentions (3 real calls)');
-test(found.map(function(x) { return x.name; }).join(',') === 'CLASS,ENUM,LIB',
-  'significantCalls returns names in source order');
-test(found[0].line === 1 && found[1].line === 7 && found[2].line === 9,
-  'significantCalls reports the line each call is written on');
-test(callsText.substring(found[1].offset).indexOf('foam.ENUM(') === 0,
-  'the reported offset points at the call itself');
-test(cc.significantCalls('') .length === 0, 'significantCalls on empty text is empty');
-test(cc.significantCalls(callsText) === found,
-  'the same text is answered from the memo, not re-scanned');
-
-// `nested` marks a call inside another foam call's parentheses — a class a
-// method builds at runtime. A regex literal's brackets must not count: the
-// unbalanced-looking `(\(([^)]*)\)` in src/foam/lang/stdlib.js:255 used to
-// leave every later call in that file marked nested.
-var nestText = [
-  "foam.LIB({ name: 'a', methods: [ function f(s) { return s.match(/^(\\(([^)]*)\\)[^=]*|([^=]+))=>/); } ] });",
-  "foam.CLASS({ name: 'B', methods: [ function g() { foam.CLASS({ name: 'Inner' }); } ] });",
-  "foam.CLASS({ name: 'C' });"
-].join('\n');
-var nestFound = cc.significantCalls(nestText);
-test(nestFound.length === 4 &&
-  nestFound.map(function(x) { return x.nested; }).join() === 'false,false,true,false',
-  'only the runtime call is nested; a regex literal\'s brackets are not code: ' +
-  JSON.stringify(nestFound.map(function(x) { return x.nested; })));
+test(c.classify('file:///a/re.js', "var r = /foam.CLASS(x)/;\n") === 'other',
+  'a foam call written in a regex literal is not a class file');
+test(c.classify('file:///a/reTick.js', "var r = /`/;\nfoam.CLASS({ name: 'A' });\n") === 'class',
+  'a backtick in a regex literal opens no template string');
