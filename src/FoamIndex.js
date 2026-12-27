@@ -3100,9 +3100,11 @@ foam.CLASS({
           ids.push(idOf(m));
           self.invalidate(idOf(m));
         });
+        var whole = {};
         saved.forEach(function(m) {
           if ( m.refines ) refined.push(m.refines);
-          if ( keeps(m.refines || m.id) ) self.replaceRunning_(m);
+          // A class replaced above has all its refinements, one of this file too.
+          if ( keeps(m.refines || m.id) && ! whole[m.refines] ) whole[m.id] = self.replaceRunning_(m);
         });
       };
       saves.forEach(function(save) {
@@ -3297,13 +3299,13 @@ foam.CLASS({
       /**
        * registerAgain_ for a class the LSP runs on, with its refinements, or for a refinement of one. When the new one
        * does not build (a typo, or foam.lang.Import, which FOAM needs to build it), the old one
-       * stays: without it nothing else builds.
+       * stays: without it nothing else builds. True for a class that was replaced.
        */
       var cache = foam.__context__.__cache__, old = m.refines ? null : cache[m.id];
       if ( ! old || foam.Function.isInstance(old) ) {
-        this.registerAgain_(m);
+        this.refineAgain_(m);
         this.build_(m.id);
-        return;
+        return false;
       }
       var pkg = foam.package.ensurePackage(globalThis, m.package), held = {}, used = foam.USED[m.id];
       var slot = Object.getOwnPropertyDescriptor(pkg, m.name);
@@ -3315,19 +3317,23 @@ foam.CLASS({
       this.registerAgain_(m, true);
       if ( this.build_(m.id) ) {
         this.unrelay_(old);
-        var only = {}, self = this;
+        var only = {};
         only[m.id] = true;
-        this.refinementsOf_(only, this.latestModels_()).forEach(function(r) {
-          var order = r.order;
-          self.registerAgain_(r);
-          if ( order !== Infinity ) r.order = order;
-        });
-        return;
+        this.refinementsOf_(only, this.latestModels_()).forEach(this.refineAgain_.bind(this));
+        return true;
       }
       Object.assign(cache, held);
       Object.defineProperty(pkg, m.name, slot);
       foam.USED[m.id] = used;
       delete foam.UNUSED[m.id];
+      return false;
+    },
+
+    function refineAgain_(m) {
+      /** registerAgain_ that keeps the place of m among all refinements: a later save can point one of another class here. */
+      var order = m.order;
+      this.registerAgain_(m);
+      if ( order !== Infinity ) m.order = order;
     },
 
     function isBootClass_(id) {
@@ -3408,12 +3414,7 @@ foam.CLASS({
       });
       // Registered before its target is built, a refinement waits for the
       // build and is applied by it.
-      refinements.forEach(function(m) {
-        var order = m.order;
-        self.registerAgain_(m);
-        // Its place among all refinements: a later save can point one of another class here.
-        if ( order !== Infinity ) m.order = order;
-      });
+      refinements.forEach(function(m) { self.refineAgain_(m); });
       if ( enums.length ) this.freshEnums_(enums);
       refinements.forEach(function(m) { self.build_(m.refines); });
       // An inner class is registered only once its outer class is built.

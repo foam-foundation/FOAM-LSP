@@ -1232,6 +1232,21 @@ section('FoamIndex — a save rebuilds what was built from the saved classes');
     saveLang('types');
     test(foam.lang.String !== string && many() === all, 'saved whole it is a new class, with the refinements of other files');
     test(listening() === before, 'and the parent forgets the class it replaced (' + before + ', got ' + listening() + ')');
+
+    // Three refinements in three files, one of them the file of the class, write one property.
+    var load = function(n, text) { write(n, text); foam.sourceFile = file(n); eval(text); foam.sourceFile = undefined; };
+    var write1 = function(n, v) { return "foam.CLASS({ package: 'lsp.rebuild', name: '" + n + "', refines: 'foam.lang.LspKept', properties: [ { name: 'v', value: " + v + " } ] });\n"; };
+    var kept = "foam.CLASS({ package: 'foam.lang', name: 'LspKept', properties: [ 'a' ] });\n" + write1('K1', 1);
+    var value = function() { return foam.lookup('foam.lang.LspKept').create().v; };
+    load('Kept', kept);
+    load('K2', write1('K2', 2));
+    load('K3', write1('K3', 3));
+    foam.lookup('foam.lang.LspKept');
+    save('Kept', kept);
+    test(value() === 3, 'a refinement in the file of its class stays before those of later files (3, got ' + value() + ')');
+    save('K2', write1('K2', 2));
+    save('Kept', kept);
+    test(value() === 3, 'and one saved alone keeps its place for the next save of the class (3, got ' + value() + ')');
     save('AfterImport', model('AfterImport', "imports: [ 'user?' ], properties: [ { class: 'String', name: 'x', value: 'v' } ]"));
     test(foam.lookup('lsp.rebuild.AfterImport').create().x === 'v', 'a class with imports saved after them still works');
   } finally {
