@@ -297,22 +297,6 @@ test(! index.getPropertyInfo('foam.core.app.Health', 'nope').found, 'unknown pro
 // === MESSAGE + CONSTANT REFERENCES ===
 
 
-// === VIEW-SPEC USAGE INDEX ===
-
-section('FoamIndex.getViewSpecUsers — view-spec usage index');
-var vsNone = index.getViewSpecUsers('nonexistent.NoSuchClass');
-test(Array.isArray(vsNone) && vsNone.length === 0,
-  'getViewSpecUsers: empty array for unknown class');
-if ( index.classExists('foam.u2.view.ReferenceArrayView') && index.classExists('foam.core.auth.Group') ) {
-  // Group.defaultMenu declares `view: { class: 'foam.u2.view.ReferenceArrayView' }`
-  // but does NOT require it — only the view-spec index produces this edge.
-  var vsUsers = index.getViewSpecUsers('foam.u2.view.ReferenceArrayView');
-  test(vsUsers.some(function(u) { return u.sourceClassId === 'foam.core.auth.Group'; }),
-    'getViewSpecUsers: Group.defaultMenu view spec → ReferenceArrayView edge: ' + vsUsers.length);
-  test(vsUsers.every(function(u) { return u.sourceClassId && u.axiomName; }),
-    'getViewSpecUsers: entries carry sourceClassId + axiomName');
-}
-
 // === POSITIONS + NAME RESOLUTION (tracing) ===
 
 section('FoamIndex — getClassLine / getSymbolPosition / resolveSymbol');
@@ -487,8 +471,7 @@ test(filtered.every(function(s) { return s.name !== 'localUserDAO'; }),
   'service symbols: a package filter excludes them rather than crashing');
 
 // The CSpec identity is `name`, not `id` — requiring id skipped every row.
-var cspecUses = (index.getStringUsages('localUserDAO') || [])
-  .filter(function(u) { return u.kind === 'cspec'; });
+var cspecUses = index.serviceRows_().filter(function(u) { return u.name === 'localUserDAO'; });
 test(cspecUses.length > 0 && cspecUses[0].file.endsWith('services.jrl') && cspecUses[0].line > 0,
   'cspec records: localUserDAO is recorded with its file and line'
   + ' (got ' + ( cspecUses.length ? cspecUses[0].file.split('/').pop() + ':' + cspecUses[0].line : 'none' ) + ')');
@@ -518,9 +501,9 @@ var srcRoot = path.join(h.roots.foam3, 'src');
 test(iDirs.indexOf(srcRoot) === -1 && jDirs.indexOf(srcRoot) !== -1,
   'getJournalDirs reaches src/, which holds services.jrl and no class file');
 
-// The registrations themselves, by name, in the string-usage index.
-var fileCspec = (index.getStringUsages('file') || [])
-  .filter(function(u) { return u.kind === 'cspec' && /[\/\\]src[\/\\]services\.jrl$/.test(u.file); });
+// The registrations themselves, by name.
+var fileCspec = index.serviceRows_()
+  .filter(function(u) { return u.name === 'file' && /[\/\\]src[\/\\]services\.jrl$/.test(u.file); });
 test(fileCspec.length > 0 && fileCspec[0].line > 0,
   'src/services.jrl registrations are recorded (file CSpec at line '
   + ( fileCspec.length ? fileCspec[0].line : '?' ) + ')');

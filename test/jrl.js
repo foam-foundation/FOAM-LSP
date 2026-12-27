@@ -1612,28 +1612,17 @@ try {
   test(index.getJrlUsages('no.such.Klass').length === 0,
     'fixture: unregistered class id not indexed');
 
-  // Targeted invalidation: a .jrl save drops ONLY the jrl usage index —
-  // no class was re-registered, so the class-keyed indexes stay warm.
-  var jPrevUsage = index.usageIndex_;
-  index.usageIndex_ = { sentinel: true };
+  // A .jrl save drops the journal references, and a services.jrl the service rows too.
   index.invalidateJrlUsageIndex();
   test(index.jrlUsageIndex_ === null,
     'invalidateJrlUsageIndex: jrl usage index dropped (rebuilds on next query)');
-  test(index.usageIndex_ && index.usageIndex_.sentinel === true,
-    'invalidateJrlUsageIndex: class-keyed usage index untouched');
-
-  // A services.jrl save additionally drops the string-usage index (its
-  // CSpec entries are read from services.jrl); any other journal keeps it.
-  var jPrevString = index.stringUsageIndex_;
-  index.stringUsageIndex_ = { sentinel: true };
+  var jPrevServices = index.services_;
+  index.services_ = [];
   index.invalidateJrlUsageIndex('/ws/journals/other.jrl');
-  test(index.stringUsageIndex_ && index.stringUsageIndex_.sentinel === true,
-    'invalidateJrlUsageIndex: non-services journal keeps string-usage index');
+  test(index.services_ !== null, 'invalidateJrlUsageIndex: another journal keeps the service rows');
   index.invalidateJrlUsageIndex('file:///ws/src/services.jrl');
-  test(index.stringUsageIndex_ === null,
-    'invalidateJrlUsageIndex: services.jrl save drops string-usage index');
-  index.stringUsageIndex_ = jPrevString;
-  index.usageIndex_ = jPrevUsage;
+  test(index.services_ === null, 'invalidateJrlUsageIndex: services.jrl save drops the service rows');
+  index.services_ = jPrevServices;
 
   fs.unlinkSync(jTmpJrl);
   index.invalidateSymbolIndex_();
@@ -1703,6 +1692,7 @@ try {
 
 section('jrl references — real workspace acceptance (issue #5264)');
 
+module.exports.done = (async function() {
 try {
   // T2a: index level — CSpec rows include services.jrl (issue names
   // foam3/src/services.jrl; assert file, not a pinned line — the file churns).
@@ -1714,9 +1704,9 @@ try {
   var jrlRefHandler = foam.parse.lsp.handlers.ReferencesHandler.create({
     index: index, cache: cache, analyzer: analyzer
   });
-  var cspecLocs = jrlRefHandler.referencesForClassId('foam.core.boot.CSpec');
+  var cspecLocs = await jrlRefHandler.referencesFor({ id: 'foam.core.boot.CSpec' });
   test(cspecLocs.some(function(l) { return l.uri.indexOf('services.jrl') !== -1; }),
-    'referencesForClassId(CSpec): includes services.jrl locations');
+    'references of CSpec include services.jrl locations');
 
   // T2c: a serviceScript-only class stops reading as dead.
   // PROVENANCE: foam.core.geocode.GoogleMapsAddressParser chosen because its
@@ -1726,46 +1716,12 @@ try {
   //   grep -rln "GoogleMapsAddressParser" src/foam --include="*.js"
   //     → src/foam/core/pom.js (registration) + its own model file, nothing else
   //   grep -n "GoogleMapsAddressParser" src/services.jrl → line 284 only.
-  var deadLocs = jrlRefHandler.referencesForClassId('foam.core.geocode.GoogleMapsAddressParser');
+  var deadLocs = await jrlRefHandler.referencesFor({ id: 'foam.core.geocode.GoogleMapsAddressParser' });
   test(deadLocs.some(function(l) { return l.uri.indexOf('.jrl') !== -1; }),
     'serviceScript-only class has journal references (was: No results)');
 } catch (err) {
   test(false, 'jrl references acceptance threw: ' + err.message);
 }
-
-// === referencesForClassId string-usage probe — full id + short name ===
-
-section('referencesForClassId — string-usage probe by full id');
-
-var refsHandler = foam.parse.lsp.handlers.ReferencesHandler.create({
-  index: index, cache: cache, analyzer: analyzer
-});
-
-// --- referencesForClassId probes string-usage index by FULL id too ---
-(function() {
-  // The cspec half of the string-usage index records ent.id — full dotted
-  // ids. A class whose SHORT name never appears as a context key is only
-  // reachable through the full-id probe.
-  //
-  // sourceClassId is a real, file-backed class (foam.core.boot.CSpec,
-  // already proven indexed above) rather than a synthetic one: buildLocations_
-  // needs a source file to resolve a location for, and a class registered
-  // only in-memory during this test has none — it would report 0 locations
-  // even once the probe correctly reaches it, masking the fix under test.
-  var stub = index.getStringUsages;
-  index.getStringUsages = function(key) {
-    if ( key === 'lsptest.probe.FullIdOnly' ) {
-      return [ { sourceClassId: 'foam.core.boot.CSpec', axiomName: 'imports.x', kind: 'usage-string' } ];
-    }
-    return [];
-  };
-  foam.CLASS({ package: 'lsptest.probe', name: 'FullIdOnly' });
-  try {
-    var locs = refsHandler.referencesForClassId('lsptest.probe.FullIdOnly');
-    test(locs.length >= 1, 'full-id string usage reached the result, got ' + locs.length);
-  } finally {
-    index.getStringUsages = stub;
-  }
 })();
 
 // === SAVE → TARGETED REANALYZE ===
