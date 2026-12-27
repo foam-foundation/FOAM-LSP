@@ -123,22 +123,7 @@ foam.CLASS({
         var p = keys.get(list);
         if ( ! p ) return;
         if ( list === 'imports' || list === 'requires' ) {
-          decl.items(p.value).forEach(function(el) {
-            var written = decl.str(el) || '', parts = written.trim().split(/\s+as\s+/), type;
-            // { path: 'a.B', name: 'C' } or, of imports:, { key: 'a', name: 'b' }
-            if ( el.type === 'ObjectExpression' ) {
-              var of = function(k) { var v = decl.keys(el).get(k); return v && decl.str(v.value); };
-              parts = [ list === 'requires' ? of('path') : of('key') || of('name'), of('name') ];
-              type = of('javaType') || of('type');
-            } else if ( list === 'imports' ) {
-              var imp = require('../lib/importEntry')(written);
-              parts = imp ? [ imp.key, imp.name ] : [];
-              type = imp && imp.type;
-            }
-            if ( ! parts[0] ) return;
-            var alias = parts[1] || ( list === 'requires' ? parts[0].split('.').pop() : parts[0] );
-            add(alias, list, el.start, type ? { target: parts[0], typeName: type } : { target: parts[0] });
-          });
+          decl.aliases(p.value, list === 'requires').forEach(function(e) { add(e.name, list, e.at, e.type ? { target: e.target, typeName: e.type } : { target: e.target }); });
           return;
         }
         decl.elements(p.value, list !== 'methods', list === 'constants').forEach(function(e) {
