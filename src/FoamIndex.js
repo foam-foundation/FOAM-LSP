@@ -2181,7 +2181,7 @@ foam.CLASS({
             .some(function(r) { return ( r.id || r.refines ) === definer; });
           if ( kind === 6 && ! here ) {
             // Method absent from the .js model — resolve to its Java impl.
-            var jp = this.getJavaMemberPosition_(classId, memberName);
+            var jp = this.getJavaMemberPosition_(classId, memberName, definer);
             if ( jp ) return jp;
           }
 
@@ -2351,7 +2351,7 @@ foam.CLASS({
       return null;
     },
 
-    function getJavaMemberPosition_(classId, memberName) {
+    function getJavaMemberPosition_(classId, memberName, opt_definer) {
       /**
        * { uri, line, character } of a method implemented in a sibling .java
        * (no JS axiom), or null. Walks the inheritance chain so an inherited
@@ -2360,6 +2360,8 @@ foam.CLASS({
        */
       var chain = this.getInheritanceChain(classId);
       for ( var c = 0 ; c < chain.length ; c++ ) {
+        // From the class whose model writes it on, Java holds what that class overrides.
+        if ( c && chain[c] === opt_definer ) break;
         var entry  = this.fileIndex_ && this.fileIndex_[chain[c]];
         var jsPath = entry && ( typeof entry === 'string' ? entry : entry.path );
         if ( ! jsPath || ! jsPath.endsWith('.js') ) continue;
