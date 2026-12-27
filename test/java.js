@@ -887,7 +887,7 @@ section('Go to definition in Java (JavaBinder)');
   var typed = "foam.CLASS({ package: 'jb', name: 'Typed', imports: [ 'foam.core.auth.AuthService auth?', 'foam.dao.DAO userDAO as users' ] });";
   var names = JSON.stringify([ 'auth', 'users' ]);
   test(JSON.stringify(cache.resolveImports('file:///nowhere/jb/Typed.js', typed)) === names, 'a typed import has its name');
-  test(JSON.stringify(analyzer.parseImports(typed)) === names, 'and in half-typed text');
+  test(JSON.stringify(cache.resolveImports('file:///nowhere/jb/Half.js', typed.replace('] });', '], properties: [ {'))) === names, 'and in half-typed text');
   var supers = require('../lib/javaTypes')('class A extends constructor {}\n').supers;
   test(supers[0].name === 'constructor', 'javaTypes takes no name from Object.prototype');
 

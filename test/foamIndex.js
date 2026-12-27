@@ -1073,7 +1073,7 @@ section('FoamIndex — a save rebuilds what was built from the saved classes');
   var save = function(n, text) {
     write(n, text);
     index.reindexPath(file(n), 'class');
-    index.reregisterModels(cache.parseFileModels(text), file(n));
+    index.reregisterModels(index.runModels_(text), file(n));
   };
   var props = function(id) { return index.getProperties('lsp.rebuild.' + id).map(function(p) { return p.name; }); };
   var has = function(id, name) { return props(id).indexOf(name) !== -1; };
@@ -1142,7 +1142,7 @@ section('FoamIndex — a save over classes not built yet, or broken by the save 
   var file = function(n) { return path.join(tmpDir, n + '.js'); };
   var model = function(name, extra) { return "foam.CLASS({ package: 'lsp.rebuild2', name: '" + name + "', " + extra + " });\n"; };
   var load = function(n, text) { fs.writeFileSync(file(n), text); foam.sourceFile = file(n); eval(text); foam.sourceFile = undefined; };
-  var save = function(n, text) { fs.writeFileSync(file(n), text); index.reregisterModels(cache.parseFileModels(text), file(n)); };
+  var save = function(n, text) { fs.writeFileSync(file(n), text); index.reregisterModels(index.runModels_(text), file(n)); };
   var has = function(id, name) { return !! foam.lookup('lsp.rebuild2.' + id).getAxiomByName(name); };
   var label = function() { return foam.lookup('lsp.rebuild2.L').getAxiomByName('x').label; };
   var L = "properties: [ { name: 'x', label: 'base' } ]";
@@ -1188,7 +1188,7 @@ section('FoamIndex — a save over classes not built yet, or broken by the save 
     test(has('B', 'others') && has('BC', 'others') && has('BC', 'childOthers'), 'saves with a bad extends, then a good one: the relationships are back');
 
     var rel = path.join(h.roots.foam3, 'src/foam/dao/Relationship.js');
-    index.reregisterModels(cache.parseFileModels(fs.readFileSync(rel, 'utf8')), rel);
+    index.reregisterModels(index.runModels_(fs.readFileSync(rel, 'utf8')), rel);
     save('B', model('B', "properties: [ 'id' ]"));
     test(has('B', 'others') && has('BC', 'childOthers'), 'a save of Relationship.js, then of a class: its relationships are kept');
   } finally {
@@ -1207,7 +1207,7 @@ section('FoamIndex — a custom property type, a rename, and a parent saved afte
   var save = function(n, text) {
     fs.writeFileSync(file(n), text);
     index.reindexPath(file(n), 'class');
-    index.reregisterModels(cache.parseFileModels(text), file(n));
+    index.reregisterModels(index.runModels_(text), file(n));
   };
   var lookup = function(id) { try { return foam.maybeLookup('lsp.rebuild3.' + id); } catch ( e ) { return null; } };
   var has = function(id, name) { return !! ( lookup(id) && lookup(id).getAxiomByName(name) ); };
@@ -1262,7 +1262,7 @@ section('FoamIndex — a save next to a class that does not build, inner classes
   var save = function(n, text) {
     fs.writeFileSync(file(n), text);
     index.reindexPath(file(n), 'class');
-    return index.reregisterModels(cache.parseFileModels(text), file(n));
+    return index.reregisterModels(index.runModels_(text), file(n));
   };
   var lookup = function(id) { try { return foam.maybeLookup('lsp.rebuild4.' + id); } catch ( e ) { return null; } };
   var has = function(id, name) { return !! ( lookup(id) && lookup(id).getAxiomByName(name) ); };
@@ -1361,7 +1361,7 @@ section('FoamIndex — a save after FOAM refused a class, and classes a file mak
   var save = function(n, text) {
     fs.writeFileSync(file(n), text);
     index.reindexPath(file(n), 'class');
-    return index.reregisterModels(cache.parseFileModels(text), file(n));
+    return index.reregisterModels(index.runModels_(text), file(n));
   };
   var lookup = function(id) { try { return foam.maybeLookup('lsp.rebuild5.' + id); } catch ( e ) { return null; } };
   var has = function(id, name) { return !! ( lookup(id) && lookup(id).getAxiomByName(name) ); };
@@ -1464,7 +1464,7 @@ section('FoamIndex — a save takes away nothing the files still declare');
   var saveIn = function(idx, n, text) {
     fs.writeFileSync(file(n), text);
     idx.reindexPath(file(n), 'class');
-    return idx.reregisterModels(cache.parseFileModels(text), file(n));
+    return idx.reregisterModels(idx.runModels_(text), file(n));
   };
   var save = function(n, text) { return saveIn(index, n, text); };
   var lookup = function(id) { try { return foam.maybeLookup('lsp.keep.' + id); } catch ( e ) { return null; } };
@@ -1488,9 +1488,9 @@ section('FoamIndex — a save takes away nothing the files still declare');
     save('U', joined);
     test(has('UUJunction', 'note') && has('UUJunction', 'sourceId'), 'a junction that its relationship\'s file also refines stays');
 
-    var parsed = cache.parseFileModels(model('Caller', "methods: [ function seen() { return [ foam, setTimeout ]; } ]"));
+    var parsed = index.runModels_(model('Caller', "methods: [ function seen() { return [ foam, setTimeout ]; } ]"));
     var seen = parsed[0].methods[0]();
-    test(seen[0] === foam && seen[1] === setTimeout, 'a function of a parsed model runs with the real foam and timers');
+    test(seen[0] === foam && seen[1] === setTimeout, 'a function of a saved model runs with the real foam and timers');
 
     var mood = "foam.ENUM({ package: 'lsp.keep', name: 'Mood', values: [ 'ON', 'OFF' ] });\n";
     save('Mood', mood);
@@ -1551,7 +1551,7 @@ section('FoamIndex — a save that rebuilds, repeated, broken or declared twice'
   var saveIn = function(idx, n, text) {
     fs.writeFileSync(file(n), text);
     idx.reindexPath(file(n), 'class');
-    return idx.reregisterModels(cache.parseFileModels(text), file(n));
+    return idx.reregisterModels(idx.runModels_(text), file(n));
   };
   var save = function(n, text) { return saveIn(index, n, text); };
   var lookup = function(id) { try { return foam.maybeLookup('lsp.again.' + id); } catch ( e ) { return null; } };
@@ -1651,7 +1651,7 @@ section('FoamIndex — a save that rebuilds, repeated, broken or declared twice'
     tried.buildFileIndex();
     tried.reregisterFiles([
       { models: null, filePath: file('Unreadable') },
-      { models: cache.parseFileModels(model('Fine', "properties: [ 'b' ]")), filePath: file('Fine') }
+      { models: tried.runModels_(model('Fine', "properties: [ 'b' ]")), filePath: file('Fine') }
     ]);
     test(has('Fine', 'b'), 'a file that fails to register does not stop the next');
 
@@ -1682,8 +1682,9 @@ section('FoamIndex — a POM entry whose file makes its classes in a loop');
     var idx = foam.parse.lsp.FoamIndex.create();
     idx.fileIndex_ = {}; idx.pathIndex_ = {};
     idx.indexFileClasses_(file, [ 'js' ], path.join(dir, 'pom.js'), 'loop', fsx);
-    var id = idx.getClassForPomEntry(path.join(dir, 'pom.js'), 'loop');
-    test(id === 'lsptest.loop.LoopA' && idx.getClassLine(id) === 2, 'opens at the call, not at line 0 (got ' + id + ':' + idx.getClassLine(id) + ')');
+    var pom = "foam.POM({ files: [ { name: 'loop' } ] });";
+    var to  = foam.parse.lsp.handlers.DefinitionHandler.create({ index: idx }).handlePomToClass_(pom, { line: 0, character: pom.indexOf('loop') + 1 }, 'file://' + path.join(dir, 'pom.js'));
+    test(to && to.uri === 'file://' + file && to.range.start.line === 2, 'definition on the entry opens the file at the call, not at line 0 (got ' + JSON.stringify(to) + ')');
   } finally { fsx.rmSync(dir, { recursive: true, force: true }); }
 })();
 

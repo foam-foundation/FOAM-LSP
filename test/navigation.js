@@ -1418,7 +1418,7 @@ section('DefinitionHandler — members that stand in no members list');
   var sub = "foam.CLASS({ package: 'x', name: 'Sub', extends: 'foam.core.auth.User', methods: [ function f() { this.notificationSettings; } ] });";
   is(go(sub, 'this.notificationSettings', 5), 'auth/Relationships.js', "forwardName: 'notificationSettings'", 'a class that inherits the relationship');
   var rel = path.join(h.roots.foam3, 'src/foam/dao/Relationship.js');
-  index.reregisterModels(cache.parseFileModels(fs.readFileSync(rel, 'utf8')), rel);
+  index.reregisterModels(index.runModels_(fs.readFileSync(rel, 'utf8')), rel);
   // The asks above left Group's axioms cached by class, which hides a lookup by the old class.
   foam.maybeLookup('foam.core.auth.Group').private_.axiomCache = {};
   is(go(inGroup('this.permissions;'), 'this.permissions', 5), 'auth/Relationships.js', "forwardName: 'permissions'", '... after a save of Relationship.js');

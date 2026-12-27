@@ -287,12 +287,13 @@ foam.CLASS({
             var filePath = this.index.getFilePath(classId);
             if ( filePath ) return this.buildLocation(filePath, classId);
           }
-          // Fall back to opening the .js file even without a registered class.
+          // A file whose class names only its code can tell opens at its first foam call.
           var path_    = require('path');
           var jsPath   = path_.resolve(path_.dirname(pomPath), m[2] + '.js');
           var fs_      = require('fs');
           if ( fs_.existsSync(jsPath) ) {
-            return { uri: 'file://' + jsPath, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } } };
+            var row = this.index.fileModelSummary_(jsPath, fs_)[0], at = { line: row && row.sourceLine_ || 0, character: 0 };
+            return { uri: 'file://' + jsPath, range: { start: at, end: at } };
           }
           return null;
         }
