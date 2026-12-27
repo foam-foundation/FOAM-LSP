@@ -237,8 +237,10 @@ module.exports.done = (async function() {
       var cpS = require('child_process'), runS = cpS.execFile, loggedS = console.error;
       var copy = pathR.join(outer, 'copy');
       cpS.execFileSync('cp', [ '-R', outer + '/.git', outer + '/sub', fsR.mkdirSync(copy, { recursive: true }) ]);
-      cpS.execFile = function(cmd, args, opts, done) { return args[3] === '-s' ? setImmediate(done, { code: 1 }, '') : runS.apply(cpS, arguments); };
-      console.error = function() {};
+      cpS.execFile = function(cmd, args, opts, done) {
+        return args[1] === copy && args[3] === '-s' ? setImmediate(done, { code: 1 }, '') : runS.apply(cpS, arguments);
+      };
+      console.error = function(text) { if ( String(text).indexOf(copy) === -1 ) loggedS.apply(console, arguments); };
       var inCopy = async function() { return ( await words.find([ copy ], [ 'walrus' ]) ).map(function(f) { return pathR.basename(f); }).join(); };
       try { await inCopy(); } finally { cpS.execFile = runS; console.error = loggedS; }
       var retried = await inCopy();
@@ -359,16 +361,19 @@ module.exports.done = (async function() {
     test(withLoose === 1 && looseLast === 1,
       'references: what one file alone declares is not carried to the next (got ' + withLoose + ' / ' + looseLast + ')');
 
-    // The word search, watched: which git commands it runs, and what it logs.
+    // The word search, watched: which git commands it runs, and what it logs. Other groups of
+    // this process run at the same time: only what names these two folders counts.
     var cp = require('child_process'), manifest = require('../lib/manifest');
     var run = cp.execFile, logged = console.error, asked = [], said = [], answer = null;
+    var watched = fsR.realpathSync(fsR.mkdtempSync(pathR.join(require('os').tmpdir(), 'foam-lsp-turns-')));
+    var plainDir = fsR.realpathSync(fsR.mkdtempSync(pathR.join(require('os').tmpdir(), 'foam-lsp-plain-')));
+    var ours = function(text) { return String(text).indexOf(watched) !== -1 || String(text).indexOf(plainDir) !== -1; };
     cp.execFile = function(cmd, args, opts, done) {
+      if ( ! Array.isArray(args) || ! ours(args[1]) ) return run.apply(cp, arguments);
       asked.push(args[2]);
       return answer && answer(args, done) || run.apply(cp, arguments);
     };
-    console.error = function(text) { said.push(String(text)); };
-    var watched = fsR.realpathSync(fsR.mkdtempSync(pathR.join(require('os').tmpdir(), 'foam-lsp-turns-')));
-    var plainDir = fsR.realpathSync(fsR.mkdtempSync(pathR.join(require('os').tmpdir(), 'foam-lsp-plain-')));
+    console.error = function(text) { if ( ours(text) ) said.push(String(text)); else logged.apply(console, arguments); };
     try {
       var at = function(name) { return pathR.join(watched, name); };
       var git = function(args) { require('child_process').execFileSync('git', [ '-C', watched ].concat(args), { env: manifest.gitEnv() }); };
