@@ -981,7 +981,7 @@ foam.CLASS({
   lintSyncDone = Promise.all([ lintSyncDone, deadDone ]);
 }
 
-// Right after an edit: the names a save reaches come one by one, and a clean one is asked once.
+// Right after an edit: the files the save reaches are in the first answer, and a clean one is asked once.
 {
   var lateDir = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'foam-diag-late-'));
   var late_ = function(n) { return 'file://' + require('path').join(lateDir, n); };
@@ -990,13 +990,18 @@ foam.CLASS({
   late.child = { stdin: { write: function() {} } };
   late.openedUris = new Map([ [ late_('open.js'), { mtimeMs: 0, version: 1 } ] ]);
   late.whenReady = async function() {};
+  // As the server does it: the files are pushed a while after the save, and the request is answered after the last.
+  var pushes = Promise.resolve();
   late._notify = function(method) {
     if ( method !== 'textDocument/didSave' ) return;
-    [ 'child.js', 'clean.js' ].forEach(function(n, i) {
-      setTimeout(function() { late._onMessage({ method: 'textDocument/publishDiagnostics', params: { uri: late_(n), diagnostics: [] } }); }, 500 + 300 * i);
+    pushes = new Promise(function(r) { setTimeout(r, 900); }).then(function() {
+      [ 'child.js', 'clean.js' ].forEach(function(n) {
+        late._onMessage({ method: 'textDocument/publishDiagnostics', params: { uri: late_(n), diagnostics: [] } });
+      });
     });
   };
   late._rawRequest = async function(method, params) {
+    if ( method === 'foam/affectedChecked' ) return pushes;
     var n = params.textDocument.uri.split('/').pop();
     asks.push(n);
     return { kind: 'full', items: n === 'child.js' ? [ { range: { start: { line: 0, character: 0 } }, severity: 1, message: 'broken by the edit' } ] : [] };
@@ -1022,7 +1027,8 @@ foam.CLASS({
   slow.pushedUris = new Set();
   slow.whenReady = async function() {};
   slow._notify = function() {};
-  slow._rawRequest = function() {
+  slow._rawRequest = function(method) {
+    if ( method === 'foam/affectedChecked' ) return Promise.resolve(null);
     return new Promise(function(resolve) {
       setTimeout(function() {
         resolve({ kind: 'full', items: [ { range: { start: { line: 0, character: 0 } }, severity: 1, message: 'late error' } ] });
@@ -1052,6 +1058,7 @@ foam.CLASS({
   half.whenReady = async function() {};
   half._notify = function(method) { wire.push(method); };
   half._rawRequest = async function(method, params) {
+    if ( method === 'foam/affectedChecked' ) return null;
     var u = params.textDocument.uri;
     wire.push(method);
     if ( /bad\.js$/.test(u) ) throw new Error('diagnostics failed: boom');

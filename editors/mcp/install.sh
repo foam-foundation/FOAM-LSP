@@ -67,8 +67,7 @@ claude_skill() {
   elif [ "$DRY" = 1 ]; then
     echo "--- Dry run — would copy $SKILL_SRC to $dest ---"
   else
-    mkdir -p "$(dirname "$dest")"
-    cp "$SKILL_SRC" "$dest"
+    mkdir -p "$(dirname "$dest")" && cp "$SKILL_SRC" "$dest" || return 1
     echo "OK — wrote $dest"
   fi
 }
@@ -130,7 +129,7 @@ merge_mcp_json() {
       if ( ! cfg.mcpServers ) cfg.mcpServers = {};
       const old = cfg.mcpServers[name];
       // Its other settings stay, such as a timeout or FOAM3_ROOT; those of a server at a url do not fit.
-      cfg.mcpServers[name] = isObject(old) && ! old.url ? { ...old, ...entry, env: { ...old.env, ...entry.env } } : entry;
+      cfg.mcpServers[name] = isObject(old) && ! old.url && ! old.httpUrl ? { ...old, ...entry, env: { ...old.env, ...entry.env } } : entry;
       process.stdout.write(JSON.stringify(cfg, null, 2) + "\n");
     ' "$file" "$SERVER_JS" "$PROJECT_ROOT" "$SERVER_NAME"
   )" || return 1
@@ -176,7 +175,7 @@ merge_codex_toml() {
       text = text.replace(re, old => old.split("\n").filter(line => {
         if ( /^\s*#/.test(line) ) return true;
         if ( ( line.match(/"(?:\\.|[^"\\])*"|\x27[^\x27]*\x27|#/g) || [] ).includes("#") ) lost = true;
-        const key = /^\s*([\w"-]+)\s*=/.exec(line);
+        const key = /^\s*([\w"\x27.\s-]+?)\s*=/.exec(line);
         if ( key && ! [ "command", "args", "FOAM_PROJECT_ROOT" ].includes(key[1]) ) dropped.push(line.trim());
         return false;
       }).map(line => line + "\n").join(""));

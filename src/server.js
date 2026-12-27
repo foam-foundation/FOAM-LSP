@@ -630,6 +630,7 @@ function start(opts) {
   var affectedReanalyzeTimer_ = null, affectedReanalyzeTurn_ = null;
   var pendingAffectedPaths_ = new Set();
   var affectedScanned_ = 0, affectedWithIssues_ = 0;
+  var affectedGoing_ = false, affectedAsked_ = [];   // ids of foam/affectedChecked requests
   function scheduleAffectedReanalyze(paths) {
     /**
      * Re-diagnoses the closed files in `paths`, one per event-loop turn, so that
@@ -637,6 +638,7 @@ function start(opts) {
      * A save during the run waits its 500 ms and joins what is left.
      */
     paths.forEach(function(p) { pendingAffectedPaths_.add(p); });
+    affectedGoing_ = true;
     clearTimeout(affectedReanalyzeTimer_);
     clearImmediate(affectedReanalyzeTurn_);
     function next() {
@@ -644,6 +646,8 @@ function start(opts) {
       if ( ! p ) {
         console.error('[LSP] affected reanalyze: ' + affectedScanned_ + ' scanned, ' + affectedWithIssues_ + ' with issues');
         affectedScanned_ = affectedWithIssues_ = 0;
+        affectedGoing_ = false;
+        affectedAsked_.splice(0).forEach(function(id) { respond(id, null); });
         return;
       }
       pendingAffectedPaths_.delete(p);
@@ -1202,6 +1206,11 @@ function start(opts) {
         } catch (e) {
           failed(id, 'definition', e, null);
         }
+        break;
+
+      case 'foam/affectedChecked':
+        // Custom request: answers once the closed files that the saves so far reach are checked.
+        if ( affectedGoing_ ) affectedAsked_.push(id); else respond(id, null);
         break;
 
       case 'foam/validatePoms':

@@ -972,16 +972,21 @@ var done = manifestLib.manifest(roots).then(function(files) {
   var r = install('codex'), got = read(toml);
   test(r.status === 0 && /# about foam/.test(got) && /# about other\n\[mcp_servers\.other\]/.test(got) && got.split('foam-lsp]').length === 2 && got.indexOf('"old"') === -1,
     'the old Codex table is replaced and comment lines are kept: ' + got + r.stderr);
-  write(app, toml, '[mcp_servers.foam-lsp]\ncommand = "old"\nstartup_timeout_sec = 60\n\n  [mcp_servers.other]\n  command = "o"\n');
+  write(app, toml, '[mcp_servers.foam-lsp]\ncommand = "old"\nstartup_timeout_sec = 60\nenv.FOAM3_ROOT = "/f"\n\n  [mcp_servers.other]\n  command = "o"\n');
   r = install('codex');
   test(r.status === 0 && /\[mcp_servers\.other\]\n  command = "o"/.test(read(toml)), 'a table with an indented header after it is kept: ' + read(toml));
-  test(/startup_timeout_sec = 60/.test(r.stderr) && ! /command = "old"/.test(r.stderr), 'a setting the new table does not have is named: ' + r.stderr);
+  test(/startup_timeout_sec = 60/.test(r.stderr) && /env\.FOAM3_ROOT = "\/f"/.test(r.stderr) && ! /command = "old"/.test(r.stderr), 'a setting the new table does not have is named: ' + r.stderr);
   fs.unlinkSync(path.join(app, toml));
   write(app, '.mcp.json', JSON.stringify({ mcpServers: { 'foam-lsp': { command: 'old', args: [ 'old.js' ], timeout: 9, env: { FOAM3_ROOT: '/f', FOAM_PROJECT_ROOT: '/old' } } } }));
   r = install('claude');
   got = JSON.parse(read('.mcp.json')).mcpServers['foam-lsp'];
   test(got.command === 'node' && got.args.join() === server && got.timeout === 9 && got.env.FOAM3_ROOT === '/f' && fs.realpathSync(got.env.FOAM_PROJECT_ROOT) === fs.realpathSync(app),
     'an old entry points here and keeps its own settings: ' + JSON.stringify(got));
+  write(app, '.gemini/settings.json', JSON.stringify({ mcpServers: { 'foam-lsp': { httpUrl: 'http://x', headers: {} } } }));
+  r = install('gemini');
+  got = JSON.parse(read('.gemini/settings.json')).mcpServers['foam-lsp'];
+  test(got.command === 'node' && ! ( 'httpUrl' in got ) && ! ( 'headers' in got ), 'an entry for a server at a url is replaced: ' + JSON.stringify(got));
+  fs.unlinkSync(path.join(app, '.gemini/settings.json'));
   fs.renameSync(path.join(app, '.mcp.json'), path.join(app, 'real.json'));
   fs.chmodSync(path.join(app, 'real.json'), 0o640);
   fs.symlinkSync('real.json', path.join(app, '.mcp.json'));
@@ -1022,6 +1027,11 @@ var done = manifestLib.manifest(roots).then(function(files) {
     var u = install('claude');
     fs.chmodSync(path.join(app, '.mcp.json'), 0o600);
     test(u.status !== 0 && read('.mcp.json') === entry(server), 'install.sh leaves an unreadable config alone');
+    fs.mkdirSync(path.join(app, '.claude'), { recursive: true });
+    fs.chmodSync(path.join(app, '.claude'), 0o555);
+    u = install('--skill', 'claude');
+    fs.chmodSync(path.join(app, '.claude'), 0o755);
+    test(u.status !== 0 && ! /OK . wrote .*SKILL\.md/.test(u.stdout), 'a skill that could not be written is not called OK: ' + u.stdout + u.stderr);
   }
 })();
 

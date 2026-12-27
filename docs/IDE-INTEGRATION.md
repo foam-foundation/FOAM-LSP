@@ -90,6 +90,7 @@ The FOAM LSP server announces these capabilities to the editor:
 | Method | Description |
 |---|---|
 | `foam/analyzeWorkspace` | Full codebase scan with pattern grouping and diagnostic categorization |
+| `foam/affectedChecked` | Answers `null` once the closed files that the saves so far reach are checked and their diagnostics pushed |
 
 ## Supported File Types
 
