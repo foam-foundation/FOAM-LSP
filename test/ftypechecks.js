@@ -413,6 +413,34 @@ var laneDone = h.withServerLane(async function() {
   }
 });
 
+// The start's catch-up registers a file's class after a full write has checked
+// the file: the write for that file checks it again. In a workspace of its own,
+// for what a write remembers is per workspace.
+(function() {
+  var ws = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lsp-ftc-late-')));
+  var late = path.join(ws, 'src', 'Late.js'), text = model.replace("name: 'Thing'", "name: 'Late'"), saved = foam.sourceFile;
+  try {
+    fs.mkdirSync(path.join(ws, 'src'));
+    fs.mkdirSync(path.join(ws, '.foam-check'));
+    fs.writeFileSync(late, text);
+    fs.writeFileSync(path.join(ws, 'foam-check.config.json'), JSON.stringify({ app: '.', 'package': 'ftc.test', sources: [ 'src' ] }));
+    fs.writeFileSync(path.join(ws, '.foam-check', 'generator.json'), JSON.stringify({ generator: 'g', app: ws, style: 'ftc.test', level: 'strict' }));
+    var client = FTypechecks.create({ root: ws, log: function() {}, cache: h.cache, typingChecker: diag.typingChecker, index: indexStub });
+    var found = function() {
+      return JSON.parse(fs.readFileSync(path.join(ws, '.foam-check', 'report.json'), 'utf8')).style.filter(function(s) { return s.cls === 'ftc.test.Late'; }).length;
+    };
+    client.write(null);
+    var unchecked = found();
+    foam.sourceFile = late;
+    eval(text);
+    client.write([ late ]);
+    test(unchecked === 0 && found() > 0, 'ftypechecks: a class registered after the full write gets its style findings (' + unchecked + ', ' + found() + ')');
+  } finally {
+    foam.sourceFile = saved;
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+})();
+
 // An app's namespace can hold more lines than one push(...) takes arguments.
 (function() {
   var ids = [];
