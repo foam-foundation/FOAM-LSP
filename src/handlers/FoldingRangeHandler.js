@@ -4,6 +4,8 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// textDocument/foldingRange.
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'FoldingRangeHandler',

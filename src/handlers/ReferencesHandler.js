@@ -4,6 +4,9 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// A row that is not sure is left out unless nothing is sure; the MCP tool and foam/byName
+// list those apart with the reason.
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'ReferencesHandler',

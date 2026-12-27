@@ -54,7 +54,7 @@ JavaScript file, Zed spawns:
 node ~/.foam/lsp/bin/lsp-start.js
 ```
 
-The server boots the full FOAM runtime (~10-15 seconds), then serves
+The server boots the full FOAM runtime (10 to 30 seconds), then serves
 language features over stdio JSON-RPC.
 
 ## Configuration
@@ -240,7 +240,7 @@ Open a FOAM project in Zed and verify:
 
 ### No completions after opening a file
 
-- Wait ~10-15 seconds for the FOAM runtime to boot
+- Wait 10 to 30 seconds for the FOAM runtime to boot
 - Verify Node.js is in your PATH: `which node`
 - Check that `pom.js` exists in the workspace root
 

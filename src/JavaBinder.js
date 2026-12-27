@@ -4,6 +4,9 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// Definition, completion (membersOf) and semantic tokens (spans) answer from it.
+// bench/java.js judges it against names a compiler resolved.
+
 foam.CLASS({
   package: 'foam.parse.lsp',
   name: 'JavaBinder',

@@ -4,6 +4,10 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// Called by DiagnosticsHandler: Java import validation, and an unqualified getX() or
+// setX() in any java* value, reported only when no property, import or import static has
+// the name and JavaBinder finds no method.
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'JavaBlockValidator',

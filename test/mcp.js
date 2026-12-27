@@ -265,7 +265,7 @@ var lintSyncDone = Promise.resolve();
   var sent = [];
   var client = Object.create(mcp.FoamLSPClient.prototype);
   client.openedUris = new Map();
-  client.diagnosticsByUri = new Map();
+  client.pushedUris = new Set();
   client.whenReady = async function() {};
   client._notify = function(m) { sent.push(m); };
   var syncDone = client.syncFiles([ 'file://' + syncTmp ]).then(function() {
@@ -923,7 +923,7 @@ foam.CLASS({
   var busy = function(answer) {
     var c = Object.create(mcp.FoamLSPClient.prototype);
     c.openedUris = new Map();
-    c.diagnosticsByUri = new Map();   // nothing is ever pushed
+    c.pushedUris = new Set();   // nothing is ever pushed
     c.whenReady = async function() {};
     c._notify = function() {};
     c.request = answer;
@@ -979,6 +979,178 @@ foam.CLASS({
     });
   });
   lintSyncDone = Promise.all([ lintSyncDone, deadDone ]);
+}
+
+// Right after an edit: the files the save reaches are in the first answer, and a clean one is asked once.
+{
+  var lateDir = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'foam-diag-late-'));
+  var late_ = function(n) { return 'file://' + require('path').join(lateDir, n); };
+  [ 'open.js', 'child.js', 'clean.js' ].forEach(function(n) { require('fs').writeFileSync(require('path').join(lateDir, n), 'x'); });
+  var late = new mcp.FoamLSPClient(ROOT), asks = [], race = false, exits = false;
+  late.child = { stdin: { write: function() {} } };
+  late.openedUris = new Map([ [ late_('open.js'), { mtimeMs: 0, version: 1 } ] ]);
+  late.whenReady = async function() {};
+  // As the server does it: the files are pushed a while after the save, and the request is answered after the last.
+  var pushes = Promise.resolve();
+  late._notify = function(method) {
+    if ( method !== 'textDocument/didSave' ) return;
+    pushes = new Promise(function(r) { setTimeout(r, 900); }).then(function() {
+      [ 'child.js', 'clean.js' ].forEach(function(n) {
+        late._onMessage({ method: 'textDocument/publishDiagnostics', params: { uri: late_(n), diagnostics: [] } });
+      });
+    });
+  };
+  late._rawRequest = async function(method, params) {
+    if ( method === 'foam/affectedChecked' ) {
+      if ( ! exits ) return pushes;
+      late._onMessage({ method: 'textDocument/publishDiagnostics', params: { uri: late_('clean.js'), diagnostics: [] } });
+      late._onExit(late.child, 0, null);
+      late.child = { stdin: { write: function() {} } };
+      throw new Error('LSP exited');
+    }
+    var n = params.textDocument.uri.split('/').pop();
+    asks.push(n);
+    if ( n === 'child.js' && race ) {
+      late._onMessage({ method: 'textDocument/publishDiagnostics', params: { uri: late_(n), diagnostics: [] } });
+      return { kind: 'full', items: [] };
+    }
+    return { kind: 'full', items: n === 'child.js' ? [ { range: { start: { line: 0, character: 0 } }, severity: 1, message: 'broken by the edit' } ] : [] };
+  };
+  lintSyncDone = Promise.all([ lintSyncDone, mcp.callTool(late, ROOT, 'foam_diagnostics', {})
+    .then(function(out) {
+      test(/child\.js:.*broken by the edit/.test(out) && asks.indexOf('clean.js') !== -1, 'foam_diagnostics: a file that an edit broke is in the first answer: ' + out + ' ' + asks);
+      asks = [];
+      return mcp.callTool(late, ROOT, 'foam_diagnostics', {});
+    })
+    .then(function(out) {
+      test(asks.join() === 'open.js,child.js' && /broken by the edit/.test(out), 'foam_diagnostics: a pushed file that is clean is not asked again: ' + asks);
+      race = true;
+      return mcp.callTool(late, ROOT, 'foam_diagnostics', {});
+    })
+    .then(function() {
+      asks = []; race = false;
+      return mcp.callTool(late, ROOT, 'foam_diagnostics', {});
+    })
+    .then(function() {
+      test(asks.indexOf('child.js') !== -1, 'foam_diagnostics: a file pushed again during its own check is asked next time: ' + asks);
+      asks = []; exits = true;
+      return mcp.callTool(late, ROOT, 'foam_diagnostics', {});
+    })
+    .then(function(out) {
+      test(/other files that the last edits reach: check failed: LSP exited/.test(out) && asks.join() === 'open.js,child.js,clean.js',
+        'foam_diagnostics: a server that dies during the wait is told, and the names it pushed are still checked: ' + out + ' ' + asks);
+    })
+    .catch(function(e) { test(false, 'foam_diagnostics after an edit threw: ' + e.message); })
+    .then(function() { require('fs').rmSync(lateDir, { recursive: true, force: true }); }) ]);
+}
+
+// foam_diagnostics answers only what the server checked: it asks and waits for
+// the reply, so a slow first check never reads as a clean file.
+{
+  var diagTmp = require('path').join(require('os').tmpdir(), 'FoamDiagSlow-' + process.pid + '.js');
+  require('fs').writeFileSync(diagTmp, 'x');
+  var slow = Object.create(mcp.FoamLSPClient.prototype);
+  slow.openedUris = new Map();
+  slow.pushedUris = new Set();
+  slow.whenReady = async function() {};
+  slow._notify = function() {};
+  slow._rawRequest = function(method) {
+    if ( method === 'foam/affectedChecked' ) return Promise.resolve(null);
+    return new Promise(function(resolve) {
+      setTimeout(function() {
+        resolve({ kind: 'full', items: [ { range: { start: { line: 0, character: 0 } }, severity: 1, message: 'late error' } ] });
+      }, 1500);
+    });
+  };
+  var none = mcp.callTool(slow, ROOT, 'foam_diagnostics', {})
+    .then(function(out) { test(/^No file checked/.test(out), 'foam_diagnostics: with no file opened it does not say clean: ' + out); });
+  var slowDone = none.then(function() { return mcp.callTool(slow, ROOT, 'foam_diagnostics', { uri: diagTmp }); })
+    .then(function(out) { test(/late error/.test(out), 'foam_diagnostics: waits for a check slower than a second: ' + out); })
+    .then(function() { return mcp.callTool(slow, ROOT, 'foam_diagnostics', {}); })
+    .then(function(out) { test(/late error/.test(out), 'foam_diagnostics: without uri, checks each opened file: ' + out); })
+    .catch(function(e) { test(false, 'foam_diagnostics test threw: ' + e.message); })
+    .then(function() { require('fs').unlinkSync(diagTmp); });
+  lintSyncDone = Promise.all([ lintSyncDone, slowDone ]);
+}
+
+// Without uri: every open file and every file a save pushed, each asked for.
+{
+  var allDir = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'foam-diag-all-'));
+  var at_ = function(n) { return 'file://' + require('path').join(allDir, n); };
+  [ 'bad.js', 'good.js', 'pushed.js', 'deleted.js' ].forEach(function(n) { require('fs').writeFileSync(require('path').join(allDir, n), 'x'); });
+  var diag = function(message) { return { range: { start: { line: 0, character: 0 } }, severity: 1, message: message }; };
+  var half = new mcp.FoamLSPClient(ROOT), wire = [];
+  half.child = { stdin: { write: function() {} } };
+  half.openedUris = new Map([ 'bad.js', 'good.js' ].map(function(n) { return [ at_(n), { mtimeMs: 0, version: 1 } ]; }));
+  half.whenReady = async function() {};
+  half._notify = function(method) { wire.push(method); };
+  half._rawRequest = async function(method, params) {
+    if ( method === 'foam/affectedChecked' ) return null;
+    var u = params.textDocument.uri;
+    wire.push(method);
+    if ( /bad\.js$/.test(u) ) throw new Error('diagnostics failed: boom');
+    return { kind: 'full', items: [ diag('asked ' + u.slice(u.lastIndexOf('/') + 1)) ] };
+  };
+  [ 'good.js', 'pushed.js', 'deleted.js' ].forEach(function(n) {
+    half._onMessage({ method: 'textDocument/publishDiagnostics', params: { uri: at_(n), diagnostics: [ diag('stale') ] } });
+  });
+  require('fs').unlinkSync(require('path').join(allDir, 'deleted.js'));
+  lintSyncDone = Promise.all([ lintSyncDone, mcp.callTool(half, ROOT, 'foam_diagnostics', {})
+    .then(function(out) {
+      test(/bad\.js: check failed: diagnostics failed: boom/.test(out) && /good\.js:.*asked good\.js/.test(out), 'foam_diagnostics: a failed check names its file, the rest are checked: ' + out);
+      test(/pushed\.js:.*asked pushed\.js/.test(out) && out.indexOf('stale') === -1, 'foam_diagnostics: a pushed file is listed with what it is asked now, not what was pushed: ' + out);
+      test(out.indexOf('deleted.js') === -1, 'foam_diagnostics: a pushed file that is deleted is not listed: ' + out);
+      test(wire.join().indexOf('textDocument/diagnostic') > wire.join().lastIndexOf('textDocument/didSave'),
+        'foam_diagnostics: every edit is sent before the first check: ' + wire.join());
+      half._onExit(half.child, 0, null);
+      return mcp.callTool(half, ROOT, 'foam_diagnostics', {});
+    })
+    .then(function(out) { test(/^No file checked/.test(out), 'foam_diagnostics: a server that exited takes its pushed names along: ' + out); })
+    .catch(function(e) { test(false, 'foam_diagnostics without uri threw: ' + e.message); })
+    .then(function() { require('fs').rmSync(allDir, { recursive: true, force: true }); }) ]);
+}
+
+// A server that dies and does not come back: every open file is named, a deleted one is not.
+{
+  var diesDir = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'foam-diag-dies-'));
+  var inDir = function(n) { return require('path').join(diesDir, n); };
+  [ 'one.js', 'two.js' ].forEach(function(n) { require('fs').writeFileSync(inDir(n), 'x'); });
+  var dies = Object.create(mcp.FoamLSPClient.prototype), dead = false;
+  dies.openedUris = new Map([ 'gone.js', 'one.js', 'two.js' ].map(function(n) { return [ 'file://' + inDir(n), { mtimeMs: 0, version: 1 } ]; }));
+  dies.pushedUris = new Set();
+  dies._notify = function() {};
+  dies.whenReady = async function() { if ( dead ) throw new Error('LSP exited during init'); };
+  require('fs').writeFileSync(inDir('pushed.js'), 'x');
+  dies._onMessage({ method: 'textDocument/publishDiagnostics', params: { uri: 'file://' + inDir('pushed.js'), diagnostics: [] } });
+  dies._rawRequest = async function() { dead = true; dies.pushedUris = new Set(); throw new Error('LSP exited'); };
+  lintSyncDone = Promise.all([ lintSyncDone, mcp.callTool(dies, ROOT, 'foam_diagnostics', {})
+    .then(function(out) { test(/one\.js: check failed/.test(out) && /two\.js: check failed: LSP exited during init/.test(out) && /pushed\.js: check failed/.test(out) && out.indexOf('gone.js') === -1,
+            'foam_diagnostics: a server that stays down is told for every file: ' + out); },
+          function(e) { test(false, 'foam_diagnostics threw for a dead server: ' + e.message); })
+    .then(function() { require('fs').rmSync(diesDir, { recursive: true, force: true }); }) ]);
+}
+
+// What the tool texts print for agents.
+{
+  test(/a\/J\.java: not checked/.test(mcp.shapeDiagnostics(null, ROOT, 'file://' + ROOT + '/a/J.java')),
+    'foam_diagnostics: a file nothing checks is not answered as clean');
+  var at = { start: { line: 1, character: 0 } };
+  var said = mcp.shapeLocations({ locations: [], unsure: [ { uri: 'file://' + ROOT + '/a.js', range: at, why: 'still computing' } ] }, ROOT);
+  test(said.indexOf('call again') !== -1, 'foam_references: "still computing" says what to do');
+  var named = mcp.shapeWorkspaceSymbols([ { name: 'Throttle', kind: 5, containerName: 'p.Throttle',
+    location: { uri: 'file://' + ROOT + '/T.js', range: at } } ], ROOT);
+  test(named.indexOf('p.Throttle [class]') === 0, 'foam_workspace_symbols: a class prints its id once: ' + named);
+  var item = function(n) { return { name: n, detail: 'p.' + n, uri: 'file://' + ROOT + '/' + n + '.js', range: at }; };
+  var javaStub = Object.create(mcp.FoamLSPClient.prototype);
+  javaStub.openedUris = new Map();
+  javaStub.whenReady = javaStub.ensureOpen = async function() {};
+  javaStub._rawRequest = async function() { return { kind: 'full', items: [], foamUnchecked: true }; };
+  lintSyncDone = Promise.all([ lintSyncDone,
+    mcp.callTool({ request: async function() { return { supertypes: [], subtypes: [ item('A'), item('B') ] }; } },
+      ROOT, 'foam_type_hierarchy', { symbol: 'p.X', direction: 'subtypes' })
+      .then(function(out) { test(out.indexOf('Subtypes (2 direct):') === 0, 'foam_type_hierarchy: counts the direct subtypes: ' + out); }),
+    mcp.callTool(javaStub, ROOT, 'foam_diagnostics', { uri: 'J.java' })
+      .then(function(out) { test(out.indexOf('not checked') !== -1, 'foam_diagnostics: a .java file says not checked: ' + out); }) ]);
 }
 
 // A real resident LSP over a small git project: what a new session and a git

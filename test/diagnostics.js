@@ -1473,7 +1473,7 @@ module.exports.done = Promise.all([ module.exports.done, h.withServerLane(async 
   var input = new PassThrough(), output = new PassThrough(), got = '', events = [], server;
   var analyzer = foam.parse.lsp.handlers.WorkspaceAnalyzer.prototype, indexProto = foam.parse.lsp.FoamIndex.prototype;
   var realAnalyze = analyzer.analyzeFiles, realAffected = indexProto.getAffectedFiles, realError = console.error;
-  var saves = 0, ends = [];
+  var saves = 0, ends = [], seen = {};   // request id -> had the last file's diagnostics come before its answer
   var send = function(msg) {
     var json = JSON.stringify(Object.assign({ jsonrpc: '2.0' }, msg));
     input.write('Content-Length: ' + Buffer.byteLength(json) + '\r\n\r\n' + json);
@@ -1491,6 +1491,7 @@ module.exports.done = Promise.all([ module.exports.done, h.withServerLane(async 
         if ( ! /affected reanalyze/.test(line) ) return realError.apply(console, arguments);
         ends.push(line);
         clearTimeout(limit);
+        setImmediate(function() { send({ id: 79, method: 'foam/affectedChecked', params: {} }); });
         setTimeout(resolve, 100);
       };
       analyzer.analyzeFiles = function(batch) {
@@ -1507,18 +1508,24 @@ module.exports.done = Promise.all([ module.exports.done, h.withServerLane(async 
       output.on('data', function(c) {
         got += c;
         if ( /"id":77\b/.test(got) && events.indexOf('answer') === -1 ) events.push('answer');
+        [ 78, 79 ].forEach(function(id) {
+          if ( ! ( id in seen ) && new RegExp('"id":' + id + '\\b').test(got) ) seen[id] = got.indexOf('"uri":"file://' + paths[5] + '"') !== -1;
+        });
       });
       server = require('../src/server').start({ input: input, output: output, quit: function() {} });
       send({ id: 1, method: 'initialize', params: { rootUri: 'file://' + dir, capabilities: {} } });
       open(0);
       open(2);
       send({ method: 'textDocument/didSave', params: { textDocument: { uri: uriOf(0) } } });
+      send({ id: 78, method: 'foam/affectedChecked', params: {} });
     });
     test(events.indexOf('answer') > 0 && events.indexOf('answer') < events.indexOf('Two'),
       'a request sent during the check of one file is answered before the next (' + events.join() + ')');
     test(events.filter(function(e) { return e !== 'answer'; }).join() === 'One,Two,Three,Four', 'a save during the run joins what is left, and an open file, the saved one too, is not checked again (' + events.join() + ')');
     test(ends.length === 1 && /: 4 scanned/.test(ends[0]), 'the log line counts the whole run: ' + ends.join());
     test(got.indexOf('"uri":"file://' + paths[4] + '"') !== -1, 'each checked file gets its diagnostics');
+    test(seen[78] === true, 'foam/affectedChecked is answered after the last of them, those of a later save too: ' + JSON.stringify(seen));
+    test(seen[79] === true, 'and at once when nothing is left to check: ' + JSON.stringify(seen));
   } catch ( e ) {
     test(false, 'affected files lane threw: ' + ( e && e.stack ? e.stack : e ));
   } finally {

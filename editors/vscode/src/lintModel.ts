@@ -10,6 +10,10 @@
 // vscode-touching layer lives in FoamLintRunner.ts.
 
 /** One finding as returned by the LSP's foam/lint request. */
+
+// The pure part of lint (scope filter, grouping, finding to diagnostic, counts). It
+// imports nothing from vscode, so the vscodeLint test group runs it in plain node.
+
 export interface LintFinding {
   check: string;
   severity: 'error' | 'warn';

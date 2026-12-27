@@ -4,6 +4,10 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// foam/lint, also the MCP tool foam_lint and bin/lint-cli.js. The checks, severities and
+// scope rules: docs/lint.md. A check's input files are in CHECK_INPUTS. It has no
+// featureConfig: it runs only when asked.
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'LintHandler',

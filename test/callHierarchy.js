@@ -89,12 +89,45 @@ fs.writeFileSync(fixture, [
   "foam.CLASS({",
   "  package: 'test.calls',",
   "  name: 'Calls',",
+  "  properties: [",
+  "    { name: 'made', factory: function() { return this.methodB(); } }",
+  "  ],",
   "  methods: [",
   "    function methodA() { return this.methodB(); },",
-  "    function methodB() { return 1; },",
+  "    { name: 'methodB', type: 'Integer', code: function() { return 1; }, javaCode: 'return 1;' },",
   "    function methodC() { return this.methodB() + this.methodD(); },",
   "    function methodD() { return 1; },",
-  "    function isolated() { var f = this.methodB; }",
+  "    function isolated() { var f = this.methodB; },",
+  "    function callsInner() { return this.Inner.create().inner(); }",
+  "  ],",
+  "  classes: [",
+  "    { name: 'Inner', extends: 'test.calls.Calls', methods: [",
+  "      function inner() {",
+  "        return this.methodB();",
+  "      }",
+  "    ] }",
+  "  ]",
+  "});",
+  "" ].join('\n'));
+var hand = path.join(dir, 'Hand.java');
+fs.writeFileSync(hand, [
+  "package test.calls;",
+  "",
+  "public class Hand {",
+  "  public void go(test.calls.Calls c) {",
+  "    c.methodB();",
+  "  }",
+  "}",
+  "" ].join('\n'));
+// No pom lists this one, so it is not loaded and only its declaration says where it is.
+var unlisted = path.join(dir, 'CallsCase.js');
+fs.writeFileSync(unlisted, [
+  "foam.CLASS({",
+  "  package: 'test.calls',",
+  "  name: 'CallsCase',",
+  "  extends: 'test.calls.Calls',",
+  "  methods: [",
+  "    function cased() { return this.methodB(); }",
   "  ]",
   "});",
   "" ].join('\n'));
@@ -109,10 +142,21 @@ module.exports.done = (async function() {
     // Categories loaded after this one rebuild the index; wait them out, then add the fixture.
     await new Promise(setImmediate);
     index.reindexPath(pom, 'pom');
+    // As the walk of src/ reads a file.
+    index.declarations_();
+    index.readDeclarations_(unlisted);
+    index.declIndex_ = null;
     var incoming = await calls.incomingCalls(itemOf('methodB'));
     var from = incoming.map(function(c) { return c.from.name; }).sort().join();
-    test(from === 'methodA,methodC', 'incomingCalls: the methods that call methodB, not the one that only reads it (got ' + from + ')');
+    test(from === 'cased,go,inner,made,methodA,methodC', 'incomingCalls: the methods that call methodB, not the one that only reads it (got ' + from + ')');
+    var placeOf = function(name) { var c = incoming.find(function(c) { return c.from.name === name; }); return c && c.from.uri.split('/').pop() + ':' + c.from.range.start.line; };
+    test(placeOf('go') === 'Hand.java:3', 'incomingCalls: a .java caller is its file, at its method (got ' + placeOf('go') + ')');
+    test(placeOf('made') === 'Calls.js:4', 'incomingCalls: a call in a factory is at the property (got ' + placeOf('made') + ')');
+    test(placeOf('cased') === 'CallsCase.js:5', 'incomingCalls: a caller in a class not loaded is at its method (got ' + placeOf('cased') + ')');
+    test(placeOf('inner') === 'Calls.js:17', 'incomingCalls: a caller in an inner class is at its call (got ' + placeOf('inner') + ')');
     test(incoming.every(function(c) { return c.fromRanges.length === 1 && c.fromRanges[0].start.line > 0; }), 'incomingCalls: where each call is written');
+    var toInner = ( await calls.outgoingCalls(itemOf('callsInner')) ).find(function(c) { return c.to.name === 'inner'; });
+    test(toInner && toInner.to.uri === 'file://' + fixture && toInner.to.range.start.line === 16, 'outgoingCalls: a method of an inner class is at its line (got ' + JSON.stringify(toInner && toInner.to) + ')');
     var out = await calls.outgoingCalls(itemOf('methodA'));
     test(out.map(function(c) { return c.to.name; }).join() === 'methodB', 'outgoingCalls: methodA calls methodB');
   } catch (e) {

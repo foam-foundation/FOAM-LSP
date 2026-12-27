@@ -4,6 +4,10 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// textDocument/documentSymbol from the syntax tree. range is the whole definition,
+// selectionRange the name inside it (outline.members). A foam.SCRIPT lists the named
+// functions of its code (outline.scripts).
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'SymbolHandler',

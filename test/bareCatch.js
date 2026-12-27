@@ -7,7 +7,7 @@
 // Empty catch blocks in the LSP's own source (src/, bin/, lib/, editors/). A
 // catch with no statement drops the error, so a broken feature looks like an
 // empty result; the fix is logLspError(context, err) from src/logError.js (see
-// "A fallback leaves a trace" in CLAUDE.md).
+// "A fallback leaves a trace" in docs/diagnostics.md).
 //
 // The tree still holds catches written before that rule, so this asserts a
 // ceiling, not zero: a new empty catch fails the run, fixing an old one
@@ -22,7 +22,7 @@ var fs = require('fs');
 var os = require('os');
 var path = require('path');
 
-var BASELINE = 48;
+var BASELINE = 25;
 
 function scanBareCatches(roots) {
   /** [ { path, line } ], line 1-based, for each catch whose block holds no

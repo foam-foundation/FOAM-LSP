@@ -4,6 +4,10 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// References and call hierarchy answer from it. It works in slices so that other requests
+// run between them. A file over 2 MB and a .min.js or .bundle.js file are not searched.
+// bench/references.js judges it against the places hover and definition truth recorded.
+
 foam.CLASS({
   package: 'foam.parse.lsp',
   name: 'References',

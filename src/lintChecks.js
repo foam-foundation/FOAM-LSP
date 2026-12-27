@@ -5,6 +5,12 @@
  * registers it on every surface at once instead of requiring manual syncs.
  */
 // Run by default.
+//
+// The one list of foam-lint check names: LintHandler.ALL_CHECKS and the MCP foam_lint
+// schema both read it, so a new check shows on every surface. The default checks run when
+// none is named. The opt-in ones run only when named, so adding one does not change what
+// an existing CI run reports.
+
 var DEFAULT = [
   'pom-membership',
   'rule-group',

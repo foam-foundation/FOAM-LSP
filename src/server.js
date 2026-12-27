@@ -8,6 +8,11 @@
 // Started by LSPMaker.end() after all FOAM models are loaded.
 
 // Per process, not per server: a daemon starts one server per client.
+//
+// start({ input, output, quit }) serves one client over any stream pair and returns {
+// stop }, which clears its timers and hands the one FTypechecks watcher of the process to
+// the next server. Request routing: docs/dispatch.md.
+
 var headWatched = false;
 
 // One inference client per process, shared by the servers that use it. When the last
@@ -625,6 +630,7 @@ function start(opts) {
   var affectedReanalyzeTimer_ = null, affectedReanalyzeTurn_ = null;
   var pendingAffectedPaths_ = new Set();
   var affectedScanned_ = 0, affectedWithIssues_ = 0;
+  var affectedGoing_ = false, affectedAsked_ = [];   // ids of foam/affectedChecked requests
   function scheduleAffectedReanalyze(paths) {
     /**
      * Re-diagnoses the closed files in `paths`, one per event-loop turn, so that
@@ -632,6 +638,7 @@ function start(opts) {
      * A save during the run waits its 500 ms and joins what is left.
      */
     paths.forEach(function(p) { pendingAffectedPaths_.add(p); });
+    affectedGoing_ = true;
     clearTimeout(affectedReanalyzeTimer_);
     clearImmediate(affectedReanalyzeTurn_);
     function next() {
@@ -639,6 +646,8 @@ function start(opts) {
       if ( ! p ) {
         console.error('[LSP] affected reanalyze: ' + affectedScanned_ + ' scanned, ' + affectedWithIssues_ + ' with issues');
         affectedScanned_ = affectedWithIssues_ = 0;
+        affectedGoing_ = false;
+        affectedAsked_.splice(0).forEach(function(id) { respond(id, null); });
         return;
       }
       pendingAffectedPaths_.delete(p);
@@ -1199,6 +1208,11 @@ function start(opts) {
         }
         break;
 
+      case 'foam/affectedChecked':
+        // Custom request: answers once the closed files that the saves so far reach are checked.
+        if ( affectedGoing_ ) affectedAsked_.push(id); else respond(id, null);
+        break;
+
       case 'foam/validatePoms':
         // Custom request: returns { orphans, missing, duplicates } for the
         // POM membership audit. Surfaced via foam/analyzeWorkspace too;
@@ -1492,7 +1506,7 @@ function start(opts) {
         // document-open round trip.
         try {
           var dUri  = params.textDocument && params.textDocument.uri;
-          if ( ! dUri ) { respond(id, { kind: 'full', items: [] }); break; }
+          if ( ! dUri ) { respondError(id, -32602, 'textDocument.uri is required'); break; }
           var dDoc  = documents[dUri];
           var dText = dDoc ? dDoc.text : null;
           if ( ! dText ) {
@@ -1501,8 +1515,9 @@ function start(opts) {
               try { dText = require('fs').readFileSync(p, 'utf8'); } catch (re) {}
             }
           }
-          if ( ! dText ) { respond(id, { kind: 'full', items: [] }); break; }
-          var items;
+          // An empty list means checked and clean, so a failure answers an error.
+          if ( dText === null ) { respondError(id, -32603, 'cannot read ' + dUri); break; }
+          var items, unchecked;
           var dKind = fileClassifier.classify(dUri, dText);
           if ( dKind === 'jrl' ) {
             items = jrlHandler.handleDiagnostics(dText, dUri, pullDiagCaps);
@@ -1512,10 +1527,13 @@ function start(opts) {
             items = diagnosticsHandler.handle(dText, dUri, pullDiagCaps);
           } else {
             items = [];
+            unchecked = true;   // no check reads this kind of file: not the same as clean
           }
-          respond(id, { kind: 'full', items: items });
+          respond(id, { kind: 'full', items: items, foamUnchecked: unchecked });
         } catch (e) {
-          failed(id, 'textDocument/diagnostic', e, { kind: 'full', items: [] });
+          // Every client gets the error: an empty list would say the file is clean.
+          console.error('[LSP] textDocument/diagnostic error:', e.message);
+          respondError(id, -32603, 'textDocument/diagnostic failed: ' + e.message);
         }
         break;
 

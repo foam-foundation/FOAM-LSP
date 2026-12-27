@@ -4,6 +4,10 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// wsRoot and the target folder are both realpathSync'd before they are compared (a link
+// could otherwise escape the workspace). With requireWsRoot and no rootUri from the
+// client it refuses. The package must be a dotted identifier path.
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'ScaffoldHandler',

@@ -4,6 +4,13 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// Also go to definition across journals (daoKey to its services.jrl CSpec, a Reference
+// value to its entry, class ids inside serviceScript and client strings) and row-shape
+// diagnostics (docs/journals.md).
+//
+// A key naming a property declared deprecated: gets a deprecated-property HINT, a hover
+// line and a tag on its completion item.
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'JrlHandler',

@@ -4,6 +4,20 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// Members after a dot and .create({}) keys, of the class NameResolver.membersAt names; a
+// guessed list says so in each item's documentation.
+//
+// completion.autoRequires: this.<Capital> also offers registered classes the model does
+// not require, with an additionalTextEdits entry that adds the id to requires: (sorted
+// place and the array's quote and indent, or a new requires: after package, name,
+// extends, refines or implements). With two requires: keys the edit goes into the last,
+// the one JS keeps.
+//
+// Nothing is offered for a class already required, a short name the model already uses,
+// or when no safe edit exists (a broken file whose text says requires: where the tree has
+// none). Java-only classes are offered only in a Java-only model. The list is
+// isIncomplete while the flag is on.
+
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
   name: 'MemberCompletionHandler',

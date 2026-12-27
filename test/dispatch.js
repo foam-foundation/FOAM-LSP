@@ -214,6 +214,9 @@ module.exports.done = (async function() {
   test(!! defJava.result && /SafetyUtil\.java$/.test(defJava.result.uri),
     'definition answers in a .java file (got ' + JSON.stringify(defJava.result) + ')');
 
+  var javaDiag = await request('textDocument/diagnostic', { textDocument: { uri: JAVA_URI } });
+  test(!! javaDiag.result && javaDiag.result.foamUnchecked === true, 'a .java file is answered as not checked, got: ' + JSON.stringify(javaDiag));
+
   var CALL_URI = JAVA_URI.replace('Hand', 'Call');
   send('textDocument/didOpen', { textDocument: { uri: CALL_URI, languageId: 'java', version: 1,
     text: 'class Call {\n  void go(foam.core.logger.LogMessageDAO d) {\n    d.put_(x, obj);\n  }\n}\n' } });
@@ -227,7 +230,11 @@ module.exports.done = (async function() {
   test(!! sigJava.result && sigJava.result.signatures[0].label === 'put_(x, obj)',
     'signatureHelp answers in a .java file (got ' + JSON.stringify(sigJava.result) + ')');
 
-  // Unknown method: -32601, the JSON-RPC method-not-found contract.
+  var unread = await request('textDocument/diagnostic', { textDocument: { uri: 'file://' + path.join(root, 'absent.js') } });
+  test(!! unread.error && ! unread.result, 'a file that cannot be read is not answered as clean, got: ' + JSON.stringify(unread));
+  var noUri = await request('textDocument/diagnostic', { textDocument: {} });
+  test(!! noUri.error && noUri.error.code === -32602, 'diagnostics without a uri is a bad request, got: ' + JSON.stringify(noUri));
+
   // References read the open documents, named by their real paths.
   var link = path.join(root, 'link'), real = path.join(root, 'held');
   fs.mkdirSync(real);
@@ -242,6 +249,10 @@ module.exports.done = (async function() {
   test(mine.length === 1 && mine[0].uri === 'file://' + fs.realpathSync(path.join(real, 'Held.js')),
     'references list the unsaved text of an open document, once (got ' + JSON.stringify(mine) + ')');
 
+  // Unknown method: -32601, the JSON-RPC method-not-found contract.
+  // A uri that is no string makes the check itself throw.
+  var threw = await request('textDocument/diagnostic', { textDocument: { uri: 5 } });
+  test(!! threw.error && /^textDocument\/diagnostic failed: /.test(threw.error.message), 'a check that throws answers an error, got: ' + JSON.stringify(threw));
   var unknown = await request('foam/noSuchMethod', {});
   test(!! unknown.error && unknown.error.code === -32601,
     'unknown request method answers -32601');

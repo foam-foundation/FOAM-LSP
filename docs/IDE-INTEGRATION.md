@@ -51,9 +51,9 @@ Content-Length: 123\r\n
 1. The editor spawns: `node ~/.foam/lsp/bin/lsp-start.js [pom-path]`
 2. `lsp-start.js` redirects console.log to stderr, sets up FOAM buildlib globals
 3. `pmake` loads the FOAM runtime, walks all POM files, loads all model definitions
-4. `LSPMaker.js` builds a file index (4300+ classes) and starts the JSON-RPC loop
+4. `LSPMaker.js` builds a file index and starts the JSON-RPC loop
 5. The server responds to `initialize` with its capability list
-6. Boot takes ~10-15 seconds (loading the full FOAM class registry)
+6. Boot takes 10 to 30 seconds (loading the full FOAM class registry)
 
 ### POM Path
 
@@ -72,11 +72,11 @@ The FOAM LSP server announces these capabilities to the editor:
 
 | Capability | LSP Method | Description |
 |---|---|---|
-| **Completion** | `textDocument/completion` | Property types (76 types), class names (4300+), `this.` members, `.create({})` properties, CSS tokens, Java getters/setters |
+| **Completion** | `textDocument/completion` | Property types, class names, `this.` members, `.create({})` properties, CSS tokens, Java getters/setters |
 | **Hover** | `textDocument/hover` | Class documentation, method signatures, property types, Java block type info, CSS token colors |
 | **Go-to-Definition** | `textDocument/definition` | Navigate to class source files, property type definitions |
-| **Find References** | `textDocument/references` | Find subclasses and interface implementors |
-| **Diagnostics** | server push notification | Unknown classes, wrong property types, incorrect Java imports, invalid getter/setter calls |
+| **Find References** | `textDocument/references` | Every place that means the class or member: JS, `javaCode`, `.java`, and journals for a class |
+| **Diagnostics** | server push, and `textDocument/diagnostic` | Unknown classes, wrong property types, incorrect Java imports, invalid getter/setter calls |
 | **Document Symbols** | `textDocument/documentSymbol` | Outline of properties, methods, actions, listeners |
 | **Signature Help** | `textDocument/signatureHelp` | Method parameter hints (triggered by `(` and `,`) |
 | **Workspace Symbols** | `workspace/symbol` | Search all FOAM classes by name |
@@ -90,6 +90,7 @@ The FOAM LSP server announces these capabilities to the editor:
 | Method | Description |
 |---|---|
 | `foam/analyzeWorkspace` | Full codebase scan with pattern grouping and diagnostic categorization |
+| `foam/affectedChecked` | Answers `null` once the closed files that the saves so far reach are checked and their diagnostics pushed |
 
 ## Supported File Types
 
@@ -246,14 +247,14 @@ For any LSP-capable editor, configure a language server with:
 
 ### Server does not start
 
-- Verify Node.js is installed: `node --version` (requires Node 18+)
+- Verify Node.js is installed: `node --version` (CI tests Node 22)
 - Verify the path: `ls ~/.foam/lsp/bin/lsp-start.js`
 - Check `pom.js` exists in your project root
 - Run manually to see errors: `node ~/.foam/lsp/bin/lsp-start.js 2>/tmp/foam-lsp.log`
 
 ### Server starts but no completions
 
-- Wait for boot to complete (~10-15 seconds). Look for the `initialize` response.
+- Wait for boot to complete (10 to 30 seconds). Look for the `initialize` response.
 - Check stderr for errors: `node ~/.foam/lsp/bin/lsp-start.js 2>&1 | head -50`
 - Verify your file contains `foam.CLASS(`, `foam.ENUM(`, or `foam.INTERFACE(`
 
@@ -277,10 +278,10 @@ cd <your-project>
 node <FOAM-LSP>/test/run.js
 ```
 
-This runs 200+ tests covering all handlers, the binders and the file index.
+The groups and how to read a run: [testing.md](testing.md).
 
 ## Further Reading
 
-- [LSP README](../README.md) — full technical documentation
-- [LSP CLAUDE.md](../CLAUDE.md) — AI agent context and development patterns
+- [LSP README](../README.md) — install and first use; [features.md](features.md) — what each feature does
+- [AGENTS.md](../AGENTS.md) — AI agent context and development patterns
 - [LSP Specification](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/)

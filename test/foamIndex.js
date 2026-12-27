@@ -335,6 +335,15 @@ test(! index.getPropertyInfo('foam.core.app.Health', 'nope').found, 'unknown pro
 // === POSITIONS + NAME RESOLUTION (tracing) ===
 
 section('FoamIndex — getClassLine / getSymbolPosition / resolveSymbol');
+
+// A relationship's property is written by no class: it opens at the relationship,
+// not at a same-named property of another class in the file.
+[ [ 'foam.core.auth.User.group', "inverseName: 'group'" ], [ 'foam.core.auth.Group.users', "forwardName: 'users'" ] ].forEach(function(c) {
+  var at = index.resolveSymbol(c[0]), lines = require('fs').readFileSync(at.uri.slice(7), 'utf8').split('\n');
+  var block = lines.slice(at.line, at.line + 8).join('\n');
+  test(/foam\.RELATIONSHIP\(/.test(lines[at.line]) && block.indexOf("sourceModel: 'foam.core.auth.Group'") !== -1 && block.indexOf(c[1]) !== -1,
+    'resolveSymbol: ' + c[0] + ' is at its relationship (got ' + at.uri + ':' + at.line + ')');
+});
 var POS_CLASS = 'foam.core.controller.ApplicationController';
 if ( index.classExists(POS_CLASS) && index.getFilePath(POS_CLASS) ) {
   var clsLine = index.getClassLine(POS_CLASS);
@@ -604,6 +613,46 @@ section('FoamIndex — swallowed catches leave a trace');
   var users = index.getOfUsers('lsptest.of.Target');
   test(users.indexOf('lsptest.of.Holder') !== -1,
     'of-user found regardless of adapted of shape, got ' + JSON.stringify(users));
+})();
+
+// === a member taken from a trait written in the class's own file ===
+section('FoamIndex — the place of a trait member');
+(function() {
+  var os = require('os'), fs = require('fs'), path = require('path');
+  var dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'foamindex-trait-')));
+  var file = path.join(dir, 'Uses.js');
+  var text = [
+    "foam.CLASS({",
+    "  package: 'lsptest.trait',",
+    "  name: 'Doer',",
+    "  actions: [",
+    "    function doIt() {}",
+    "  ]",
+    "});",
+    "foam.CLASS({",
+    "  package: 'lsptest.trait',",
+    "  name: 'Uses',",
+    "  mixins: [ 'lsptest.trait.Doer' ]",
+    "});",
+    "foam.CLASS({",
+    "  package: 'lsptest.trait',",
+    "  name: 'UsesUses',",
+    "  mixins: [ 'lsptest.trait.Uses' ]",
+    "});",
+    "" ].join('\n');
+  fs.writeFileSync(file, text);
+  var pom = path.join(dir, 'pom.js');
+  fs.writeFileSync(pom, "foam.POM({ name: 'traits', files: [ { name: 'Uses', flags: 'js' } ] });\n");
+  new Function(text)();
+  index.reindexPath(pom, 'pom');
+  try {
+    var at = index.symbolInfo_('lsptest.trait.Uses', 'doIt');
+    test(at && at.line === 4, 'a trait action is at its line in the trait, got ' + JSON.stringify(at));
+    at = index.symbolInfo_('lsptest.trait.UsesUses', 'doIt');
+    test(at && at.line === 4, '... also when a trait takes it from another trait, got ' + JSON.stringify(at));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 })();
 
 // === indexPomFiles_: a hole in a pom's files list ===

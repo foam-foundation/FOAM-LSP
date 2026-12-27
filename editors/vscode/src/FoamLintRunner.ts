@@ -4,6 +4,9 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 
+// Sends foam/lint, fills the foam-lint diagnostics and lints again after a .js or .jrl
+// save.
+
 import {
   Diagnostic, DiagnosticCollection, DiagnosticSeverity, Range, Uri,
   languages, workspace
