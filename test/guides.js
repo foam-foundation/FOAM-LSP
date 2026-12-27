@@ -115,7 +115,8 @@ section('guides — command lines');
 
 var SOURCES = { 'foam-lsp-cli.js': 'bin/foam-lsp-cli.js', 'lint-cli.js': 'bin/lint-cli.js', 'doctor.js': 'bin/doctor.js' };
 var badFlags = [];
-text.split('\n').forEach(function(line) {
+// A usage may go on over the next lines, up to the end of its code.
+text.replace(/\n\s+(?=\[?--)/g, ' ').split('\n').forEach(function(line) {
   Object.keys(SOURCES).forEach(function(name) {
     var at = line.indexOf(name + ' ');
     if ( at === -1 ) return;
@@ -123,6 +124,10 @@ text.split('\n').forEach(function(line) {
       if ( read(SOURCES[name]).indexOf("'" + flag + "'") === -1 ) badFlags.push(name + ' ' + flag);
     });
   });
+});
+var commands = ( /\[ ('def'[^\]]*)\]/.exec(read('bin/foam-lsp-cli.js')) || [ '', '' ] )[1];
+( text.match(/foam-lsp-cli\.js(?: --\w+)* (?!--)\w+/g) || [] ).forEach(function(c) {
+  if ( commands.indexOf("'" + c.split(' ').pop() + "'") === -1 ) badFlags.push(c);
 });
 test(! badFlags.length, 'every flag a guide passes to a command exists — unknown: ' + badFlags.join(', '));
 

@@ -11,7 +11,7 @@ Why this page: a change touches several files that nothing links, and reviewers 
 
 | Change | Files |
 |---|---|
-| an LSP request | the handler in `src/handlers/`; its capability in the `initialize` answer of `src/server.js`; a `DOC_REQUESTS` row, or a `switch` case when it needs more ([docs/dispatch.md](../../../docs/dispatch.md)) |
+| an LSP request | the handler in `src/handlers/`, for a new file its row in `src/handlers/pom.js` and its `create()` in `src/server.js`; its capability in the `initialize` answer of `src/server.js`; a `DOC_REQUESTS` row, or a `switch` case when it needs more ([docs/dispatch.md](../../../docs/dispatch.md)) |
 | a diagnostic | `DiagnosticsHandler.validateModel_()` and [docs/diagnostics.md](../../../docs/diagnostics.md) |
 | an MCP tool | `toolSchemas()`, `callTool()` and, if agents should pick it, `instructions()` in `editors/mcp/server.js`; the tables in `editors/mcp/README.md` and `editors/mcp/SKILL.md` |
 | a lint check | `src/lintChecks.js`, `src/handlers/LintHandler.js`, [docs/lint.md](../../../docs/lint.md) |

@@ -44,7 +44,7 @@ node <FOAM-LSP>/bin/lsp-start.js       # the server
 - Do not run a file's code to read it: use the syntax tree (`lib/read`).
 - MCP positions are 0-based; the command line and lint print 1-based.
 - A tool description is a promise: try the call before you write it.
-- Feature toggles are read once at `initialize`, and only the editor path reads them; MCP tools are never gated.
+- Feature toggles are read once at `initialize`. No MCP tool is hidden by one, but a `diagnostics.*` set in `foam-lsp.json` also changes what `foam_diagnostics` reports.
 - Plain comments: say why, no history.
 
 ## You want to ... then read

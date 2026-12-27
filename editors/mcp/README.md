@@ -57,7 +57,7 @@ positions 0-based; `foam_lint` and `foam_journal_values` lines are 1-based) rath
 | `foam_i18n_apply` | `file`, `translations` (`{ NAME: { lang: '...' } }`) | Applies agent-supplied translations, validating every placeholder survives, and writes the edit to disk |
 | `foam_permissions` | `symbol` (class or `Class.member`) | One line per permission check and the names that grant it: flagged properties (`property created read: user.ro.created \| user.rw.created  (readPermissionRequired on foam.core.auth.User)`), `permissionRequired` sections, action permission lists. Not `auth.check` calls in code |
 | `foam_journal_values` | `path` (file or glob), `property` (dotted ok), `class` (optional) | The effective value of one property per journal row: row id, class, value (enum name, ordinal when stored as a number) and SET or DEFAULT. Rows of one id in a file are merged as the server replays them; rows with no class and entries that do not evaluate are listed, so a partial answer shows. Use it for "which rows have X" instead of grep, which misses the rows that leave X to the model default |
-| `foam_lint` | `scope` (`all`/`paths`), `paths`, `checks`, `strategyTargets` (all optional) | Registration findings, one `SEVERITY  check  path:line` per finding: files in no `pom.js`, undefined rule groups, missing or dangling `StrategyReference` entries. It also loads the files, so a new file's class becomes known. See **Lint** in this repo's `README.md` |
+| `foam_lint` | `scope` (`all`/`paths`), `paths`, `checks`, `strategyTargets` (all optional) | Registration findings, one `SEVERITY  check  path:line` per finding: files in no `pom.js`, undefined rule groups, missing or dangling `StrategyReference` entries. It also loads the files, so a new file's class becomes known. See [docs/lint.md](../../docs/lint.md) |
 
 URIs accept: absolute paths, project-relative paths, or `file://` URIs.
 `foam_i18n_translate`/`foam_i18n_apply` take `file` (same path forms) instead
@@ -74,11 +74,10 @@ to `<root>/.claude/skills/foam-lsp/` (an existing file is kept). Other agents: a
 `foam_i18n_translate` and `foam_i18n_apply` write straight to disk — unlike
 the navigation tools, there's no editor client in a headless MCP host to hand
 a `workspace/applyEdit` to, so the MCP server applies the LSP's edit itself
-(`editors/mcp/server.js:82-96`, descending-offset order per file so earlier
+(`applyWorkspaceEdit` in `server.js`, descending-offset order per file so earlier
 edits never invalidate later ones' offsets).
 
-`foam_i18n_translate` always checks `foam/i18nStatus` first
-(`editors/mcp/server.js:757-793`):
+`foam_i18n_translate` always checks `foam/i18nStatus` first:
 
 - **Provider reachable** (a local Ollama/LM Studio/etc. server has the
   configured model loaded): translates for real and applies the edit — one

@@ -25,7 +25,7 @@ if ( argv.indexOf('--help') !== -1 || argv.indexOf('-h') !== -1 ) {
     '',
     '--root       the project (default: FOAM_PROJECT_ROOT, else the current folder)',
     '--no-server  skip starting the server (the other checks take under a second)',
-    'Exit: 0 no failure, 1 a check failed.',
+    'Exit: 0 no failure, 1 a check failed, 2 usage.',
     '',
     'example: cd ~/myapp && ~/.foam/lsp/install.sh check'
   ].join('\n'));
@@ -33,6 +33,7 @@ if ( argv.indexOf('--help') !== -1 || argv.indexOf('-h') !== -1 ) {
 }
 
 var i    = argv.indexOf('--root');
+if ( i !== -1 && ( ! argv[i + 1] || argv[i + 1].startsWith('--') ) ) { console.error('--root needs a folder'); process.exit(2); }
 var root = path.resolve(i !== -1 ? argv[i + 1] : process.env.FOAM_PROJECT_ROOT || process.cwd());
 var failed = 0;
 
@@ -100,14 +101,17 @@ function checkRegistered() {
   CONFIGS.forEach(function(c) {
     var file = path.join(root, c[0]);
     if ( ! fs.existsSync(file) ) return;
-    var text = fs.readFileSync(file, 'utf8'), server = null;
+    var text = fs.readFileSync(file, 'utf8'), server = null, project = null;
     try {
       if ( c[0].endsWith('.json') ) {
         var entry = ( JSON.parse(text).mcpServers || {} )['foam-lsp'];
         server = entry && ( entry.args || [] ).filter(function(a) { return /server\.js$/.test(a); })[0];
+        project = entry && ( entry.env || {} ).FOAM_PROJECT_ROOT;
       } else {
         var m = text.match(/\[mcp_servers\.foam-lsp\][^\[]*args\s*=\s*\["([^"]*server\.js)"/);
         server = m && m[1];
+        m = text.match(/\[mcp_servers\.foam-lsp\.env\][^\[]*FOAM_PROJECT_ROOT\s*=\s*"([^"]*)"/);
+        project = m && m[1];
       }
     } catch ( e ) {
       fail(c[0] + ' does not parse: ' + e.message, 'repair the file, then ' + install + ' ' + c[1]);
@@ -116,11 +120,21 @@ function checkRegistered() {
     if ( ! server ) return;
     found++;
     if ( ! fs.existsSync(path.resolve(root, server)) ) fail(c[0] + ' points at a missing server: ' + server, install + ' ' + c[1]);
-    else if ( fs.realpathSync(path.resolve(root, server)) !== fs.realpathSync(path.join(LSP, 'editors', 'mcp', 'server.js')) ) {
+    // A config copied from another checkout: every answer would be about that one.
+    else if ( project && ( ! fs.existsSync(project) || fs.realpathSync(project) !== fs.realpathSync(root) ) ) {
+      fail(c[0] + ' answers for another project: ' + project, install + ' ' + c[1] + ' from ' + root);
+    } else if ( fs.realpathSync(path.resolve(root, server)) !== fs.realpathSync(path.join(LSP, 'editors', 'mcp', 'server.js')) ) {
       warn(c[0] + ' runs another copy: ' + server, install + ' ' + c[1] + ' to run this one');
     } else ok('MCP registered in ' + c[0]);
   });
   if ( ! found ) warn('no foam-lsp entry in this project\'s agent configs (only an editor needs none)', install + ' claude   (or codex, gemini, cursor, pi)');
+}
+
+// The first error lines of the server's log: what follows them is their consequence.
+function causes(log) {
+  var lines = log.split('\n').filter(function(l) { return l.trim() && ! /\]\s+at /.test(l); });
+  var bad = lines.filter(function(l) { return /error|unable|cannot/i.test(l); }).slice(0, 4);
+  return ( bad.length ? bad : lines.slice(-5) ).join('\n      ');
 }
 
 // Starts a private server as an agent would and asks one question.
@@ -135,14 +149,14 @@ function checkServer() {
       if ( done ) return;
       done = true;
       clearTimeout(timer);
-      if ( problem ) fail('server: ' + problem + '\n      ' + errors.trim().split('\n').slice(-5).join('\n      '),
+      if ( problem ) fail('server: ' + problem + '\n      ' + causes(errors),
         'fix the error above (a broken pom.js stops the model load), then run this again');
       else ok('server answers (' + Math.round(( Date.now() - t0 ) / 1000) + ' s to load and answer)');
       c.stdin.end();
       resolve();
     };
     var timer = setTimeout(function() { finish('no answer within 180 s'); c.kill(); }, 180000);
-    c.stderr.on('data', function(d) { errors = ( errors + d ).slice(-4000); });
+    c.stderr.on('data', function(d) { errors = ( errors + d ).slice(0, 200000); });
     c.on('error', function(e) { finish(e.message); });
     c.on('exit', function(code) { finish('exited with code ' + code); });
     require('readline').createInterface({ input: c.stdout }).on('line', function(line) {

@@ -60,7 +60,7 @@ SKILL_SRC="$SCRIPT_DIR/SKILL.md"
 claude_skill() {
   local dest="$PROJECT_ROOT/.claude/skills/foam-lsp/SKILL.md"
   if [ "$SKILL" != 1 ]; then
-    echo "    Guide for the agent (which tool answers what): add it with $0 --skill claude"
+    echo "    Guide for the agent (which tool answers what): add it with $SCRIPT_DIR/install.sh --skill claude"
   elif [ -e "$dest" ]; then
     if cmp -s "$SKILL_SRC" "$dest"; then echo "    $dest is up to date"
     else echo "    kept $dest (it differs from $SKILL_SRC)"; fi
@@ -252,7 +252,7 @@ for a in "$@"; do
   case "$a" in
     --dry)        DRY=1 ;;
     --skill)      SKILL=1 ;;
-    --help|-h)    sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --help|-h)    sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *)            ARGS+=("$a") ;;
   esac
 done

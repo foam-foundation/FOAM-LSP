@@ -174,4 +174,4 @@ class names in strings), and Java.
 2. **Java-only properties**: Properties added by Java code generation (not in JS model) can't be validated
 3. **Flag toggle**: Changing flags shows a message but requires LSP restart to take effect
 4. **Refinement properties**: Some properties added by refinements after class boot may not be visible
-5. **Boot time**: ~10-15s to load all FOAM models on startup
+5. **Boot time**: 10 to 30 s to load all FOAM models on startup

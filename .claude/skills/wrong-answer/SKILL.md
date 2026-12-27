@@ -10,7 +10,7 @@ Why this page: an empty answer looks the same from five different layers.
 Work from a foam3 or app root. Stop at the first step that shows the fault.
 
 1. **Is it this checkout that answered?** The MCP tools run the copy named in `.mcp.json`
-   (often `~/.foam/lsp`), not your branch. `install.sh check` names it. A resident server started
+   (often `~/.foam/lsp`), not your branch. `install.sh check` names it. `FOAM_PROJECT_ROOT` in that file is the project it answers for: a config copied to another worktree still answers for the first. A resident server started
    before your edit keeps its code: run with `FOAM_LSP_NO_DAEMON=1`, or stop that `lsp-start.js` process by its id.
 2. **Read the log.** A fallback logs `context` and error (`src/logError.js`). The resident server's log is
    `$TMPDIR/foam-lsp-<uid>/*.log`; an editor shows it in its output channel.

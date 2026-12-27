@@ -31,8 +31,8 @@ reason:
   config: only a typo in our own code reaches it, and it would otherwise
   answer a silent, permanent `false` — a feature that quietly never runs.
 
-**Restart-only, by design.** Feature flags are read once, at `initialize`
-. There is no live-reload: editing `foam-lsp.json`, flipping
+**Restart-only, by design.** Feature flags are read once, at `initialize`.
+There is no live-reload: editing `foam-lsp.json`, flipping
 a VS Code setting, or changing Zed's `initialization_options` does nothing
 until the server restarts. This mirrors the existing i18n provider-detection
 rule (probed once at boot) rather than adding a second reload mechanism.
@@ -67,7 +67,7 @@ all.
 
 `i18n.*` config (`languages`, `sourceLanguage`, `endpoint`, `model`) rides the
 same three-layer merge but is a separate top-level key (`featureConfig.i18n`)
-from the boolean `features` map — see "i18n translation" below for what each
+from the boolean `features` map — see [i18n.md](i18n.md) for what each
 key does. `FeatureConfig` deliberately reads nothing else: env vars
 (`OLLAMA_HOST`, `OLLAMA_TRANSLATION_MODEL`) and the `journals/locales.jrl`
 fallback stay in `server.js` (Ruling R1 in `FeatureConfig.js`).
@@ -79,7 +79,9 @@ capability level.** `editors/mcp/server.js` never sends
 `foam_i18n_translate`, …) is static and independent of which `caps.*Provider`
 flags the LSP would have advertised to an editor client. A coding agent
 always gets the full toolset, regardless of `foam-lsp.json` or any client
-settings a human editor happens to have. This is intentional, not an
+settings a human editor happens to have. What a tool reports does follow
+`foam-lsp.json`: with `diagnostics.java: false` there, `foam_diagnostics` lists
+no Java findings. This is intentional, not an
 oversight: the flags exist to let a human tune their own editor's noise
 (fewer squiggles, no hierarchy lens cluttering a file), not to restrict what
 an agent can ask the server to do. Guards that protect a *shared* resource
