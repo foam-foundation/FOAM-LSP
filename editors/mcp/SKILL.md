@@ -49,8 +49,9 @@ After a `pom.js` change or a branch switch, reconnect the MCP server.
 ## When an answer looks wrong
 
 - `could not resolve symbol`: check the spelling with `foam_workspace_symbols`; for a new file see above.
+- An answer about another project's code: the agent's config (`.mcp.json` or its like) may name another checkout in `FOAM_PROJECT_ROOT`.
 - The first call takes 10-30 s (more on a first run) while the models load.
 - The server is down or hangs: reconnect it (Claude Code: `/mcp`). Check the install from the project
-  root with `~/.foam/lsp/install.sh check`.
+  root with `~/.foam/lsp/install.sh check` (with `FOAM_LSP_HOME` set, the clone is there instead of `~/.foam/lsp`).
 - With no server, this answers `def`, `refs`, `symbols` and `hierarchy` in under a second (1-based lines):
   `node ~/.foam/lsp/bin/foam-lsp-cli.js --text refs foam.dao.ProxyDAO`

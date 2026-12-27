@@ -79,7 +79,7 @@ the server as a child process:
 node ~/.foam/lsp/bin/lsp-start.js [pom-path]
 ```
 
-The server boots the full FOAM runtime (~10-15 seconds), loading all model
+The server boots the full FOAM runtime (10 to 30 seconds), loading all model
 definitions into memory for rich code intelligence.
 
 ## eglot vs lsp-mode
@@ -125,7 +125,7 @@ This activates the LSP for all JavaScript files within the project directory.
 
 ### No completions after opening a file
 
-- Wait ~10-15 seconds for the server to boot
+- Wait 10 to 30 seconds for the server to boot
 - Verify the file contains `foam.CLASS(`, `foam.ENUM(`, or `foam.INTERFACE(`
 - Check `pom.js` exists in the project root
 
