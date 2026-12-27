@@ -669,7 +669,7 @@ foam.CLASS({
       // full-id match. The bare scan in C can't see `.`-preceded usages.
       try {
         if ( this.index.getGrammar() ) {
-          var shortSet = {};
+          var shortSet = Object.create(null);
           for ( var s2 = 0 ; s2 < shortNames.length ; s2++ ) shortSet[shortNames[s2]] = true;
           var pm = this.index.getFilePosMap_(filePath);
           var self2 = this;
@@ -705,7 +705,7 @@ foam.CLASS({
       var cls = typeof this.index.getClass === 'function' ?
         this.index.getClass(refClassId) : null;
       if ( ! cls || ! cls.model_ ) return [];
-      var out = {};
+      var out = Object.create(null);
       var reqs = cls.model_.requires || [];
       for ( var i = 0 ; i < reqs.length ; i++ ) {
         var r = reqs[i];

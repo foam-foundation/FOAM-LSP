@@ -12,7 +12,7 @@
 var h = require('./_harness');
 var test = h.test, section = h.section;
 var index = h.index, grammar = h.grammar;
-var cache = h.cache, typeTracker = h.typeTracker, analyzer = h.analyzer;
+var cache = h.cache, analyzer = h.analyzer;
 var completionHandler = h.completionHandler, memberHandler = h.memberHandler;
 var hoverHandler = h.hoverHandler, diagHandler = h.diagHandler;
 var i18nHandler = h.i18nHandler;
@@ -263,7 +263,7 @@ test(matchCount > 0, 'Workspace symbol query "fobject" finds matches: ' + matchC
 // === SEMANTIC TOKEN HANDLER TESTS ===
 
 section('SemanticTokenHandler');
-var semanticHandler = foam.parse.lsp.handlers.SemanticTokenHandler.create({ index: index, cache: cache, typeTracker: typeTracker });
+var semanticHandler = foam.parse.lsp.handlers.SemanticTokenHandler.create({ index: index, cache: cache });
 
 // File with requires — this.Suggestion should get semantic token
 var semText = 'foam.CLASS({\n  requires: [\n    ' + Q + 'foam.parse.Suggestion' + Q + '\n  ],\n  methods: [\n    function go() {\n      var s = this.Suggestion.create({});\n      s.text;\n    }\n  ]\n})';
@@ -298,37 +298,6 @@ function decodeTokens(data) {
   }
   return out;
 }
-
-// --- isInStringLiteral_ (was untested — drives false-positive suppression) ---
-test(semanticHandler.isInStringLiteral_("var x = 'hello';", 11) === true,
-  'isInStringLiteral_: index inside single quotes → true');
-test(semanticHandler.isInStringLiteral_("var x = 'hello';", 2) === false,
-  'isInStringLiteral_: index outside any string → false');
-test(semanticHandler.isInStringLiteral_('a "b" c', 3) === true,
-  'isInStringLiteral_: inside double quotes → true');
-test(semanticHandler.isInStringLiteral_('a "b" c', 6) === false,
-  'isInStringLiteral_: after a closed double-quoted string → false');
-test(semanticHandler.isInStringLiteral_('x `tpl` y', 4) === true,
-  'isInStringLiteral_: inside backticks → true');
-test(semanticHandler.isInStringLiteral_("a \\'b c", 4) === false,
-  'isInStringLiteral_: an escaped quote does not open a string');
-
-// --- computeStructuralRanges_ / isInStructuralRange_ (were untested) ---
-var srLines = [
-  "foam.CLASS({",                       // 0
-  "  requires: [",                      // 1
-  "    'foam.u2.Element'",              // 2
-  "  ],",                               // 3
-  "  methods: [ function go(){} ]",     // 4
-  "})"                                  // 5
-];
-var srRanges = semanticHandler.computeStructuralRanges_(srLines);
-test(srRanges.length === 1 && srRanges[0].start === 1 && srRanges[0].end === 3,
-  'computeStructuralRanges_: requires block spans lines 1–3');
-test(semanticHandler.isInStructuralRange_(2, srRanges) === true,
-  'isInStructuralRange_: a line inside requires → true');
-test(semanticHandler.isInStructuralRange_(4, srRanges) === false,
-  'isInStructuralRange_: the methods line is not a structural range → false');
 
 // --- CSS token path (was 100% dark) ---
 var cssText = "foam.CLASS({\n  package:'t', name:'CssTok',\n  css: `\n    ^ { color: $primary; }\n    /* a note */\n    .x { width: 10px; }\n  `\n})";
@@ -1388,4 +1357,67 @@ section('DefinitionHandler — a mixin installs after the class\'s own members')
   var lines = src.split('\n'), r = defHandler.handle(src, { line: 2, character: lines[2].indexOf('end()') + 1 }, 'file:///tmp/Mix.js');
   r = r && [].concat(r)[0];
   test(r && /SubDSL\.js$/.test(r.uri), 'Predicated.end is the mixin SubDSL\'s (got ' + ( r && r.uri ) + ')');
+})();
+
+// === Semantic tokens: a name is what its receiver's class says ===
+section('Semantic tokens — the receiver decides');
+(function() {
+  var text = [
+    "foam.CLASS({",
+    "  package: 'mc', name: 'Fix',",
+    "  requires: [ 'foam.parse.Suggestion' ],",
+    "  imports: [ 'userDAO' ],",
+    "  properties: [ 'title' ],",
+    "  constants: { LIMIT: 1 },",
+    "  actions: [ function go() {} ],",
+    "  methods: [",
+    "    function MAKE_IT() {},",
+    "    function f(q) {",
+    "      var s = this.Suggestion.create();",
+    "      s.category; s.toString(); q.category;",
+    "      this.LIMIT; this.userDAO; this.TITLE; this.GO; this.go(); this.MAKE_IT();",
+    "      [ 1 ].forEach(function() { this.title; this.valueOf(); });",
+    "    },",
+    "    { name: 'g', javaCode: `",
+    "      var n = new foam.core.auth.User.Builder(x).setEmail(\"a\").build(); // note",
+    "      other.run(n);",
+    "    ` }",
+    "  ]",
+    "});"
+  ].join('\n');
+  var lines = text.split('\n');
+  var tokens = decodeTokens(foam.parse.lsp.handlers.SemanticTokenHandler.create({ index: index }).handle(text, 'file:///nowhere/mc/Fix.js').data);
+  // The token on `word` as it first stands after `before` on a line.
+  var on = function(before, word) {
+    var line = lines.findIndex(function(l) { return l.indexOf(before + word) !== -1; });
+    var col = lines[line].indexOf(before + word) + before.length;
+    var t = tokens.find(function(t) { return t.line === line && t.char === col; });
+    return t ? t.type + '/' + t.modifiers : 'none';
+  };
+  var is = function(before, word, want, label) { var got = on(before, word); test(got === want, label + ' (got ' + got + ')'); };
+  is('this.', 'Suggestion', '0/0', 'a required class');
+  is('var ', 's', '2/1', 'a variable of a written class, declared');
+  is('      ', 's', '2/2', 'and read');
+  is('s.', 'category', '2/0', 'a property of another class than the current');
+  is('s.', 'toString', '8/0', 'a method of it');
+  is('q.', 'category', 'none', 'nothing on an unknown receiver');
+  is('this.', 'LIMIT', '2/0', 'a constant');
+  is('this.', 'userDAO', '2/2', 'an import is readonly');
+  is('this.', 'TITLE', '2/0', 'the property object');
+  is('this.', 'GO', '2/0', 'the action object is no call');
+  is('this.', 'go', '8/0', 'an action');
+  is('this.', 'MAKE_IT', '8/0', 'a method written in capitals');
+  is('{ this.', 'title', '2/0', 'where `this` is not fixed, the current class');
+  is('this.', 'valueOf', 'none', 'a name every object has is no required class');
+  is('new foam.core.auth.User.', 'Builder', '0/0', 'Java: a class after new is no method');
+  is(').', 'setEmail', '8/0', 'Java: a setter');
+  is(').', 'build', '8/0', 'Java: build() is a method');
+  is('other.', 'run', '8/0', 'Java: a call on an unknown receiver is a method');
+  is('; ', '// note', '5/0', 'Java: a comment');
+})();
+
+(function() {
+  var text = "foam.CLASS({ package: 'x', name: 'Globals', methods: [ function f() { return new Map(); } ] });";
+  test(! defHandler.handle(text, { line: 0, character: text.indexOf('Map()') + 1 }, 'file:///nowhere/Globals.js'),
+    'new Map() is JavaScript\'s, not foam.lang.Map');
 })();

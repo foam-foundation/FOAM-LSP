@@ -12,7 +12,7 @@
 var h = require('./_harness');
 var test = h.test, section = h.section;
 var index = h.index, grammar = h.grammar;
-var cache = h.cache, typeTracker = h.typeTracker, analyzer = h.analyzer;
+var cache = h.cache, analyzer = h.analyzer;
 var completionHandler = h.completionHandler, memberHandler = h.memberHandler;
 var hoverHandler = h.hoverHandler, diagHandler = h.diagHandler;
 var defHandler = h.defHandler, semanticHandler = h.semanticHandler;
@@ -85,34 +85,6 @@ test(realMemberResult.items.length > 100, 'this. on real file: ' + realMemberRes
 // === FLAG-AWARE FILE INDEX TESTS ===
 
 
-
-// === TYPE TRACKER TESTS ===
-
-section('TypeTracker');
-var typeTracker = foam.parse.lsp.TypeTracker.create({ cache: cache });
-
-// var sug = this.Suggestion.create() → sug has type foam.parse.Suggestion
-var typeText = 'foam.CLASS({\n  package: ' + Q + 'test' + Q + ',\n  name: ' + Q + 'TypeTest' + Q + ',\n  requires: [\n    ' + Q + 'foam.parse.Suggestion' + Q + '\n  ],\n  methods: [\n    function go() {\n      var sug = this.Suggestion.create({});\n      sug.text;\n    }\n  ]\n})';
-var typeModel = cache.getModelAt('', typeText, 9);
-var varTypes = typeTracker.getVariableTypes(typeText, { line: 9, character: 10 }, typeModel, index);
-test(varTypes['sug'] === 'foam.parse.Suggestion', 'TypeTracker: sug resolved to foam.parse.Suggestion');
-
-// Unknown variable — not tracked
-test(varTypes['unknown'] === undefined, 'TypeTracker: unknown variable returns undefined');
-
-// Variable type completion: sug. suggests Suggestion properties
-var typeMemberHandler = foam.parse.lsp.handlers.MemberCompletionHandler.create({ index: index, cache: cache, typeTracker: typeTracker });
-var typeCompText = 'foam.CLASS({\n  package: ' + Q + 'test' + Q + ',\n  name: ' + Q + 'TypeTest2' + Q + ',\n  requires: [\n    ' + Q + 'foam.parse.Suggestion' + Q + '\n  ],\n  methods: [\n    function go() {\n      var sug = this.Suggestion.create({});\n      sug.text;\n    }\n  ]\n})';
-var typeCompResult = typeMemberHandler.handle(typeCompText, { line: 9, character: 10 });
-test(typeCompResult.items.length > 0, 'Variable type completion: sug. returns items: ' + typeCompResult.items.length);
-test(typeCompResult.items.some(function(i) { return i.label === 'text'; }), 'Variable type completion includes text property');
-
-// Hover on variable.property — sug.text should show property info from Suggestion
-var typeHoverHandler = foam.parse.lsp.handlers.HoverHandler.create({ index: index, cache: cache, typeTracker: typeTracker });
-var typeHoverText = 'foam.CLASS({\n  package: ' + Q + 'test' + Q + ',\n  name: ' + Q + 'HoverTest' + Q + ',\n  requires: [\n    ' + Q + 'foam.parse.Suggestion' + Q + '\n  ],\n  methods: [\n    function go() {\n      var sug = this.Suggestion.create({});\n      sug.text;\n    }\n  ]\n})';
-var varPropHover = typeHoverHandler.handle(typeHoverText, { line: 9, character: 10 });
-test(varPropHover != null, 'Hover on variable.property resolves: ' + (varPropHover ? 'yes' : 'null'));
-test(varPropHover && varPropHover.contents.value.indexOf('text') !== -1, 'variable.property hover shows property name');
 
 // === SEMANTIC TOKEN HANDLER TESTS ===
 

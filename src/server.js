@@ -45,7 +45,6 @@ function start(opts) {
   if ( ! globalThis.__foamLSPIndex__ ) index.buildFileIndex();
   var grammar = index.getGrammar();
   var fileModelCache = foam.parse.lsp.FileModelCache.create();
-  var typeTracker = foam.parse.lsp.TypeTracker.create({ cache: fileModelCache });
 
   var cssTokenResolver = foam.parse.lsp.CSSTokenResolver.create();
   cssTokenResolver.loadFromRegistry();
@@ -61,7 +60,7 @@ function start(opts) {
   // One binder of each kind for every handler that asks what a name is.
   var nameResolver = foam.parse.lsp.NameResolver.create({ index: index, cache: fileModelCache });
 
-  var completionHandler  = foam.parse.lsp.handlers.CompletionHandler.create({ fileClassifier: fileClassifier, index: index, grammar: grammar, cache: fileModelCache, cssTokenResolver: cssTokenResolver });
+  var completionHandler  = foam.parse.lsp.handlers.CompletionHandler.create({ fileClassifier: fileClassifier, index: index, grammar: grammar, cache: fileModelCache, cssTokenResolver: cssTokenResolver, resolver: nameResolver });
   var hoverHandler       = foam.parse.lsp.handlers.HoverHandler.create({ fileClassifier: fileClassifier, index: index, cache: fileModelCache, resolver: nameResolver, cssTokenResolver: cssTokenResolver });
   // Created before definitionHandler because that handler takes it: a `var`
   // declared further down is hoisted but still undefined here.
@@ -75,9 +74,9 @@ function start(opts) {
   i18nHandler.provider = provider;
   var diagnosticsHandler = foam.parse.lsp.handlers.DiagnosticsHandler.create({ fileClassifier: fileClassifier, index: index, cache: fileModelCache, cssTokenResolver: cssTokenResolver, i18nHandler: i18nHandler, featureConfig: featureConfig });
   var symbolHandler      = foam.parse.lsp.handlers.SymbolHandler.create({ fileClassifier: fileClassifier, cache: fileModelCache, grammar: grammar });
-  var memberHandler      = foam.parse.lsp.handlers.MemberCompletionHandler.create({ fileClassifier: fileClassifier, index: index, cache: fileModelCache, typeTracker: typeTracker });
+  var memberHandler      = foam.parse.lsp.handlers.MemberCompletionHandler.create({ fileClassifier: fileClassifier, index: index, cache: fileModelCache, resolver: nameResolver });
 
-  var semanticTokenHandler = foam.parse.lsp.handlers.SemanticTokenHandler.create({ index: index, cache: fileModelCache, typeTracker: typeTracker, cssTokenResolver: cssTokenResolver });
+  var semanticTokenHandler = foam.parse.lsp.handlers.SemanticTokenHandler.create({ index: index, cache: fileModelCache, resolver: nameResolver, cssTokenResolver: cssTokenResolver });
   var referencesHandler = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index });
   var documentHighlightHandler = foam.parse.lsp.handlers.DocumentHighlightHandler.create();
   var renameHandler = foam.parse.lsp.handlers.RenameHandler.create({ index: index });
