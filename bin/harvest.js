@@ -12,8 +12,8 @@
 //
 // params.json: { mode: 'usage' | 'models', roots, files, out, workers } plus,
 // for 'usage', { classIds, propTypes, slotNames, kinds }, and optionally
-// deadlineMs: the limit for one batch (default DEADLINE_MS, which also bounds a
-// worker's boot).
+// deadlineMs: the limit for one batch, and bootDeadlineMs: for a worker's boot
+// (both DEADLINE_MS by default).
 // This process only coordinates: it forks `workers` copies of itself, each
 // boots foam3's core plus the LSP classes (~1-3 s, no project models), and hands
 // them batches of files. It writes { results: { file: <the mode's row> },
@@ -87,7 +87,7 @@ function coordinator(paramsFile) {
     children.push(child);
     alive++;
     child.batch = 0;
-    arm(child, DEADLINE_MS);
+    arm(child, params.bootDeadlineMs || DEADLINE_MS);
     child.on('message', function(msg) {
       // A message queued before the deadline kill would hand the next batch to a dead worker.
       if ( this.stalled ) return;

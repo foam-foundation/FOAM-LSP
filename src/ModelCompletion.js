@@ -66,7 +66,7 @@ foam.CLASS({
       }
       if ( scope === 'propKey' && ! classId ) classId = this.propertyClass_(place);
 
-      var entries = [], seen = {};
+      var entries = [], seen = Object.create(null);
       var add = function(name, detail, type, documentation) {
         if ( seen[name] || place.object.has(name) ) return;
         seen[name] = true;
@@ -297,7 +297,7 @@ foam.CLASS({
       var cached = this.index.cache_.completionUsage;
       if ( cached ) return cached;
       var counts = Object.create(null), exports = new Map(), imports = Object.create(null);
-      var slots = {};
+      var slots = Object.create(null);
       [ 'extends', 'implements', 'requires', 'of', 'view' ].forEach(function(k) { slots[k] = Object.create(null); });
       var count = function(id, slot) {
         if ( typeof id !== 'string' || ! id ) return;

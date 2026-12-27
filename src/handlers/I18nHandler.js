@@ -251,7 +251,7 @@ foam.CLASS({
        */
       var langs = ( opt_languages && opt_languages.length ) ? opt_languages : ( this.targetLanguages || [] );
       var names = this.resolveTranslateTargets_(uri, text, opt_messageName, langs);
-      var strings = {};
+      var strings = Object.create(null);
       for ( var i = 0 ; i < names.length ; i++ ) {
         var src = this.findMessageText_(uri, text, names[i]);
         if ( src !== null ) strings[names[i]] = src;
@@ -288,7 +288,7 @@ foam.CLASS({
        */
       var langs = ( opt_languages && opt_languages.length ) ? opt_languages : ( this.targetLanguages || [] );
       var names = this.resolveTranslateTargets_(uri, text, opt_messageName, langs);
-      var edits = [], warnings = [], translated = {};
+      var edits = [], warnings = [], translated = Object.create(null);
       for ( var i = 0 ; i < names.length ; i++ ) {
         var name = names[i];
         var source = this.findMessageText_(uri, text, name);
@@ -425,7 +425,7 @@ foam.CLASS({
        *  form of every own + inherited property and action (FOAM installs a
        *  FILE_NAME constant for a 'fileName' property) plus existing message /
        *  constant names (already constant-cased). */
-      var taken = {};
+      var taken = Object.create(null);
       var models = this.cache.getModels(uri || '', text);
       if ( ! models || ! models.length ) return taken;
       var model = models[0];
@@ -802,7 +802,7 @@ foam.CLASS({
        *  blanked), so the match locates the key's span and the real name is
        *  read back from the unmasked content at that same offset. */
       var masked = this.stripStrings_(mapContent);
-      var keys = {}, m;
+      var keys = Object.create(null), m;
       var bareRe = /(^|,)\s*([A-Za-z_$][\w$]*)\s*:/g;
       while ( ( m = bareRe.exec(masked) ) !== null ) keys[m[2]] = true;
       var quotedRe = /(^|,)\s*(['"])( *)\2\s*:/g;

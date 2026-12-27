@@ -614,7 +614,7 @@ var laneDone = h.withServerLane(async function() {
     // the second dispatch can't match the first one's applyEdit.
     function waitFor(pred, what, from) {
       return new Promise(function(resolve, reject) {
-        var deadline = Date.now() + 20000;
+        var deadline = Date.now() + h.WAIT_MS;
         (function poll() {
           for ( var i = from || 0 ; i < frames.length ; i++ ) if ( pred(frames[i]) ) return resolve(frames[i]);
           if ( Date.now() > deadline ) return reject(new Error('timed out waiting for ' + what));

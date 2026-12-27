@@ -293,7 +293,7 @@ foam.CLASS({
       var decl = require('../../lib/read/declarations'), flags = layout.value('flags');
       var ownJavaOnly = this.isJavaOnly_(flags && ( decl.str(flags) || decl.items(flags).map(decl.str) ));
 
-      var taken = {};
+      var taken = Object.create(null);
       // The map is the outer model's.
       if ( layout.inner ) decl.aliases(layout.value('requires'), true).forEach(function(a) { taken[a.name] = taken[a.target] = true; });
       else for ( var alias in requiresMap ) {
@@ -370,7 +370,7 @@ foam.CLASS({
       add(layout.value('extends') && decl.str(layout.value('extends')) || 'foam.lang.AbstractFObject');
       // mixins: copies axioms in the same way implements: does.
       decl.ids(layout.value('implements')).concat(decl.ids(layout.value('mixins'))).forEach(add);
-      var inner = {};
+      var inner = Object.create(null);
       decl.elements(layout.value('classes'), false, false).forEach(function(c) { inner[c.name] = true; });
       return function(short) {
         if ( inner[short] ) return true;

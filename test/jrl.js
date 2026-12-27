@@ -2023,7 +2023,7 @@ var jrlSaveDone = h.withServerLane(async function() {
     }
     function waitFor(pred, what) {
       return new Promise(function(resolve, reject) {
-        var deadline = Date.now() + 20000;
+        var deadline = Date.now() + h.WAIT_MS;
         (function poll() {
           for ( var i = 0 ; i < frames.length ; i++ ) if ( pred(frames[i]) ) return resolve(frames[i]);
           if ( Date.now() > deadline ) return reject(new Error('timed out waiting for ' + what));

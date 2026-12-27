@@ -7,7 +7,9 @@
 
 // Judges the answers about classes (type hierarchy, implementation, definition by name,
 // symbol search) against what every .js and .java file under <root>/src and
-// <root>/foam3/src declares.
+// <root>/foam3/src declares. That truth comes from the server's own reader
+// (lib/read/declarations): a class the reader misses is missing on both sides, so
+// the scores do not show it.
 //
 //   node bench/classes.js <root> [<mismatches.json>] [<checkout>]
 'use strict';

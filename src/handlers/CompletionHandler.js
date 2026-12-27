@@ -278,7 +278,7 @@ foam.CLASS({
       var lower = partial.toLowerCase();
 
       // Collect existing file names from POM to exclude
-      var existing = {};
+      var existing = Object.create(null);
       var nameRegex = /name\s*:\s*['"]([^'"]+)['"]/g;
       var nm;
       while ( ( nm = nameRegex.exec(text) ) !== null ) existing[nm[1]] = true;
@@ -351,7 +351,7 @@ foam.CLASS({
       /** Suggest Java dependencies from existing pom.js files in the project. */
       var items = [];
       var lower = partial.toLowerCase();
-      var seen = {};
+      var seen = Object.create(null);
 
       // Scan all loaded POMs for javaDependencies
       var poms = foam.poms || [];
@@ -644,7 +644,7 @@ foam.CLASS({
        * We accept a sug whose start position is within ±2 OR is within ±2 of
        * the cursor with only whitespace between — "cursor-effective" window.
        */
-      var suggestions = {};
+      var suggestions = Object.create(null);
       var maxPos = 0;
 
       // Precompute: for each offset, the nearest non-whitespace positions on
