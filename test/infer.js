@@ -162,14 +162,16 @@ section('infer — FOAM callbacks and views');
 
 r = run({ 'b.js': B, 'a.js': `foam.CLASS({ package: 't', name: 'P', extends: 'foam.lang.Property', properties: [
     { name: 'held', value: function() { this.normalize(); } },
-    { name: 'adapt', value: function() { this.label; } },
+    { name: 'adapt', value: function(o, n, prop) { this.label; prop.held; } },
     { name: 'tableCellFormatter', value: function() { this.start(); } } ],
   methods: [ function normalize() {} ] });
-foam.CLASS({ package: 't', name: 'Q', properties: [ { name: 'adapt', value: function() { this.mine; } }, 'mine' ] });` });
+foam.CLASS({ package: 't', name: 'Q', properties: [ { name: 'adapt', value: function(o, n, third) { this.mine; third.mine; } }, 'mine' ] });` });
 is(r, 'a.js', 'this.normalize', 't.P', 'a function held as a value is called on what holds it');
 test(( r.at('a.js', 'this.label') || [ 0 ] )[0] === 0, 'an adapt that a Property class holds as a value is not called on the property');
+is(r, 'a.js', 'prop.held', 't.P', 'and gets the property as its last argument');
 is(r, 'a.js', 'this.start', 'foam.u2.Element', 'and a cell formatter so held runs on an element');
 is(r, 'a.js', 'this.mine', 't.Q', 'the same name in a class that is no Property is a plain function');
+is(r, 'a.js', 'third.mine', 'guess t.Q', 'and its third argument is not the property, only a guess by the name');
 
 r = run({ 'b.js': B, 'a.js': a(`properties: [ { class: 'FObjectProperty', of: 't.B', name: 'b',
     postSet: function(o, n) { n.go(); },
@@ -458,6 +460,8 @@ rules([
   [ 'getAxiomByName()', view("this.cls_.getAxiomByName('x').label;"), 'foam.lang.Property', '.label' ],
   [ 'getAxiomsByClass()', view('this.cls_.getAxiomsByClass(this.B)[0].both;'), 't.B' ],
   [ 'also of a class nothing is known of', 'q.getAxiomsByClass(this.B)[0].both;', 't.B' ],
+  [ 'and of a class known as some object', view('this.h.getAxiomsByClass(this.B)[0].both;'), 't.B' ],
+  [ 'or as a String', view('this.s.getAxiomsByClass(this.B)[0].both;'), 't.B' ],
   [ 'getAxioms()', view('this.cls_.getAxioms()[0].code;'), 'foam.lang.Method', '.code' ],
   [ 'clone()', 'this.B.create().clone().both;', 't.B' ],
   [ 'copyFrom()', view('var h = this.H.create(); h.copyFrom({ y: this.B.create() }).y.both;'), 't.B' ],
@@ -762,6 +766,7 @@ async function childCases() {
     if ( loaded && loaded.exports.done ) await loaded.exports.done;
   }
   var before = process.env.FOAM_LSP_CACHE_DIR, noCache = process.env.FOAM_LSP_NO_CACHE;
+  var foamWas = process.env.FOAM3_ROOT;
   delete process.env.FOAM_LSP_NO_CACHE;
   var clients = [], logs = [], roots = [];
   var start = function(root, opt) {
@@ -830,10 +835,73 @@ async function childCases() {
     write(root, 'src/more.js', `// a comment\n` + fs.readFileSync(path.join(root, 'src/more.js'), 'utf8'));
     await second.changed(path.join(root, 'src/more.js'));
     test(second.runs() === runs, 'a comment in a file git has no text of changes nothing either');
+    write(root, 'tools/setup.js', `foam.CLASS({ package: 't', name: 'S', requires: [ 't.B', 't.H' ], methods: [ function f() { ${CALL} } ] });`);
+    await second.changed(path.join(root, 'tools/setup.js'));
+    await second.idle();
+    test(second.runs() === runs, 'a save outside src/, which no run reads, starts none');
+
+    // An app with its foam3 in a folder of its own.
+    var cacheWas = process.env.FOAM_LSP_CACHE_DIR;
+    delete process.env.FOAM3_ROOT;
+    var app = project_(), saved = {};
+    write(app, 'foam3/src/foam.js', '');
+    var nested = start(app);
+    await nested.start();
+    await nested.idle();
+    for ( var where of [ 'foam3/tools/x.js', 'foam3/src/x.js' ] ) {
+      var had = nested.runs();
+      write(app, where, `foam.CLASS({ package: 't', name: 'X', methods: [ function f() { this.f(); } ] });`);
+      await nested.changed(path.join(app, where));
+      await nested.idle();
+      saved[where] = nested.runs() - had;
+    }
+    test(saved['foam3/src/x.js'] === 1 && saved['foam3/tools/x.js'] === 0, 'a save in src/ of its foam3 starts a run, one beside it does not (got ' + JSON.stringify(saved) + ')');
+    fs.rmSync(path.join(app, 'foam3'), { recursive: true });
+    fs.rmSync(path.join(app, 'src/foam.js'));
+    var kept = '';
+    try { await nested.changed(path.join(app, 'src/caller.js')); } catch ( e ) { kept = e.message; }
+    test(kept === '', 'a save while foam3 is gone does not throw (got ' + kept + ')');
+    kept = '';
+    logs.length = 0;
+    try {
+      var early = start(app, { gitMs: 100, roots: { project: app, foam3: path.join(app, 'foam3') } });
+      await early.start();
+      await early.idle();
+      had = early.runs();
+      write(app, 'foam3/src/foam.js', '');
+      write(app, 'src/caller.js', '// back\n' + caller(''));
+      cp.execFileSync('git', [ '-C', app, 'add', '-A' ]);
+      for ( var tries = 0 ; tries < 50 && early.runs() === had ; tries++ ) await new Promise(function(done) { setTimeout(done, 100); });
+      await early.idle();
+      kept = early.runs() > had ? '' : 'no run';
+      early.stop();
+      fs.rmSync(path.join(app, 'foam3'), { recursive: true });
+      early = start(app, { gitMs: 100, roots: { project: app, foam3: path.join(app, 'foam3') } });
+      await early.start();
+      await early.idle();
+      had = early.runs();
+      write(app, 'foam3/src/foam.js', '// a repository of its own');
+      await new Promise(function(done) { setTimeout(done, 300); });
+      await early.idle();
+      had = early.runs();
+      write(app, 'foam3/src/more.js', '');
+      cp.execFileSync('git', [ '-C', path.join(app, 'foam3'), 'init', '-q' ]);
+      cp.execFileSync('git', [ '-C', path.join(app, 'foam3'), 'add', '-A' ]);
+      for ( tries = 0 ; tries < 50 && early.runs() === had ; tries++ ) await new Promise(function(done) { setTimeout(done, 100); });
+      await early.idle();
+      if ( early.runs() === had ) kept += 'no run for its own index';
+    } catch ( e ) { kept = e.message; }
+    test(kept === '', 'a client made while it is gone, told the folders, runs once git brings it back (got ' + kept + ' ' + logs.join().slice(0, 200) + ')');
+    process.env.FOAM_LSP_CACHE_DIR = cacheWas;
+    if ( foamWas !== undefined ) process.env.FOAM3_ROOT = foamWas;
     fs.rmSync(path.join(root, 'src/more.js'));
     await second.changed(path.join(root, 'src/more.js'));
     await second.idle();
     is_(ask(second, root), 'a guess: t.B', 'and a deleted one is forgotten');
+    var brief = start(root), listed = brief.start();
+    brief.leave();
+    await listed;
+    test(brief.stopped() && ! brief.result(), 'a session that leaves while its files are listed holds no rows');
 
     // A child that stores its result and only then exits: the save comes in between.
     var slow = path.join(tmp(), 'child.js');
@@ -851,6 +919,13 @@ async function childCases() {
     await third.changed(path.join(root, 'src/caller.js'));
     await third.idle();
     is_(ask(third, root), 'a guess: t.B', 'a save during a run is followed by one more');
+    var ran = third.runs();
+    write(root, 'src/caller.js', caller(CALL));
+    third.join();
+    await new Promise(setImmediate);
+    await new Promise(setImmediate);
+    await third.idle();
+    test(third.runs() > ran, 'a client that lists its files is not idle');
 
     section('infer — two sessions at once');
     root = project_();
@@ -974,6 +1049,20 @@ async function childCases() {
     await c.changed(path.join(root, 'src/caller.js'));
     await c.idle();
     is_(ask(c, root, two), 'a guess: t.B', 'a save the helper cannot read is followed by a run');
+
+    // Its first process answers once, then closes its channel and takes a while to end.
+    var closing = path.join(root, '..', path.basename(root) + '-closing');
+    roots.push(closing);
+    c = await brokenHelper(`var fs = require('fs'), closing = ${JSON.stringify(closing)};
+      if ( fs.existsSync(closing) ) require(${JSON.stringify(require.resolve('../lib/infer/helper.js'))});
+      else process.once('message', function(m) {
+        fs.writeFileSync(closing, '');
+        process.send({ id: m.id, rows: {} }, function() { process.disconnect(); setTimeout(function() {}, 2000); });
+      });`);
+    await new Promise(function(done) { setTimeout(done, 300); });
+    ask(c, root, '// more\n' + two);
+    await c.idle();
+    is_(ask(c, root, '// more\n' + two), 'a guess: t.B', 'a question sent to a helper that is closing goes to a new one');
 
     section('infer — a child whose server is gone, or whose time is up');
     // The real child and helper with a main thread that never comes back.
@@ -1458,6 +1547,7 @@ async function childCases() {
     roots.forEach(function(r) { fs.rmSync(r, { recursive: true, force: true }); });
     if ( before === undefined ) delete process.env.FOAM_LSP_CACHE_DIR; else process.env.FOAM_LSP_CACHE_DIR = before;
     if ( noCache !== undefined ) process.env.FOAM_LSP_NO_CACHE = noCache;
+    if ( foamWas !== undefined ) process.env.FOAM3_ROOT = foamWas;
   }
 }
 
