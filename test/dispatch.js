@@ -223,6 +223,11 @@ module.exports.done = (async function() {
   // Unknown method: -32601, the JSON-RPC method-not-found contract.
   var unread = await request('textDocument/diagnostic', { textDocument: { uri: 'file://' + path.join(root, 'absent.js') } });
   test(!! unread.error && ! unread.result, 'a file that cannot be read is not answered as clean, got: ' + JSON.stringify(unread));
+  var noUri = await request('textDocument/diagnostic', { textDocument: {} });
+  test(!! noUri.error && noUri.error.code === -32602, 'diagnostics without a uri is a bad request, got: ' + JSON.stringify(noUri));
+  // A uri that is no string makes the check itself throw.
+  var threw = await request('textDocument/diagnostic', { textDocument: { uri: 5 } });
+  test(!! threw.error && /^diagnostics failed: /.test(threw.error.message), 'a check that throws answers an error, got: ' + JSON.stringify(threw));
   var unknown = await request('foam/noSuchMethod', {});
   test(!! unknown.error && unknown.error.code === -32601,
     'unknown request method answers -32601');

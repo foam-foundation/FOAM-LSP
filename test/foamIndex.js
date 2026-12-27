@@ -578,6 +578,39 @@ section('FoamIndex — swallowed catches leave a trace');
     'of-user found regardless of adapted of shape, got ' + JSON.stringify(users));
 })();
 
+// === a member taken from a trait written in the class's own file ===
+section('FoamIndex — the place of a trait member');
+(function() {
+  var os = require('os'), fs = require('fs'), path = require('path');
+  var dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'foamindex-trait-')));
+  var file = path.join(dir, 'Uses.js');
+  var text = [
+    "foam.CLASS({",
+    "  package: 'lsptest.trait',",
+    "  name: 'Doer',",
+    "  actions: [",
+    "    function doIt() {}",
+    "  ]",
+    "});",
+    "foam.CLASS({",
+    "  package: 'lsptest.trait',",
+    "  name: 'Uses',",
+    "  mixins: [ 'lsptest.trait.Doer' ]",
+    "});",
+    "" ].join('\n');
+  fs.writeFileSync(file, text);
+  var pom = path.join(dir, 'pom.js');
+  fs.writeFileSync(pom, "foam.POM({ name: 'traits', files: [ { name: 'Uses', flags: 'js' } ] });\n");
+  new Function(text)();
+  index.reindexPath(pom, 'pom');
+  try {
+    var at = index.symbolInfo_('lsptest.trait.Uses', 'doIt');
+    test(at && at.line === 4, 'a trait action is at its line in the trait, got ' + JSON.stringify(at));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+})();
+
 // === indexPomFiles_: a hole in a pom's files list ===
 // `files: [ a, , b ]` loads in the build, which skips the empty slot. Boot
 // indexing read file.name on it and threw, so the server never started.
