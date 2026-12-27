@@ -1385,6 +1385,43 @@ section('DefinitionHandler — what a name means where it stands');
     'of two declarations of a method, the one whose text runs');
 })();
 
+section('DefinitionHandler — two files that no pom lists declare one class');
+(function() {
+  var roots = globalThis.__foamLSPRoots__, saved = roots.project;
+  var dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'lsp-twins-')), read = [];
+  var write = function(name, text) { fs.writeFileSync(path.join(dir, 'src', name), text); return text; };
+  fs.mkdirSync(path.join(dir, 'src'));
+  write('pom.js', "foam.POM({ name: 'p', files: [] });\n");
+  write('Base.js', "foam.CLASS({ package: 'test.twins', name: 'Base', methods: [ function hello() {} ] });\n");
+  write('One.js', "foam.CLASS({ package: 'test.twins', name: 'Fixture', methods: [ function onlyOne() {} ] });\n");
+  var two = write('Two.js', "foam.CLASS({ package: 'test.twins', name: 'Fixture', extends: 'test.twins.Base', methods: [ function f() { this.hello(); this.onlyOne(); } ] });\n");
+  roots.project = dir;
+  index.declFiles_ = index.declIndex_ = index.unlisted_ = null;
+  var go = function(needle) {
+    var r = defHandler.handle(two, { line: 0, character: two.indexOf(needle) + 6 }, 'file://' + path.join(dir, 'src', 'Two.js'));
+    r = r && [].concat(r)[0];
+    return r ? path.basename(r.uri) : null;
+  };
+  var readAll = index.declaredClass;
+  try {
+    var got = go('this.hello');
+    test(got === 'Base.js', "the open file's class is meant: its parent's method opens (got " + got + ')');
+    got = go('this.onlyOne');
+    test(got === null, "... and not a method of the other file's class (got " + got + ')');
+    index.declaredClass = function(id) { read.push(id); return readAll.apply(this, arguments); };
+    var inner = Object.keys(foam.__context__.__cache__).find(function(id) {
+      return index.classExists(id) && ! index.getFilePath(id) && index.getFilePath(id.slice(0, id.lastIndexOf('.')));
+    });
+    test(!! inner && foam.parse.lsp.World.create({ index: index }).modelsOf(inner) && read.length === 0,
+      'a loaded inner class is looked up in the file of its outer class only (' + inner + ')');
+  } finally {
+    index.declaredClass = readAll;
+    roots.project = saved;
+    index.declFiles_ = index.declIndex_ = index.unlisted_ = null;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+})();
+
 section('DefinitionHandler — members that stand in no members list');
 (function() {
   var go = function(src, needle, add) {
@@ -1412,6 +1449,9 @@ section('DefinitionHandler — members that stand in no members list');
   test(go(inGroup('this.parent.permissions;'), 'parent.permissions', 7) === null, 'the value of an inverse name is a Reference, not a Group');
   var sub = "foam.CLASS({ package: 'x', name: 'Sub', extends: 'foam.core.auth.User', methods: [ function f() { this.notificationSettings; } ] });";
   is(go(sub, 'this.notificationSettings', 5), 'auth/Relationships.js', "forwardName: 'notificationSettings'", 'a class that inherits the relationship');
+  var rel = path.join(h.roots.foam3, 'src/foam/dao/Relationship.js');
+  index.reregisterModels(cache.parseFileModels(fs.readFileSync(rel, 'utf8')), rel);
+  is(go(inGroup('this.permissions;'), 'this.permissions', 5), 'auth/Relationships.js', "forwardName: 'permissions'", '... after a save of Relationship.js');
 
   var copies = [
     "foam.CLASS({ package: 'x', name: 'From', properties: [ 'groupId', { class: 'String', name: 'body' } ] });",

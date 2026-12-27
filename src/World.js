@@ -209,12 +209,15 @@ foam.CLASS({
           if ( ( refines ? m.refines : m.id ) === id ) out.push({ file: f, model: m });
         });
       };
-      var own = this.index.getDeclaringFile(id);
-      // An inner class has no file of its own.
-      if ( ! own && id.indexOf('.') !== -1 ) own = this.index.getDeclaringFile(id.slice(0, id.lastIndexOf('.')));
+      var open = this.opened && this.opened.path, dot = id.lastIndexOf('.');
+      var own = this.index.getFilePath(id);
+      // Two files that no pom lists may declare one id: the open file's own class is meant there.
+      var here = ! own && open && this.opened.models.some(function(m) { return m.id === id; });
+      // An inner class has no file of its own. Its outer's comes first: getDeclaringFile may read every file.
+      if ( ! own && ! here && dot !== -1 && this.index.classExists(id) ) own = this.index.getFilePath(id.slice(0, dot));
+      if ( ! own && ! here ) own = this.index.getDeclaringFile(id) || dot !== -1 && this.index.getDeclaringFile(id.slice(0, dot));
       add(own, false);
       // A class that no pom lists yet is in the open file only, and so may a refinement be.
-      var open = this.opened && this.opened.path;
       if ( open && open !== own ) add(open, false);
       var paths = new Set(this.index.getRefinements(id).map(function(r) { return r.path; }));
       if ( open ) paths.add(open);
@@ -228,8 +231,9 @@ foam.CLASS({
        * foam.RELATIONSHIP call writes. FOAM installs them on the class after its own.
        */
       var self = this, cls = this.index.classExists(id) && this.index.getClass(id);
-      if ( ! cls || ! cls.getOwnAxiomsByClass || ! foam.dao.Relationship ) return [];
-      return cls.getOwnAxiomsByClass(foam.dao.Relationship).flatMap(function(r) {
+      if ( ! cls || ! cls.axiomMap_ ) return [];   // a relationship's own id is registered too
+      // By field, not by class: a save of Relationship.js makes a new class, and these keep the old one.
+      return this.index.ownAxioms_(id).filter(function(a) { return a.sourceModel && a.targetModel; }).flatMap(function(r) {
         var f, written;
         self.index.relationshipFiles(r.id).some(function(path) {
           f = self.file(path);
