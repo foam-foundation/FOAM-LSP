@@ -378,6 +378,8 @@ test(scriptSyms.map(function(s) { return s.name; }).join() === 'test.ext.Setup,A
   scriptSyms[0].children.map(function(c) { return c.name; }).join() === 'one,two' &&
   scriptSyms[0].selectionRange.start.line === 2 && scriptSyms[0].range.end.line === 7,
   'a foam.SCRIPT is in the outline with the functions its code writes: ' + JSON.stringify(scriptSyms));
+test(symExtHandler.handle("foam.SCRIPT({ package: 'test.ext', name: 'Setup', code: function() {\n  function \n} });", 'file:///Setup.js')
+  .every(function(s) { return s.children.length === 0; }), 'a function whose name is still to be typed is not in the outline');
 var extCls = extSyms[0];
 test(extCls && extCls.range.start.line === 1 && extCls.range.start.character === 0,
   'class range starts at foam.CLASS( on line 1: ' + JSON.stringify(extCls && extCls.range.start));

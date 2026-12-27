@@ -267,7 +267,7 @@ foam.CLASS({
           var base = n.value.split('.')[0];   // 'owner.name' reads owner
           if ( props[base] || isTable && actions[base] ) return;
           this.addDiag_(diagnostics, text, n.start + 1, n.value.length, 2,
-            ( isTable ? "Property or action '" : "Property '" ) + n.value + "' does not exist on " + classId);
+            ( isTable ? "Property or action '" : "Property '" ) + n.value + "' does not exist on " + ( classId || 'this class' ));
         }, this);
       }, this);
     },
@@ -1031,7 +1031,7 @@ foam.CLASS({
       var keys = decl.keys(m.node_);
       var scopes = [ this.buildPropScope_(classId, m, m.node_) ];
       ( m.classes || [] ).forEach(function(inner, i) {
-        if ( inner && inner.node_ ) scopes.push(this.buildPropScope_(classId + '.' + ( inner.name || 'InnerClass' + i ), inner, inner.node_));
+        if ( inner && inner.node_ ) scopes.push(this.buildPropScope_(( classId ? classId + '.' : '' ) + ( inner.name || 'InnerClass' + i ), inner, inner.node_));
       }, this);
       // A host the registry does not know gets no scope of names to check against.
       if ( m.type_ === 'RELATIONSHIP' ) [ 'source', 'target' ].forEach(function(side) {
@@ -1067,7 +1067,7 @@ foam.CLASS({
       if ( /^[_$]?$/.test(first) || first === 'x' || first === 'data' || first === 'self' || first === 'this' ) return;
       if ( ! scope.propNames[first] ) {
         this.addDiag_(diagnostics, text, param.start, param.end - param.start, 2,
-          "Property '" + first + "' does not exist on " + scope.classId);
+          "Property '" + first + "' does not exist on " + ( scope.classId || 'this class' ));
         return;
       }
       var classId = segments.length > 1 && this.index.resolvePropertyTypeClassId(scope.classId, first);

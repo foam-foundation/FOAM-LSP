@@ -465,6 +465,11 @@ test(displayWidth && displayWidth.file === 'Element2.js',
   'a refinement comes before another class of the same file: String.displayWidth is in Element2.js'
   + ' (got ' + ( displayWidth ? displayWidth.file + ':' + displayWidth.line : 'null' ) + ')');
 
+var longWidth = refPos('foam.lang.Long', 'displayWidth');
+test(longWidth && longWidth.file === 'Element2.js',
+  'so does a parent: Long.displayWidth is where Int gets it, not on another class of types.js'
+  + ' (got ' + ( longWidth ? longWidth.file + ':' + longWidth.line : 'null' ) + ')');
+
 // FromCsvRefines.js declares `fromCSV` six times, once per refined class, and
 // the file's position map recorded only the first (line 14, the
 // foam.lang.Property refinement). Both assertions below would land on 14

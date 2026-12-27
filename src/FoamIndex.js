@@ -2165,14 +2165,7 @@ foam.CLASS({
 
       if ( memberName && filePath ) {
         var rec = this.memberPosition(filePath, classId, memberName, kind);
-        if ( rec && rec.id !== classId ) {
-          // Written by another class of the file: a refinement of this one comes first.
-          var own = this.refinementMemberPosition_(classId, memberName, kind);
-          if ( own ) return own;
-        }
-        if ( rec ) {
-          line = rec.line; character = rec.col || 0;
-        } else {
+        if ( ! rec || rec.id !== classId ) {
           // Not in the class's own file. A member is just as often declared in
           // a refinement of the class, living in another file entirely —
           // User.twoFactorEnabled is declared in UserRefinements.js, not in
@@ -2192,6 +2185,8 @@ foam.CLASS({
             this.findDefiner(cls, memberName, kind === 6 ? 'methods' : 'properties');
           if ( definer && definer !== classId && this.getFilePath(definer) ) return this.getSymbolPosition(definer, memberName, kind);
         }
+        // At worst the same name in another class of the file.
+        if ( rec ) { line = rec.line; character = rec.col || 0; }
       }
       return { uri: uri, line: line, character: character };
     },
