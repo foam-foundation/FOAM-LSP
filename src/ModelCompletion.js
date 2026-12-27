@@ -257,7 +257,9 @@ foam.CLASS({
       var out = new Set(), path = place.path;
       var p = path[path.length - 1] === '[]' && place.model.keys.get(path[0]);
       if ( p ) require('../lib/read/declarations').items(p.value).forEach(function(el) {
-        if ( el.type === 'Literal' && typeof el.value === 'string' ) out.add(el.value.split(' ')[0].replace('?', ''));
+        if ( el.type !== 'Literal' || typeof el.value !== 'string' ) return;
+        var entry = path[0] === 'imports' && require('../lib/importEntry')(el.value);
+        out.add(entry ? entry.key : el.value.split(' ')[0]);
       });
       return out;
     },
@@ -314,9 +316,8 @@ foam.CLASS({
           ( m[k] || [] ).forEach(function(r) { count(typeof r === 'string' ? r.split(' ')[0] : r && r.path, k); });
         });
         ( Array.isArray(m.imports) ? m.imports : [] ).forEach(function(e) {
-          if ( typeof e !== 'string' ) return;
-          var name = e.split(/\s+as\s+/)[0].replace('?', '');
-          imports[name] = ( imports[name] || 0 ) + 1;
+          var entry = typeof e === 'string' && require('../lib/importEntry')(e);
+          if ( entry ) imports[entry.key] = ( imports[entry.key] || 0 ) + 1;
         });
         ( Array.isArray(m.properties) ? m.properties : [] ).forEach(function(p) {
           if ( ! p || typeof p !== 'object' ) return;

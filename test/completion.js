@@ -1283,6 +1283,7 @@ section('Completion — the place in the model');
   has("foam.CLASS({\n  extends: 'foam.u2.Element',\n  name: 'NotLoaded',\n  tableColumns: [ '^' ]\n});", 'nodeName', 'a model not loaded has its parent\'s properties');
   has(head + "  imports: [ 'stack^' ]\n});", 'stack', 'imports: offers the names classes export');
   lacks(head + "  imports: [ 'stack?', '^' ]\n});", 'stack', 'and not the one already imported');
+  lacks(head + "  imports: [ 'foam.u2.stack.Stack stack?', '^' ]\n});", 'stack', 'nor one imported with its type');
 
   // A key that is retyped has its colon.
   var insert = function(handler, src, label) {
