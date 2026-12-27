@@ -786,6 +786,7 @@ async function childCases() {
     await c.idle();
     is_(ask(c, root), 't.B', 'the run in the child gives the answer');
     test(c.runs() === 1, 'it took one run');
+    test(c.receiver(path.join(root, 'src/helper.js'), HELPER, HELPER.indexOf('p.bName') + 'p.bName'.length).one === true, 'and says that one class declares the name');
 
     var second = start(root);
     await second.start();
@@ -1010,6 +1011,14 @@ async function childCases() {
     for ( var end of [ 'process.kill(process.pid, "SIGKILL");', 'process.exit(0);' ] ) {
       var how = /SIGKILL/.test(end) ? 'killed' : 'that exits';
       test(await orphan(busyChild, end), 'a busy run ends after a server ' + how);
+    }
+    // The child of this server starts with its server gone.
+    for ( var last of [ 'process.exit(0);', 'process.kill(process.pid, "SIGKILL");' ] ) {
+      var brief = cp.spawnSync(process.execPath, [ '-e', 'var cp = require("child_process"), spawn = cp.spawn;' +
+        'cp.spawn = function() { var c = spawn.apply(this, arguments); require("fs").writeSync(1, String(c.pid)); ' + last + ' };' +
+        'require(' + JSON.stringify(require.resolve('../lib/infer/client')) + ')(' + JSON.stringify({ root: root, child: busyChild }) + ').start(); setInterval(function() {}, 1000);' ],
+        { encoding: 'utf8', timeout: 60000 });
+      test(await gone_(Number(brief.stdout)), 'a run ends whose server is gone before it began: ' + last);
     }
     store.write(root, 'rows', { key: 'k', files: {}, rows: {} });
     test(await orphan(busyHelper, 'process.kill(process.pid, "SIGKILL");'), 'so does a busy helper');
@@ -1260,6 +1269,41 @@ async function childCases() {
     fs.writeFileSync(goOn, '');
     await c.idle();
     is_(ask(c, root), 'a guess: t.B', 'a file changed on disk since the run read it is read by one more');
+    c.stop();
+
+    // The same while the child still compares with the result that is stored.
+    root = project_();
+    c = start(root);
+    await c.start();
+    await c.idle();
+    c.stop();
+    write(root, 'src/x.js', "foam.CLASS({ package: 't', name: 'X' });");
+    var slowLook = path.join(root, '..', path.basename(root) + '-look.js');
+    roots.push(slowLook);
+    [ hasRead, goOn ].forEach(function(f) { fs.rmSync(f, { force: true }); });
+    var hold = function(name, module, before) {
+      return "var m" + module + " = require(" + JSON.stringify(require.resolve('../lib/infer/' + module)) + "), " + name + "_ = m" + module + "." + name + ";" +
+        "m" + module + "." + name + " = function() { var r = " + name + "_.apply(null, arguments); " + before + " return r; };";
+    };
+    var atRun = slowLook + '.ran';
+    roots.push(atRun);
+    fs.writeFileSync(slowLook, "var fs = require('fs'), t = Date.now(), waits = function(f) { while ( ! fs.existsSync(f) && Date.now() - t < 60000 ); };" +
+      hold('compare', 'base', "fs.writeFileSync(" + JSON.stringify(hasRead) + ", ''); waits(" + JSON.stringify(goOn) + ");") +
+      hold('run', 'project', "fs.writeFileSync(" + JSON.stringify(atRun) + ", ''); waits(" + JSON.stringify(atRun + '.go') + ");") +
+      "require(" + JSON.stringify(require.resolve('../lib/infer/child')) + ");");
+    roots.push(atRun + '.go');
+    c = start(root, { child: slowLook });
+    await c.start();
+    end = Date.now() + 60000;
+    while ( ! fs.existsSync(hasRead) && Date.now() < end ) await new Promise(function(done) { setTimeout(done, 50); });
+    write(root, 'src/caller.js', caller(''));
+    await c.join();
+    fs.writeFileSync(goOn, '');
+    while ( ! fs.existsSync(atRun) && Date.now() < end ) await new Promise(function(done) { setTimeout(done, 50); });
+    is_(ask(c, root), 'still computing: t.B', 'what the child compared before the file changed makes nothing sure');
+    fs.writeFileSync(atRun + '.go', '');
+    await c.idle();
+    is_(ask(c, root), 'a guess: t.B', 'and the run after it does');
     c.stop();
 
     root = project_();
