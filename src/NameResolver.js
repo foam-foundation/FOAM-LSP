@@ -125,12 +125,15 @@ foam.CLASS({
       if ( row.why === 'class not found' && ! s.member && this.index.classExists(s.id) ) return { java: true, id: s.id };
       if ( ! row.sure && ! loaded ) return { java: true, unknown: true };
       var builder = function() { var t = row.type && row.type(); return !! ( t && t.builder ); };
-      return { java: true, id: s.id, member: s.member, type: type, builder: builder };
+      return { java: true, id: s.id, member: s.member, sure: !! row.sure, type: type, builder: builder };
     },
 
     function js_(row, text, position, uri) {
       var s = row.symbol;
       if ( row.sure ) return { id: s.id, member: s.member };
+      // No file writes it, and the loaded class may still have it.
+      if ( ( row.why === 'no such member' || row.why === 'class not loaded' ) && s.member && this.binder.hasMember(s.id, s.member) )
+        return { id: s.id, member: s.member };
       var model = this.cache.getModelAt(uri, text, position.line);
       var required = model && ( row.why === 'this unknown' || row.why === 'class name' ) && this.cache.buildRequiresMap(model)[s.member];
       if ( required ) return { id: required, guess: 'the receiver is not known; this is what requires: names' };
@@ -145,6 +148,7 @@ foam.CLASS({
       if ( name.kind === 'key' ) return null;
       if ( name.kind === 'other' ) return { rules: true };
       var answer = this.current_(text, position, uri) || {};
+      if ( name.kind === 'filled' && ! ( answer.id && this.binder.hasMember(answer.id, answer.member.split('$')[0]) ) ) return { local: true, id: null };
       answer.rules = true;
       return answer;
     },

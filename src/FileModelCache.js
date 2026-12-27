@@ -50,7 +50,8 @@ foam.CLASS({
 
     function buildRequiresMap(model) {
       /** Build { alias: fullClassId } from model.requires, handling 'as' aliases. */
-      var map = {};
+      // No prototype: a name from source may be `toString`.
+      var map = Object.create(null);
       var requires = model ? model.requires || [] : [];
       for ( var i = 0 ; i < requires.length ; i++ ) {
         var parsed = this.parseRequiresEntry(requires[i]);
@@ -94,7 +95,7 @@ foam.CLASS({
       /** Imports as a flat name array. */
       var model = this.getModelAt(uri || '', text, opt_line || 0);
       return ( model && model.imports || [] ).map(function(imp) {
-        return ( typeof imp === 'string' ? imp : imp.name || '' ).replace(/\?$/, '');
+        return ( typeof imp === 'string' ? ( require('../lib/importEntry')(imp) || {} ).name || '' : imp.name || '' ).replace(/\?$/, '');
       }).filter(Boolean);
     }
   ]

@@ -44,7 +44,7 @@ positions 0-based) rather than raw LSP JSON.
 |---|---|---|
 | `foam_hover` | `symbol` \| `uri`+`line`+`character` | Class docs, property types, method signatures, short-name resolution |
 | `foam_definition` | `symbol` \| `uri`+`line`+`character` | Source location for classes in `extends:`, `requires:`, `of:`, property types |
-| `foam_references` | `symbol` \| `uri`+`line`+`character` | Direct subclasses and implementors, and JS/javaCode/string/journal (.jrl) usages; no hand-written `.java` callers, code of test-flagged classes or journals over 2 MB |
+| `foam_references` | `symbol` \| `uri`+`line`+`character` | Uses of a class or a member in JS, `javaCode` and `.java` files, and of a class in journals (.jrl); no journals over 2 MB |
 | `foam_implementation` | `symbol` \| `uri`+`line`+`character` | Classes that name the interface in `implements:` (or direct subclasses); not their subclasses |
 | `foam_type_definition` | `symbol` \| `uri`+`line`+`character` | For a property usage, the property's type class |
 | `foam_type_hierarchy` | `symbol` \| position, `direction` (`subtypes`/`supertypes`/`both`) | Supertypes (extends chain, no interfaces) and/or direct subtypes (subclasses + implementors) |
@@ -110,6 +110,11 @@ MCP agent ──NDJSON──► server.js ──Content-Length JSON-RPC──►
   socket in `$TMPDIR/foam-lsp-<uid>/`, with its log beside it. Other
   `FOAM_LSP_*` variables are read by the session that starts it.
   `FOAM_LSP_NO_DAEMON=1` spawns a private LSP per session instead.
+- Diagnostics are asked for (`textDocument/diagnostic`), not waited for. A
+  request with no answer in 5 minutes (`FOAM_LSP_REQUEST_TIMEOUT_MS`; 12
+  times as long for a translation) fails,
+  the connection is dropped (a resident LSP's socket removed, so a new one
+  starts) and the next call starts over.
 - `install.sh` — resolves the project root, then writes or merges the
   chosen agent's project-scoped MCP config. JSON-config agents (Claude
   Code, Gemini, Cursor, Pi) share one merge path; Codex gets a

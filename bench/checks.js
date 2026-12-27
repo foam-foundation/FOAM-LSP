@@ -115,7 +115,19 @@ function mistakes(checkout) {
     return null;
   };
   const inJava = function(src) { return function(m) { const v = javaCode(m); return v && { at: v.start + 1, end: v.start + 1, text: src + '\n' }; }; };
+  // A getter in Java outside the methods: in the model's own javaCode, and in a property's.
+  const inModelJava = function(model) {
+    const v = prop(model, 'javaCode');
+    return v && v.type === 'TemplateLiteral' ?
+      ( { at: v.start + 1, end: v.start + 1, text: '\n  void qzModel() { getQzNope(); }\n' } ) :
+      ( without(model, 'javaCode', '`\n  void qzModel() { getQzNope(); }\n  `') );
+  };
+  const inPropertyJava = function(model) {
+    return ( addEntry(model, 'properties', "{ class: 'String', name: 'qzJava', javaPostSet: `getQzNope();` }") );
+  };
   return {
+    'java getter in model code':    inModelJava,
+    'java getter in property code': inPropertyJava,
     'class in extends':       function(m) { return misspell(prop(m, 'extends')); },
     'class in requires':      function(m) { const e = listItem(m, 'requires'); return e && misspell(e); },
     'class in implements':    function(m) { const e = listItem(m, 'implements'); return e && misspell(e); },

@@ -193,6 +193,12 @@ foam.CLASS({
       return out;
     },
 
+    function missingIn_(map, langs) {
+      /** The languages a read messageMap does not write. A written key counts,
+       *  whatever its value: the translate action adds keys and changes none. */
+      return langs.filter(function(l) { return ! ( l in map ); });
+    },
+
     function missingLanguagesFor_(uri, text, messageName, languages) {
       /** Which of `languages` the named entry's messageMap does NOT already
        *  carry. [] when the entry is fully translated — and also [] when the
@@ -208,7 +214,8 @@ foam.CLASS({
         for ( var i = 0 ; i < msgs.length ; i++ ) {
           if ( ! msgs[i] || msgs[i].name !== messageName ) continue;
           var map = msgs[i].messageMap || {};
-          return langs.filter(function(l) { return ! map[l]; });
+          return ( 'messageMap' in msgs[i] || msgs[i].open_ ) && ! msgs[i].messageMap || map.open_ ? [] :
+            this.missingIn_(map, langs);
         }
       }
       return [];
@@ -251,7 +258,7 @@ foam.CLASS({
        */
       var langs = ( opt_languages && opt_languages.length ) ? opt_languages : ( this.targetLanguages || [] );
       var names = this.resolveTranslateTargets_(uri, text, opt_messageName, langs);
-      var strings = {};
+      var strings = Object.create(null);
       for ( var i = 0 ; i < names.length ; i++ ) {
         var src = this.findMessageText_(uri, text, names[i]);
         if ( src !== null ) strings[names[i]] = src;
@@ -288,7 +295,7 @@ foam.CLASS({
        */
       var langs = ( opt_languages && opt_languages.length ) ? opt_languages : ( this.targetLanguages || [] );
       var names = this.resolveTranslateTargets_(uri, text, opt_messageName, langs);
-      var edits = [], warnings = [], translated = {};
+      var edits = [], warnings = [], translated = Object.create(null);
       for ( var i = 0 ; i < names.length ; i++ ) {
         var name = names[i];
         var source = this.findMessageText_(uri, text, name);
@@ -425,7 +432,7 @@ foam.CLASS({
        *  form of every own + inherited property and action (FOAM installs a
        *  FILE_NAME constant for a 'fileName' property) plus existing message /
        *  constant names (already constant-cased). */
-      var taken = {};
+      var taken = Object.create(null);
       var models = require('../../lib/read/models').read(text).models;
       if ( ! models || ! models.length ) return taken;
       var model = models[0];
@@ -598,9 +605,10 @@ foam.CLASS({
           var msg = msgs[i];
           if ( ! msg || ! msg.name ) continue;
           // A map only code can tell proves no language missing.
-          if ( 'messageMap' in msg && ! msg.messageMap ) continue;
+          if ( ( 'messageMap' in msg || msg.open_ ) && ! msg.messageMap ) continue;
           var map = msg.messageMap || {};
-          var missing = langs.filter(function(l) { return ! map[l]; });
+          if ( map.open_ ) continue;
+          var missing = this.missingIn_(map, langs);
           if ( ! missing.length ) continue;
           if ( ! this.messageMapEditable_(text, msg.name) ) continue;
           // The `name: '...'` of this entry.
@@ -793,7 +801,7 @@ foam.CLASS({
        *  blanked), so the match locates the key's span and the real name is
        *  read back from the unmasked content at that same offset. */
       var masked = this.stripStrings_(mapContent);
-      var keys = {}, m;
+      var keys = Object.create(null), m;
       var bareRe = /(^|,)\s*([A-Za-z_$][\w$]*)\s*:/g;
       while ( ( m = bareRe.exec(masked) ) !== null ) keys[m[2]] = true;
       var quotedRe = /(^|,)\s*(['"])( *)\2\s*:/g;
