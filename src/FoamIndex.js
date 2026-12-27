@@ -2174,15 +2174,15 @@ foam.CLASS({
           var refPos = this.refinementMemberPosition_(classId, memberName, kind);
           if ( refPos ) return refPos;
 
-          if ( kind === 6 ) {
+          var cls     = this.getClass(classId);
+          var definer = cls && ( kind === 6 || kind === 7 ) &&
+            this.findDefiner(cls, memberName, kind === 6 ? 'methods' : 'properties');
+          if ( kind === 6 && ! ( rec && ( rec.id || rec.refines ) === definer ) ) {
             // Method absent from the .js model — resolve to its Java impl.
             var jp = this.getJavaMemberPosition_(classId, memberName);
             if ( jp ) return jp;
           }
 
-          var cls     = this.getClass(classId);
-          var definer = cls && ( kind === 6 || kind === 7 ) &&
-            this.findDefiner(cls, memberName, kind === 6 ? 'methods' : 'properties');
           if ( definer && definer !== classId && this.getFilePath(definer) ) return this.getSymbolPosition(definer, memberName, kind);
         }
         // At worst the same name in another class of the file.
