@@ -119,8 +119,8 @@ foam.CLASS({
        *  and answers null from then on: null both times here. */
       try {
         var cls = this.classExists(id) ? foam.maybeLookup(id) : null;
-        // A relationship is registered as an object, not as a class.
-        return cls && cls.getAxiomsByClass ? cls : null;
+        // A relationship's id is registered and is no class.
+        return cls && cls.getAxiomByName ? cls : null;
       } catch ( e ) {
         require('./logError').logLspError('getClass ' + id, e);
         return null;
@@ -301,7 +301,8 @@ foam.CLASS({
     function scriptDeclared(id) {
       /** Whether a foam.SCRIPT has or registers this id, which `requires:` may name. */
       this.declarations_();
-      return Object.values(this.scripts_).some(function(ids) { return ids.indexOf(id) !== -1; });
+      // Of the files declarations_ holds: a reading before it may have read one that is gone.
+      return Object.keys(this.declFiles_).some(function(f) { return ( this.scripts_[f] || [] ).indexOf(id) !== -1; }, this);
     },
 
     function fileStamp_(file) {

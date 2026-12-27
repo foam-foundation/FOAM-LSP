@@ -126,7 +126,7 @@ foam.CLASS({
         // With no file at all, what it extends is no Java either.
         if ( jsOnly && ! java ) return;
         var cls = ! jsOnly && self.index.classExists(id) && self.index.getClass(id);
-        if ( cls && cls.getAxiomsByClass ) {
+        if ( cls ) {
           // An enum's properties get no PropertyInfo constant.
           var isEnum = foam.lang.AbstractEnum.isSubClass(cls);
           var made = function(type) { return cls.getAxiomsByClass(type).filter(self.generated_); };

@@ -1400,6 +1400,10 @@ section('Completion — the place in the model');
   try { index.getProperties(shipped); index.getMethods(shipped); index.getActions(shipped); index.getPropertyInfo(shipped, 'x'); }
   catch ( e ) { guarded = e.message; }
   test(index.classExists(shipped) && guarded === null, 'an id that is no class has no members (' + shipped + ' ' + guarded + ')');
+  var refs = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: cache }).references, asked;
+  try { asked = String(refs.key_(shipped, 'nope')) + refs.binder.hasMember(shipped, 'nope'); }
+  catch ( e ) { asked = e.message; }
+  test(asked === 'nullfalse', 'and find references asks it for a member without a throw (got ' + asked + ')');
 
   // Own members first, private names last.
   var names = labels("foam.CLASS({\n  extends: 'foam.u2.Element',\n  name: 'NotLoaded2',\n  properties: [ 'zzOwn' ],\n  exports: [ '^' ]\n});");

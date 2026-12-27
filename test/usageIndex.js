@@ -292,6 +292,13 @@ module.exports.done = (async function() {
     withScript.sourceFiles_ = function() { return { js: [ pathR.join(refsDir, 'Script.js') ], java: new Set() }; };
     await withScript.readDeclarationsInTurns();
     test(withScript.scriptDeclared('test.refs.Script') && ! withScript.scriptDeclared('test.refs.Nowhere'), 'declarations: read in turns they hold the scripts too');
+    // Read for one question, then deleted before every file is read.
+    var early = foam.parse.lsp.FoamIndex.create(), listed = [ pathR.join(refsDir, 'Script.js') ];
+    early.sourceFiles_ = function() { return { js: listed, java: new Set() }; };
+    early.classDeclared('test.refs.Nowhere');
+    var wasRead = Object.keys(early.scripts_).length;
+    listed = [];
+    test(wasRead === 1 && ! early.scriptDeclared('test.refs.Script'), 'declarations: a script whose file is gone is not declared (read before: ' + wasRead + ')');
 
     // A pull or another client's edit, looked for while the files are read.
     for ( var unlisted of [ false, true ] ) {
