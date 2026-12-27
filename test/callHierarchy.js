@@ -51,7 +51,7 @@ var nonPrep = ch.prepare("var x = 1;", { line: 0, character: 4 }, '');
 test(nonPrep === null, 'prepare returns null when the cursor is not on a method');
 
 
-// === Real method positions (itemFor_ via grammar position map) ===
+// === Real method positions (itemFor_) ===
 
 section('CallHierarchy — real method positions');
 var realCls = index.getClass('foam.core.controller.ApplicationController');

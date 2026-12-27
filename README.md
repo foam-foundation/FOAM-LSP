@@ -83,7 +83,7 @@ The questions handlers ask about a file's models, answered from the syntax tree 
 
 - **`getModels(uri, text)`** / **`parseFileModels(text)`**: the models, with fields written as literals (`extends`, `requires`, `properties`, `javaImports`, etc.)
 - **`getModelAt(uri, text, line)`**: the model at a line
-- **`buildRequiresMap(models)`**, **`resolveShortName(name, models)`**: short names to class ids
+- **`buildRequiresMap(model)`**, **`resolveShortName(uri, text, name, opt_line)`**: short names to class ids
 
 
 #### FoamIndex (`src/FoamIndex.js`)

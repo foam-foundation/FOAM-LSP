@@ -31,7 +31,7 @@ if ( require.main === module ) {
   }, 240000).unref();
 }
 
-// Category files, "building blocks first" so a grammar failure surfaces before
+// Category files, "building blocks first" so a failure in the index surfaces before
 // the handlers that depend on it. usageIndex (~79s) and navigation (~47s) do
 // full-workspace scans and dominate the run; pass a category list to skip them
 // while iterating on one area:

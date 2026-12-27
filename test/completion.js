@@ -283,44 +283,41 @@ test( ! pomFlagsItems.some(function(it) { return it.label && it.label.indexOf('f
 // === CURSOR SENTINEL ===
 
 
-// === COMPLETION (GRAMMAR-DRIVEN CONTEXT) ===
+// === COMPLETION BY CONTEXT ===
 section('Completion — class ids by the place');
 
-var grammarHandler = foam.parse.lsp.handlers.CompletionHandler.create({ index: index });
+var ctxHandler = foam.parse.lsp.handlers.CompletionHandler.create({ index: index });
 
 var extSrc = "foam.CLASS({\n  package: 'test',\n  name: 'X',\n  extends: ''\n});";
 var ofSrcCtx = "foam.CLASS({\n  name: 'X',\n  properties: [\n    { class: 'FObjectProperty', of: '' }\n  ]\n});";
 var nonCtxSrc = "foam.CLASS({\n  name: 'X',\n  documentation: ''\n});";
-test(grammarHandler.handle(nonCtxSrc, { line: 2, character: 18 }).items.length === 0,
+test(ctxHandler.handle(nonCtxSrc, { line: 2, character: 18 }).items.length === 0,
   'documentation: takes no completion');
 
-var extRes = grammarHandler.handle(extSrc, { line: 3, character: 12 });
+var extRes = ctxHandler.handle(extSrc, { line: 3, character: 12 });
 test(extRes.items.length > 50, 'extends: completion returns many items (' + extRes.items.length + ')');
 
 // Filter with a partial to ensure specific classes surface despite 200-item cap
 var extFObjSrc = "foam.CLASS({\n  package: 'test',\n  name: 'X',\n  extends: 'foam.lang.F'\n});";
-var extFObjRes = grammarHandler.handle(extFObjSrc, { line: 3, character: 23 });
+var extFObjRes = ctxHandler.handle(extFObjSrc, { line: 3, character: 23 });
 test(extFObjRes.items.some(function(i) { return i.label === 'foam.lang.FObject'; }),
   'extends: partial foam.lang.F surfaces FObject');
 
 var reqSrc2 = "foam.CLASS({\n  package: 'test',\n  name: 'X',\n  requires: ['']\n});";
-var reqRes = grammarHandler.handle(reqSrc2, { line: 3, character: 14 });
+var reqRes = ctxHandler.handle(reqSrc2, { line: 3, character: 14 });
 test(reqRes.items.length > 50, 'requires: completion returns many items');
 
-var ofRes = grammarHandler.handle(ofSrcCtx, { line: 3, character: 38 });
+var ofRes = ctxHandler.handle(ofSrcCtx, { line: 3, character: 38 });
 test(ofRes.items.length > 50, 'of: completion returns many items');
 
 var impSrc = "foam.CLASS({\n  name: 'X',\n  implements: ['']\n});";
-var impRes = grammarHandler.handle(impSrc, { line: 2, character: 16 });
+var impRes = ctxHandler.handle(impSrc, { line: 2, character: 16 });
 test(impRes.items.length > 50, 'implements: completion returns many items');
 
 // Partial value: regex fallback still fires so suggestions appear.
 var partialSrc = "foam.CLASS({\n  name: 'X',\n  extends: 'foam.u2'\n});";
-var partialRes = grammarHandler.handle(partialSrc, { line: 2, character: 19 });
+var partialRes = ctxHandler.handle(partialSrc, { line: 2, character: 19 });
 test(partialRes.items.length > 0, 'Partial extends value still returns suggestions');
-
-// === GRAMMAR CONTEXT DETECTION ===
-
 
 // === HANDLER OUTPUT SHAPE ===
 section('Handler output — LSP wire format');
@@ -495,9 +492,6 @@ function acceptPom(src, label) {
   test(got === c[2], 'POM accept: ' + c[3] + ': ' + got);
 });
 
-// === Migration coverage: grammar emits 'property' and 'method' positions ===
-
-
 // === LSP #4999 Fix 1: property-type completion inserts full path (except foam.lang.*) ===
 section('CompletionHandler — property-type full-path insertion (issue #4999)');
 
@@ -617,7 +611,7 @@ test(exportRes.items.some(function(i) { return i.label === 'onUpdate'; }),
 // === Inner-object axiom-key completion (catalog-driven) ===
 // Inside `methods: [ { | } ]`, `actions: [ { | } ]`, `sections: [ { | } ]`,
 // `messages: [ { | } ]`, `values: [ { | } ]`, and `listeners: [ { | } ]`
-// the grammar should suggest the relevant axiom keys for THAT inner-object
+// completion should suggest the relevant axiom keys for THAT inner-object
 // scope. Earlier this only worked at top-level, so completion inside a
 // method/action/etc. block returned just `name:` (the only hardcoded arm).
 section('CompletionHandler — inner-object axiom-key suggestions');
@@ -1113,7 +1107,7 @@ section('Member completion — the receiver decides');
 (function() {
   var mh = foam.parse.lsp.handlers.MemberCompletionHandler.create({ index: index });
   var ch = foam.parse.lsp.handlers.CompletionHandler.create({ index: index });
-  // `^` marks the cursor. As server.js: members first, else the grammar's completion.
+  // `^` marks the cursor. As server.js: members first, else the completion handler's.
   var items = function(src) {
     var off = src.indexOf('^'), text = src.slice(0, off) + src.slice(off + 1);
     var before = text.slice(0, off).split('\n');

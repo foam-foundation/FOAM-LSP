@@ -97,7 +97,7 @@ foam.CLASS({
 
       // F1: drop non-comment tokens that fall inside comment / documentation
       // spans. Comment-as-comment coloring (token type 5) is preserved. Spans
-      // come from the grammar (no regex).
+      // come from the syntax tree and the comment scan.
       tokens = this.filterNonCodeTokens_(text, tokens);
 
       // Sort by position (line, then character)

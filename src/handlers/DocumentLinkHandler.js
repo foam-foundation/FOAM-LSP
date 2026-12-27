@@ -123,9 +123,8 @@ foam.CLASS({
     },
 
     function toLinks_(text, spans) {
-      // Both harvests can name the same span (a jrl "class" value is found by
-      // both), and the grammar re-records a span when it backtracks. One link
-      // per span; on overlap the earlier-starting, longer span wins.
+      // Both journal harvests find a "class" value, and JrlGrammar re-records a
+      // span when it backtracks, so one link per span; on overlap the earlier-starting, longer span wins.
       spans.sort(function(a, b) { return a.start - b.start || b.end - a.end; });
       var lineStarts = this.lineStarts_(text);
       var targets = {};

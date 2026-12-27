@@ -446,8 +446,7 @@ function start(opts) {
      * keystroke, since mid-edit text is often syntactically broken.
      *
      * Steps:
-     *   1. Invalidate the per-URI FileModelCache entry.
-     *   2. Run the file text in a context that calls the real foam.CLASS /
+     *   1. Run the file text in a context that calls the real foam.CLASS /
      *      foam.ENUM / foam.INTERFACE, which re-registers (or refines) the
      *      classes in the global foam.__context__.__cache__ registry.
      *   2. Invalidate any FoamIndex caches keyed on classes defined in the
@@ -1099,7 +1098,7 @@ function start(opts) {
           var result;
           // Try member completion first (this., .create({), or inside create block)
           result = memberHandler.handle(doc.text, params.position, params.textDocument.uri);
-          // Fall back to grammar-based completion
+          // Then the completion handler.
           if ( ! result || result.items.length === 0 ) {
             result = completionHandler.handle(doc.text, params.position, params.textDocument.uri);
           }

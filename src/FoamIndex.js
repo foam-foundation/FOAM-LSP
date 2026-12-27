@@ -362,13 +362,9 @@ foam.CLASS({
        * FObjectArray. That over-broad set caused false positives on
        * extremely common slot names (`label`, `name`, etc.) that happen
        * to be class-typed in some obscure model — e.g., `label:
-       * 'Transaction Details'` was misparsed as a class ref. Stick to
-       * the canonical list so the grammar doesn't fight content that
-       * isn't a class id.
-       *
-       * If a custom axiom slot needs to be navigable as a class id,
-       * define an explicit grammar entry for it (see refinesEntry /
-       * sourceModelEntry / targetModelEntry as templates).
+       * 'Transaction Details'` was read as a class ref. Stick to
+       * the canonical list so text that is no class id is not read as one.
+       * Add a custom slot that holds a class id to this list.
        */
       if ( this.cache_.classTypedNames ) return this.cache_.classTypedNames;
       var names = [
