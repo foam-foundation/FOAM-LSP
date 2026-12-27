@@ -20,7 +20,8 @@ foam.POM({
     { name: 'JournalEntryIndex', flags: 'js' },
     { name: 'JavaGrammar', flags: 'js' },
     { name: 'JavaParser', flags: 'js' },
-    { name: 'AxiomCatalog', flags: 'js' }
+    { name: 'AxiomCatalog', flags: 'js' },
+    { name: 'ModelCompletion', flags: 'js' }
   ],
   projects: [
     { name: 'handlers/pom' },

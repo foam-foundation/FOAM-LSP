@@ -282,7 +282,10 @@ foam.CLASS({
        * model being edited is Java-only as well.
        */
       if ( ! partial || ! /^[A-Z]/.test(partial) ) return [];
-      var ownJavaOnly = this.isJavaOnly_(model && model.flags);
+      var layout = this.requiresLayout_(text, this.analyzer.positionToOffset(text, position));
+      if ( ! layout ) return [];
+      var decl = require('../../lib/read/declarations'), flags = layout.value('flags');
+      var ownJavaOnly = this.isJavaOnly_(flags && ( decl.str(flags) || decl.items(flags).map(decl.str) ));
 
       var taken = {};
       for ( var alias in requiresMap ) {
@@ -290,7 +293,7 @@ foam.CLASS({
         taken[requiresMap[alias]] = true;
       }
 
-      var inherited = this.inheritedNameTaken_(ownClassId, model);
+      var inherited = this.inheritedNameTaken_(ownClassId, layout);
 
       var lower = partial.toLowerCase();
       var ids   = this.index.getAllClassIds();
@@ -312,20 +315,9 @@ foam.CLASS({
                a.id    < b.id    ? -1 : a.id    > b.id    ? 1 : 0;
       });
 
-      var layout = this.requiresLayout_(text, this.analyzer.positionToOffset(text, position));
-      if ( ! layout ) return [];
-      if ( ! this.modelMatchesLayout_(text, opt_uri, model, layout) ) return [];
-
-      // The model HAS a requires: array the harvest did not reach. The
-      // grammar stops at the first entry it cannot parse — a call in a value
-      // such as `axioms: [ foam.pattern.Faceted.create() ]` — so a
-      // `requires:` written after it has no span. Taking that for "no
-      // requires yet" wrote a second `requires:` key, and in an object
-      // literal the later duplicate wins: the original array survived and
-      // the new require was dropped. There is no safe place to write, so
-      // nothing is offered.
-      var hasRequires = ( model && model.requires !== undefined ) || Object.keys(requiresMap).length > 0;
-      if ( ! layout.requires && hasRequires ) return [];
+      // A `requires:` the tree did not reach, in a file with an error in it: writing a
+      // second key would drop the first, so nothing is offered.
+      if ( ! layout.requires && /\brequires\s*:/.test(text.slice(layout.node.start, layout.node.end)) ) return [];
 
       var items = [];
       for ( var i = 0 ; i < hits.length && items.length < this.MAX_AUTO_REQUIRE_ITEMS ; i++ ) {
@@ -344,7 +336,7 @@ foam.CLASS({
       return items;
     },
 
-    function inheritedNameTaken_(ownClassId, model) {
+    function inheritedNameTaken_(ownClassId, layout) {
       /**
        * Returns fn(short) → true when `this.<short>` already means something
        * in this class without a `requires:` entry of its own.
@@ -360,21 +352,18 @@ foam.CLASS({
        * of that name, and check the model's own inner classes.
        */
       var self   = this;
+      var decl   = require('../../lib/read/declarations');
       var owners = [];
       var add    = function(id) {
         var cls = id && self.index.getClass(id);
         if ( cls && cls.getAxiomByName ) owners.push(cls);
       };
       add(ownClassId);
-      if ( model ) {
-        add(model.extends || 'foam.lang.AbstractFObject');
-        // mixins: copies axioms in the same way implements: does.
-        ( model.implements || [] ).concat(model.mixins || []).forEach(function(i) {
-          add(typeof i === 'string' ? i : i && i.path);
-        });
-      }
+      add(layout.value('extends') && decl.str(layout.value('extends')) || 'foam.lang.AbstractFObject');
+      // mixins: copies axioms in the same way implements: does.
+      decl.ids(layout.value('implements')).concat(decl.ids(layout.value('mixins'))).forEach(add);
       var inner = {};
-      ( model && model.classes || [] ).forEach(function(c) { if ( c && c.name ) inner[c.name] = true; });
+      decl.elements(layout.value('classes'), false, false).forEach(function(c) { inner[c.name] = true; });
       return function(short) {
         if ( inner[short] ) return true;
         for ( var i = 0 ; i < owners.length ; i++ ) {
@@ -386,98 +375,23 @@ foam.CLASS({
 
     function requiresLayout_(text, offset) {
       /**
-       * Where the `requires:` of the model enclosing `offset` is, or where
-       * one would go. The model's span is read off the significant-call scan
-       * (its own `foam.X(` to the next one), and the entries inside it off
-       * the grammar's `requiresEntry` / `headEntry` harvest — no regex over
-       * model structure (see "Model positions" in CLAUDE.md).
-       *
-       * Returns { requires, heads, callOffset } — `requires` is the entry's
-       * span or null, `heads` the package/name/extends/refines/implements
-       * spans in source order — or null when the offset is in no model.
-       *
-       * Records inside a comment are dropped. The grammar's top level skips
-       * text a character at a time, so it parses a commented-out foam.CLASS
-       * like a live one: in src/foam/parse/parse.js the `/* … *\/`
-       * AltSuggestion after Suggestion supplied Suggestion's last `name:`,
-       * and the new `requires:` was written into the comment and lost.
-       *
-       * When a model has two `requires:` keys (ScrollWizardletView.js has),
-       * JS keeps the LAST, so that is the one reported.
+       * The object of the model that holds `offset`, from the syntax tree:
+       * { node, keys, value(key), requires: its `requires:` Property or undefined,
+       * callOffset }, or null when the offset is in no model.
        */
-      var self  = this;
-      var calls = this.fileClassifier.significantCalls(text);
-      var start = -1;
-      var end   = text.length;
-      for ( var i = 0 ; i < calls.length ; i++ ) {
-        if ( calls[i].offset <= offset ) { start = calls[i].offset; continue; }
-        end = calls[i].offset;
-        break;
-      }
-      if ( start === -1 ) return null;
-
-      var positions = this.index.getGrammar().collectAxiomPositions(text);
-      var comments  = this.fileClassifier.commentSpans(text);
-      function inModel(byText) {
-        // Backtracking re-runs a rule at the same offset, so one entry can
-        // be recorded twice — keep one record per start.
-        var out = [], seen = {};
-        for ( var key in byText ) {
-          var recs = byText[key];
-          for ( var r = 0 ; r < recs.length ; r++ ) {
-            var rec = recs[r];
-            if ( rec.startPos < start || rec.startPos >= end || seen[rec.startPos] ) continue;
-            if ( self.inComment_(comments, rec.startPos) ) continue;
-            seen[rec.startPos] = true;
-            out.push(rec);
-          }
-        }
-        return out.sort(function(a, b) { return a.startPos - b.startPos; });
-      }
-      var requires = inModel(positions.requiresEntry);
+      var tree = require('../../lib/read/tree'), decl = require('../../lib/read/declarations');
+      var call = decl.calls(tree.parse(text).tree).filter(function(c) {
+        return c.model.start <= offset && offset <= c.model.end;
+      })[0];
+      if ( ! call ) return null;
+      var keys = decl.keys(call.model);
       return {
-        requires:   requires[requires.length - 1] || null,
-        heads:      inModel(positions.headEntry),
-        callOffset: start,
-        comments:   comments
+        node: call.model,
+        keys: keys,
+        value: function(key) { var p = keys.get(key); return p && p.value; },
+        requires: keys.get('requires'),
+        callOffset: call.at
       };
-    },
-
-    function modelMatchesLayout_(text, opt_uri, model, layout) {
-      /**
-       * True when `model` — whose requires decide what is already required —
-       * is the model whose text `layout` is about to edit.
-       *
-       * Problem: FileModelCache.parseFileModels gives the k-th evaluated
-       * model the line of the k-th top-level foam.X( call. One call that runs
-       * several times (`[...].forEach(M => foam.CLASS(...))`) breaks that
-       * pairing for every model after it, so getModelAt answers another model
-       * than the one the cursor is in, whose requires say nothing about this one.
-       *
-       * Fix (a guard, not a repair of parseFileModels): the model's
-       * sourceLine_ must be the line of the call being edited, and the count
-       * of evaluated models must match the count of calls that produce one.
-       * Either failing means the pairing is untrustworthy, and nothing is
-       * offered. A missing model (the file did not evaluate) is trusted only
-       * when the file has a single call, so there is nothing to mispair.
-       */
-      var calls = this.fileClassifier.significantCalls(text).filter(function(c) {
-        return ! c.nested && c.name !== 'LIB' && c.name !== 'POM' && c.name !== 'SCRIPT';
-      });
-      if ( ! model ) return calls.length <= 1;
-      var callLine = this.analyzer.offsetToPosition(text, layout.callOffset).line;
-      if ( model.sourceLine_ !== callLine ) return false;
-      var models = this.cache.getModels(opt_uri || '', text).filter(function(m) { return m.type_ !== 'LIB'; });
-      return models.length === calls.length;
-    },
-
-    function inComment_(comments, offset) {
-      /** True when `offset` sits inside one of `comments` ({ start, end }, sorted). */
-      for ( var i = 0 ; i < comments.length ; i++ ) {
-        if ( comments[i].start > offset ) return false;
-        if ( offset < comments[i].end ) return true;
-      }
-      return false;
     },
 
     function eolAt_(text, offset) {
@@ -503,13 +417,12 @@ foam.CLASS({
        *     is where FOAM files put it.
        * Line breaks copy the ending of the line written next to, so a CRLF
        * line gets `\r\n` and an LF line `\n`, even in a mixed file.
-       * Returns null when the text leaves no safe place to write — which
-       * includes any position inside a comment.
+       * Returns null when the text leaves no safe place to write: an array that
+       * is not closed, or one holding anything but strings.
        */
       var self = this;
       var eol;
       function edit(from, to, newText) {
-        if ( self.inComment_(layout.comments, from) ) return null;
         return {
           range: { start: self.analyzer.offsetToPosition(text, from), end: self.analyzer.offsetToPosition(text, to) },
           newText: newText
@@ -517,16 +430,21 @@ foam.CLASS({
       }
 
       if ( layout.requires ) {
-        var open = text.indexOf('[', layout.requires.startPos);
-        var list = open === -1 ? null : this.scanStringList_(text, open);
-        if ( ! list ) return null;
-        var strs = list.strings;
+        var array = layout.requires.value;
+        if ( array.type !== 'ArrayExpression' || text.charAt(array.end - 1) !== ']' ) return null;
+        var strs = [];
+        for ( var e = 0 ; e < array.elements.length ; e++ ) {
+          var el = array.elements[e];
+          if ( ! el || el.type !== 'Literal' || typeof el.value !== 'string' ) return null;
+          strs.push({ start: el.start, end: el.end, value: el.value, quote: text.charAt(el.start) });
+        }
+        var open = array.start, close = array.end - 1;
         eol = this.eolAt_(text, open);
 
         if ( ! strs.length ) {
-          var keyIndent = this.lineIndent_(text, layout.requires.startPos);
+          var keyIndent = this.lineIndent_(text, layout.requires.start);
           var q = this.quoteOf_(text, layout);
-          return edit(open + 1, list.close, eol + keyIndent + this.indentUnit_(text, keyIndent, layout.callOffset) +
+          return edit(open + 1, close, eol + keyIndent + this.indentUnit_(text, keyIndent, layout.callOffset) +
             q + classId + q + eol + keyIndent);
         }
 
@@ -554,24 +472,31 @@ foam.CLASS({
       }
 
       // No requires: yet — insert after the last identity entry. Its end must
-      // be followed by `,` or the closing `}`; anything else means the
-      // grammar stopped inside the entry, and writing there would land in
-      // the middle of it.
-      var anchor = layout.heads[layout.heads.length - 1];
+      // be followed by `,` or the closing `}`; anything else means the tree of a
+      // broken file ended the entry early.
+      var anchor = this.heads_(layout).pop();
       if ( ! anchor ) return null;
-      eol = this.eolAt_(text, anchor.endPos);
-      var after = anchor.endPos;
+      eol = this.eolAt_(text, anchor.end);
+      var after = anchor.end;
       while ( after < text.length && /\s/.test(text.charAt(after)) ) after++;
       var next = text.charAt(after);
       if ( next !== ',' && next !== '}' ) return null;
 
-      var indent = this.lineIndent_(text, anchor.startPos);
+      var indent = this.lineIndent_(text, anchor.start);
       var quote  = this.quoteOf_(text, layout);
       var block  = 'requires: [' + eol + indent + this.indentUnit_(text, indent, layout.callOffset) +
         quote + classId + quote + eol + indent + ']';
       return next === ','
         ? edit(after + 1, after + 1, eol + indent + block + ',')
-        : edit(anchor.endPos, anchor.endPos, ',' + eol + indent + block);
+        : edit(anchor.end, anchor.end, ',' + eol + indent + block);
+    },
+
+    function heads_(layout) {
+      /** The model's identity entries, in source order. */
+      return [ 'package', 'name', 'extends', 'refines', 'implements' ]
+        .map(function(k) { return layout.keys.get(k); })
+        .filter(Boolean)
+        .sort(function(a, b) { return a.start - b.start; });
     },
 
     function quoteOf_(text, layout) {
@@ -580,46 +505,12 @@ foam.CLASS({
        * gets a `"foam.x.Y"` require, not a lone single-quoted one. Single
        * quote (the FOAM convention) when there is nothing to copy.
        */
-      var head = layout.heads[0];
+      var head = this.heads_(layout)[0];
       if ( ! head ) return "'";
-      var src = text.substring(head.startPos, head.endPos);
+      var src = text.substring(head.start, head.end);
       var sq  = src.indexOf("'");
       var dq  = src.indexOf('"');
       return dq !== -1 && ( sq === -1 || dq < sq ) ? '"' : "'";
-    },
-
-    function scanStringList_(text, open) {
-      /**
-       * The string literals of the array opening at `open`, up to its `]`:
-       * { strings: [{ start, end, value, quote }], close }. Comments are
-       * skipped. Null for an unterminated array or one holding anything but
-       * strings (`{ path: … }` entries) — a place requiresEdit_ must not
-       * guess at.
-       */
-      var strings = [];
-      for ( var i = open + 1 ; i < text.length ; i++ ) {
-        var c = text.charAt(i);
-        if ( c === ']' ) return { strings: strings, close: i };
-        if ( c === '[' || c === '{' ) return null;
-        if ( c === '/' && text.charAt(i + 1) === '/' ) {
-          i = text.indexOf('\n', i);
-          if ( i === -1 ) return null;
-          continue;
-        }
-        if ( c === '/' && text.charAt(i + 1) === '*' ) {
-          i = text.indexOf('*/', i + 2);
-          if ( i === -1 ) return null;
-          i++;
-          continue;
-        }
-        if ( c === "'" || c === '"' || c === '`' ) {
-          var close = text.indexOf(c, i + 1);
-          if ( close === -1 ) return null;
-          strings.push({ start: i, end: close + 1, value: text.substring(i + 1, close), quote: c });
-          i = close;
-        }
-      }
-      return null;
     },
 
     function lineIndent_(text, offset) {
@@ -643,46 +534,30 @@ foam.CLASS({
     },
 
     function instantiationValueItems_(text, position, opt_uri) {
-      /** Enum value completion for a property value inside an instantiation.
-       *  Returns null unless the cursor is on (or just after) an enum-typed
-       *  property's value. */
-      var grammar = this.index.getGrammar && this.index.getGrammar();
-      if ( ! grammar || ! grammar.collectInstantiations ) return null;
-      var off = this.analyzer.positionToOffset(text, position);
-
-      // end-of-line offset (bounds an unclosed/absent value to its own line)
-      var lineEnd = text.indexOf('\n', off);
-      if ( lineEnd === -1 ) lineEnd = text.length;
-
-      var insts = grammar.collectInstantiations(text);
-      var best = null;  // { inst, entry }
-      for ( var i = 0 ; i < insts.length ; i++ ) {
-        var inst = insts[i];
-        for ( var e = 0 ; e < inst.entries.length ; e++ ) {
-          var entry = inst.entries[e];
-          if ( off <= entry.keyPos.endPos ) continue;   // cursor not past this key's colon
-          var regionEnd = entry.valuePos ? entry.valuePos.endPos + 1 : lineEnd;
-          if ( off > regionEnd ) continue;
-          if ( ! best || entry.keyPos.startPos > best.entry.keyPos.startPos ) best = { inst: inst, entry: entry };
-        }
-      }
-      if ( ! best ) return null;
-
-      var classId = this.cache.resolveShortName(opt_uri, text, best.inst.classText, position.line) || best.inst.classText;
+      /** Enum and boolean values for a property inside an instantiation, else null. */
+      var place = require('../../lib/read/place').at(text, this.analyzer.positionToOffset(text, position));
+      if ( ! place || place.role !== 'value' || ! place.call ) return null;
+      var written = place.call.indexOf('this.') === 0 ? place.call.slice(5) : place.call;
+      var classId = this.cache.resolveShortName(opt_uri, text, written, position.line) || written;
       if ( ! this.index.classExists(classId) ) return null;
-      var info = this.index.getPropertyInfo(classId, best.entry.key);
-      if ( ! info.found || ! info.isEnum ) return null;
+      var info = this.index.getPropertyInfo(classId, place.path[place.path.length - 1]);
+      var values = info.isEnum ? info.enumValues :
+        info.primitiveKind === 'boolean' && ! place.quote ? [ { name: 'true', ordinal: 0 }, { name: 'false', ordinal: 1 } ] : null;
+      if ( ! values ) return null;
 
       var items = [];
-      for ( var v = 0 ; v < info.enumValues.length ; v++ ) {
-        var val = info.enumValues[v];
-        items.push({
+      for ( var v = 0 ; v < values.length ; v++ ) {
+        var val = values[v];
+        var item = {
           label: val.name,
-          kind: 13,  // EnumMember
-          detail: info.enumId + '.' + val.name + ( val.label ? ' — ' + val.label : '' ),
+          kind: info.isEnum ? 13 : 12,
+          detail: info.isEnum ? info.enumId + '.' + val.name + ( val.label ? ' — ' + val.label : '' ) : '',
           documentation: val.label || '',
           sortText: '!0_' + ( '0000' + val.ordinal ).slice(-4)
-        });
+        };
+        // An enum's name is a string.
+        if ( info.isEnum && ! place.quote ) item.insertText = "'" + val.name + "'";
+        items.push(item);
       }
       return { isIncomplete: false, items: items };
     },
