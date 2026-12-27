@@ -1484,11 +1484,15 @@ function definitionCases() {
   test(r.sure && !! binder.place(r.symbol), 'classes that inherit the name from one class are one answer');
   r = row(sure([ 'foam.dao.MDAO', 'foam.dao.AbstractDAO' ]), 'sink.select_');
   test(! r.sure && r.why === 'one of several classes' && r.symbol.id === 'foam.dao.AbstractDAO', 'a parent and a subclass that both declare it: the parent, as a guess (got ' + r.symbol.id + ')');
-  r = row(sure([ 'foam.apploader.NodeModelFileFetcher', 'foam.apploader.WebModelFileFetcher' ]), 'sink.getFile');
+  r = row(sure([ 'no.such.Fetcher', 'foam.apploader.WebModelFileFetcher' ]), 'sink.getFile');
   test(! r.sure && r.why === 'one of several classes' && r.symbol.id === 'foam.apploader.WebModelFileFetcher',
-    'a class that is not loaded leaves the loaded one a guess (got ' + r.sure + ' ' + r.why + ' ' + r.symbol.id + ')');
-  r = row(Object.assign(sure([ 'foam.apploader.NodeModelFileFetcher', 'foam.apploader.WebModelFileFetcher' ]), { one: true }), 'sink.getFile');
+    'a class that is nowhere leaves the known one a guess (got ' + r.sure + ' ' + r.why + ' ' + r.symbol.id + ')');
+  r = row(Object.assign(sure([ 'no.such.Fetcher', 'foam.apploader.WebModelFileFetcher' ]), { one: true }), 'sink.getFile');
   test(r.sure && r.symbol.id === 'foam.apploader.WebModelFileFetcher', 'unless one class declares the name for all of them');
+  r = row(sure([ 'foam.apploader.NodeModelFileFetcher', 'foam.apploader.WebModelFileFetcher' ]), 'sink.getFile');
+  test(! r.sure && r.why === 'one of several classes', 'a class that is not loaded, read from its file, is one of the several');
+  r = row(sure([ 'foam.apploader.NodeModelFileFetcher' ]), 'sink.getFile');
+  test(r.sure && !! binder.place(r.symbol), 'alone it is the answer');
   r = row(sure([ 'foam.lang.FObject' ]), 'sink.array');
   test(! r.sure && r.why === 'receiver unknown', 'no class with the member leaves the receiver unknown');
   r = row({ classes: [ 'foam.dao.ArraySink' ], sure: false, why: 'a guess' }, 'this.array');
