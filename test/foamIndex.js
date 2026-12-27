@@ -1687,6 +1687,21 @@ section('FoamIndex — a save that rebuilds, repeated, broken or declared twice'
   }
 })();
 
+section('FoamIndex — a POM entry whose file makes its classes in a loop');
+(function() {
+  var fsx = require('fs');
+  var dir = fsx.mkdtempSync(path.join(require('os').tmpdir(), 'foam-lsp-loop-'));
+  var file = path.join(dir, 'loop.js');
+  fsx.writeFileSync(file, "// one\n// two\n[ 'LoopA', 'LoopB' ].forEach(n => foam.CLASS({\n  package: 'lsptest.loop', name: n\n}));\n");
+  try {
+    var idx = foam.parse.lsp.FoamIndex.create();
+    idx.fileIndex_ = {}; idx.pathIndex_ = {};
+    idx.indexFileClasses_(file, [ 'js' ], path.join(dir, 'pom.js'), 'loop', fsx);
+    var id = idx.getClassForPomEntry(path.join(dir, 'pom.js'), 'loop');
+    test(id === 'lsptest.loop.LoopA' && idx.getClassLine(id) === 2, 'opens at the call, not at line 0 (got ' + id + ':' + idx.getClassLine(id) + ')');
+  } finally { fsx.rmSync(dir, { recursive: true, force: true }); }
+})();
+
 // Edits made while the server was starting (catchUp). The boot read the first
 // texts; the file index, built later, may already hold the next ones.
 section('FoamIndex — catchUp: what a fresh process would answer');
