@@ -83,11 +83,8 @@ function send(method, params, isRequest) {
 // exactly what a reverted server.js produces. Each timer is ref'd, so a
 // pending wait also holds the event loop open — without that, node's loop
 // empties once the child is idle and the runner exits 0 with no SUMMARY.
-var WAIT_MS = 30000;
-var BOOT_WAIT_MS = 150000;   // the first wait has the server's boot inside it
-var backlog = [], waiters = [], buf = Buffer.alloc(0), booted = false;
+var backlog = [], waiters = [], buf = Buffer.alloc(0);
 function deliver(m) {
-  booted = true;
   for ( var i = 0 ; i < waiters.length ; i++ ) {
     if ( waiters[i].pred(m) ) {
       var w = waiters.splice(i, 1)[0];
@@ -102,14 +99,14 @@ function waitFor(pred, what) {
     if ( pred(backlog[i]) ) return Promise.resolve(backlog.splice(i, 1)[0]);
   }
   return new Promise(function(resolve, reject) {
-    var w = { pred: pred, resolve: resolve }, limit = booted ? WAIT_MS : BOOT_WAIT_MS;
+    var w = { pred: pred, resolve: resolve };
     w.timer = setTimeout(function() {
       var i = waiters.indexOf(w);
       if ( i !== -1 ) waiters.splice(i, 1);
-      reject(new Error('timed out after ' + limit + 'ms waiting for ' + what +
+      reject(new Error('timed out after ' + h.WAIT_MS + 'ms waiting for ' + what +
         ( spawnError ? '\n    spawn failed: ' + spawnError.message : '' ) +
         ( childErr ? '\n    child stderr tail: ' + childErr.slice(-600) : '' )));
-    }, limit);
+    }, h.WAIT_MS);
     waiters.push(w);
   });
 }
@@ -220,14 +217,39 @@ module.exports.done = (async function() {
   var javaDiag = await request('textDocument/diagnostic', { textDocument: { uri: JAVA_URI } });
   test(!! javaDiag.result && javaDiag.result.foamUnchecked === true, 'a .java file is answered as not checked, got: ' + JSON.stringify(javaDiag));
 
-  // Unknown method: -32601, the JSON-RPC method-not-found contract.
+  var CALL_URI = JAVA_URI.replace('Hand', 'Call');
+  send('textDocument/didOpen', { textDocument: { uri: CALL_URI, languageId: 'java', version: 1,
+    text: 'class Call {\n  void go(foam.core.logger.LogMessageDAO d) {\n    d.put_(x, obj);\n  }\n}\n' } });
+  var hovJava = await request('textDocument/hover', { textDocument: { uri: CALL_URI }, position: { line: 2, character: 7 } });
+  test(!! hovJava.result && /put_/.test(hovJava.result.contents.value),
+    'hover answers in a .java file (got ' + JSON.stringify(hovJava.result) + ')');
+  var typeJava = await request('textDocument/typeDefinition', { textDocument: { uri: CALL_URI }, position: { line: 2, character: 4 } });
+  test(!! typeJava.result && /LogMessageDAO\.js$/.test(typeJava.result.uri),
+    'typeDefinition answers in a .java file (got ' + JSON.stringify(typeJava.result) + ')');
+  var sigJava = await request('textDocument/signatureHelp', { textDocument: { uri: CALL_URI }, position: { line: 2, character: 14 } });
+  test(!! sigJava.result && sigJava.result.signatures[0].label === 'put_(x, obj)',
+    'signatureHelp answers in a .java file (got ' + JSON.stringify(sigJava.result) + ')');
+
   var unread = await request('textDocument/diagnostic', { textDocument: { uri: 'file://' + path.join(root, 'absent.js') } });
   test(!! unread.error && ! unread.result, 'a file that cannot be read is not answered as clean, got: ' + JSON.stringify(unread));
   var noUri = await request('textDocument/diagnostic', { textDocument: {} });
   test(!! noUri.error && noUri.error.code === -32602, 'diagnostics without a uri is a bad request, got: ' + JSON.stringify(noUri));
-  // A uri that is no string makes the check itself throw.
-  var threw = await request('textDocument/diagnostic', { textDocument: { uri: 5 } });
-  test(!! threw.error && /^diagnostics failed: /.test(threw.error.message), 'a check that throws answers an error, got: ' + JSON.stringify(threw));
+
+  // References read the open documents, named by their real paths.
+  var link = path.join(root, 'link'), real = path.join(root, 'held');
+  fs.mkdirSync(real);
+  fs.writeFileSync(path.join(real, 'Held.js'), '');
+  fs.symlinkSync(real, link);
+  var HELD = 'file://' + path.join(link, 'Held.js');
+  send('textDocument/didOpen', { textDocument: { uri: HELD, languageId: 'javascript', version: 1,
+    text: "foam.CLASS({\n  package: 'd',\n  name: 'Held',\n  extends: 'foam.u2.tag.Image'\n});\n" } });
+  var refs = await request('textDocument/references', { textDocument: { uri: HELD },
+    position: { line: 3, character: 22 }, context: { includeDeclaration: false } });
+  var mine = ( refs.result || [] ).filter(function(l) { return /Held\.js$/.test(l.uri); });
+  test(mine.length === 1 && mine[0].uri === 'file://' + fs.realpathSync(path.join(real, 'Held.js')),
+    'references list the unsaved text of an open document, once (got ' + JSON.stringify(mine) + ')');
+
+  // Unknown method: -32601, the JSON-RPC method-not-found contract.
   var unknown = await request('foam/noSuchMethod', {});
   test(!! unknown.error && unknown.error.code === -32601,
     'unknown request method answers -32601');
@@ -482,6 +504,9 @@ module.exports.done = (async function() {
     'and a hover of its member, got: ' + JSON.stringify(unloadedHover.result));
   var unloadedCalls = await request('foam/byName', { name: 'foam.core.test.Test.passed', op: 'callHierarchy' });
   test(!! unloadedCalls.result && /not loaded/.test(unloadedCalls.result.unresolved), 'call hierarchy says it is not loaded, got: ' + JSON.stringify(unloadedCalls.result));
+  var unloadedRefs = await request('foam/byName', { name: 'foam.core.test.Test.passed', op: 'references' });
+  var passedIn = ( unloadedRefs.result && unloadedRefs.result.locations || [] ).map(function(l) { return l.uri.split('/').pop(); });
+  test(passedIn.indexOf('Test.js') !== -1 && passedIn.length > 1, 'and the uses of its member, from the files, got: ' + JSON.stringify(unloadedRefs.result).slice(0, 300));
   var refinement = 'foam.layout.PropertySectionRefine';
   var refDef = await request('foam/byName', { name: refinement, op: 'definition' });
   test(!! refDef.result && refDef.result.length === 1, 'a refinement has its definition, got: ' + JSON.stringify(refDef.result));
@@ -492,6 +517,13 @@ module.exports.done = (async function() {
   test(!! made.result && /\/Parser\.js$/.test(made.result[0].uri), 'a class that proxy: true makes is defined where its source is, got: ' + JSON.stringify(made.result));
   var detach = await request('foam/byName', { name: 'foam.core.partition.PartitionedDAO.DetachableSink', op: 'typeHierarchy' });
   test(!! detach.result && detach.result.supertypes.length > 0, 'a member class can be asked for, got: ' + JSON.stringify(detach.result));
+  // toArray is in SimpleQueryParser.java only; AScriptParser inherits it.
+  var uses = async function(cls) {
+    var r = ( await request('foam/byName', { name: cls + '.toArray', op: 'references' }) ).result;
+    return r && r.locations.map(function(l) { return l.uri.split('/').pop() + ':' + l.range.start.line; }).join();
+  };
+  var own = await uses('foam.parse.SimpleQueryParser'), inherited = await uses('foam.ascript.AScriptParser');
+  test(/^SimpleQueryParser\.java:/.test(own) && inherited === own, 'foam/byName references of a method only a .java file has are its uses, also asked of a subclass (got ' + own + ' / ' + inherited + ')');
   var deeper = await request('foam/byName', { name: 'foam.lang.ContextAwareSupport', op: 'typeHierarchy' });
   test(!! deeper.result && deeper.result.subtypes.length > 0,
     'a java class that a hierarchy lists can be asked in turn, got: ' + JSON.stringify(deeper.result));

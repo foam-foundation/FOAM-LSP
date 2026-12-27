@@ -97,7 +97,8 @@ foam.CLASS({
 
     function resolveClassId_(text, position, word, opt_uri) {
       // Already a full classId
-      if ( this.index.classExists(word) || this.index.declaredClass(word) ) return word;
+      // A bare word is a short name: some demo file declares a class of it with no package.
+      if ( word.indexOf('.') !== -1 && ( this.index.classExists(word) || this.index.declaredClass(word) ) ) return word;
       // Short-name resolution via the cached model
       if ( this.cache ) {
         var resolved = this.cache.resolveShortName(opt_uri, text, word.split('.').pop(), position.line);
@@ -106,7 +107,7 @@ foam.CLASS({
         var selfId = this.cache.getClassIdAt(opt_uri || '', text, position.line);
         if ( selfId && ( selfId === word || selfId.split('.').pop() === word ) ) return selfId;
       }
-      return null;
+      return this.index.classExists(word) ? word : null;
     }
   ]
 });

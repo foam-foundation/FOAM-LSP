@@ -248,7 +248,7 @@ foam.CLASS({
       var lower = partial.toLowerCase();
 
       // Collect existing file names from POM to exclude
-      var existing = {};
+      var existing = Object.create(null);
       var nameRegex = /name\s*:\s*['"]([^'"]+)['"]/g;
       var nm;
       while ( ( nm = nameRegex.exec(text) ) !== null ) existing[nm[1]] = true;
@@ -321,7 +321,7 @@ foam.CLASS({
       /** Suggest Java dependencies from existing pom.js files in the project. */
       var items = [];
       var lower = partial.toLowerCase();
-      var seen = {};
+      var seen = Object.create(null);
 
       // Scan all loaded POMs for javaDependencies
       var poms = foam.poms || [];
@@ -381,7 +381,8 @@ foam.CLASS({
       };
 
       if ( cssCtx.type === 'propertyName' ) {
-        return this.cssPropNameItems_(cssCtx.partial, replaceRange);
+        return this.cssPropNameItems_(cssCtx.partial, replaceRange,
+          require('../../lib/read/place').colon(text, this.analyzer.positionToOffset(text, replaceRange.end)));
       }
 
       if ( cssCtx.type === 'propertyValue' ) {
@@ -391,7 +392,7 @@ foam.CLASS({
       return null;
     },
 
-    function cssPropNameItems_(partial, replaceRange) {
+    function cssPropNameItems_(partial, replaceRange, tail) {
       /** Build completion items for CSS property names. */
       var lower = partial.toLowerCase();
       var props = this.CSS_PROPERTIES;
@@ -402,7 +403,7 @@ foam.CLASS({
           label: props[i],
           kind: 10,
           detail: 'CSS property',
-          textEdit: { range: replaceRange, newText: props[i] + ': ' },
+          textEdit: { range: replaceRange, newText: props[i] + tail },
           filterText: props[i],
           sortText: '!' + props[i]
         });

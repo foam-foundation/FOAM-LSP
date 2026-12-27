@@ -536,6 +536,10 @@ test(relPropHover(7, 6).indexOf('Property docstring') !== -1,
 var relArg = relPropHover(8, 27);
 test(relArg.indexOf('**firstName**') !== -1 && relArg.indexOf('String') !== -1,
   'targetProperty: an expression argument hovers as the target model\'s property');
+var relFilled = hoverHandler.handle(relHoverSrc.replace('expression: function(firstName) { return firstName; }', 'visibility: function(firstName) {}'),
+  { line: 8, character: 27 }, 'file:///rel/HoverRel.js');
+test(!! relFilled && relFilled.contents.value.indexOf('**firstName**') !== -1,
+  'targetProperty: a filled argument hovers as the target model\'s property');
 
 
 // === byName hover answers about the member, not the whole class ===
@@ -576,7 +580,7 @@ var byNameHoverDone = h.withServerLane(async function() {
       process.stdin.emit('data', Buffer.from(
         'Content-Length: ' + Buffer.byteLength(json) + '\r\n\r\n' + json, 'utf8'));
       return new Promise(function(resolve, reject) {
-        var deadline = Date.now() + 20000;
+        var deadline = Date.now() + h.WAIT_MS;
         (function poll() {
           for ( var i = 0 ; i < frames.length ; i++ ) {
             if ( frames[i].id === msg.id ) return resolve(frames[i]);
@@ -716,6 +720,11 @@ section('Hover, type definition and parameter help name what definition opens');
   is('u.id =', 2, /^\*\*id\*\* \(`Long`\)/, 'a property of another object is that class\'s, not this one\'s of the name');
   is('a.id', 2, null, 'an unknown receiver says nothing');
   is('use(id)', 4, null, 'a local is no member of the same name');
+  [ 'try {} catch ( u ) { use(u); }', 'o.map(({ u }) => use(u));', 'o.map(function(u = 1) { use(u); });' ].forEach(function(code) {
+    var text = "foam.CLASS({ package: 'x', name: 'Bound', requires: [ 'foam.core.auth.User' ], methods: [ function f(o) { var u = this.User.create(); " + code + " } ] });";
+    var r = hoverHandler.handle(text, { line: 0, character: text.indexOf('use(u)') + 4 }, uri);
+    test(r === null, 'names: a name bound again is not the outer local: ' + code);
+  });
   is('var u = ', 4, user, 'a local shows its class');
   is('u.id =', 0, user, 'also where it is read');
   is('id: 3', 0, null, 'a key of another object\'s create says nothing');
@@ -812,6 +821,59 @@ section('Hover, type definition and parameter help name what definition opens');
   var java = "package x;\nimport foam.core.auth.User;\nclass Hand {\n  void go(User u) { u.getFirstName(); }\n}";
   var r = hoverHandler.handle(java, { line: 3, character: 22 }, 'file:///tmp/x/Hand.java');
   test(r && /getFirstName/.test(r.contents.value), 'names: a .java file is hovered too (got ' + JSON.stringify(r && r.contents.value.slice(0, 60)) + ')');
+})();
+
+// === Names FOAM fills that no file writes there ===
+section('HoverHandler — members FOAM fills by name');
+(function() {
+  foam.CLASS({ package: 'foam.parse.lsp.test', name: 'Mixed', properties: [ 'mixedIn' ] });
+  foam.CLASS({ package: 'foam.parse.lsp.test', name: 'Filled', extends: 'foam.dao.ProxyDAO', mixins: [ 'foam.parse.lsp.test.Mixed' ],
+    properties: [ { class: 'String', name: 'label' } ], methods: [ function getTitle$() {} ] });
+  foam.ENUM({ package: 'foam.parse.lsp.test', name: 'Colored', properties: [ { class: 'String', name: 'background' } ], values: [ { name: 'A' } ] });
+  // `|` marks the cursor.
+  var hover = function(body, handler) {
+    var src = "foam.CLASS({\n  package: 'foam.parse.lsp.test', name: 'Filled', extends: 'foam.dao.ProxyDAO',\n" + body + "\n});";
+    var p = src.split('|')[0].split('\n');
+    var r = ( handler || hoverHandler ).handle(src.replace('|', ''), { line: p.length - 1, character: p[p.length - 1].length }, 'file:///tmp/Filled.js');
+    return r ? r.contents.value : null;
+  };
+  var has = function(got, name, msg) { test(!! got && got.indexOf(name) !== -1, msg + ' (got ' + JSON.stringify(got && got.slice(0, 60)) + ')'); };
+  var props = "  properties: [ { class: 'String', name: 'label', ";
+  has(hover(props + "validateObj: function(la|bel) {} } ]"), '**label**', 'filled: validateObj');
+  has(hover(props + "visibility: function(la|bel) {} } ]"), '**label**', 'filled: visibility');
+  has(hover(props + "createVisibility: function(la|bel) {} } ]"), '**label**', 'filled: createVisibility');
+  has(hover(props.replace('[ {', "[ 'ok', {") + "} ],\n  actions: [ { name: 'go', isAvailable: async function(la|bel) {} } ]"), '**label**', 'filled: isAvailable');
+  has(hover(props + "} ],\n  actions: [ { name: 'go', isEnabled: function(dele|gate) {} } ]"), '**delegate**', 'filled: a member only the loaded class writes');
+  test(hover(props + "validateObj: function(noSuch|Name) {} } ]") === null, 'filled: a name that is no member says nothing');
+  [ 'internalIsAvailable', 'internalIsEnabled' ].forEach(function(key) {
+    has(hover(props + "} ],\n  actions: [ { name: 'go', " + key + ": function(la|bel) {} } ]"), '**label**', 'filled: ' + key);
+  });
+  has(hover("  methods: [ function f() { this.dele|gate; } ]"), '**delegate**', 'this.x of a member the class inherits');
+  has(hover("  mixins: [ 'foam.parse.lsp.test.Mixed', 'foam.parse.lsp.test.Gone' ],\n  methods: [ function f() { this.mixed|In; } ]"), 'mixedIn', 'this.x where another mixin is not loaded');
+  has(hover("  methods: [ function getTitle$() {}, function f() { this.getTi|tle$(); } ]"), 'getTitle$(', 'a method whose name ends in $');
+  has(hover(props + "} ],\n  methods: [ function f() { this.la|bel$.sub(null); } ]"), '**label**', 'x$ is the property x');
+  test(hover("  requires: [ 'foam.core.auth.User' ],\n  methods: [ function f() { this.User.i|d; } ]") === null, 'a property of instances is no member of the class');
+
+  has(hover("  mixins: [ 'foam.parse.lsp.test.Mixed' ],\n  methods: [ function f() { this.mixed|In; } ]"), 'mixedIn', 'this.x of a member a mixin adds');
+  [ 'constructor', 'valueOf', '__proto__' ].forEach(function(name) {
+    test(hover("  methods: [ function f() { this.nope." + name.slice(0, 2) + "|" + name.slice(2) + "; } ]") === null, 'a name of Object is no member: ' + name);
+    var got;
+    try { got = hover("  methods: [ function f() { var o = function() { this." + name.slice(0, 2) + "|" + name.slice(2) + "(); }; } ]"); } catch ( e ) { got = e.message; }
+    test(got === null, 'nor a short name of requires: ' + name + ' (got ' + got + ')');
+  });
+  var binder = foam.parse.lsp.Binder.create({ index: index });
+  [ 'valueOf', 'constructor' ].forEach(function(name) {
+    test(binder.hasMember('foam.core.auth.User', name) === false, 'hasMember: ' + name + ' of Object is no member');
+  });
+  test(binder.hasMember('foam.core.auth.User', 'email') === true, 'hasMember: email is one');
+  var sig = foam.parse.lsp.handlers.SignatureHelpHandler.create({ index: index, cache: cache });
+  var call = "foam.CLASS({\n  package: 'foam.parse.lsp.test', name: 'Filled',\n  methods: [ function f() { var o = function() { this.hasOwnProperty(); }; } ]\n});";
+  var help = sig.handle(call, { line: 2, character: call.split('\n')[2].indexOf('hasOwnProperty(') + 15 }, 'file:///tmp/Filled.js');
+  test(help && help.signatures[0].label.indexOf('hasOwnProperty(') === 0, 'signature help of this.hasOwnProperty, where `this` is not fixed (got ' + JSON.stringify(help) + ')');
+
+  var en = "foam.ENUM({\n  package: 'foam.parse.lsp.test', name: 'Colored',\n  properties: [ { class: 'String', name: 'background' } ],\n  values: [ { name: 'A', background: 'red' } ]\n});";
+  var r = hoverHandler.handle(en, { line: 3, character: en.split('\n')[3].indexOf('background') + 1 }, 'file:///tmp/Colored.js');
+  test(r && r.contents.value.indexOf('**background**') === 0, 'a key of an enum value is the property (got ' + JSON.stringify(r && r.contents.value.slice(0, 60)) + ')');
 })();
 
 // === Key hover reads no comment ===

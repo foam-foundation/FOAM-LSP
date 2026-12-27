@@ -22,7 +22,7 @@ const md5  = function(s) { return crypto.createHash('md5').update(s).digest('hex
 const held = function(rel) { return parseInt(md5(rel).slice(0, 2), 16) % 2 === 1; };
 
 // How many places of each sort are asked.
-const QUOTA = { 'key model': 170, 'key property': 230, 'key other': 130, 'class': 230, 'type': 100, 'enum': 40, 'boolean': 50, 'name': 50 };
+const QUOTA = { 'key model': 170, 'key property': 230, 'key other': 130, 'class': 230, 'type': 100, 'enum': 40, 'boolean': 50, 'name': 50, 'code spec': 50 };
 const AXIOMS = { properties: 1, methods: 1, actions: 1, listeners: 1, sections: 1, messages: 1, values: 1, classes: 1 };
 const CLASS_KEYS = { extends: 1, refines: 1, of: 1, view: 1, sourceModel: 1, targetModel: 1 };
 const CLASS_LISTS = { requires: 1, implements: 1, mixins: 1 };
@@ -86,7 +86,18 @@ function places(text) {
       });
     });
   };
-  decl.calls(parsed.tree).forEach(function(c) { object(c.model, 'key model', ''); });
+  // Enum and boolean values of an object in a function that says its class, as a view spec does.
+  const inCode = function(node, code) {
+    if ( code && node.type === 'ObjectExpression' ) {
+      const keys = decl.keys(node), cls = keys.get('class');
+      if ( cls && decl.str(cls.value) ) keys.forEach(function(p) {
+        const v = p.value;
+        if ( v.type === 'Literal' && ( typeof v.value === 'boolean' || /^[A-Z][A-Z0-9_]+$/.test(v.value) ) ) word('code spec', v);
+      });
+    }
+    tree.children(node).forEach(function(c) { inCode(c, code || /Function/.test(node.type)); });
+  };
+  decl.calls(parsed.tree).forEach(function(c) { object(c.model, 'key model', ''); inCode(c.model, false); });
   return out;
 }
 
@@ -137,7 +148,7 @@ function sortOf(i) {
   return 'names';
 }
 
-const EXPECT = { 'key model': 'keys', 'key property': 'keys', 'key other': 'keys', 'class': 'classes', 'type': 'classes', 'enum': 'values', 'boolean': 'values', 'name': 'names' };
+const EXPECT = { 'key model': 'keys', 'key property': 'keys', 'key other': 'keys', 'class': 'classes', 'type': 'classes', 'enum': 'values', 'boolean': 'values', 'name': 'names', 'code spec': 'values' };
 
 function judge(place, typed, items) {
   if ( ! items.length ) return { verdict: 'none' };

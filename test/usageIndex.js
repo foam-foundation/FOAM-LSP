@@ -24,16 +24,33 @@ var refsFile = function(name, text) {
 };
 var model = function(name, body) { return "foam.CLASS({\n  package: 'test.refs',\n  name: '" + name + "',\n" + body + "\n});\n"; };
 
-refsFile('Base.js', model('Base', "  properties: [ 'title', 'firstName' ],\n  methods: [ function doIt() {} ]"));
+refsFile('Base.js', model('Base', "  properties: [ 'title', 'firstName' ],\n  methods: [ { name: 'doIt', code: function doIt() {}, javaCode: '/**/' } ]"));
 refsFile('Sub.js', model('Sub', "  extends: 'test.refs.Base',\n  properties: [\n    { class: 'String', name: 'other', expression: function(title) { return title; } }\n  ],\n  methods: [\n    function use() { this.title; this.doIt(); }\n  ]"));
-refsFile('Over.js', model('Over', "  extends: 'test.refs.Base',\n  methods: [ function doIt() { this.title = 'o'; }, function again() { this.doIt(); } ]"));
+refsFile('Over.js', model('Over', "  extends: 'test.refs.Base',\n  methods: [\n    function doIt() { this.title = 'o'; },\n    function again() { this.doIt(); } ]"));
 refsFile('Unrelated.js', model('Unrelated', "  properties: [ 'title' ],\n  methods: [ function doIt() { this.title; this.doIt(); } ]"));
 refsFile('User.js', model('User', "  requires: [ 'test.refs.Base as Root' ],\n  tableColumns: [ 'title' ],\n  methods: [\n    function make(x) {\n      var r = this.Root.create({ title: 'a' });\n      r.doIt();\n      x.title;\n      foam.core.title.Name;\n    }\n  ]"));
 refsFile('Server.js', model('Server', "  javaImports: [ 'test.refs.Base' ],\n  methods: [\n    { name: 'run', args: 'Base b', javaCode: `b.setTitle(b.getTitle()); b.doIt(); String n = b.getFirstName(); Object k = Base.FIRST_NAME;` }\n  ]"));
 refsFile('Hand.java', 'package test.refs;\npublic class Hand {\n  void go(Base b) { b.doIt(); }\n}\n');
 
+refsFile('Short.js', model('Short', "  extends: 'Base',\n  properties: [\n    { class: 'FObjectProperty',\n      of: 'Base', name: 'held' },\n    { name: 'many',\n      type: 'Base[]' }\n  ],\n  methods: [\n    { name: 'take', args: 'Base b, Int n' }\n  ]"));
+refsFile('Number.js', model('Number', "  extends: 'Int',\n  properties: [ { name: 'text',\n    javaType: 'String' } ]"));
+refsFile('Elsewhere.js', "foam.CLASS({\n  package: 'test.other',\n  name: 'Elsewhere',\n  properties: [ { class: 'FObjectProperty', of: 'Base', name: 'held' } ]\n});\n");
+refsFile('Imports.js', "foam.CLASS({\n  package: 'test.other',\n  name: 'Imports',\n  javaImports: [ 'test.refs.Base' ],\n  properties: [ { name: 'held',\n    javaType: 'Base' } ]\n});\n");
+refsFile('Forms.js', model('Forms', "  methods: [\n    { name: 'a', args: [ 'Base c' ] },\n    { name: 'b',\n      args: 'List<Base> d' },\n    { name: 'c', javaType: 'java.util.ArrayList<Base>' },\n    { name: 'd', javaThrows: [ 'Base' ] } ]"));
+refsFile('Whole.js', "foam.CLASS({\n  package: 'test.other',\n  name: 'Whole',\n  javaImports: [ 'test.refs.*' ],\n  properties: [ { name: 'held',\n    type: 'Base' } ]\n});\n");
+refsFile('Nest.js', model('Nest', "  classes: [ { name: 'Inner', properties: [\n    { class: 'FObjectProperty', of: 'Base', name: 'held' } ] } ]"));
+refsFile('LangType.js', "foam.CLASS({\n  package: 'foam.lang',\n  name: 'LangTypeRefs',\n  methods: [ { name: 'a',\n    type: 'String' } ]\n});\n");
+refsFile('Exports.js', model('Exports', "  extends: 'test.refs.Base',\n  exports: [ 'doIt as go' ]"));
+refsFile('Lone.js', model('Lone', "  properties: [ 'lonely' ],\n  methods: [ function go(x) { x.lonely; } ]"));
+refsFile('Gen.js', model('Gen', "  javaImports: [ 'test.refs.Base' ],\n  methods: [\n    function build(cls) {\n      cls.methods.push(foam.java.Method.create({ name: 'x', args: 'Base b',\n        body: `b.doIt();` }));\n      cls.extras.push(foam.java.Code.create({\n        data: `void y(Base z) { z.doIt(); }` }));\n    }\n  ]"));
+refsFile('Outer.js', model('Outer', "  classes: [\n    { name: 'Inner', methods: [ function run() { test.refs.Base.create().doIt(); } ] }\n  ]"));
+
+fsR.mkdirSync(pathR.join(refsDir, 'test', 'refs'), { recursive: true });
+refsFile('test/refs/Maker.java', 'package test.refs;\npublic class Maker {\n  void stir() {}\n}\n');
+refsFile('test/refs/Made.js', model('Made', "  javaImports: [ 'test.refs.Maker' ],\n  methods: [\n    { name: 'go', javaCode: `new Maker().make().doIt();` },\n    { name: 'mix', javaCode: `new Maker().stir();` }\n  ]"));
+
 var refsPom = refsFile('pom.js', "foam.POM({\n  name: 'refs',\n  files: [ " +
-  [ 'Base', 'Sub', 'Over', 'Unrelated', 'User', 'Server' ].map(function(n) { return "{ name: '" + n + "', flags: 'js' }"; }).join(', ') + " ]\n});\n");
+  [ 'Base', 'Sub', 'Over', 'Unrelated', 'User', 'Server', 'Short', 'Number', 'Elsewhere', 'Imports', 'Exports', 'Lone', 'Gen', 'Outer', 'Forms', 'Whole', 'Nest', 'LangType', 'test/refs/Made' ].map(function(n) { return "{ name: '" + n + "', flags: 'js|java' }"; }).join(', ') + " ],\n  javaFiles: [ { name: 'test/refs/Maker' } ]\n});\n");
 
 var refsOf = function(symbol, context) {
   var handler = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: cache });
@@ -46,6 +63,14 @@ var placesOf = function(locations) {
 };
 var lineOf = function(name, needle) {
   return name + ':' + ( fsR.readFileSync(pathR.join(refsDir, name), 'utf8').split('\n').findIndex(function(l) { return l.indexOf(needle) !== -1; }) + 1 );
+};
+
+// A promise that never settles would end the run quietly, as a pass.
+var within = function(promise) {
+  var timer;
+  return Promise.race([ promise, new Promise(function(resolve, reject) {
+    timer = setTimeout(function() { reject(new Error('the words are not read in 20 s')); }, 20000);
+  }) ]).finally(function() { clearTimeout(timer); });
 };
 
 module.exports.done = (async function() {
@@ -81,6 +106,406 @@ module.exports.done = (async function() {
     test(doIt.indexOf(lineOf('Over.js', 'this.doIt()')) !== -1, "references: a call on a subclass's override counts for the method");
     var over = placesOf(await refsOf({ id: 'test.refs.Over', member: 'doIt' }, { includeDeclaration: false }));
     test(over.indexOf(lineOf('Sub.js', 'this.doIt()')) === -1, 'references: asked of an override, the calls on another subclass are left out');
+
+    // A class written by its short name, as FOAM reads the key.
+    var base = placesOf(await refsOf({ id: 'test.refs.Base' }, { includeDeclaration: false }));
+    var lines = function(list, wanted) { return wanted.filter(function(p) { return list.indexOf(p) === -1; }).join(' '); };
+    var short = [ "extends: 'Base'", "of: 'Base'", "type: 'Base[]'", "args: 'Base b" ].map(function(n) { return lineOf('Short.js', n); })
+      .concat(lineOf('Imports.js', "javaType: 'Base'"));
+    test(! lines(base, short), 'references: extends, of, type and args: name a class by its short name (missing ' + lines(base, short) + ')');
+    test(! base.some(function(p) { return p.indexOf('Elsewhere.js') === 0; }), 'references: a short name is not a class of another package');
+    var ints = placesOf(await refsOf({ id: 'foam.lang.Int' }, { includeDeclaration: false }));
+    test(ints.indexOf(lineOf('Number.js', "extends: 'Int'")) !== -1 && ints.indexOf(lineOf('Short.js', 'Int n')) !== -1,
+      "references: a foam.lang class by its short name in extends: and args: (got " + ints.filter(function(p) { return /^(Number|Short)/.test(p); }).join(' ') + ')');
+    var strings = placesOf(await refsOf({ id: 'foam.lang.String' }, { includeDeclaration: false }));
+    test(strings.indexOf(lineOf('Number.js', "javaType: 'String'")) === -1, "references: String of javaType: is Java's");
+
+    var forms = [ "args: [ 'Base c'", "List<Base> d", "ArrayList<Base>", "javaThrows: [ 'Base' ]" ].map(function(n) { return lineOf('Forms.js', n); })
+      .concat(lineOf('Whole.js', "type: 'Base'"), lineOf('Nest.js', "of: 'Base'"));
+    test(! lines(base, forms), 'references: args: as a list, generics, javaThrows, a whole-package import and an inner class name a class (missing ' + lines(base, forms) + ')');
+    test(strings.indexOf('LangType.js:' + lineOf('LangType.js', "type: 'String'").split(':')[1]) === -1, "references: String of type: is Java's in foam.lang too");
+
+    var uses = placesOf(await refsOf({ id: 'test.refs.Base', member: 'doIt' }));
+    test(uses.indexOf(lineOf('Exports.js', "'doIt as go'")) !== -1, 'references: a name in exports: is a use');
+    test(uses.indexOf(lineOf('Over.js', 'function doIt')) !== -1 && ! uses.some(function(p) { return p.indexOf('Unrelated.js') === 0; }),
+      "references: a subclass's override is listed where it is declared");
+    test(uses.indexOf(lineOf('Gen.js', 'body:')) !== -1 && uses.indexOf(lineOf('Gen.js', 'data:')) !== -1,
+      'references: the body of foam.java.Method and the data of foam.java.Code are Java');
+
+    var lone = placesOf(await refsOf({ id: 'test.refs.Lone', member: 'lonely' }, { includeDeclaration: true }));
+    test(lone.indexOf(lineOf('Lone.js', 'x.lonely')) !== -1 && lone.length === 2,
+      'references: a declaration alone does not hide the unsure places (got ' + lone.join(' ') + ')');
+
+    // Open files with three lines the disk does not have.
+    var openRefs = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: cache });
+    openRefs.references.roots = [ refsDir ];
+    var held = new Map([ 'Base.js', 'Hand.java' ].map(function(n) {
+      return [ pathR.join(refsDir, n), '\n\n\n' + fsR.readFileSync(pathR.join(refsDir, n), 'utf8') ];
+    }));
+    held.set(pathR.join(refsDir, 'open.jrl'), 'p({"class":"foam.lang.Int","name":"a"})\n');
+    openRefs.references.openTexts = function() { return held; };
+    var moved = placesOf(await openRefs.referencesFor({ id: 'test.refs.Base', member: 'doIt' }));
+    var shifted = function(name, needle) { return name + ':' + ( Number(lineOf(name, needle).split(':')[1]) + 3 ); };
+    test(moved.indexOf(shifted('Base.js', 'function doIt')) !== -1 && moved.indexOf(lineOf('Base.js', 'function doIt')) === -1,
+      "references: a declaration is where the editor's text has it (got " + moved.filter(function(p) { return /^Base/.test(p); }).join(' ') + ')');
+    test(moved.indexOf(shifted('Hand.java', 'b.doIt()')) !== -1, "references: an open .java file is read from the editor's text");
+    test(placesOf(await openRefs.referencesFor({ id: 'foam.lang.Int' })).indexOf('open.jrl:1') !== -1,
+      "references: an open journal is read from the editor's text");
+
+    held.set(pathR.join(refsDir, 'test/refs/Maker.java'), 'package test.refs;\npublic class Maker {\n  Base make() { return null; }\n}\n');
+    test(placesOf(await openRefs.referencesFor({ id: 'test.refs.Base', member: 'doIt' })).indexOf('Made.js:' + lineOf('test/refs/Made.js', 'make().doIt()').split(':')[1]) !== -1,
+      "references: the members of another class are those of its open .java file");
+
+    var calls = foam.parse.lsp.handlers.CallHierarchyHandler.create({ index: index, cache: cache, references: openRefs.references });
+    held = new Map();
+    var callers = await calls.incomingCalls({ data: { classId: 'test.refs.Base', memberName: 'doIt' } });
+    var from = function(cls) { return callers.filter(function(c) { return c.from.detail === cls; }).map(function(c) { return placesOf([ c.from ])[0]; }).join(); };
+    test(from('test.refs.Hand') === lineOf('Hand.java', 'void go'), 'call hierarchy: a .java caller is in its file (got ' + from('test.refs.Hand') + ')');
+    test(from('test.refs.Outer.Inner') === lineOf('Outer.js', 'function run'),
+      'call hierarchy: a caller in an inner class is where the call is (got ' + from('test.refs.Outer.Inner') + ')');
+
+    var stirs = await calls.incomingCalls({ data: { classId: 'test.refs.Maker', memberName: 'stir' } });
+    test(stirs.length === 1 && stirs[0].from.name === 'mix', 'call hierarchy: the callers of a method only a .java file has (got ' + stirs.map(function(c) { return c.from.name; }).join() + ')');
+    var made = fsR.readFileSync(pathR.join(refsDir, 'test/refs/Made.js'), 'utf8').split('\n'), stirLine = made.findIndex(function(l) { return l.indexOf('stir') !== -1; });
+    var onStir = await openRefs.handle(made.join('\n'), { line: stirLine, character: made[stirLine].indexOf('stir') + 1 }, 'file://' + pathR.join(refsDir, 'test/refs/Made.js'), {});
+    test(placesOf(onStir).indexOf(lineOf('test/refs/Made.js', 'stir').replace('test/refs/', '')) !== -1, 'references: asked at a method only a .java file has (got ' + placesOf(onStir).join(' ') + ')');
+    var user = calls.itemFor_('foam.core.auth.User', 'authorizeOnDelete');
+    test(/authorizeOnDelete/.test(fsR.readFileSync(user.uri.slice(7), 'utf8').split('\n')[user.selectionRange.start.line]),
+      'call hierarchy: a method of a loaded class is at its own line (got ' + ( user.selectionRange.start.line + 1 ) + ')');
+
+    // Outside git, with as many listed files as a project has: git ends before it reads them.
+    var noGit = fsR.realpathSync(fsR.mkdtempSync(pathR.join(require('os').tmpdir(), 'foam-lsp-nogit-'))), broken = [];
+    var onError = function(e) { broken.push(e.code); };
+    process.prependListener('uncaughtException', onError);
+    try {
+      fsR.writeFileSync(pathR.join(noGit, 'a.js'), 'x.walrus();\n');
+      var many = foam.parse.lsp.References.create({ index: index });
+      many.roots = [ noGit ];
+      many.listed_ = function() { return Array.from({ length: 4000 }, function(_, i) { return pathR.join(noGit, 'a_file_with_a_long_name_that_a_pom_lists_' + i + '.js'); }); };
+      var outside = await many.find({ id: 'test.refs.Base', member: 'walrus' });
+      await new Promise(function(r) { setTimeout(r, 100); });
+      test(! broken.length && outside.unsure.length === 1, 'references: a project outside git is searched, and nothing breaks (got ' + outside.unsure.length + ' ' + broken.join() + ')');
+    } finally {
+      process.removeListener('uncaughtException', onError);
+      fsR.rmSync(noGit, { recursive: true, force: true });
+    }
+
+    // git does not search a submodule from the folder around it, nor a file it ignores.
+    var outer = fsR.realpathSync(fsR.mkdtempSync(pathR.join(require('os').tmpdir(), 'foam-lsp-sub-')));
+    try {
+      var gitIn = function(dir, args) {
+        require('child_process').execFileSync('git', [ '-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t' ].concat(args),
+          { env: require('../lib/manifest').gitEnv(), stdio: 'ignore' });
+      };
+      var sub = pathR.join(outer, 'sub');
+      fsR.mkdirSync(sub);
+      gitIn(outer, [ 'init', '-q' ]);
+      gitIn(sub, [ 'init', '-q' ]);
+      fsR.writeFileSync(pathR.join(sub, 'inside.js'), 'a.walrus();\n');
+      fsR.writeFileSync(pathR.join(sub, '.gitignore'), 'hidden.js\n');
+      fsR.writeFileSync(pathR.join(sub, 'hidden.js'), 'a.walrus();\n');
+      gitIn(sub, [ 'add', 'inside.js', '.gitignore' ]);
+      gitIn(sub, [ 'commit', '-q', '-m', 'x' ]);
+      gitIn(outer, [ 'add', 'sub' ]);
+      var words = require('../lib/candidates');
+      var inSub = async function() { return ( await words.find([ outer ], [ 'walrus' ]) ).map(function(f) { return pathR.basename(f); }).join(); };
+      var asked1 = await inSub();
+      await within(words.prepare(outer));
+      await within(words.prepare(sub));
+      var asked2 = await inSub();
+      test(asked1 === 'inside.js' && asked2 === 'inside.js', 'candidates: a submodule is searched (got ' + asked1 + ' / ' + asked2 + ')');
+      var listed = [ pathR.join(sub, 'hidden.js'), pathR.join(sub, 'plain.js'), pathR.join(__dirname, 'mcp.js') ];
+      fsR.writeFileSync(pathR.join(sub, 'plain.js'), 'a.heron();\n');
+      var hidden = async function() { return ( await words.find([ outer ], [ 'walrus' ], listed) ).map(function(f) { return pathR.basename(f); }).join(' '); };
+      var hidden1 = await hidden();
+      fsR.writeFileSync(pathR.join(sub, '.gitignore'), 'hidden.js\nplain.js\n');
+      var hidden2 = await hidden();
+      test(hidden1 === 'hidden.js inside.js' && hidden2 === 'hidden.js inside.js plain.js',
+        'candidates: the listed files git ignores, as .gitignore is now (got ' + hidden1 + ' / ' + hidden2 + ')');
+
+      // A listing that failed once is asked for again.
+      var cpS = require('child_process'), runS = cpS.execFile, loggedS = console.error;
+      var copy = pathR.join(outer, 'copy');
+      cpS.execFileSync('cp', [ '-R', outer + '/.git', outer + '/sub', fsR.mkdirSync(copy, { recursive: true }) ]);
+      cpS.execFile = function(cmd, args, opts, done) { return args[3] === '-s' ? setImmediate(done, { code: 1 }, '') : runS.apply(cpS, arguments); };
+      console.error = function() {};
+      var inCopy = async function() { return ( await words.find([ copy ], [ 'walrus' ]) ).map(function(f) { return pathR.basename(f); }).join(); };
+      try { await inCopy(); } finally { cpS.execFile = runS; console.error = loggedS; }
+      var retried = await inCopy();
+      test(retried === 'inside.js', 'candidates: a failed list of submodules is not kept (got ' + retried + ')');
+
+      var listing = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: cache }).references;
+      listing.roots = [ outer ];
+      listing.listed_ = function() { return [ pathR.join(sub, 'hidden.js') ]; };
+      var walrus = await listing.find({ id: 'test.refs.Base', member: 'walrus' });
+      test(walrus.unsure.some(function(r) { return pathR.basename(r.path) === 'hidden.js'; }), 'references: an ignored file a pom lists is read');
+      var all = foam.parse.lsp.References.create({ index: index }).listed_().map(function(f) { return pathR.basename(f); });
+      test(all.indexOf('Short.js') !== -1 && all.some(function(f) { return /\.java$/.test(f); }), 'references: the files the poms list, .js and .java');
+    } finally {
+      fsR.rmSync(outer, { recursive: true, force: true });
+    }
+
+    // A git folder, asked again once its words are read.
+    var repo = fsR.realpathSync(fsR.mkdtempSync(pathR.join(require('os').tmpdir(), 'foam-lsp-words-')));
+    try {
+      var write = function(name, text) { fsR.writeFileSync(pathR.join(repo, name), text); };
+      require('child_process').execFileSync('git', [ 'init', '-q', repo ], { env: require('../lib/manifest').gitEnv() });
+      write('.gitignore', 'ignored.js\n');
+      write('tracked.js', 'a.zebra(); b$c();\n');
+      write('longer.js', 'a.zebras();\n');
+      write('ignored.js', 'a.zebra();\n');
+      write('edited.js', 'a.lion();\n');
+      write('gone.js', 'a.zebra();\n');
+      fsR.symlinkSync('tracked.js', pathR.join(repo, 'link.js'));
+      require('child_process').execFileSync('git', [ '-C', repo, 'add', 'tracked.js', 'link.js' ], { env: require('../lib/manifest').gitEnv() });
+      var candidates = require('../lib/candidates');
+      var named = async function(word) {
+        return ( await candidates.find([ repo ], [ word ]) ).map(function(f) { return pathR.basename(f); }).join(' ');
+      };
+      var bySearch = await named('zebra');
+      await within(candidates.prepare(repo));
+      var byWords = await named('zebra');
+      test(bySearch === 'gone.js tracked.js' && byWords === bySearch,
+        'candidates: the read words name the files git grep names (got ' + bySearch + ' / ' + byWords + ')');
+      write('edited.js', 'a.zebra();\n');
+      write('new.js', 'x.zebra$;\n');
+      fsR.rmSync(pathR.join(repo, 'gone.js'));
+      var after = await named('zebra');
+      test(after === 'edited.js new.js tracked.js', 'candidates: a saved, a new and a removed file show (got ' + after + ')');
+      test(( await named('b$c') ) === 'tracked.js', 'candidates: a name no single word holds is searched by git');
+    } finally {
+      fsR.rmSync(repo, { recursive: true, force: true });
+    }
+
+    // What every file declares is read in turns, and a file saved meanwhile is read too.
+    var fresh = foam.parse.lsp.FoamIndex.create();
+    var reading = fresh.readDeclarationsInTurns();
+    test(! fresh.declFiles_, 'declarations: nothing is set before every file is read');
+    fresh.reindexPath(refsFile('Late.js', model('Late', '')));
+    await reading;
+    test(Object.keys(fresh.declFiles_ || {}).length > 1000, 'declarations: read in turns, they are there with no other question');
+    test(Object.keys(fresh.declarations_().classes).length > 1000 && !! fresh.declaredClass('foam.lang.FObject'),
+      'declarations: read in turns they hold the classes of the project');
+    test(!! fresh.declaredClass('test.refs.Late'), 'declarations: a file saved while the others are read is not missed');
+    refsFile('Script.js', "foam.SCRIPT({ package: 'test.refs', name: 'Script', code: function() {} });\n");
+    var withScript = foam.parse.lsp.FoamIndex.create();
+    withScript.sourceFiles_ = function() { return { js: [ pathR.join(refsDir, 'Script.js') ], java: new Set() }; };
+    await withScript.readDeclarationsInTurns();
+    test(withScript.scriptDeclared('test.refs.Script') && ! withScript.scriptDeclared('test.refs.Nowhere'), 'declarations: read in turns they hold the scripts too');
+
+    // A pull or another client's edit, looked for while the files are read.
+    for ( var unlisted of [ false, true ] ) {
+      var pulled = refsFile('Pulled.js', model('Before', '')), late = foam.parse.lsp.FoamIndex.create();
+      if ( unlisted ) late.classDeclared('test.refs.Nowhere');
+      late.sourceFiles_ = function() { var files = fresh.sourceFiles_(); return { js: [ pulled ].concat(files.js), java: files.java }; };
+      if ( unlisted ) late.refreshDeclarations();
+      reading = late.readDeclarationsInTurns();
+      refsFile('Pulled.js', model('Afterwards', ''));
+      late.refreshDeclarations();
+      test(! late.declFiles_, 'declarations: the refresh comes while they are read');
+      await reading;
+      test(!! late.declaredClass('test.refs.Afterwards') && ! late.declaredClass('test.refs.Before'),
+        'declarations: a file that changed while the others are read is read again' + ( unlisted ? ', after classDeclared too' : '' ));
+    }
+
+    var again = foam.parse.lsp.FoamIndex.create(), failed = null;
+    again.sourceFiles_ = function() { throw new Error('no list'); };
+    await again.readDeclarationsInTurns().catch(function(e) { failed = e.message; });
+    again.sourceFiles_ = function() { return { js: [ refsFile('Again.js', model('Again', '')) ], java: new Set() }; };
+    await again.readDeclarationsInTurns().catch(function() {});
+    test(failed === 'no list' && Object.keys(again.declFiles_ || {}).length === 1, 'declarations: a read that failed is tried again by the next question');
+
+    // The text of a class's file is kept, until the file changes.
+    var binder = foam.parse.lsp.JavaBinder.create({ index: index });
+    var kept = refsFile('Kept.js', model('Kept', ''));
+    var before = binder.textOf_(binder.world.file(kept));
+    refsFile('Kept.js', model('Kept', "  properties: [ 'later' ]"));
+    test(before.indexOf('later') === -1 && binder.textOf_(binder.world.file(kept)).indexOf('later') !== -1,
+      "references: a saved file's text is read again");
+
+    // A class only its own file declares is known while that file is read, and no longer.
+    refsFile('ALoose.js', "foam.LIB({\n  name: 'test.refs.Loose',\n  methods: [ function getTitle() { return test.refs.Loose.getTitle(); } ]\n});\n");
+    refsFile('Caller.js', model('Caller', "  methods: [ function go(o) { o.getTitle(); } ]"));
+    var looseRefs = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: cache }).references;
+    looseRefs.roots = [ refsDir ];
+    // One turn for every file, so what one file leaves the next one finds.
+    Object.defineProperty(looseRefs, 'SLICE_MS', { value: 1e9 });
+    looseRefs.binder.infer = { receiver: function() { return { classes: [ 'test.refs.Loose' ], sure: true }; } };
+    var callerListed = async function() {
+      var found = await looseRefs.find({ id: 'test.refs.Base', member: 'title' });
+      return found.unsure.filter(function(r) { return pathR.basename(r.path) === 'Caller.js'; }).length;
+    };
+    // ALoose.js is read before Caller.js: the second question has its answer for Loose.
+    var withLoose = await callerListed();
+    fsR.renameSync(pathR.join(refsDir, 'ALoose.js'), pathR.join(refsDir, 'ZLoose.js'));
+    var looseLast = await callerListed();
+    test(withLoose === 1 && looseLast === 1,
+      'references: what one file alone declares is not carried to the next (got ' + withLoose + ' / ' + looseLast + ')');
+
+    // The word search, watched: which git commands it runs, and what it logs.
+    var cp = require('child_process'), manifest = require('../lib/manifest');
+    var run = cp.execFile, logged = console.error, asked = [], said = [], answer = null;
+    cp.execFile = function(cmd, args, opts, done) {
+      asked.push(args[2]);
+      return answer && answer(args, done) || run.apply(cp, arguments);
+    };
+    console.error = function(text) { said.push(String(text)); };
+    var watched = fsR.realpathSync(fsR.mkdtempSync(pathR.join(require('os').tmpdir(), 'foam-lsp-turns-')));
+    var plainDir = fsR.realpathSync(fsR.mkdtempSync(pathR.join(require('os').tmpdir(), 'foam-lsp-plain-')));
+    try {
+      var at = function(name) { return pathR.join(watched, name); };
+      var git = function(args) { require('child_process').execFileSync('git', [ '-C', watched ].concat(args), { env: manifest.gitEnv() }); };
+      var words = require('../lib/candidates');
+      var find = async function(dir) {
+        asked = [];
+        return ( await words.find([ dir || watched ], [ 'otter' ]) ).map(function(f) { return pathR.basename(f); }).join(' ');
+      };
+      git([ 'init', '-q' ]);
+      fsR.mkdirSync(at('sub'));
+      [ 'sub/in.js', 'dropped.js', 'size.js', 'time.js' ].forEach(function(n) { fsR.writeFileSync(at(n), 'a.heron();\n'); });
+      var then = new Date(2020, 0, 1);
+      fsR.utimesSync(at('size.js'), then, then);
+      fsR.utimesSync(at('time.js'), then, then);
+      git([ 'add', '-A' ]);
+      await find();
+      test(asked.indexOf('grep') !== -1, 'candidates: a first question asks git grep (got ' + asked.join(' ') + ')');
+      for ( var n = 0 ; n < 200 && asked.indexOf('grep') !== -1 ; n++ ) {
+        await new Promise(function(r) { setTimeout(r, 20); });
+        await find();
+      }
+      test(asked.indexOf('grep') === -1 && asked.indexOf('ls-files') !== -1,
+        'candidates: a first question has the words read for the next (got ' + asked.join(' ') + ')');
+      fsR.writeFileSync(at('size.js'), 'a.otter();a.otter();\n');
+      fsR.utimesSync(at('size.js'), then, then);
+      fsR.writeFileSync(at('time.js'), 'a.otter();\n');
+      fsR.rmSync(at('dropped.js'));
+      fsR.rmSync(at('sub'), { recursive: true });
+      fsR.writeFileSync(at('sub'), '');
+      said = [];
+      var seen = await find();
+      test(seen === 'size.js time.js' && asked.indexOf('grep') === -1 && ! said.length,
+        'candidates: a new size or time is read, a removed file or folder is not (got ' + seen + ' ' + said.join() + ')');
+
+      var lstat = fsR.lstatSync;
+      fsR.lstatSync = function(f) {
+        if ( f === at('time.js') ) throw Object.assign(new Error('EIO'), { code: 'EIO' });
+        return lstat.apply(this, arguments);
+      };
+      var unread = '';
+      try { await find(); } catch ( e ) { unread = e.code; }
+      finally { fsR.lstatSync = lstat; }
+      test(unread === 'EIO', 'candidates: only a gone file is passed over (got ' + unread + ')');
+
+      answer = function(args, done) { if ( args[2] === 'ls-files' ) { done({ code: 1 }, ''); return true; } };
+      said = [];
+      await find();
+      test(asked.indexOf('grep') !== -1 && /ls-files/.test(said.join()), 'candidates: a failing listing is logged and git grep asked');
+      answer = function(args, done) { if ( args[2] === 'grep' ) { done(null, 'nothing.js\0'); return true; } };
+      fsR.rmSync(at('.git'), { recursive: true });
+      said = [];
+      test(( await find() ) === '' && ! said.length, 'candidates: a named file that is gone is left out, and no repository says nothing');
+      answer = function(args, done) { if ( args[2] === 'grep' ) { done(null, 'size.js/in.js\0'); return true; } };
+      var refused = await find().then(function() { return ''; }, function(e) { return e.code; });
+      test(refused === 'ENOTDIR', 'candidates: only a gone file is left out quietly (got ' + refused + ')');
+      answer = null;
+
+      // Words read ahead: the first search opens no file.
+      var readFile = fsR.readFileSync, opened = 0;
+      fsR.writeFileSync(pathR.join(plainDir, 'y.js'), 'a.otter();\n');
+      require('child_process').execFileSync('git', [ 'init', '-q', plainDir + '/y' ], { env: manifest.gitEnv() });
+      fsR.writeFileSync(pathR.join(plainDir, 'y', 'z.js'), 'a.otter();\n');
+      await within(words.prepare(pathR.join(plainDir, 'y')));
+      fsR.readFileSync = function(f) { if ( String(f).indexOf(plainDir) === 0 ) opened++; return readFile.apply(this, arguments); };
+      try { var ahead = await find(pathR.join(plainDir, 'y')); }
+      finally { fsR.readFileSync = readFile; }
+      test(ahead === 'z.js' && opened === 0 && asked.indexOf('grep') === -1,
+        'candidates: the words are read once, ahead of the search (got ' + ahead + ', ' + opened + ' read)');
+      fsR.rmSync(pathR.join(plainDir, 'y'), { recursive: true });
+      fsR.rmSync(pathR.join(plainDir, 'y.js'));
+
+      fsR.writeFileSync(pathR.join(plainDir, 'x.js'), 'a.otter();\n');
+      said = [];
+      await within(words.prepare(plainDir));
+      test(( await find(plainDir) ) === 'x.js' && ! said.length, 'candidates: a folder of no repository is walked, with nothing logged (got ' + said.join() + ')');
+    } finally {
+      cp.execFile = run;
+      console.error = logged;
+      fsR.rmSync(watched, { recursive: true, force: true });
+      fsR.rmSync(plainDir, { recursive: true, force: true });
+    }
+
+    // A clock of 10 ms a look: every second item ends a turn.
+    var clock = Date.now, ms = 0, turns = 0, going = true;
+    Date.now = function() { return ms += 10; };
+    ( function tick() { setImmediate(function() { if ( going ) { turns++; tick(); } }); } )();
+    try { await require('../lib/inTurns')([ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 ], function() {}); }
+    finally { Date.now = clock; going = false; }
+    test(turns === 5, 'in turns: the loop is given back each time the slice is over (got ' + turns + ')');
+
+    // What is read for declarations, and what is kept of it.
+    var srcRoot = fsR.mkdtempSync(pathR.join(require('os').tmpdir(), 'foam-lsp-src-')), roots = globalThis.__foamLSPRoots__;
+    [ 'src/node_modules', 'src/.hidden', 'src/in' ].forEach(function(d) { fsR.mkdirSync(pathR.join(srcRoot, d), { recursive: true }); });
+    [ 'src/in/A.js', 'src/in/B.java', 'src/in/c.txt', 'src/node_modules/d.js', 'src/.hidden/e.js' ].forEach(function(f) { fsR.writeFileSync(pathR.join(srcRoot, f), ''); });
+    try {
+      globalThis.__foamLSPRoots__ = { project: srcRoot };
+      var listing = foam.parse.lsp.FoamIndex.create().sourceFiles_();
+      var under = function(files) { return Array.from(files).filter(function(f) { return f.indexOf(srcRoot) === 0; }).map(function(f) { return pathR.basename(f); }).join(); };
+      test(under(listing.js) === 'A.js' && under(listing.java) === 'B.java' && listing.js.length > 1000,
+        'declarations: the sources under src/ and what poms list (got ' + under(listing.js) + ' / ' + under(listing.java) + ', ' + listing.js.length + ')');
+    } finally {
+      globalThis.__foamLSPRoots__ = roots;
+      fsR.rmSync(srcRoot, { recursive: true, force: true });
+    }
+    test(fresh.declSaved_ === null && fresh.declReading_ === null && fresh.srcJava_.size > 0 && Object.keys(fresh.declFiles_).length > 1000,
+      'declarations: read in turns they are kept, and the reading is over');
+    var listed = 0, listFiles = fresh.sourceFiles_;
+    fresh.sourceFiles_ = function() { listed++; return listFiles.apply(this, arguments); };
+    await fresh.readDeclarationsInTurns();
+    test(listed === 0, 'declarations: they are read once');
+    var into = { 'no/such.js': [] };
+    fresh.readDeclarations_('no/such.js', into);
+    test(! ( 'no/such.js' in into ), 'declarations: a file that is gone leaves no rows');
+    var atOnce = foam.parse.lsp.FoamIndex.create(), slow = atOnce.readDeclarationsInTurns();
+    atOnce.declarations_();
+    var first = atOnce.declFiles_;
+    await slow;
+    test(atOnce.declFiles_ === first && atOnce.srcJava_.size > 0 && Object.keys(first).length > 1000,
+      'declarations: asked for while they are read, they are read at once and kept');
+
+    var waited = 0, inTurns = index.readDeclarationsInTurns;
+    index.readDeclarationsInTurns = function() { waited++; return inTurns.apply(this, arguments); };
+    try {
+      await foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: cache }).handle('', { line: 0, character: 0 });
+      var byHandler = waited;
+      await refsOf({ id: 'test.refs.Base', member: 'title' });
+      test(byHandler === 1 && waited > byHandler, 'references: a question waits for the declarations before it looks anything up');
+    } finally {
+      delete index.readDeclarationsInTurns;
+    }
+
+    // A class's text is kept, a few hundred of them.
+    var entry = binder.world.file(refsFile('Held.js', model('Held', '')));
+    var held = binder.textOf_(entry);
+    refsFile('Held.js', 'changed');
+    test(binder.textOf_(entry) === held, "references: a file's entry keeps its text");
+    for ( var k = 0 ; binder.texts_.size < 200 ; k++ ) binder.texts_.set(k, '');
+    binder.textOf_(binder.world.file(refsFile('More.js', model('More', ''))));
+    test(binder.texts_.size === 200, 'references: the texts kept are bounded (got ' + binder.texts_.size + ')');
+    var lineAt = function(text, offset) { var p = binder.place_('f', text, offset, 1); return p.line + ':' + p.character; };
+    test(lineAt('a\nbb\ncc', 6) === '2:1' && lineAt('abcdefg', 6) === '0:6', 'references: a place is counted in its own text');
+
+    // The files whose classes are found only while they are the open one.
+    var alone = function(m) {
+      var world = foam.parse.lsp.World.create({ index: {
+        getRefinements: function(id) { return id === 'a.Listed' ? [ { path: 'f' } ] : []; },
+        getDeclaringFile: function(id) { return id === 'a.Outer' ? 'f' : null; }
+      } });
+      world.opened = { path: 'f', models: [ Object.assign({ id: '', refines: '' }, m) ] };
+      return world.openedAlone_();
+    };
+    test(! alone({ id: 'a.Outer' }) && ! alone({ id: 'a.Outer.Inner' }) && ! alone({ refines: 'a.Listed' }) &&
+      alone({ id: 'a.Loose' }) && alone({ refines: 'a.Loose' }),
+      'references: a listed class, its inner classes and a listed refinement are every file\'s');
 
     var klass = placesOf(await refsOf({ id: 'test.refs.Base' }, { includeDeclaration: false }));
     test([ lineOf('Sub.js', 'extends:'), lineOf('User.js', 'as Root'), lineOf('User.js', 'this.Root.create'), lineOf('Server.js', 'javaImports') ]
@@ -312,10 +737,10 @@ try {
     var dir = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-harvest-test-'));
     var out = pathH.join(dir, 'out.json');
     fsH.writeFileSync(pathH.join(dir, 'params.json'), JSON.stringify(Object.assign({
-      mode: mode, roots: globalThis.__foamLSPRoots__, files: files, out: out, workers: 2
+      mode: mode, roots: globalThis.__foamLSPRoots__, files: files, out: out, workers: 2, bootDeadlineMs: h.WAIT_MS
     }, extra)));
     require('child_process').spawnSync(process.execPath,
-      [ pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(dir, 'params.json') ], { stdio: 'ignore', timeout: 60000 });
+      [ pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(dir, 'params.json') ], { stdio: 'ignore', timeout: h.WAIT_MS });
     var got = JSON.parse(fsH.readFileSync(out, 'utf8'));
     fsH.rmSync(dir, { recursive: true, force: true });
     return got;
@@ -363,7 +788,7 @@ try {
   // The cache key moves when either harvest worker file changes: their rows are cached too.
   var keyRoot = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-key-'));
   fsH.cpSync(pathH.join(__dirname, '..', 'src'), pathH.join(keyRoot, 'src'), { recursive: true });
-  fsH.cpSync(pathH.join(__dirname, '..', 'lib', 'read'), pathH.join(keyRoot, 'lib', 'read'), { recursive: true });
+  fsH.cpSync(pathH.join(__dirname, '..', 'lib'), pathH.join(keyRoot, 'lib'), { recursive: true });
   fsH.mkdirSync(pathH.join(keyRoot, 'bin'));
   fsH.copyFileSync(pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(keyRoot, 'bin', 'harvest.js'));
   fsH.copyFileSync(pathH.join(__dirname, '..', 'HarvestMaker.js'), pathH.join(keyRoot, 'HarvestMaker.js'));
@@ -373,18 +798,22 @@ try {
   var key1 = keyOf();
   fsH.appendFileSync(pathH.join(keyRoot, 'HarvestMaker.js'), '\n');
   var key2 = keyOf();
+  fsH.appendFileSync(pathH.join(keyRoot, 'lib', 'read', 'declarations.js'), '\n');
+  var key3 = keyOf();
   fsH.rmSync(keyRoot, { recursive: true, force: true });
   test(key0 === require('../src/sourceHash')(globalThis.__foamLSPRoots__.foam3) && key1 !== key0 && key2 !== key1,
     'the source key covers bin/harvest.js and HarvestMaker.js');
+  test(key3 !== key2, 'and lib/read, which writes cached rows');
 
   // A read of a pipe nobody writes to stalls its worker; the coordinator must still finish.
   var stall = function(file) { require('child_process').execFileSync('mkfifo', [ file ]); };
   var stallDir  = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-stall-'));
   var stallFile = pathH.join(stallDir, 'Stall.js');
   stall(stallFile);
+  // The short limit is for the batch only: a loaded machine can take long to boot the worker.
   var t0H     = Date.now();
   var stalled = runHarvestFull('models', [ stallFile ], { workers: 1, deadlineMs: 1000 });
-  test(Date.now() - t0H < 60000, 'a stalled worker does not hold the coordinator past its deadline');
+  test(Date.now() - t0H < h.WAIT_MS, 'a stalled worker does not hold the coordinator past its deadline');
   test(! ( stallFile in stalled.results ), 'the stalled file is left for the LSP');
   test(stalled.failed.length === 1 && /over 1000 ms and was killed with 1 files/.test(stalled.failed[0]),
     'the result says the worker was killed holding the stalled file: ' + JSON.stringify(stalled.failed));
@@ -393,7 +822,7 @@ try {
   var earlyDir = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-early-'));
   var earlyOut = pathH.join(earlyDir, 'out.json');
   fsH.writeFileSync(pathH.join(earlyDir, 'params.json'), JSON.stringify({
-    mode: 'models', roots: globalThis.__foamLSPRoots__, files: [ stallFile ], out: earlyOut, workers: 1, deadlineMs: 60000 }));
+    mode: 'models', roots: globalThis.__foamLSPRoots__, files: [ stallFile ], out: earlyOut, workers: 1, deadlineMs: 60000, bootDeadlineMs: h.WAIT_MS }));
   // Runs harvest.js, waits for its worker to boot, then stops it with `stop`.
   var untilWorkerUp = function(dir, stop) {
     return 'var fs = require("fs"), cp = require("child_process");' +
@@ -405,7 +834,7 @@ try {
   require('child_process').spawnSync(process.execPath, [ '-e',
     untilWorkerUp(earlyDir, 'c.kill("SIGTERM"); c.on("exit", function() { process.exit(0); });'),
     pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(earlyDir, 'params.json') ],
-    { stdio: 'ignore', timeout: 60000 });
+    { stdio: 'ignore', timeout: h.WAIT_MS });
   var early = fsH.existsSync(earlyOut) && JSON.parse(fsH.readFileSync(earlyOut, 'utf8'));
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
   var orphans = ( require('child_process').spawnSync('pgrep', [ '-f', earlyDir ], { encoding: 'utf8' }).stdout || '' ).trim();
@@ -420,10 +849,10 @@ try {
   var goneStall = pathH.join(goneDir, 'Stall.js');
   stall(goneStall);
   fsH.writeFileSync(pathH.join(goneDir, 'params.json'), JSON.stringify({
-    mode: 'models', roots: globalThis.__foamLSPRoots__, files: [ goneStall ], out: pathH.join(goneDir, 'out.json'), workers: 1, deadlineMs: 60000 }));
+    mode: 'models', roots: globalThis.__foamLSPRoots__, files: [ goneStall ], out: pathH.join(goneDir, 'out.json'), workers: 1, deadlineMs: 60000, bootDeadlineMs: h.WAIT_MS }));
   require('child_process').spawnSync(process.execPath, [ '-e',
     untilWorkerUp(goneDir, 'process.exit(0);'),
-    pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(goneDir, 'params.json') ], { stdio: 'ignore', timeout: 60000 });
+    pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(goneDir, 'params.json') ], { stdio: 'ignore', timeout: h.WAIT_MS });
   var goneLeft = '';
   for ( var g = 0 ; g < 50 ; g++ ) {
     goneLeft = ( require('child_process').spawnSync('pgrep', [ '-f', goneDir ], { encoding: 'utf8' }).stdout || '' ).trim();

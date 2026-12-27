@@ -4,13 +4,17 @@
 table holds the document-scoped requests that are all answered the same
 way — look up the open document, answer an empty value if the request does not
 apply to it, call one handler inside a try, answer the empty value again on a
-throw. Only three things differ per request, so a row declares only those:
+throw. Only four things differ per request, so a row declares only those:
 
 | Field | Meaning |
 |---|---|
 | `run(doc, params)` | the handler call, the only required field |
 | `list: true` | the empty answer is a fresh `[]`; absent means `null` |
 | `anyDoc: true` | any open document will do; the default requires a FOAM class file |
+| `java: true` | a `.java` file is answered too |
+
+A client that sets `initializationOptions.errorsAsErrors` (the MCP server does) gets an
+error instead of the empty value when a handler throws (`failed` in `src/server.js`).
 
 `answerDocRequest_` holds the shape itself, once. **Adding a request of this
 kind is one row, not a new case** — and a case that needs anything else

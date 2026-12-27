@@ -138,8 +138,6 @@ function posOf(range) {
 var UNSURE_LISTED = 40;
 
 function shapeLocations(res, projectRoot) {
-  // { note, locations }: an answer to another question than the one asked.
-  if ( res && res.note ) return res.note + '\n' + shapeLocations(Object.assign({}, res, { note: null }), projectRoot);
   // { locations, unsure }: an agent must know what may be missing.
   if ( res && res.locations ) {
     var sure = shapeLocations(res.locations, projectRoot);
@@ -455,6 +453,7 @@ class FoamLSPClient {
     this.nextId            = 1;
     this.pending           = new Map();       // id -> { resolve, reject }
     this.openedUris        = new Map();       // uri -> { mtimeMs, version }
+    this.diagnosticsByUri  = new Map();       // uri -> diagnostics[] the server pushed, for files that are not open
     this.buffer            = Buffer.alloc(0);
     this.isReady           = false;
     this.child             = null;
@@ -521,7 +520,6 @@ class FoamLSPClient {
         })
       : connectDaemon(this.projectRoot, entry);
 
-    this.child.stdout.on('data', this._onStdout.bind(this));
     // A write can race the child's death (idle reap, crash): stdin then
     // emits a stream 'error' which, unhandled, would crash the wrapper.
     // The 'exit' handler already rejects the in-flight requests.
@@ -533,43 +531,16 @@ class FoamLSPClient {
         if ( ln ) process.stderr.write('[foam-lsp] ' + ln + '\n');
       });
     });
-    this.child.on('exit', function(code, signal) {
-      log('LSP exited code=' + code + ' signal=' + signal);
-      if ( ! this.isReady ) {
-        const why = this.child && this.child.exitReason;
-        this._rejectReady(new Error('LSP exited during init (code=' + code + ')' + ( why ? ': ' + why : '' )));
-      }
-      // Reset to the pre-boot state so the next tool call respawns a fresh
-      // LSP (idle reap, crash, or kill — all recover the same way).
-      this.child   = null;
-      this.isReady = false;
-      this.buffer  = Buffer.alloc(0);
-      this.openedUris.clear();
-      for ( const p of this.pending.values() ) {
-        p.reject(new Error('LSP exited (code=' + code + ', signal=' + signal + ')'));
-      }
-      this.pending.clear();
-      const wasReady = this._wasReady;
-      this._wasReady = false;
-      this._resetReady();
-      // EXPERIMENT (FTypechecks): keep an LSP running, so the check after an edit
-      // finds the types file written. A branch switch (HEAD change) restarts it at
-      // once. Not after a failed boot: that would loop.
-      // At most 5 restarts in 10 minutes: an LSP that keeps dying is left stopped.
-      const now = Date.now();
-      this._restarts = ( this._restarts || [] ).filter(function(t) { return now - t < 600000; });
-      if ( this.keepWarm && wasReady && this._restarts.length < 5 ) {
-        this._restarts.push(now);
-        setTimeout(function() { if ( ! this.child ) this.start(); }.bind(this), 2000);
-      } else if ( this.keepWarm && wasReady ) {
-        log('LSP exited 5 times in 10 minutes; not restarting it until the next request');
-      }
-    }.bind(this));
+    const child = this.child;
+    // A dropped server may still write: its bytes must not reach the next one's buffer.
+    child.stdout.on('data', function(d) { if ( this.child === child ) this._onStdout(d); }.bind(this));
+    child.on('exit', function(code, signal) { this._onExit(child, code, signal); }.bind(this));
 
     // Kick off initialize.
     this._rawRequest('initialize', {
       processId:    process.pid,
       rootUri:      'file://' + this.projectRoot,
+      initializationOptions: { errorsAsErrors: true },
       capabilities: {
         textDocument: {
           publishDiagnostics: { relatedInformation: false },
@@ -593,6 +564,41 @@ class FoamLSPClient {
       // later tool call can retry from scratch.
       if ( this.child && ! this.child.killed ) this.child.kill();
     }.bind(this));
+  }
+
+  _onExit(child, code, signal) {
+    if ( this.child !== child ) return;   // dropped already
+    log('LSP exited code=' + code + ' signal=' + signal);
+    if ( ! this.isReady ) {
+      const why = this.child && this.child.exitReason;
+      this._rejectReady(new Error('LSP exited during init (code=' + code + ')' + ( why ? ': ' + why : '' )));
+    }
+    // Reset to the pre-boot state so the next tool call respawns a fresh
+    // LSP (idle exit, crash, or kill — all recover the same way).
+    this.child   = null;
+    this.isReady = false;
+    this.buffer  = Buffer.alloc(0);
+    this.openedUris.clear();
+    this.diagnosticsByUri.clear();
+    for ( const p of this.pending.values() ) {
+      p.reject(new Error('LSP exited (code=' + code + ', signal=' + signal + ')'));
+    }
+    this.pending.clear();
+    const wasReady = this._wasReady;
+    this._wasReady = false;
+    this._resetReady();
+    // EXPERIMENT (FTypechecks): keep an LSP running, so the check after an edit
+    // finds the types file written. A branch switch (HEAD change) restarts it at
+    // once. Not after a failed boot: that would loop.
+    // At most 5 restarts in 10 minutes: an LSP that keeps dying is left stopped.
+    const now = Date.now();
+    this._restarts = ( this._restarts || [] ).filter(function(t) { return now - t < 600000; });
+    if ( this.keepWarm && wasReady && this._restarts.length < 5 ) {
+      this._restarts.push(now);
+      setTimeout(function() { if ( ! this.child ) this.start(); }.bind(this), 2000);
+    } else if ( this.keepWarm && wasReady ) {
+      log('LSP exited 5 times in 10 minutes; not restarting it until the next request');
+    }
   }
 
   // Stream parser — LSP uses Content-Length framing.
@@ -628,7 +634,12 @@ class FoamLSPClient {
       else             p.resolve(msg.result);
       return;
     }
-    // Ignore server-initiated notifications: diagnostics are asked for.
+    if ( msg.method === 'textDocument/publishDiagnostics' ) {
+      const params = msg.params || {};
+      if ( params.uri ) this.diagnosticsByUri.set(params.uri, params.diagnostics || []);
+      return;
+    }
+    // Ignore server-initiated window/* and other notifications.
   }
 
   _sendRaw(message) {
@@ -643,10 +654,36 @@ class FoamLSPClient {
   _rawRequest(method, params) {
     const id   = this.nextId++;
     const self = this;
+    // Generous: the first references query on a cold large app takes over 30 s,
+    // and a lint run longer. Past it the server is taken to be stuck.
+    // A translation asks its model once per string and language, so a whole file
+    // of them takes longer on a server that is not stuck.
+    const ms = ( Number(process.env.FOAM_LSP_REQUEST_TIMEOUT_MS) || 5 * 60 * 1000 ) *
+      ( method === 'foam/i18nTranslate' ? 12 : 1 );
     return new Promise(function(resolve, reject) {
-      self.pending.set(id, { resolve: resolve, reject: reject });
+      const timer = setTimeout(function() {
+        self.pending.delete(id);
+        reject(new Error('the FOAM LSP did not answer ' + method + ' within ' + Math.round(ms / 1000) +
+          ' s; the connection is dropped and the next call starts over'));
+        self._drop();
+      }, ms);
+      self.pending.set(id, {
+        resolve: function(r) { clearTimeout(timer); resolve(r); },
+        reject:  function(e) { clearTimeout(timer); reject(e); }
+      });
       self._sendRaw({ jsonrpc: '2.0', id: id, method: method, params: params });
     });
+  }
+
+  // Gives up on a server that stopped answering. It may never emit 'exit' (a
+  // stopped process), so the state is reset here.
+  _drop() {
+    const child = this.child;
+    if ( ! child ) return;
+    // A resident LSP is taken off its socket, or the next call reaches it again.
+    if ( child.abandon ) child.abandon();
+    else child.kill('SIGKILL');
+    this._onExit(child, null, 'SIGKILL');
   }
 
   _notify(method, params) {
@@ -661,25 +698,27 @@ class FoamLSPClient {
   async ensureOpen(uri) {
     await this.whenReady();
     const fsPath = uriToPath(uri);
-    let st;
-    try { st = fs.statSync(fsPath); }
-    catch (e) {
-      // File gone from disk (deleted, or branch switched away): close our
-      // copy so the server drops its document and a later recreate starts
-      // from a clean didOpen.
+    // File gone from disk (deleted, or branch switched away) or unreadable: close our
+    // copy so the server drops its old text and a later recreate starts
+    // from a clean didOpen.
+    const gone = (e) => {
       if ( this.openedUris.has(uri) ) {
         this.openedUris.delete(uri);
+        this.diagnosticsByUri.delete(uri);
         this._notify('textDocument/didClose', { textDocument: { uri: uri } });
       }
-      throw new Error('file not found: ' + fsPath);
-    }
+      return new Error(e.code === 'ENOENT' ? 'file not found: ' + fsPath : 'cannot read ' + fsPath + ': ' + e.message);
+    };
+    let st;
+    try { st = fs.statSync(fsPath); }
+    catch (e) { throw gone(e); }
 
     const entry = this.openedUris.get(uri);
     if ( entry && entry.mtimeMs === st.mtimeMs ) return;
 
     let text;
     try { text = fs.readFileSync(fsPath, 'utf8'); }
-    catch (e) { throw new Error('file not found: ' + fsPath); }
+    catch (e) { throw gone(e); }
 
     if ( ! entry ) {
       this._notify('textDocument/didOpen', {
@@ -748,6 +787,10 @@ class FoamLSPClient {
       }
       try { out[u] = await check(u); }
       catch (e) { out[u] = { failed: e.message }; }   // the other files are still checked
+    }
+    // A save also checks files that are not open and pushes what it found.
+    for ( const entry of this.diagnosticsByUri ) {
+      if ( ! ( entry[0] in out ) ) out[entry[0]] = entry[1];
     }
     return out;
   }
@@ -929,6 +972,8 @@ async function callTool(lsp, projectRoot, name, args) {
     case 'foam_definition':
       return shapeLocations(await navRaw(lsp, projectRoot, args, 'definition', 'textDocument/definition'), projectRoot);
     case 'foam_references':
+      // References read the open documents: bring them up to date with the disk.
+      await lsp.syncFiles([]);
       return shapeLocations(await navRaw(lsp, projectRoot, args, 'references', 'textDocument/references',
         { context: { includeDeclaration: false, unsure: true } }), projectRoot);
     case 'foam_implementation':
@@ -958,6 +1003,7 @@ async function callTool(lsp, projectRoot, name, args) {
       return out.join('\n\n');
     }
     case 'foam_call_hierarchy': {
+      await lsp.syncFiles([]);
       const hr = await hierarchyRaw(lsp, projectRoot, args, 'call');
       if ( ! hr ) return 'No call hierarchy at this target (point at a method).';
       const dir = args.direction || 'both';
@@ -1238,6 +1284,12 @@ function connectDaemon(projectRoot, entry) {
     process.nextTick(function() { child.emit('exit', code, null); });
   };
   child.kill = function() { child.killed = true; if ( sock ) sock.destroy(); else done(null); };
+  let boundIno = null;   // the socket file of the daemon this one reached
+  child.abandon = function() {
+    try { if ( boundIno !== null && fs.lstatSync(sockPath).ino === boundIno ) fs.unlinkSync(sockPath); }
+    catch ( e ) { if ( e.code !== 'ENOENT' ) log('socket removal: ' + e.message); }
+    child.kill();
+  };
   child.stdin.on('data', function(c) { if ( ! answered ) sent.push(c); if ( sock ) sock.write(c); });
   child.stdin.on('end', function() { if ( sock ) sock.end(); });
 
@@ -1256,6 +1308,7 @@ function connectDaemon(projectRoot, entry) {
       if ( exited ) return s.destroy();   // the connect ended while this attempt was in flight
       s.removeListener('error', onConnectError);
       sock = s;
+      try { boundIno = fs.lstatSync(sockPath).ino; } catch ( e ) { log('socket stat: ' + e.message); }
       sent.forEach(function(c) { s.write(c); });
       s.on('data', function(c) {
         if ( ! answered ) { answered = true; sent = null; }

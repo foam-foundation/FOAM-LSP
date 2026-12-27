@@ -144,7 +144,7 @@ test(colItems.some(function(it) { return it.label === 'firstName'; }), 'tableCol
 
 // Completion: empty partial should suggest all own properties
 var colCompText2 = "foam.CLASS({\n  package: 'foam.parse.lsp.test',\n  name: 'ColumnTestModel',\n  extends: 'foam.lang.FObject',\n  properties: [\n    { class: 'Long', name: 'id' },\n    { class: 'String', name: 'firstName' },\n    { class: 'String', name: 'lastName' },\n    { class: 'Boolean', name: 'active' }\n  ],\n  tableColumns: ['']\n})";
-var colCompResult2 = completionHandler.handle(colCompText2, { line: 10, character: 19 });
+var colCompResult2 = completionHandler.handle(colCompText2, { line: 10, character: 18 });
 var colItems2 = colCompResult2.items || [];
 test(colItems2.some(function(it) { return it.label === 'firstName'; }), 'tableColumns: suggests firstName');
 test(colItems2.some(function(it) { return it.label === 'lastName'; }), 'tableColumns: suggests lastName');
@@ -158,7 +158,7 @@ test(searchItems.some(function(it) { return it.label === 'firstName'; }), 'searc
 
 // tableColumns with requires above — should suggest props, not classes
 var colWithReqText = "foam.CLASS({\n  package: 'test',\n  name: 'ColReqTest',\n  requires: ['foam.u2.DetailView'],\n  properties: [\n    { class: 'String', name: 'myProp' }\n  ],\n  tableColumns: ['']\n})";
-var colWithReqResult = completionHandler.handle(colWithReqText, { line: 7, character: 19 });
+var colWithReqResult = completionHandler.handle(colWithReqText, { line: 7, character: 18 });
 var colWithReqItems = colWithReqResult.items || [];
 test(colWithReqItems.some(function(it) { return it.label === 'myProp'; }), 'tableColumns: suggests props not classes when requires is above');
 test( ! colWithReqItems.some(function(it) { return it.label === 'foam.u2.DetailView'; }), 'tableColumns: does NOT suggest class names');

@@ -3,6 +3,7 @@
 // positions of an app and its foam3. The truth comes from neither: the classes each
 // receiver had while FOAM ran, and what the foam.CLASS calls declared while FOAM loaded.
 //
+//   node bench/record.js <root> <truth dir>
 //   node bench/definition.js <root> <truth dir> <ref> <out dir> [--per 1500]
 //
 // <truth dir> holds truth.<phase>.json, { file: { offset where a name ends: [ 'i:<class>'
@@ -22,6 +23,14 @@ function hash(s) {
   let h = 0;
   for ( let i = 0 ; i < s.length ; i++ ) h = ( h * 31 + s.charCodeAt(i) ) >>> 0;
   return h;
+}
+
+// A short name for these inputs: a file kept in the out folder under it is used again only for
+// the same commit (`ref`, or null), texts and files.
+function inputsKey(ref, texts, files) {
+  const sha = ref ? execFileSync('git', [ '-C', repo, 'rev-parse', ref + '^{commit}' ], { encoding: 'utf8' }).trim() : '';
+  const made = files.map(function(f) { const st = fs.statSync(f); return f + st.size + ':' + st.mtimeMs; });
+  return hash([ sha ].concat(texts, made).join('\n')).toString(16);
 }
 
 // Boots FOAM in the current folder with the maker <dir>/<name>Maker.js.
@@ -86,16 +95,9 @@ function record(records) {
   Module._extensions['.js'] = function(m, f) { wrap(); return load.apply(this, arguments); };
 }
 
-function positions(root, truthDir, per, out) {
-  const records = [];
-  const maker = fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-judge-'));
-  fs.writeFileSync(path.join(maker, 'JudgeMaker.js'),
-    "exports.init = function() { [ 'loadFiles', 'java', 'js', 'web', 'genjava', 'test' ].forEach(function(f) { flags[f] = true; }); };\n");
-  process.chdir(root);
-  record(records);
-  boot(maker, 'Judge');
-  for ( let i = 0 ; i < 2 ; i++ ) for ( const k in foam.UNUSED ) { try { foam.maybeLookup(k); } catch ( e ) {} }
-
+// What the running FOAM says, from the foam.CLASS calls record() saw while it loaded:
+// truthOf(class, name, onClass) is the declaration of `name` that runs for that class.
+function liveTruth(records, truthDir) {
   const full = function(id) { const c = foam.maybeLookup(id); return c ? c.id : id; };
   const declaring = new Map(), byFile = new Map();
   // A class built lazily while a file loads is charged to the line that needed it: only
@@ -124,6 +126,20 @@ function positions(root, truthDir, per, out) {
   // hasOwnProperty breaks.
   const constantize = function(n) { return n in {} ? n.toUpperCase() : foam.String.constantize(n); };
   const ancestors = JSON.parse(fs.readFileSync(path.join(truthDir, 'truth.classes.json')));
+  // As bench/record.js writes them, for a class the run did not use.
+  const takesFrom = function(cls) {
+    const list = new Set();
+    const up = function(c) {
+      if ( ! c || list.has(c.id) ) return;
+      list.add(c.id);
+      try { c.getAxiomsByClass(foam.lang.Implements).forEach(function(i) { up(foam.maybeLookup(i.path)); }); } catch ( e ) {}
+      try { ( c.model_.mixins || [] ).forEach(function(m) { up(foam.maybeLookup(typeof m === 'string' ? m : m.path)); }); } catch ( e ) {}
+      const parent = c.model_ && c.model_.extends;
+      if ( c.id !== 'foam.lang.FObject' ) up(foam.maybeLookup(parent || 'foam.lang.FObject') || foam.maybeLookup('foam.lang.' + parent));
+    };
+    up(cls);
+    return Array.from(list);
+  };
   const texts = new Map();
   const read = function(f) {
     if ( ! texts.has(f) ) texts.set(f, fs.readFileSync(f, 'utf8'));
@@ -144,7 +160,7 @@ function positions(root, truthDir, per, out) {
     const axiom = cls.getAxiomByName(name);
     if ( ! axiom && ! upper ) return null;
     if ( axiom && foam.lang.Requires.isInstance(axiom) ) return { what: 'short name', places: classTruth(full(axiom.path)) };
-    for ( const id of ancestors[k] || [ k ] ) {
+    for ( const id of ancestors[k] || ( ancestors[k] = takesFrom(cls) ) ) {
       const hits = [];
       ( declaring.get(id) || [] ).forEach(function(r) {
         let written = r.members.has(name) ? name : null;
@@ -172,6 +188,21 @@ function positions(root, truthDir, per, out) {
     return null;
   }
 
+  return { full: full, read: read, classTruth: classTruth, truthOf: truthOf };
+}
+
+function positions(root, truthDir, per, out) {
+  const records = [];
+  const maker = fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-judge-'));
+  fs.writeFileSync(path.join(maker, 'JudgeMaker.js'),
+    "exports.init = function() { [ 'loadFiles', 'java', 'js', 'web', 'genjava', 'test' ].forEach(function(f) { flags[f] = true; }); };\n");
+  process.chdir(root);
+  record(records);
+  boot(maker, 'Judge');
+  for ( let i = 0 ; i < 2 ; i++ ) for ( const k in foam.UNUSED ) { try { foam.maybeLookup(k); } catch ( e ) {} }
+
+  const { full, read, classTruth, truthOf } = liveTruth(records, truthDir);
+
   const sites = new Map();   // file \0 offset -> receivers
   fs.readdirSync(truthDir).filter(function(f) { return /^truth\.(?!classes).*\.json$/.test(f); }).forEach(function(f) {
     const t = JSON.parse(fs.readFileSync(path.join(truthDir, f)));
@@ -181,11 +212,11 @@ function positions(root, truthDir, per, out) {
     }
   });
 
-  const realRoot = fs.realpathSync(root);
+  const realRoot = fs.realpathSync(root), foam3 = globalThis.__foamLSPRoots__.foam3 + path.sep;
   const found = new Map();   // group -> rows
   const add = function(file, offset, what, name, places) {
     if ( ! places.length ) return;
-    const rel = path.relative(realRoot, file), corpus = rel.startsWith('foam3' + path.sep) ? 'foam3' : 'app';
+    const rel = path.relative(realRoot, file), corpus = file.startsWith(foam3) ? 'foam3' : 'app';
     const group = corpus + '|' + what;
     if ( ! found.has(group) ) found.set(group, []);
     found.get(group).push({ rel: rel, offset: offset, corpus: corpus, what: what, name: name, places: places,
@@ -357,7 +388,7 @@ function score(rows, old, now, outDir) {
 
 // ----
 
-if ( require.main !== module ) module.exports = { boot: boot, hash: hash, judge: judge };
+if ( require.main !== module ) module.exports = { boot: boot, hash: hash, inputsKey: inputsKey, record: record, liveTruth: liveTruth, judge: judge };
 else {
   const argv = process.argv.slice(2);
   if ( argv[0] === '--positions' ) positions(argv[1], argv[2], +argv[3], argv[4]);
@@ -369,17 +400,22 @@ else {
     fs.mkdirSync(outDir, { recursive: true });
     const child = function(args) { execFileSync(process.execPath, [ __filename ].concat(args), { stdio: [ 'ignore', 'inherit', fs.openSync(path.join(outDir, 'boot.log'), 'a') ], maxBuffer: 1 << 28 }); };
     const file = function(n) { return path.join(outDir, n); };
-    if ( ! fs.existsSync(file('positions.json')) ) child([ '--positions', root, truthDir, String(per), file('positions.json') ]);
+    // Kept for the next run, under names that say what they were made from.
+    const truths = fs.readdirSync(truthDir).filter(function(n) { return /^truth\..*\.json$/.test(n); }).sort().map(function(n) { return path.join(truthDir, n); });
+    const asked = 'positions-' + inputsKey(null, [ root, per ], truths) + '.json';
+    const old   = 'old-' + inputsKey(ref, [ root, per ], truths) + '.json';
+    if ( ! fs.existsSync(file(asked)) ) child([ '--positions', root, truthDir, String(per), file(asked) ]);
+    console.log('positions: ' + file(asked));
     // <ref>'s server, in a folder of its own.
-    if ( ! fs.existsSync(file('old.json')) ) {
+    if ( ! fs.existsSync(file(old)) ) {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-ref-'));
       const tar = execFileSync('git', [ '-C', repo, 'archive', ref ], { maxBuffer: 1 << 28 });
       execFileSync('tar', [ '-x', '-C', dir ], { input: tar });
-      child([ '--answers', root, dir, file('positions.json'), file('old.json') ]);
+      child([ '--answers', root, dir, file(asked), file(old) ]);
       fs.rmSync(dir, { recursive: true, force: true });
     }
-    child([ '--answers', root, repo, file('positions.json'), file('new.json') ]);
+    child([ '--answers', root, repo, file(asked), file('new.json') ]);
     const load = function(n) { return JSON.parse(fs.readFileSync(file(n))); };
-    score(load('positions.json'), load('old.json'), load('new.json'), outDir);
+    score(load(asked), load(old), load('new.json'), outDir);
   }
 }

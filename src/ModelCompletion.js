@@ -49,10 +49,6 @@ foam.CLASS({
       var none   = { items: [], isIncomplete: false };
       if ( ! place || ! place.model ) return none;
       place.range = { start: this.analyzer.offsetToPosition(text, place.from), end: position };
-      // Inner classes are models of their own.
-      var path = place.path;
-      while ( path[0] === 'classes' && path[1] === '[]' ) path = path.slice(2);
-      place.steps = path;
       place.text = text;
       if ( place.role === 'key' ) return { items: place.code ? [] : this.keyItems_(place), isIncomplete: false };
       var items = this.valueItems_(place);
@@ -62,17 +58,15 @@ foam.CLASS({
     // ---- keys ----
 
     function keyItems_(place) {
-      var path = place.steps, scope, classId;
-      if ( ! path.length ) scope = 'topKey';
-      else if ( path.length === 2 && path[1] === '[]' ) scope = this.SCOPES[path[0]];
-      else if ( path.length === 1 && ( path[0] === 'sourceProperty' || path[0] === 'targetProperty' ) ) {
-        scope = 'propKey';
+      var path = place.path, kind = place.kind, classId;
+      var scope = kind === 'model' ? 'topKey' : this.SCOPES[kind];
+      if ( kind === 'properties' && path.length === 1 ) {
         var spec = this.index.getRelationshipProperty(this.relationship_(place), path[0] === 'sourceProperty' ? 'source' : 'target');
         classId = spec && spec.propertyClassId;
       }
       if ( scope === 'propKey' && ! classId ) classId = this.propertyClass_(place);
 
-      var entries = [], seen = {};
+      var entries = [], seen = Object.create(null);
       var add = function(name, detail, type, documentation) {
         if ( seen[name] || place.object.has(name) ) return;
         seen[name] = true;
@@ -100,7 +94,9 @@ foam.CLASS({
         var p = place.model.keys.get('properties');
         if ( p ) require('../lib/read/declarations').elements(p.value, true, false).forEach(function(e) { add(e.name, 'Enum property'); });
       }
-      else if ( scope !== 'propKey' ) declared(this.AXIOM_CLASSES[path[0]], 'axiom');
+      else if ( scope && scope !== 'propKey' ) declared(this.AXIOM_CLASSES[kind], 'axiom');
+      else if ( kind === 'args' ) declared('foam.lang.Argument', 'property');
+      var tail = place.quote ? '' : require('../lib/read/place').colon(place.text, this.analyzer.positionToOffset(place.text, place.range.end));
       return entries.map(function(e, i) {
         return self.CompletionItem.create({
           label: e.name + ': ',
@@ -108,7 +104,7 @@ foam.CLASS({
           detail: e.detail || '',
           documentation: e.documentation || '',
           labelDetails: e.type ? { detail: e.type } : undefined,
-          insertText: e.name + ': ',
+          insertText: e.name + tail,
           sortText: '!' + self.pad_(i),
           preselect: i === 0
         });
@@ -118,7 +114,7 @@ foam.CLASS({
     // ---- values ----
 
     function valueItems_(place) {
-      var path = place.steps, n = path.length, key = path[n - 1];
+      var path = place.path, n = path.length, key = path[n - 1];
       if ( key === '[]' ) {
         var list = path[0];
         if ( n === 2 && ( list === 'requires' || list === 'implements' || list === 'mixins' || list === 'javaImports' ) ) return this.classItems_(place, list);
@@ -128,15 +124,19 @@ foam.CLASS({
         if ( n === 4 && list === 'sections' && path[2] === 'properties' ) return this.memberNames_(place, 'properties');
         return null;
       }
-      var isProperty = ( n === 3 && path[0] === 'properties' ) || ( n === 2 && ( path[0] === 'sourceProperty' || path[0] === 'targetProperty' ) );
+      var isProperty = place.kind === 'properties';
       if ( isProperty && key === 'class' ) return this.typeItems_(place);
+      // An argument's class is nearly always a property type, and may be any class.
+      if ( place.kind === 'args' && key === 'class' ) return this.argumentItems_(place);
       if ( key === 'class' || key === 'path' && path[0] === 'requires' ||
            this.index.getClassTypedPropertyNames().indexOf(key) !== -1 ) return this.classItems_(place, key);
-      if ( place.code || place.quote && key !== 'value' ) return place.code ? null : this.enumItems_(place, this.ownerClass_(place, isProperty), key);
+      // In a function only an object that says its class is read.
+      if ( place.code && ! this.written_(place, 'class') ) return null;
+      if ( place.quote && key !== 'value' ) return this.enumItems_(place, this.ownerClass_(place, isProperty), key);
 
       var owner = this.ownerClass_(place, isProperty);
       // Some booleans of Property are declared without the class.
-      var scope = isProperty ? 'propKey' : place.steps.length === 1 ? 'topKey' : this.SCOPES[place.steps[0]];
+      var scope = isProperty ? 'propKey' : place.kind === 'model' ? 'topKey' : this.SCOPES[place.kind];
       if ( ! place.quote && /^Boolean/.test(this.catalog.getHint(scope, key)) ) return this.booleanItems_(place);
       if ( isProperty && key === 'value' ) {
         if ( owner === 'foam.lang.Boolean' ) return place.quote ? null : this.booleanItems_(place);
@@ -149,9 +149,9 @@ foam.CLASS({
     function ownerClass_(place, isProperty) {
       /** The class whose properties are the keys of the object at the cursor. */
       if ( isProperty ) return this.propertyClass_(place);
-      var path = place.steps;
-      if ( path.length === 1 ) return this.MODEL_CLASSES[place.model.type];
-      return this.classId_(this.written_(place, 'class')) || this.AXIOM_CLASSES[path[0]];
+      if ( place.kind === 'model' ) return this.MODEL_CLASSES[place.model.type];
+      return this.classId_(this.written_(place, 'class')) ||
+        ( place.kind === 'args' ? 'foam.lang.Argument' : this.AXIOM_CLASSES[place.kind] );
     },
 
     function enumItems_(place, classId, key) {
@@ -204,6 +204,13 @@ foam.CLASS({
       });
     },
 
+    function argumentItems_(place) {
+      var types = this.typeItems_(place), self = this;
+      var listed = new Set(types.map(function(i) { return i.detail; }));
+      return types.concat(this.classItems_(place, 'class').filter(function(i) { return ! listed.has(i.label); })
+        .map(function(i, n) { i.sortText = '"' + self.pad_(n); return i; }));
+    },
+
     function classItems_(place, slot) {
       /**
        * Class ids, the likely ones first: how the typed text meets the id, then whether the
@@ -211,7 +218,7 @@ foam.CLASS({
        * the loaded models name it.
        */
       var self = this, usage = this.usage_(), partial = place.partial.toLowerCase();
-      var pkg = this.packageOf_(place.model.keys).split('.');
+      var pkg = this.packageOf_(place.model.outer || place.model.keys).split('.');
       var fit = this.fit_(place, slot);
       var counts = usage.slots[slot === 'class' || slot === 'path' ? 'view' : slot] || usage.counts;
       var listed = this.listed_(place);
@@ -247,10 +254,12 @@ foam.CLASS({
 
     function listed_(place) {
       /** What the list at the cursor holds already. */
-      var out = new Set(), path = place.steps;
+      var out = new Set(), path = place.path;
       var p = path[path.length - 1] === '[]' && place.model.keys.get(path[0]);
       if ( p ) require('../lib/read/declarations').items(p.value).forEach(function(el) {
-        if ( el.type === 'Literal' && typeof el.value === 'string' ) out.add(el.value.split(' ')[0].replace('?', ''));
+        if ( el.type !== 'Literal' || typeof el.value !== 'string' ) return;
+        var entry = path[0] === 'imports' && require('../lib/importEntry')(el.value);
+        out.add(entry ? entry.key : el.value.split(' ')[0]);
       });
       return out;
     },
@@ -290,7 +299,7 @@ foam.CLASS({
       var cached = this.index.cache_.completionUsage;
       if ( cached ) return cached;
       var counts = Object.create(null), exports = new Map(), imports = Object.create(null);
-      var slots = {};
+      var slots = Object.create(null);
       [ 'extends', 'implements', 'requires', 'of', 'view' ].forEach(function(k) { slots[k] = Object.create(null); });
       var count = function(id, slot) {
         if ( typeof id !== 'string' || ! id ) return;
@@ -304,12 +313,11 @@ foam.CLASS({
         if ( ! m ) return;
         count(m.extends, 'extends');
         [ 'implements', 'requires' ].forEach(function(k) {
-          ( m[k] || [] ).forEach(function(r) { count(typeof r === 'string' ? r.split(' ')[0] : r && r.path, k); });
+          ( Array.isArray(m[k]) ? m[k] : [] ).forEach(function(r) { count(typeof r === 'string' ? r.split(' ')[0] : r && r.path, k); });
         });
         ( Array.isArray(m.imports) ? m.imports : [] ).forEach(function(e) {
-          if ( typeof e !== 'string' ) return;
-          var name = e.split(/\s+as\s+/)[0].replace('?', '');
-          imports[name] = ( imports[name] || 0 ) + 1;
+          var entry = typeof e === 'string' && require('../lib/importEntry')(e);
+          if ( entry ) imports[entry.key] = ( imports[entry.key] || 0 ) + 1;
         });
         ( Array.isArray(m.properties) ? m.properties : [] ).forEach(function(p) {
           if ( ! p || typeof p !== 'object' ) return;
@@ -334,11 +342,13 @@ foam.CLASS({
       var decl = require('../lib/read/declarations');
       var keys = place.model.keys, self = this;
       var written = place.partial.split(' as ')[0].toLowerCase();
-      var classId = this.idOf_(place);
+      // An inner class is not looked up by its bare name.
+      var classId = place.model.outer ? null : this.idOf_(place);
       var names = new Map();
       var add = function(kind, name, type) {
         if ( name && ! names.has(name) ) names.set(name, { kind: kind, type: type });
       };
+      var mine = new Set();
       var own = function(k) {
         var p = keys.get(k);
         return p ? decl.elements(p.value, k !== 'methods', false).map(function(e) { return e.name; }) : [];
@@ -355,7 +365,7 @@ foam.CLASS({
             add(kind, a.name, kind === 'Property' && a.cls_ && a.cls_.model_ ? a.cls_.model_.name : null);
           });
         });
-        own(kind === 'Property' ? 'properties' : kind.toLowerCase() + 's').forEach(function(name) { add(kind, name); });
+        own(kind === 'Property' ? 'properties' : kind.toLowerCase() + 's').forEach(function(name) { mine.add(name); add(kind, name); });
       });
       var items = [];
       names.forEach(function(v, name) {
@@ -369,7 +379,8 @@ foam.CLASS({
           labelDetails: list !== 'exports' && v.type ? { detail: ': ' + v.type } : undefined,
           textEdit: { range: place.range, newText: place.quote ? name : "'" + name + "'" },
           filterText: name,
-          sortText: '!' + name.toLowerCase()
+          // The model's own members first, private names last.
+          sortText: '!' + ( /_$/.test(name) ? 2 : mine.has(name) ? 0 : 1 ) + name.toLowerCase()
         });
       });
       return items;
@@ -417,7 +428,7 @@ foam.CLASS({
       if ( name ) return this.classId_(name);
       var parent = this.classId_(require('../lib/read/declarations').str(( place.model.keys.get('extends') || {} ).value));
       var cls = parent && this.index.getClass(parent);
-      var p = cls && cls.getAxiomByName(this.written_(place, 'name') || '');
+      var p = cls && cls.getAxiomByName && cls.getAxiomByName(this.written_(place, 'name') || '');
       return p && p.cls_ && p.cls_.id ? p.cls_.id : 'foam.lang.String';
     },
 

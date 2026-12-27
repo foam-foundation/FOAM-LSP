@@ -280,6 +280,19 @@ test(Object.keys(u2Tok).filter(function(k) { return k.indexOf('13:') === 0; }).e
   return u2Tok[k].every(function(t) { return t.modifiers < u2Mod('u2Pair'); });
 }), 'Semantic tokens: startFoo, addClassName and an uncalled this.start are no u2 calls');
 
+// One request looks at each file once, and the memo ends with it, also when it throws.
+var fsReal = require('fs'), statReal = fsReal.statSync, statted = {};
+var memoText = "foam.CLASS({ package: 't', name: 'M', requires: [ 'foam.core.auth.User' ], methods: [ function f() {\n" +
+  "  var u = this.User.create(), v = this.User.create(); u.email; u.firstName; v.lastName; v.id;\n} ] });";
+fsReal.statSync = function(p) { statted[p] = ( statted[p] || 0 ) + 1; return statReal.apply(this, arguments); };
+try { semanticHandler.handle(memoText, 'file:///tmp/lsptest-memo.js'); }
+finally { fsReal.statSync = statReal; }
+var userFiles = Object.keys(statted).filter(function(p) { return /auth\/User\.js$/.test(p); });
+test(userFiles.length === 1 && statted[userFiles[0]] === 1, 'Semantic tokens: a file is looked at once a request');
+var world = semanticHandler.resolver.binder.world, threw;
+try { world.request(function() { throw new Error('boom'); }); } catch ( e ) { threw = e.message; }
+test(threw === 'boom' && ! world.memo, 'The memo of a request ends when it throws');
+
 var u2Off = foam.parse.lsp.handlers.SemanticTokenHandler.create({
   index: h.index, cache: h.cache,
   featureConfig: require('../src/FeatureConfig').load({ initOptions: { features: { 'semanticTokens.u2': false } } })
@@ -948,6 +961,13 @@ section('SignatureHelpHandler — the call under the cursor');
   test(one === 'put_(x, obj) @1', 'SignatureHelp: a one-line string with escaped quotes (got ' + one + ')');
   one = inJava('`\n    log("\\\\"("); super.put_(x, ▮obj);\n  `');
   test(one === 'put_(x, obj) @1', 'SignatureHelp: an escaped quote in a Java string does not end it (got ' + one + ')');
+  var file = "class A extends foam.dao.ProxyDAO {\n  void go(foam.core.logger.LogMessageDAO d) {\n    run(() -> { d.put_(x, ";
+  var inFile = foam.parse.lsp.handlers.SignatureHelpHandler.create({ index: index, cache: cache }).handle(file, { line: 2, character: 26 }, 'file:///tmp/A.java');
+  test(inFile && inFile.signatures[0].label === 'put_(x, obj)' && inFile.activeParameter === 1, 'SignatureHelp: a .java file (got ' + JSON.stringify(inFile) + ')');
+  var quoted = foam.parse.lsp.handlers.SignatureHelpHandler.create({ index: index, cache: cache }).handle("class A { void go(foam.core.logger.LogMessageDAO d) {\n    d.put_(\"say \\\"(\", ", { line: 1, character: 22 }, 'file:///tmp/A.java');
+  test(quoted && quoted.activeParameter === 1, 'SignatureHelp: an escaped quote in a .java string does not end it (got ' + JSON.stringify(quoted) + ')');
+  var lambda = foam.parse.lsp.handlers.SignatureHelpHandler.create({ index: index, cache: cache }).handle("class A { void go(foam.core.logger.LogMessageDAO d) {\n    d.put_(x, () -> { ", { line: 1, character: 22 }, 'file:///tmp/A.java');
+  test(lambda === null, 'SignatureHelp: the body of a Java lambda is no argument');
   var dao = help('this.dao.where(');
   test(dao && dao.indexOf('where(') === 0, 'SignatureHelp: a property receiver is followed (got ' + dao + ')');
 })();

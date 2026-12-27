@@ -55,19 +55,23 @@ foam.CLASS({
   methods: [
     async function handle(text, position, opt_uri, opt_context) {
       /** Resolves to the Locations of the name at the cursor, as answer_ gives them. */
-      var symbol = this.symbolAt_(text, position, opt_uri);
+      // Naming the symbol may need what every file declares.
+      await this.index.readDeclarationsInTurns();
+      var self = this;
+      var symbol = this.references.withOpen_(this.references.openTexts(), function() { return self.symbolAt_(text, position, opt_uri); });
       if ( ! symbol ) return this.answer_({ rows: [], unsure: [] }, opt_context);
       return this.referencesFor(symbol, opt_context);
     },
 
     async function referencesFor(symbol, opt_context) {
       var found = await this.references.find(symbol);
-      if ( ! symbol.member ) found.rows = found.rows.concat(this.journalRows_(symbol.id));
+      if ( ! symbol.member ) found.rows = found.rows.concat(this.journalRows_(symbol.id, this.references.openTexts()));
       return this.answer_(found, opt_context);
     },
 
     function isMember(classId, name) {
-      return !! this.references.key_(classId, name);
+      var refs = this.references;
+      return refs.withOpen_(refs.openTexts(), function() { return !! refs.key_(classId, name); });
     },
 
     function answer_(found, opt_context) {
@@ -86,14 +90,23 @@ foam.CLASS({
       };
       var rows = context.includeDeclaration === false ? found.rows.filter(function(r) { return ! r.declaration; }) : found.rows;
       if ( context.unsure ) return { locations: rows.map(location), unsure: found.unsure.map(location) };
-      return ( rows.length ? rows : found.unsure ).map(location);
+      // A declaration is no use: with no sure use, the unsure ones are all there is to show.
+      return ( found.rows.some(function(r) { return ! r.declaration && ! r.override; }) ? rows : rows.concat(found.unsure) ).map(location);
     },
 
-    function journalRows_(classId) {
-      var names = this.index.registeredNamesOf(classId), out = [];
+    function journalRows_(classId, open) {
+      var names = this.index.registeredNamesOf(classId), out = [], index = this.index;
+      var add = function(path, u) { out.push({ path: path, line: u.line, character: u.character, length: u.length }); };
       try {
-        for ( var n = 0 ; n < names.length ; n++ ) this.index.getJrlUsages(names[n]).forEach(function(u) {
-          out.push({ path: u.file, line: u.line, character: u.character, length: u.length });
+        for ( var n = 0 ; n < names.length ; n++ ) index.getJrlUsages(names[n]).forEach(function(u) {
+          var path = u.file;
+          try { path = require('fs').realpathSync(path); }
+          catch ( e ) { if ( e.code !== 'ENOENT' ) throw e; }
+          // An open journal is read from the editor's text below.
+          if ( ! open.has(path) ) add(path, u);
+        });
+        open.forEach(function(text, path) {
+          if ( /\.jrl$/.test(path) ) index.jrlUsagesOf_(text).forEach(function(u) { if ( names.indexOf(u.classId) !== -1 ) add(path, u); });
         });
       } catch (e) {
         require('../logError').logLspError('getJrlUsages for ' + classId, e);
@@ -104,7 +117,7 @@ foam.CLASS({
     function symbolAt_(text, position, opt_uri) {
       /** The { id, member } the cursor is on, or null. */
       var at = this.resolver.at(text, position, opt_uri);
-      if ( at && at.id && at.member && this.isMember(at.id, at.member) ) return { id: at.id, member: at.member };
+      if ( at && at.id && at.member && ( at.sure || this.isMember(at.id, at.member) ) ) return { id: at.id, member: at.member };
       if ( at && at.id && ! at.member && ! at.local && ! at.rules ) return { id: at.id };
       var word = this.analyzer.getDottedWordAtPosition(text, position);
       var classId = word && this.resolveClassAtCursor_(text, position, word, opt_uri);

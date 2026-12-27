@@ -13,39 +13,28 @@
 //
 // Usage: cd <foam3 or app root> && node <FOAM-LSP>/test/run.js
 
-// Hard watchdog: fail fast if any single test infinite-loops. 240s covers the
-// ~80s of sync categories (pmake boot + workspace-wide usageIndex and
-// navigation full-workspace scans) PLUS the awaited async i18n categories
-// (mock HTTP servers, provider timeouts, TTL waits) that now run after them
-// via the Promise.all extension. Anything beyond this is a real bug.
-//
-// IMPORTANT: guard with `require.main === module` so the timer only arms when
-// this file is run as the test entrypoint, not when something requires it.
-if ( require.main === module ) {
-  setTimeout(function() {
-    console.error('\n\x1b[31m✘ WATCHDOG: tests exceeded 240s — possible infinite loop. Aborting.\x1b[0m');
-    process.exit(2);
-  }, 240000).unref();
-}
-
 // Category files, "building blocks first" so a failure in the index surfaces before
 // the handlers that depend on it. usageIndex (~79s) and navigation (~47s) do
 // full-workspace scans and dominate the run; pass a category list to skip them
-// while iterating on one area:
+// while iterating on one area. textStore and infer wait for cli, so they come after it:
 //   node <FOAM-LSP>/test/run.js                  # all
 //   node <FOAM-LSP>/test/run.js diagnostics      # just diagnostics
 //   node <FOAM-LSP>/test/run.js hover,completion # comma- or space-separated
+//   node <FOAM-LSP>/test/run.js --jobs=4         # all, foamTests too, in 4 processes
 var CATEGORIES = [
   'config', 'roots',
   'foamIndex', 'utilities', 'completion', 'hover', 'diagnostics',
   'i18n', 'codelens', 'scaffold', 'pom',
   'navigation', 'java', 'jrl', 'lint', 'lintCli', 'vscodeLint', 'bareCatch', 'editorFeatures', 'typeHierarchy', 'usageIndex',
-  'callHierarchy', 'pomValidation', 'pomNavigation', 'mcp', 'dispatch', 'classify', 'typing', 'ftypechecks', 'cli', 'textStore', 'infer', 'inferServer', 'guides', 'foamTests'
+  'callHierarchy', 'pomValidation', 'pomNavigation', 'mcp', 'dispatch', 'startEdits', 'classify', 'typing', 'ftypechecks', 'cli', 'textStore', 'infer', 'inferServer', 'guides', 'runner', 'record', 'foamTests'
 ];
 
 // Resolve the category list BEFORE booting the harness so an unknown name fails
 // instantly instead of after the ~2s pmake boot.
-var requested = process.argv.slice(2).join(',').split(',').map(function(s){ return s.trim(); }).filter(Boolean);
+var args      = process.argv.slice(2);
+var jobs      = args.reduce(function(n, a) { var m = /^--jobs=([1-9]\d*)$/.exec(a); return m ? +m[1] : n; }, 0);
+var requested = args.filter(function(a){ return ! /^--jobs=[1-9]\d*$/.test(a); })
+  .join(',').split(',').map(function(s){ return s.trim(); }).filter(Boolean);
 var unknown   = requested.filter(function(c){ return CATEGORIES.indexOf(c) === -1; });
 if ( unknown.length ) {
   console.error('Unknown categor' + (unknown.length > 1 ? 'ies' : 'y') + ': ' + unknown.join(', '));
@@ -57,7 +46,30 @@ if ( unknown.length ) {
 var OPT_IN = [ 'foamTests' ];
 var toRun = requested.length ?
   CATEGORIES.filter(function(c){ return requested.indexOf(c) !== -1; }) :
-  CATEGORIES.filter(function(c){ return OPT_IN.indexOf(c) === -1; });
+  CATEGORIES.filter(function(c){ return jobs || OPT_IN.indexOf(c) === -1; });
+
+// The processes of a split run do everything below, each for its own groups.
+if ( jobs ) {
+  require('./parallel').run(toRun, jobs, OPT_IN);
+  return;
+}
+
+// This run's temp folder, for this process and every one it starts: two runs at once
+// no longer write the same fixed file names. The name is short because a unix socket
+// path under it must stay within macOS' 104 characters.
+(function ownTmp() {
+  var fs = require('fs'), path = require('path');
+  var base = require('os').tmpdir(), prefix = 'frun-';
+  // Ctrl+C skips the exit handler below: remove what a stopped run left an hour ago or more.
+  fs.readdirSync(base).forEach(function(name) {
+    if ( name.indexOf(prefix) !== 0 ) return;
+    var old = path.join(base, name), st = fs.statSync(old, { throwIfNoEntry: false });
+    if ( st && Date.now() - st.mtimeMs > 3600000 ) fs.rmSync(old, { recursive: true, force: true });
+  });
+  var dir = fs.mkdtempSync(path.join(base, prefix));
+  process.env.TMPDIR = process.env.TEMP = process.env.TMP = dir;
+  process.on('exit', function() { fs.rmSync(dir, { recursive: true, force: true }); });
+})();
 
 // The suite opens thousands of the checkout's sources, in this process and in
 // every one it starts: they all come from one file (lib/textStore.js), which
@@ -68,17 +80,8 @@ function serveTexts() {
   var roots = require('../lib/resolveFoam')(process.cwd());
   return require('../lib/textStore').open(roots).then(function(store) {
     if ( ! store ) return;
-    var fs   = require('fs'), path = require('path');
-    var tmp  = require('os').tmpdir(), prefix = 'foam-lsp-suite-texts-';
-    // Ctrl+C skips the exit handler below: remove what a stopped run left. A run is killed after 4 minutes.
-    fs.readdirSync(tmp).forEach(function(name) {
-      if ( name.indexOf(prefix) !== 0 ) return;
-      var old = path.join(tmp, name), st = fs.statSync(old, { throwIfNoEntry: false });
-      if ( st && Date.now() - st.mtimeMs > 3600000 ) fs.rmSync(old, { recursive: true, force: true });
-    });
-    var dir  = fs.mkdtempSync(path.join(tmp, prefix));
-    var file = path.join(dir, 'texts.bin');
-    process.on('exit', function() { fs.rmSync(dir, { recursive: true, force: true }); });
+    var path = require('path');
+    var file = path.join(require('os').tmpdir(), 'suite-texts.bin');
     store.share(file);
     return store.close().then(function() {
       process.env.FOAM_LSP_TEST_TEXTS = file;
@@ -119,7 +122,8 @@ function runCategories() {
   function printSummaryAndExit() {
     h.section('SUMMARY');
     console.error(h.counters.passes + ' passed, ' + h.counters.failures + ' failed');
-    process.exit(h.counters.failures > 0 ? 1 : 0);
+    // Through a pipe the last lines are still queued; process.exit would drop them.
+    process.stderr.write('', function() { process.exit(h.counters.failures > 0 ? 1 : 0); });
   }
 
   // .catch guard: a category whose own async code forgets to catch its
@@ -130,6 +134,17 @@ function runCategories() {
     h.test(false, 'an async test category rejected — ' +
       ( err && err.stack ? err.stack : err ));
     printSummaryAndExit();
+  });
+}
+
+// Under require.main only: FileModelCache evaluates .js files an editor opens, and an
+// unguarded timer here once killed the LSP.
+if ( require.main === module ) {
+  // Nobody reads the output any more: the harness would report each EPIPE as a failure, for ever.
+  process.stderr.on('error', function() { process.exit(1); });
+  require('./_watchdog').start(240000, function() {
+    console.error('\n\x1b[31m✘ WATCHDOG: no test finished for 240s — possible infinite loop. Aborting.\x1b[0m');
+    process.exit(2);
   });
 }
 

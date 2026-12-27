@@ -95,8 +95,11 @@ async function answers(root, checkout, symbols, out) {
   if ( fs.existsSync(path.join(checkout, 'src', 'References.js')) ) {
     const binder = foam.parse.lsp.Binder.create({ index: index });
     binder.infer = infer = require(path.join(checkout, 'lib', 'infer', 'client'))({ root: globalThis.__foamLSPRoots__.project });
-    infer.start();
+    // Its children do not keep this process alive.
+    const waiting = setInterval(function() {}, 1000);
+    await infer.start();
     await infer.idle();
+    clearInterval(waiting);
     handler.references = foam.parse.lsp.References.create({ index: index, binder: binder });
     ask = async function(s) { return handler.referencesFor({ id: s.id, member: s.member || undefined }, { unsure: true }); };
   } else {

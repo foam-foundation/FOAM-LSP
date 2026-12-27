@@ -139,6 +139,12 @@ foam.CLASS({
       var list = r.key ? this.getClassPropertyItems(r.id) :
         r.own && r.id === r.model ? this.handleThisCompletion(text, position, opt_uri, r.id) :
         r.cls ? this.getRequiredClassItems(r.id) : this.getClassMemberItems(r.id);
+      if ( r.key ) {
+        var place = require('../../lib/read/place'), offset = this.analyzer.positionToOffset(text, position);
+        if ( place.runsInto(text, offset) || place.afterValue(text, offset) ) list.items = [];
+        // A key that is retyped has its colon.
+        else if ( ! place.colon(text, offset) ) list.items.forEach(function(i) { i.insertText = i.label; });
+      }
       if ( r.guess ) list.items.forEach(this.markGuess_.bind(this, r.guess));
       return list;
     },
@@ -204,7 +210,14 @@ foam.CLASS({
       Array.prototype.push.apply(items, this.restItems_(classId));
 
       // Required classes (model-first, text fallback) — this.ShortName is available
-      var requiresMap = this.cache.resolveRequiresMap(opt_uri, text, position.line);
+      var layout = this.requiresLayout_(text, this.analyzer.positionToOffset(text, position));
+      // The cache knows top-level models only; an inner class has lists of its own.
+      var innerList = layout && layout.inner && function(key) {
+        return require('../../lib/read/declarations').aliases(layout.value(key), key === 'requires');
+      };
+      var requiresMap = innerList ?
+        innerList('requires').reduce(function(map, a) { map[a.name] = a.target; return map; }, Object.create(null)) :
+        this.cache.resolveRequiresMap(opt_uri, text, position.line);
       for ( var alias in requiresMap ) {
         var fullId = requiresMap[alias];
         var cls = this.index.getClass(fullId);
@@ -226,13 +239,14 @@ foam.CLASS({
       if ( autoRequire ) {
         var line    = text.split('\n')[position.line] || '';
         var partial = /\w*$/.exec(line.substring(0, position.character))[0];
-        var extra   = this.autoRequireItems_(text, position, partial, requiresMap, classId, model, opt_uri);
+        var extra   = this.autoRequireItems_(text, layout, partial, requiresMap, classId);
         for ( var i = 0 ; i < extra.length ; i++ ) items.push(extra[i]);
       }
 
       // Imports — model-first (preserves shape), text fallback
       // Imports list (model.imports when available, mid-edit regex fallback otherwise).
-      var importNames = this.cache.resolveImports(opt_uri, text, position.line);
+      var importNames = innerList ? innerList('imports').map(function(a) { return a.name; }) :
+        this.cache.resolveImports(opt_uri, text, position.line);
       for ( var i = 0 ; i < importNames.length ; i++ ) {
         items.push({
           label: importNames[i],
@@ -266,7 +280,7 @@ foam.CLASS({
       return dot === -1 ? '' : classId.substring(0, dot);
     },
 
-    function autoRequireItems_(text, position, partial, requiresMap, ownClassId, model, opt_uri) {
+    function autoRequireItems_(text, layout, partial, requiresMap, ownClassId) {
       /**
        * Classes this model does not require yet, offered under
        * `this.<Partial>`.
@@ -296,12 +310,11 @@ foam.CLASS({
        * model being edited is Java-only as well.
        */
       if ( ! partial || ! /^[A-Z]/.test(partial) ) return [];
-      var layout = this.requiresLayout_(text, this.analyzer.positionToOffset(text, position));
       if ( ! layout ) return [];
       var decl = require('../../lib/read/declarations'), flags = layout.value('flags');
       var ownJavaOnly = this.isJavaOnly_(flags && ( decl.str(flags) || decl.items(flags).map(decl.str) ));
 
-      var taken = {};
+      var taken = Object.create(null);
       for ( var alias in requiresMap ) {
         taken[alias] = true;
         taken[requiresMap[alias]] = true;
@@ -331,7 +344,7 @@ foam.CLASS({
 
       // A `requires:` the tree did not reach, in a file with an error in it: writing a
       // second key would drop the first, so nothing is offered.
-      if ( ! layout.requires && /\brequires\s*:/.test(text.slice(layout.node.start, layout.node.end)) ) return [];
+      if ( layout.broken && ! layout.requires && /\brequires\s*:/.test(text.slice(layout.node.start, layout.node.end)) ) return [];
 
       var items = [];
       for ( var i = 0 ; i < hits.length && items.length < this.MAX_AUTO_REQUIRE_ITEMS ; i++ ) {
@@ -376,7 +389,7 @@ foam.CLASS({
       add(layout.value('extends') && decl.str(layout.value('extends')) || 'foam.lang.AbstractFObject');
       // mixins: copies axioms in the same way implements: does.
       decl.ids(layout.value('implements')).concat(decl.ids(layout.value('mixins'))).forEach(add);
-      var inner = {};
+      var inner = Object.create(null);
       decl.elements(layout.value('classes'), false, false).forEach(function(c) { inner[c.name] = true; });
       return function(short) {
         if ( inner[short] ) return true;
@@ -394,17 +407,29 @@ foam.CLASS({
        * callOffset }, or null when the offset is in no model.
        */
       var tree = require('../../lib/read/tree'), decl = require('../../lib/read/declarations');
-      var call = decl.calls(tree.parse(text).tree).filter(function(c) {
+      var parsed = tree.parse(text);
+      var call = decl.calls(parsed.tree).filter(function(c) {
         return c.model.start <= offset && offset <= c.model.end;
       })[0];
       if ( ! call ) return null;
-      var keys = decl.keys(call.model);
+      // An inner class has a requires: of its own.
+      var model = call.model;
+      for ( var inner = model ; inner ; ) {
+        model = inner;
+        var classes = decl.keys(model).get('classes');
+        inner = decl.items(classes && classes.value).filter(function(n) {
+          return n.type === 'ObjectExpression' && n.start <= offset && offset <= n.end;
+        })[0];
+      }
+      var keys = decl.keys(model);
       return {
-        node: call.model,
+        node: model,
+        inner: model !== call.model,
+        broken: parsed.broken,
         keys: keys,
         value: function(key) { var p = keys.get(key); return p && p.value; },
         requires: keys.get('requires'),
-        callOffset: call.at
+        callOffset: model === call.model ? call.at : model.start
       };
     },
 

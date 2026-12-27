@@ -110,7 +110,7 @@ foam.CLASS({
     {
       name: 'validTypes_',
       factory: function() {
-        var types = {};
+        var types = Object.create(null);
         var propTypes = this.index.getPropertyTypes();
         for ( var i = 0 ; i < propTypes.length ; i++ ) {
           types[propTypes[i].name.toLowerCase()] = true;
@@ -129,6 +129,8 @@ foam.CLASS({
       'border-top-color': true, 'border-bottom-color': true,
       'border-left-color': true, 'border-right-color': true
     },
+    // A tag, an attribute or a plain addClass('x'), which names no '<<x' class.
+    TAG_NAME: /\b(?:start|tag|E|on|setAttribute|addClass|enableClass)\s*\(\s*(['"`])[\w-]*\1/g,
     // CSS functions that spell a raw colour (lower case).
     RAW_COLOR_FUNCTIONS: { rgb: true, rgba: true, hsl: true, hsla: true },
     LINE_COMMENT_MESSAGE: "'//' is not a CSS comment: the browser drops this statement; use /* */"
@@ -192,19 +194,21 @@ foam.CLASS({
         }
       }
 
-      this.checkClassRefs_(models, text, diagnostics);
+      this.checkClassRefs_(models, read.root, text, diagnostics);
       this.validateInstantiations_(read, text, diagnostics);
       return this.toLSPDiagnostics_(diagnostics, opt_caps || this.clientDiagnosticCaps);
     },
 
-    function checkClassRefs_(models, text, diagnostics) {
+    function checkClassRefs_(models, root, text, diagnostics) {
       /** Unknown, double-quoted and deprecated class ids, and unknown property
        *  types, wherever a model writes one. */
       var decl = require('../../lib/read/declarations');
       var seen = new Set(), self = this;
+      // The buffer may be ahead of the file the index read.
+      var own = decl.scriptIds(root);
       var keysOf = function(node) { return node && node.type === 'ObjectExpression' ? decl.keys(node) : new Map(); };
       var valueOf = function(keys, key) { var p = keys.get(key); return p && p.value; };
-      var ref = function(node, opt_isType, opt_isRequire) {
+      var ref = function(node, opt_isType, opt_isRequire, opt_inScript) {
         var written = node && decl.str(node);
         if ( ! written ) return;
         var name = opt_isRequire ? written.split(/\s+as\s+/)[0] : written;
@@ -219,7 +223,7 @@ foam.CLASS({
           if ( ! self.validTypes_[name.toLowerCase()] && ! self.classKnown_(name) && ! self.classKnown_('foam.lang.' + name) ) {
             self.addDiag_(diagnostics, text, start, name.length, 3, "Unknown property type: '" + name + "'");
           }
-        } else if ( self.classKnown_(name) ) {
+        } else if ( self.classKnown_(name) || opt_inScript && ( own.indexOf(name) !== -1 || self.index.scriptDeclared(name) ) ) {
           self.addDeprecatedClassDiag_(diagnostics, text, start, name);
         } else {
           self.addDiag_(diagnostics, text, start, name.length, 2, "Unknown class: '" + name + "'");
@@ -245,6 +249,9 @@ foam.CLASS({
         decl.items(valueOf(k, 'classes')).forEach(function(n) { if ( n.type === 'ObjectExpression' ) model(n); });
       };
       models.forEach(function(m) { if ( m.type_ !== 'LIB' ) model(m.node_); });
+      decl.calls(root, false, true).forEach(function(s) {
+        decl.items(valueOf(keysOf(s.model), 'requires')).forEach(function(n) { ref(n, false, true, true); });
+      });
     },
 
     function checkColumns_(m, text, diagnostics) {
@@ -359,7 +366,7 @@ foam.CLASS({
 
     function collectPropNames_(model, opt_classId) {
       /** Property-name set for a model: registry props + own raw props. */
-      var propNames = {};
+      var propNames = Object.create(null);
       var classId = opt_classId || this.cache.getClassId(model);
       this.index.memberSources(classId, model).forEach(function(id) {
         this.index.getProperties(id).forEach(function(p) { propNames[p.name] = true; });
@@ -377,7 +384,7 @@ foam.CLASS({
       /** Action-name set for a model: registry actions + own raw actions.
        *  Mirrors collectPropNames_ — parent fallback covers mid-edit models
        *  not yet in the registry. */
-      var actionNames = {};
+      var actionNames = Object.create(null);
       var classId = this.cache.getClassId(model);
       this.index.memberSources(classId, model).forEach(function(id) {
         this.index.getActions(id).forEach(function(a) { actionNames[a.name] = true; });
@@ -604,7 +611,8 @@ foam.CLASS({
       // A template with ${} is read as written, so that offsets still hold.
       if ( node.type === 'TemplateLiteral' && node.expressions.length ) cssStr = text.slice(node.start + 1, node.end - 1);
       if ( ! cssStr || typeof cssStr !== 'string' ) return null;
-      return { parser: parser, tree: parser.parse(cssStr), base: node.start + 1 };
+      return { parser: parser, tree: parser.parse(cssStr), base: node.start + 1,
+        hasExpressions: node.type === 'TemplateLiteral' && node.expressions.length > 0 };
     },
 
     function validateCSS_(model, text, css, diagnostics) {
@@ -743,7 +751,7 @@ foam.CLASS({
        * Only string-valued tokens are included — function/$-reference values
        * can't be resolved without the runtime.
        */
-      var map = {};
+      var map = Object.create(null);
       var normalize = function(v) {
         if ( ! v || typeof v !== 'string' ) return null;
         var s = v.trim().toLowerCase();
@@ -811,7 +819,7 @@ foam.CLASS({
       // Keep EVERY occurrence per name: an unused class is flagged at each
       // selector it appears in — ^foo, ^foo:hover, ^foo p — not just the
       // first (issue #5092: pseudo-selector occurrences escaped the warning).
-      var defs  = {};
+      var defs  = Object.create(null);
       var order = [];
       var src   = css.tree.raw;
       css.parser.walk(css.tree, function(n) {
@@ -822,6 +830,8 @@ foam.CLASS({
           var e = caret.end;
           if ( ! /[a-zA-Z]/.test(src[e] || '') ) continue;
           while ( e < src.length && /[a-zA-Z0-9_\-]/.test(src[e]) ) e++;
+          // <<row-${x} is a name only code can tell.
+          if ( src.startsWith('${', e) ) continue;
           var name = src.substring(caret.end, e);
           if ( ! defs[name] ) { defs[name] = []; order.push(name); }
           defs[name].push({ offset: css.base + caret.start, len: e - caret.start, sym: caret.raw });
@@ -830,7 +840,7 @@ foam.CLASS({
       });
       if ( order.length === 0 ) return;
 
-      var hay = this.codeText_(model);
+      var hay = this.codeText_(model) + this.builtCode_(model, text);
       var used   = this.cssNamesIn_(hay);
       var unused = order.filter(function(name) { return ! used(name); });
       if ( unused.length === 0 ) return;
@@ -873,6 +883,22 @@ foam.CLASS({
       }
     },
 
+    function builtCode_(model, text) {
+      /** The source of every function a member list of the file writes: codeText_
+       *  has none of those that code builds (an IIFE, .map, a ? b : c). */
+      var decl = require('../../lib/read/declarations'), tree = require('../../lib/read/tree');
+      var keys = decl.keys(model.node_), out = '', stack = [];
+      [ 'properties', 'methods', 'listeners', 'actions', 'constants', 'values' ].forEach(function(k) {
+        if ( keys.get(k) ) stack.push(keys.get(k).value);
+      });
+      while ( stack.length ) {
+        var node = stack.pop();
+        if ( /Function/.test(node.type) ) out += '\n' + text.slice(node.start, node.end);
+        else stack.push.apply(stack, tree.children(node));
+      }
+      return out.replace(this.TAG_NAME, '');
+    },
+
     function codeText_(model) {
       /** The source of every function in a model, a property's included, and
        *  the strings it sets as values. A tag, an attribute or a plain
@@ -896,7 +922,7 @@ foam.CLASS({
       [ 'properties', 'methods', 'listeners', 'actions', 'constants', 'values' ].forEach(function(k) {
         walk(model[k], 0);
       });
-      return out.replace(/\b(?:start|tag|E|on|setAttribute|addClass|enableClass)\s*\(\s*(['"`])[\w-]*\1/g, '');
+      return out.replace(this.TAG_NAME, '');
     },
 
     function cssNamesIn_(code) {
@@ -925,7 +951,8 @@ foam.CLASS({
        * node starts on, so an error that swallowed a block does not paint
        * the rest of the file. Gated by diagnostics.cssSyntax.
        */
-      if ( ! css || ! this.featureOn_('diagnostics.cssSyntax') ) return;
+      // What a ${} stands for is unknown, so neither is the syntax around it.
+      if ( ! css || css.hasExpressions || ! this.featureOn_('diagnostics.cssSyntax') ) return;
       var self = this;
       var add  = function(start, end, severity, message) {
         var off = css.base + start;
@@ -1067,10 +1094,8 @@ foam.CLASS({
        */
       var propNames = this.collectPropNames_(Object.assign({}, modelObj, { classId_: classId }), classId);
       ( modelObj.imports || [] ).forEach(function(imp) {
-        var name = typeof imp === 'string' ? imp : imp && imp.name;
-        if ( ! name ) return;
-        // 'a as b' and the optional 'x?'
-        name = name.split(/\s+as\s+/).pop().replace(/\?$/, '').trim();
+        var entry = typeof imp === 'string' ? require('../../lib/importEntry')(imp) : imp;
+        var name  = entry && entry.name && entry.name.replace(/\?$/, '');
         if ( name ) propNames[name] = true;
       });
       var consts = modelObj.constants;
