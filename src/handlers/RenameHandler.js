@@ -145,17 +145,16 @@ foam.CLASS({
       /** Edits for the `package:` and `name:` of each model declaring `oldId`.
        *  Returns how many there are, null when one's are not found. */
       var dot    = newName.lastIndexOf('.');
-      var models = this.declarations_(content, oldId);
+      var models = this.declarations_(content, oldId), outline = require('../../lib/read/outline');
       for ( var i = 0 ; i < models.length ; i++ ) {
-        var entry = this.index.getGrammar().modelEntryFor(content, models[i]);
+        var name = outline.stringSpan(models[i], 'name'), pkg = outline.stringSpan(models[i], 'package');
         // An id with no package reads like any other word, so its uses cannot be told apart.
-        if ( ! entry || entry.nameStart === null || entry.packageStart === null ) return null;
+        if ( ! name || ! pkg ) return null;
         if ( models[i].package !== newName.substring(0, dot) ) {
-          this.addEdit_(filePath, content, entry.packageStart, entry.packageStart + models[i].package.length,
-            newName.substring(0, dot), changes);
+          this.addEdit_(filePath, content, pkg.start, pkg.end, newName.substring(0, dot), changes);
         }
         if ( models[i].name !== newName.substring(dot + 1) ) {
-          this.addEdit_(filePath, content, entry.nameStart, entry.nameEnd, newName.substring(dot + 1), changes);
+          this.addEdit_(filePath, content, name.start, name.end, newName.substring(dot + 1), changes);
         }
       }
       return models.length;
@@ -195,10 +194,8 @@ foam.CLASS({
       };
       for ( var i = 0 ; i < models.length ; i++ ) {
         var model = models[i];
-        var from  = model.sourceOffset_;
-        // Made in a loop: it has no call of its own to edit.
-        if ( from === undefined ) continue;
-        var to    = models[i + 1] && models[i + 1].sourceOffset_ || content.length;
+        var from  = model.call_.start;
+        var to    = models[i + 1] ? models[i + 1].call_.start : content.length;
         var code  = content.substring(from, to);
         var inJs  = new RegExp('\\b(?:this|self)\\.' + oldShort + '(?![\\w$])', 'g');
         // `this` in an inner class that requires either name is its own.

@@ -67,14 +67,6 @@ foam.CLASS({
       documentation: 'Flat workspace symbol array — lazy, built on first searchSymbols call. Entries: { name, kind, classId, filePath, containerName }.'
     },
     {
-      name: 'grammar_',
-      documentation: 'Cached FoamClassGrammar instance. Building one walks every class id and builds N parser alternatives — share it across handlers.'
-    },
-    {
-      name: 'filePosCache_',
-      documentation: 'filePath → grammar.collectAxiomPositions(content) map. Lazy, per-file; lets getSymbolPosition resolve a member line with one parse per file. Dropped on reindex via invalidateSymbolIndex_.'
-    },
-    {
       name: 'javaTypesCache_',
       documentation: 'Hand-written .java path → { mtimeMs, size, parsed }: what lib/javaTypes.js reads from it, behind getJavaOnlyClasses and getJavaOnlySupertypeRefs. Kept across invalidateSymbolIndex_; a file is read again only when its mtime or size changes.',
       factory: function() { return {}; }
@@ -98,7 +90,7 @@ foam.CLASS({
     },
     {
       name: 'rawModelParser_',
-      documentation: 'FileModelCache used only for parseFileModels / getClassId in rawModelOf_.',
+      documentation: 'Reads the models of a file from its tree, for rawModelOf_.',
       factory: function() { return foam.parse.lsp.FileModelCache.create(); }
     }
   ],
@@ -133,16 +125,6 @@ foam.CLASS({
         require('./logError').logLspError('getClass ' + id, e);
         return null;
       }
-    },
-
-    function getGrammar() {
-      /** Returns a cached FoamClassGrammar bound to this index. Handlers
-       *  that parse source text should reuse this rather than build their
-       *  own — construction walks every class id and builds N parser alts. */
-      if ( ! this.grammar_ ) {
-        this.grammar_ = foam.parse.lsp.FoamClassGrammar.create({ index: this });
-      }
-      return this.grammar_;
     },
 
     function classExists(id) {
@@ -490,8 +472,7 @@ foam.CLASS({
 
     function getClassTypedPropertyNames() {
       /**
-       * Names of axiom slots whose string value is a class id. Used by
-       * FoamClassGrammar's classTypedSlotEntry rule.
+       * Names of axiom slots whose string value is a class id.
        *
        * Returns the canonical eight slots that the FOAM JSON serializer
        * (foam/lang/JSON.js) treats as class-id-typed:
@@ -504,13 +485,9 @@ foam.CLASS({
        * FObjectArray. That over-broad set caused false positives on
        * extremely common slot names (`label`, `name`, etc.) that happen
        * to be class-typed in some obscure model — e.g., `label:
-       * 'Transaction Details'` was misparsed as a class ref. Stick to
-       * the canonical list so the grammar doesn't fight content that
-       * isn't a class id.
-       *
-       * If a custom axiom slot needs to be navigable as a class id,
-       * define an explicit grammar entry for it (see refinesEntry /
-       * sourceModelEntry / targetModelEntry as templates).
+       * 'Transaction Details'` was read as a class ref. Stick to
+       * the canonical list so text that is no class id is not read as one.
+       * Add a custom slot that holds a class id to this list.
        */
       if ( this.cache_.classTypedNames ) return this.cache_.classTypedNames;
       var names = [
@@ -1057,8 +1034,8 @@ foam.CLASS({
 
     function getRelationshipProperty(rel, side) {
       /** What a foam.RELATIONSHIP's `sourceProperty` / `targetProperty`
-       *  object (side 'source' / 'target') becomes, for `rel`, the raw model
-       *  FileModelCache captured: { hostClassId, propertyClassId }, or null
+       *  object (side 'source' / 'target') becomes, for `rel`, a relationship's
+       *  model: { hostClassId, propertyClassId }, or null
        *  when `rel` is not a relationship. The host is the class the property
        *  is installed on, so code inside the object runs on it. The property
        *  class decides which axiom keys the object accepts:
@@ -1410,10 +1387,8 @@ foam.CLASS({
        * The raw (pre-registry) model object for classId, parsed from its
        * source file, or null. Cached per file on mtime.
        *
-       * Most files never mention the marker, and parsing a file evaluates
-       * it, so a file whose text lacks the word 'deprecated' is cached as
-       * having no models without being parsed — a class with dozens of
-       * requires otherwise evaluated every one of their files.
+       * Most files never mention the marker, so a file whose text lacks the word
+       * 'deprecated' is cached as having no models without being parsed.
        */
       var filePath = this.getFilePath(classId);
       if ( ! filePath ) return null;
@@ -1512,8 +1487,8 @@ foam.CLASS({
         }
       }.bind(this);
 
-      // A cold file-model cache means evaling ~4000 files one by one. A first
-      // walk that only lists the files lets workers eval them in parallel.
+      // A cold file-model cache means parsing ~4000 files one by one. A first
+      // walk that only lists the files lets workers parse them in parallel.
       var disk = this.diskCache_('file-models');
       if ( disk && disk.dirty && ! process.env.FOAM_LSP_NO_WORKERS ) {
         this.collectedFiles_ = [];
@@ -1524,7 +1499,7 @@ foam.CLASS({
         var got = job && this.waitJob_(job);
         if ( got ) {
           disk.merge(got);
-          this.fileModelEvals_ = ( this.fileModelEvals_ || 0 ) + Object.keys(got).length;
+          this.fileModelReads_ = ( this.fileModelReads_ || 0 ) + Object.keys(got).length;
         }
         this.fileIndex_ = {}; this.libIndex_ = {}; this.refinementIndex_ = {};
         this.refinedBy_ = {}; this.pomProjectFlags_ = {}; this.pathIndex_ = {};
@@ -1603,14 +1578,7 @@ foam.CLASS({
     function indexFileClasses_(filePath, fileFlags, pomFile, pomEntryName, fs_) {
       /**
        * Read a file and index every foam.CLASS/ENUM/INTERFACE/RELATIONSHIP/LIB
-       * found, using eval-intercept via FileModelCache. Eval is the runtime's
-       * own understanding of these calls and is strictly more correct than
-       * regex: it captures RELATIONSHIPs (synthesized names), skips false
-       * positives like `{name: 'properties'}` in inner objects, and surfaces
-       * the refinement's own identity plus its target.
-       *
-       * Cost: roughly +200ms over regex at boot for 4000+ files — negligible
-       * compared to the overall LSP boot time.
+       * found, from its syntax tree: the refinement's own identity and its target.
        */
       try {
         if ( ! fs_.existsSync(filePath) ) return;
@@ -1643,11 +1611,14 @@ foam.CLASS({
 
           if ( m.type_ === 'LIB' ) {
             if ( ! m.name ) continue;
+            // A file adds to one LIB in several calls, some of which only run on another platform.
+            var before = models.slice(0, i).filter(function(b) { return b.type_ === 'LIB' && b.name === m.name; });
+            var all    = function(key) { return Array.from(new Set(before.concat([ m ]).flatMap(function(b) { return b[key] || []; }))); };
             this.libIndex_[m.name] = {
               path:      filePath,
-              line:      m.sourceLine_ || 0,
-              methods:   m.methods,
-              constants: m.constants
+              line:      ( before[0] || m ).sourceLine_ || 0,
+              methods:   all('methods'),
+              constants: all('constants')
             };
             continue;
           }
@@ -1699,9 +1670,9 @@ foam.CLASS({
        * The fields buildFileIndex reads from a file's models, one row per model:
        * { type_, name, package, refines, sourceLine_, methods, constants } (the last two
        * for a LIB). Taken from the on-disk cache when it holds the file as it is now,
-       * else from an eval of the file (FileModelCache.parseFileModels), which then
-       * refreshes the cache. fileChanges_ counts the files read for the first time or
-       * with another mtime or size than the last time, cached or not.
+       * else from the file's syntax tree, which then refreshes the cache. fileChanges_
+       * counts the files read for the first time or with another mtime or size than the
+       * last time, cached or not.
        */
       var disk   = this.diskCache_('file-models');
       var st     = fs_.statSync(filePath);
@@ -1712,55 +1683,43 @@ foam.CLASS({
       }
       var hit  = disk && disk.get(filePath, st);
       if ( hit ) return hit;
-      this.fileModelEvals_ = ( this.fileModelEvals_ || 0 ) + 1;
-      var text = disk ? disk.read(filePath) : fs_.readFileSync(filePath, 'utf8');
-      var rows = this.modelRows_(text), whole = this.isWhole_(text, rows);
-      if ( ! whole ) rows = this.withUnreached_(text, rows);
-      if ( disk ) disk.put(filePath, st, rows, whole);
+      this.fileModelReads_ = ( this.fileModelReads_ || 0 ) + 1;
+      var rows = this.modelRows_(disk ? disk.read(filePath) : fs_.readFileSync(filePath, 'utf8'));
+      if ( disk ) disk.put(filePath, st, rows);
       return rows;
-    },
-
-    function withUnreached_(text, rows) {
-      /**
-       * These rows and one for each refinement and relationship after the line the eval
-       * stopped at, from the file's tree: a boot file (foam3 src/foam/lang/EndBoot.js)
-       * throws before it refines Property.
-       */
-      var parsed = require('../lib/read/tree').parse(text), lines = new Set(rows.map(function(r) { return r.sourceLine_ || 0; }));
-      // Appended, not sorted: the first row is the class a POM entry opens, and an eval may give a later one no line.
-      return rows.concat(require('../lib/read/declarations').declarations(parsed.tree, text, parsed.broken).filter(function(d) {
-        return ( d.refines || d.k === 'RELATIONSHIP' ) && ! lines.has(d.ln - 1);
-      }).map(function(d) {
-        var dot = d.id.lastIndexOf('.');
-        return d.refines ? { type_: d.k, refines: d.refines, sourceLine_: d.ln - 1 } :
-          { type_: d.k, package: d.id.slice(0, Math.max(0, dot)), name: d.id.slice(dot + 1), sourceLine_: d.ln - 1 };
-      }));
-    },
-
-    function isWhole_(text, rows) {
-      /**
-       * Whether modelRows_ got a row for every model of the text. An eval that stops
-       * early may do so for want of a class or function that another process has loaded.
-       */
-      return rows.length === foam.parse.lsp.FileClassifier.create().significantCalls(text).filter(function(c) {
-        return c.name !== 'POM' && c.name !== 'SCRIPT';
-      }).length;
     },
 
     function modelRows_(text) {
-      /** The fileModelSummary_ rows for a file's text: an eval of it, one row per model. */
-      var models = foam.parse.lsp.FileModelCache.create().parseFileModels(text);
-      var rows = [];
-      for ( var i = 0 ; i < models.length ; i++ ) {
-        var m = models[i];
-        var row = { type_: m.type_, name: m.name, package: m.package, refines: m.refines, sourceLine_: m.sourceLine_ };
-        if ( m.type_ === 'LIB' ) {
-          row.methods   = this.extractLIBMethodNames_(m.methods);
-          row.constants = this.extractLIBConstantNames_(m.constants);
-        }
-        rows.push(row);
+      /** The fileModelSummary_ rows for a file's text, one row per model. */
+      if ( text.indexOf('foam.') === -1 ) return [];
+      var decl = require('../lib/read/declarations'), root;
+      try { root = require('../lib/read/tree').parse(text).tree; }
+      catch ( e ) {
+        if ( ! ( e instanceof RangeError ) ) throw e;
+        require('./logError').logLspError('models: file nested too deep', e);
+        return [];
       }
-      return rows;
+      var lineOf = decl.lines(text);
+      return decl.calls(root, true).map(function(c) {
+        var keys = decl.keys(c.model);
+        var str  = function(k) { return keys.has(k) ? decl.str(keys.get(k).value) : undefined; };
+        var names = function(k, strings) {
+          return keys.has(k) ? decl.elements(keys.get(k).value, strings, true).map(function(e) { return e.name; }) : [];
+        };
+        var row = { type_: c.type, name: str('name'), package: str('package'), refines: str('refines'), sourceLine_: lineOf(c.at) };
+        if ( c.type === 'RELATIONSHIP' && ! row.name && str('sourceModel') ) {
+          var id = decl.idOf(c.type, keys);
+          row.name    = id.slice(id.lastIndexOf('.') + 1);
+          row.package = row.package || id.slice(0, Math.max(0, id.lastIndexOf('.')));
+        }
+        // A package or a refines that is no string leaves the class without an id, not with a wrong one.
+        if ( [ 'package', 'refines' ].some(function(k) { return keys.has(k) && str(k) === undefined; }) ) row.name = undefined;
+        if ( c.type === 'LIB' ) {
+          row.methods   = names('methods', false);
+          row.constants = names('constants', true);
+        }
+        return row;
+      });
     },
 
     function diskCache_(name, opt_keyMethod) {
@@ -1774,11 +1733,10 @@ foam.CLASS({
        * adds rows a harvest worker wrote; saveDiskCaches_ writes the changed
        * ones. Null when FOAM_LSP_NO_CACHE is set or the cache can't be set up.
        *
-       * file-models rows depend on the file's text alone when the eval reached every
-       * model (isWhole_), so in a git checkout (__foamLSPRepo__, bin/lsp-start.js) they
-       * are keyed by blob sha in models-<repo>-<key>.json, one for all worktrees; the
-       * key of an eval that stopped early ends in the project. The other caches depend
-       * on the registry or are keyed by path, and stay per project.
+       * file-models rows depend on the file's text alone, so in a git checkout
+       * (__foamLSPRepo__, bin/lsp-start.js) they are keyed by blob sha in
+       * models-<repo>-<key>.json, one for all worktrees. The other caches depend on
+       * the registry or are keyed by path, and stay per project.
        */
       var caches = this.diskCaches_ || ( this.diskCaches_ = {} );
       if ( caches[name] !== undefined ) return caches[name];
@@ -1800,7 +1758,6 @@ foam.CLASS({
         var file  = path_.join(dir, repo ?
           'models-' + sha12(repo.id) + '-' + key.slice(0, 12) + '.json' :
           name + '-' + sha12(String(roots.project)) + '.json');
-        var own   = ':' + sha12(String(roots.project));
         // What get() or read() read of the file asked for last: put() goes by these bytes, not by a second read.
         var last, shas = {};
         var blob = function(f) {
@@ -1816,7 +1773,7 @@ foam.CLASS({
               // During the boot the text store knows the sha without a read.
               var stamp = st.mtimeMs + ':' + st.ctimeMs + ':' + st.size, seen = shas[f];
               if ( ! seen || seen.stamp !== stamp ) seen = shas[f] = { stamp: stamp, sha: repo.sha && repo.sha(f) || blob(f).sha };
-              return this.files[seen.sha] || this.files[seen.sha + own];
+              return this.files[seen.sha];
             }
             var hit = this.files[f];
             return hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size ? hit.value : undefined;
@@ -1824,8 +1781,8 @@ foam.CLASS({
           read: function(f) {
             return repo ? ( last || blob(f) ).buf.toString('utf8') : fs_.readFileSync(f, 'utf8');
           },
-          put: function(f, st, value, opt_whole) {
-            if ( repo ) this.files[last.sha + ( opt_whole ? '' : own )] = value;
+          put: function(f, st, value) {
+            if ( repo ) this.files[last.sha] = value;
             else this.files[f] = { mtimeMs: st.mtimeMs, size: st.size, value: value };
             this.dirty = true;
           },
@@ -1919,77 +1876,23 @@ foam.CLASS({
     },
 
     function findPomEntryLocation_(pomFile, entryName) {
-      // Find the line + column of the `name: 'entryName'` slot inside the
-      // pom.js. Cached per pom file. The lookup goes through FoamClassGrammar
-      // — same parser the LSP uses everywhere else — so we never re-invent
-      // POM tokenisation with regex.
+      // The line and column of the `name: 'entryName'` slot of a files: entry of
+      // the pom.js. Cached per pom file.
       if ( ! this.pomEntryLineCache_ ) this.pomEntryLineCache_ = {};
       var cache = this.pomEntryLineCache_[pomFile];
       if ( ! cache ) {
+        cache = this.pomEntryLineCache_[pomFile] = {};
         try {
           var text = require('fs').readFileSync(pomFile, 'utf8');
-          cache = this.collectPomNameAxiomPositions_(text);
-        } catch (e) {
-          cache = {};
-        }
-        this.pomEntryLineCache_[pomFile] = cache;
+          var lineOf = require('../lib/read/declarations').lines(text);
+          require('../lib/read/outline').pom(text).files.forEach(function(e) {
+            if ( ! e.name || cache[e.name.value] ) return;
+            var line = lineOf(e.name.start);
+            cache[e.name.value] = { line: line, character: e.name.start - text.lastIndexOf('\n', e.name.start) - 1 };
+          });
+        } catch ( e ) { require('./logError').logLspError('pom entry positions ' + pomFile, e); }
       }
       return cache[entryName] || null;
-    },
-
-    function collectPomNameAxiomPositions_(pomText) {
-      // Walk the pom.js as a stream of axiom positions emitted by
-      // FoamClassGrammar (the parser the rest of the LSP uses for hover /
-      // completion / diagnostics). The grammar's pomFileName rule wraps
-      // both quote styles in quotedAny() and emits a position-tagged msg
-      // so collectAxiomPositions returns the file-entry name spans.
-      var byName = Object.create(null);
-      try {
-        var grammar = this.getGrammar();
-        var map     = grammar.collectAxiomPositions(pomText);
-        var posMap  = map.pomFileName || {};
-        for ( var name in posMap ) {
-          var p = posMap[name];
-          if ( byName[name] !== undefined ) continue;
-          byName[name] = { line: p.line, character: p.col };
-        }
-      } catch (e) {
-        // Grammar failed (mid-edit pom). Leave cache empty rather than
-        // fall back — navigation just doesn't fire until the POM parses.
-      }
-      return byName;
-    },
-
-    function extractLIBMethodNames_(methodsArr) {
-      /** Names from foam.LIB methods — supports bare functions and {name, code} objects. */
-      if ( ! methodsArr || ! Array.isArray(methodsArr) ) return [];
-      var names = [];
-      for ( var i = 0 ; i < methodsArr.length ; i++ ) {
-        var m = methodsArr[i];
-        var name = '';
-        if ( typeof m === 'function' ) {
-          name = m.name || '';
-        } else if ( m && typeof m === 'object' ) {
-          name = m.name || (m.code && typeof m.code === 'function' ? m.code.name : '') || '';
-        }
-        if ( name ) names.push(name);
-      }
-      return names;
-    },
-
-    function extractLIBConstantNames_(constants) {
-      /** Names from foam.LIB constants — array of {name, ...} or plain object map. */
-      if ( ! constants ) return [];
-      if ( Array.isArray(constants) ) {
-        var names = [];
-        for ( var i = 0 ; i < constants.length ; i++ ) {
-          var c = constants[i];
-          if ( c && c.name ) names.push(c.name);
-        }
-        return names;
-      }
-      if ( typeof constants === 'object' ) return Object.keys(constants);
-      return [];
     },
 
     function walkSkippedProjects_(pom, path_, fs_, visited) {
@@ -2100,56 +2003,13 @@ foam.CLASS({
     },
 
     function getClassLine(classId) {
-      /** 0-based line of a class's foam.CLASS/ENUM/INTERFACE call, captured
-       *  from FileModelCache sourceLine_ at index-build time. 0 if unknown. */
+      /** 0-based line of a class's foam.CLASS/ENUM/INTERFACE call, from the
+       *  file index. 0 if unknown. */
       if ( ! this.fileIndex_ ) this.buildFileIndex();
       var entry = this.fileIndex_[classId];
       if ( entry ) return entry.line || 0;
       var found = this.declaredClass(classId);
       return found ? found.row.ln - 1 : 0;
-    },
-
-    function getFilePosMap_(filePath) {
-      /**
-       * filePath → grammar.collectAxiomPositions(content), cached per file.
-       * One grammar parse yields accurate positions for every axiom (property,
-       * method, value, classRef, ...). Reused by getSymbolPosition so resolving
-       * many members of one class costs a single parse.
-       *
-       * Cache entries carry the file's mtime: an entry is reused only while the
-       * file is unchanged on disk. invalidateSymbolIndex_ drops the cache on
-       * save/reindex, but the mtime guard also catches external edits (git
-       * checkout, other tools) that never trigger a reindex — important when an
-       * agent traces a repo changing underneath it.
-       */
-      if ( ! filePath ) return null;
-      if ( ! this.filePosCache_ ) this.filePosCache_ = {};
-
-      var fs_ = require('fs');
-      var mtime;
-      try { mtime = fs_.statSync(filePath).mtimeMs; }
-      catch ( e ) { return null; }
-
-      var entry = this.filePosCache_[filePath];
-      if ( entry && entry.mtimeMs === mtime ) return entry.posMap;
-
-      var map = null;
-      var failed = false;
-      try {
-        var content = fs_.readFileSync(filePath, 'utf8');
-        if ( content.length <= 2 * 1024 * 1024 ) {
-          map = this.getGrammar().collectAxiomPositions(content);
-        }
-      } catch ( e ) {
-        failed = true;
-        require('./logError').logLspError('grammar position parse ' + filePath, e);
-      }
-      // A failed parse is transient state, not a fact about the file: caching
-      // null against mtime would pin every member of this file to line 0
-      // until the next edit. Oversized files DO cache null — that skip is
-      // deliberate and permanent for the mtime.
-      if ( ! failed ) this.filePosCache_[filePath] = { mtimeMs: mtime, posMap: map };
-      return map;
     },
 
     function jobEnded_(job) {
@@ -2292,8 +2152,8 @@ foam.CLASS({
     function getSymbolPosition(classId, memberName, kind) {
       /**
        * { uri, line, character } for a class or one of its members. Member
-       * lines come from the grammar position map (single parse per file);
-       * the class line comes from getClassLine. Always returns a valid object
+       * lines come from the file's syntax tree (memberSightings_); the class
+       * line comes from getClassLine. Always returns a valid object
        * so handlers never special-case null — falls back to the class line.
        */
       var filePath = this.getFilePath(classId);
@@ -2303,11 +2163,8 @@ foam.CLASS({
       var character = 0;
 
       if ( memberName && filePath ) {
-        var rec = this.sightingFor_(
-          this.memberBucket_(this.getFilePosMap_(filePath), memberName, kind), filePath, classId);
-        if ( rec ) {
-          line = rec.line; character = rec.col || 0;
-        } else {
+        var rec = this.memberPosition(filePath, classId, memberName, kind);
+        if ( ! rec || rec.id !== classId ) {
           // Not in the class's own file. A member is just as often declared in
           // a refinement of the class, living in another file entirely —
           // User.twoFactorEnabled is declared in UserRefinements.js, not in
@@ -2316,17 +2173,19 @@ foam.CLASS({
           var refPos = this.refinementMemberPosition_(classId, memberName, kind);
           if ( refPos ) return refPos;
 
-          if ( kind === 6 ) {
+          var cls     = this.getClass(classId);
+          var definer = cls && ( kind === 6 || kind === 7 ) &&
+            this.findDefiner(cls, memberName, kind === 6 ? 'methods' : 'properties');
+          if ( kind === 6 && ! ( rec && ( rec.id || rec.refines ) === definer ) ) {
             // Method absent from the .js model — resolve to its Java impl.
             var jp = this.getJavaMemberPosition_(classId, memberName);
             if ( jp ) return jp;
           }
 
-          var cls     = this.getClass(classId);
-          var definer = cls && ( kind === 6 || kind === 7 ) &&
-            this.findDefiner(cls, memberName, kind === 6 ? 'methods' : 'properties');
           if ( definer && definer !== classId && this.getFilePath(definer) ) return this.getSymbolPosition(definer, memberName, kind);
         }
+        // At worst the same name in another class of the file.
+        if ( rec ) { line = rec.line; character = rec.col || 0; }
       }
       return { uri: uri, line: line, character: character };
     },
@@ -2369,44 +2228,59 @@ foam.CLASS({
       return null;
     },
 
-    function sightingFor_(rec, filePath, classId) {
+    function memberPosition(filePath, classId, memberName, kind) {
       /**
-       * A position record holds a file's first member of a name and `also` the
-       * later ones: the one inside `classId`'s own model, else the first.
+       * { line, col } where the file writes the member: in `classId`'s own model,
+       * else the first that does, else null. A file of several may repeat a name.
        */
-      if ( ! rec || ! rec.also ) return rec;
-      var models;
-      try {
-        models = this.fileModelSummary_(filePath, require('fs'));
-      } catch ( e ) {
-        require('./logError').logLspError('sightingFor_ ' + filePath, e);
-        return rec;
-      }
-      for ( var i = 0 ; i < models.length ; i++ ) {
-        var m = models[i];
-        if ( m.refines || ( m.package ? m.package + '.' : '' ) + m.name !== classId ) continue;
-        var end = i + 1 < models.length ? models[i + 1].sourceLine_ : Infinity;
-        return [ rec ].concat(rec.also).find(function(r) {
-          return r.line >= m.sourceLine_ && r.line < end;
-        }) || rec;
-      }
-      return rec;
+      var seen = this.memberSightings_(filePath, memberName, kind);
+      return seen.find(function(r) { return r.id === classId; }) || seen[0] || null;
     },
 
-    function memberBucket_(posMap, memberName, kind) {
+    function memberSightings_(filePath, memberName, kind) {
       /**
-       * The position-map record for a member, or null. Bucket by LSP symbol
-       * kind: 7=Property, 6=Method, 22=EnumMember, 24=Action/Listener — 24 is
-       * not msg-tagged by the grammar, so it reads the method bucket.
+       * Where a file writes the member, one row per model that does: { id, refines,
+       * line, col }. Kinds are LSP's (7=Property, 6=Method, 22=EnumMember,
+       * 24=Action or Listener) and 'messages'. Cached on the file's mtime, so an edit made outside
+       * the editor is seen.
        */
-      if ( ! posMap ) return null;
-      var bucket =
-        kind === 7  ? posMap.property :
-        kind === 22 ? posMap.value    :
-        posMap.method;
-      var rec = bucket && bucket[memberName];
-      if ( ! rec && kind === 24 && posMap.method ) rec = posMap.method[memberName];
-      return rec || null;
+      var fs_ = require('fs'), mtime;
+      try { mtime = fs_.statSync(filePath).mtimeMs; }
+      catch ( e ) { return []; }
+      if ( ! this.memberCache_ ) this.memberCache_ = {};
+      var entry = this.memberCache_[filePath];
+      if ( ! entry || entry.mtimeMs !== mtime ) {
+        try {
+          var text = fs_.readFileSync(filePath, 'utf8');
+          var outline = require('../lib/read/outline'), lineOf = require('../lib/read/declarations').lines(text);
+          var cache = foam.parse.lsp.FileModelCache.create();
+          entry = this.memberCache_[filePath] = { mtimeMs: mtime, models: cache.parseFileModels(text).map(function(m) {
+            var members = {};
+            [ 'properties', 'methods', 'values', 'actions', 'listeners', 'messages' ].forEach(function(key) {
+              members[key] = outline.members(m, key).map(function(e) {
+                return { name: e.name, line: lineOf(e.nameStart), col: e.nameStart - text.lastIndexOf('\n', e.nameStart) - 1 };
+              });
+            });
+            return { id: m.refines ? null : cache.getClassId(m), refines: m.refines, line: m.sourceLine_, members: members };
+          }) };
+        } catch ( e ) {
+          require('./logError').logLspError('member positions ' + filePath, e);
+          return [];
+        }
+      }
+      var keys = kind === 'messages' ? [ 'messages' ] : kind === 7 ? [ 'properties' ] : kind === 22 ? [ 'values' ] :
+        kind === 24 ? [ 'actions', 'listeners', 'methods' ] : [ 'methods', 'listeners' ];
+      var out = [];
+      entry.models.forEach(function(m) {
+        for ( var i = 0 ; i < keys.length ; i++ ) {
+          var hit = m.members[keys[i]].find(function(e) { return e.name === memberName; });
+          if ( hit ) {
+            out.push({ id: m.id, refines: m.refines, modelLine: m.line, line: hit.line, col: hit.col });
+            return;
+          }
+        }
+      });
+      return out;
     },
 
     function dropRefinementsFrom_(filePath) {
@@ -2447,7 +2321,7 @@ foam.CLASS({
     },
 
     function relationshipFiles(id) {
-      /** The files that may declare the relationship: its id adds the forward name to the name an eval gives it. */
+      /** The files that may declare the relationship of this id: what is read from a file can lack the forward name. */
       var files = this.relationshipFiles_ || {};
       return Object.keys(files).filter(function(f) {
         return files[f].some(function(own) { return own === id || id.indexOf(own.replace(/Relationship$/, '')) === 0; });
@@ -2458,15 +2332,9 @@ foam.CLASS({
       /**
        * { uri, line, character } of a member declared in a REFINEMENT of
        * `classId`, or null. Refinements are indexed by target at file-index
-       * build time; each carries the line range of its own model.
-       *
-       * The range matters. A position map covers a whole file, and a
-       * refinement usually shares its file with the class that motivated it —
-       * ActionView.js holds both `ActionEnumRefinement` (refining
-       * foam.lang.Action) and `ActionView` itself, and both declare
-       * `buttonStyle`. Without the range check the first name-match in the
-       * file wins, which is how you get an answer that is in the right file
-       * and on the wrong line.
+       * build time; each carries the line of its own model, which tells it from
+       * the class that shares its file (ActionView.js declares `buttonStyle` both
+       * in ActionView and in its refinement of foam.lang.Action).
        */
       if ( ! this.fileIndex_ ) this.buildFileIndex();
       var refs = this.refinementIndex_ && this.refinementIndex_[classId];
@@ -2474,17 +2342,8 @@ foam.CLASS({
 
       for ( var i = 0 ; i < refs.length ; i++ ) {
         var r   = refs[i];
-        var rec = this.memberBucket_(this.getFilePosMap_(r.path), memberName, kind);
-        if ( ! rec ) continue;
-        // A name declared once per refinement in the same file yields one
-        // record plus its `also` siblings; only one of them is in this
-        // refinement's range.
-        var sightings = rec.also ? [ rec ].concat(rec.also) : [ rec ];
-        for ( var s = 0 ; s < sightings.length ; s++ ) {
-          var sr = sightings[s];
-          if ( sr.line < r.line || sr.line >= r.endLine ) continue;
-          return { uri: 'file://' + r.path, line: sr.line, character: sr.col || 0 };
-        }
+        var rec = this.memberSightings_(r.path, memberName, kind).find(function(s) { return s.modelLine === r.line; });
+        if ( rec ) return { uri: 'file://' + r.path, line: rec.line, character: rec.col };
       }
       return null;
     },
@@ -2681,7 +2540,7 @@ foam.CLASS({
        * 2. Properties from implements: interfaces (e.g., CreatedByAware)
        * 3. Properties from the refines: target class
        *
-       * fileText: the raw file text — used via eval-intercept to read the
+       * fileText: the raw file text, whose syntax tree gives the
        * model's own implements and refines arrays directly. Falls back to
        * runtime-only when fileText isn't provided.
        */
@@ -3043,6 +2902,66 @@ foam.CLASS({
         if ( humps[i] === Q[j] ) j++;
       }
       return j === Q.length;
+    },
+
+    function runModels_(text) {
+      /**
+       * The objects a file passes to its foam.X calls, for reregisterFiles: registering
+       * a class needs its real functions, which only running the file gives. Each call is
+       * run alone when the file has a syntax error. What a script reaches for outside FOAM
+       * gets a stand-in that does nothing, so a `process.exit` in a test runner does not
+       * stop the server.
+       */
+      var models = [];
+      var capture = function(type) {
+        return function(m) {
+          if ( ! m || type === 'SCRIPT' || type === 'POM' || ( type === 'LIB' && ! m.name ) ) return;
+          m.type_ = type;
+          if ( type === 'RELATIONSHIP' && ! m.name && m.sourceModel ) {
+            var s = m.sourceModel, t = m.targetModel || '';
+            m.package = m.package || s.substring(0, s.lastIndexOf('.'));
+            m.name = s.split('.').pop() + t.split('.').pop() + 'Relationship';
+          }
+          if ( type === 'RELATIONSHIP' ) m.class = m.class || 'foam.dao.Relationship';
+          models.push(m);
+        };
+      };
+      var foamProxy = new Proxy(Object.create(foam), {
+        get: function(target, prop) {
+          if ( typeof prop === 'string' && /^[A-Z][A-Z0-9_]*$/.test(prop) ) return capture(prop);
+          // Model.js reads foam.boot.buildClass, and FOAM deletes foam.boot once it has booted.
+          if ( prop === 'boot' && ! target.boot ) return { buildClass: { name: 'buildClass' } };
+          return target[prop];
+        }
+      });
+      var context = {
+        foam: foamProxy,
+        process: {
+          argv: [], env: {}, platform: process.platform, version: process.version, versions: process.versions,
+          exit: function() {}, on: function() {}, once: function() {}, cwd: function() { return process.cwd(); },
+          nextTick: function() {}, stdout: { write: function() {} }, stderr: { write: function() {} }
+        },
+        require: undefined, module: undefined, exports: undefined,
+        setTimeout: function() {}, setInterval: function() {}, setImmediate: function() {}
+      };
+      var run = function(code) { with ( context ) { eval(code); } };
+      try { run(text); }
+      catch ( e ) {
+        // A reader must not take a class missing from them as removed.
+        models.partial = true;
+        // A syntax error stops all of it; a later error leaves what ran before.
+        if ( e instanceof SyntaxError && ! models.length ) {
+          var tree = require('../lib/read/tree').parse(text).tree;
+          require('../lib/read/declarations').calls(tree).forEach(function(c) {
+            try { run(text.slice(c.node.start, c.node.end)); }
+            catch ( e2 ) { require('./logError').logLspError('reindex: a block of a broken file', e2); }
+          });
+        }
+      }
+      // The functions run later and look names up here: emptied, they find the real foam,
+      // require and timers.
+      Object.keys(context).forEach(function(k) { delete context[k]; });
+      return models;
     },
 
     function reregisterModels(models, filePath) {
@@ -3466,7 +3385,7 @@ foam.CLASS({
       /** The class (not a refinement) this file declares under id, read from its text. */
       var found;
       try {
-        foam.parse.lsp.FileModelCache.create().parseFileModels(require('fs').readFileSync(filePath, 'utf8')).forEach(function(m) {
+        this.runModels_(require('fs').readFileSync(filePath, 'utf8')).forEach(function(m) {
           if ( m.refines || ( m.package ? m.package + '.' : '' ) + m.name !== id ) return;
           m.id     = id;
           m.source = filePath;
@@ -3495,7 +3414,7 @@ foam.CLASS({
       }
       for ( var p in unread ) {
         try {
-          foam.parse.lsp.FileModelCache.create().parseFileModels(fs_.readFileSync(p, 'utf8')).forEach(function(m) {
+          this.runModels_(fs_.readFileSync(p, 'utf8')).forEach(function(m) {
             if ( ! m.refines || ! unread[p][m.refines] || ! m.name ) return;
             var id = ( m.package ? m.package + '.' : '' ) + m.name;
             if ( ! latest[id] ) return;
@@ -3660,7 +3579,7 @@ foam.CLASS({
         if ( e.code !== 'ENOENT' ) throw e;
         return { models: [], filePath: p };
       }
-      var models = foam.parse.lsp.FileModelCache.create().parseFileModels(text);
+      var models = this.runModels_(text);
       // A renamed class is known by its old id only.
       var loaded = added || ids.some(function(id) { return self.latestModel_(id); }) || models.some(function(m) {
         var id = m.name && ( m.package ? m.package + '.' : '' ) + m.name;
@@ -3756,15 +3675,6 @@ foam.CLASS({
       this.services_           = null;
       this.jrlUsageIndex_      = null;
       this.javaOnlyRefIndex_   = null;
-      // filePosCache_ is deliberately NOT dropped here: collectAxiomPositions
-      // output is a pure function of file text, and each entry carries the
-      // file's mtime, so the guard in getFilePosMap_ re-parses only files that
-      // actually changed. Dropping it would force a full-workspace reparse on
-      // the next symbol query after every save.
-      // FoamClassGrammar bakes class ids into its parser at build time —
-      // adding or removing a class invalidates the alt() list, so drop the
-      // cached instance too.
-      this.grammar_          = null;
     },
 
     function reindexPath(filePath, kind) {

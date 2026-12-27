@@ -287,12 +287,13 @@ foam.CLASS({
             var filePath = this.index.getFilePath(classId);
             if ( filePath ) return this.buildLocation(filePath, classId);
           }
-          // Fall back to opening the .js file even without a registered class.
+          // A file whose class names only its code can tell opens at its first foam call.
           var path_    = require('path');
           var jsPath   = path_.resolve(path_.dirname(pomPath), m[2] + '.js');
           var fs_      = require('fs');
           if ( fs_.existsSync(jsPath) ) {
-            return { uri: 'file://' + jsPath, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } } };
+            var row = this.index.fileModelSummary_(jsPath, fs_)[0], at = { line: row && row.sourceLine_ || 0, character: 0 };
+            return { uri: 'file://' + jsPath, range: { start: at, end: at } };
           }
           return null;
         }
@@ -419,25 +420,9 @@ foam.CLASS({
     },
 
     function buildLocationAtMethod(filePath, classId, methodName) {
-      /**
-       * Jump to a method definition within the correct class in the file.
-       * Pure grammar-based: relies on `kind: 'method'` positions emitted
-       * by `methodNameValue` in FoamClassGrammar.
-       *
-       * A miss means the grammar didn't emit a method
-       * position — a grammar bug to fix in FoamClassGrammar.js, not
-       * something to paper over with a regex here.
-       */
-      try {
-        var fs_ = require('fs');
-        var content = fs_.readFileSync(filePath, 'utf8');
-
-        var map = this.grammar_().collectAxiomPositions(content);
-        var hit = this.index.sightingFor_(
-          map && map.method && map.method[methodName], filePath, classId);
-        if ( hit ) return this.buildMethodPosLocation_(filePath, hit, methodName);
-      } catch ( e ) {}
-      return this.buildLocation(filePath, classId);
+      /** Jump to a method definition within the correct class in the file. */
+      var hit = this.index.memberPosition(filePath, classId, methodName, 6);
+      return hit ? this.buildMethodPosLocation_(filePath, hit, methodName) : this.buildLocation(filePath, classId);
     },
 
     function buildMethodPosLocation_(filePath, pos, methodName) {
@@ -451,68 +436,30 @@ foam.CLASS({
     },
 
     function buildLocationAtMessage_(filePath, msgName, classId) {
-      /**
-       * Jump to the `{ name: 'msgName', … }` entry inside messages:[…].
-       * Grammar-only: FoamClassGrammar emits a `{kind: 'message'}` msg on
-       * every parsed message name. If the grammar can't see a message
-       * (rare; file earlier in the body breaks parse), we return a
-       * file-top location so the user still lands in the right file and
-       * we learn the grammar needs more recovery rules — not a regex
-       * fallback that hides the breakage.
-       */
-      try {
-        var fs_ = require('fs');
-        var content = fs_.readFileSync(filePath, 'utf8');
-        var pos = this.index.sightingFor_(
-          this.grammar_().findAxiomPosition(content, 'message', msgName), filePath, classId);
-        if ( pos ) {
-          return {
-            uri: 'file://' + filePath,
-            range: {
-              start: { line: pos.line, character: pos.col },
-              end:   { line: pos.line, character: pos.col + msgName.length }
-            }
-          };
+      /** Jump to the `{ name: 'msgName', ... }` entry of messages:, else to the file. */
+      var pos = this.index.memberPosition(filePath, classId, msgName, 'messages');
+      if ( ! pos ) return this.buildLocation(filePath);
+      return {
+        uri: 'file://' + filePath,
+        range: {
+          start: { line: pos.line, character: pos.col },
+          end:   { line: pos.line, character: pos.col + msgName.length }
         }
-      } catch ( e ) {}
-      return this.buildLocation(filePath);
-    },
-
-    function grammar_() {
-      /** Lazy grammar reused for axiom-position lookups on arbitrary files. */
-      if ( ! this.grammarInstance_ ) {
-        this.grammarInstance_ = foam.parse.lsp.FoamClassGrammar.create({ index: this.index });
-      }
-      return this.grammarInstance_;
+      };
     },
 
     function buildLocationAtProperty(filePath, propName, opt_classId) {
-      /**
-       * Jump to a property definition within a file. Uses the grammar's
-       * axiom-position index (`kind: 'property'` emitted by `propertyNameValue`
-       * in FoamClassGrammar) so the lookup respects multi-class files and
-       * matches how messages are located.
-       *
-       * Pure grammar-based: trusts `propertyNameValue` in
-       * FoamClassGrammar.js to emit position info for every property
-       * declaration. If a property isn't being found, the grammar rule
-       * needs a missing case — fix it there, not with a regex here.
-       */
-      try {
-        var fs_ = require('fs');
-        var content = fs_.readFileSync(filePath, 'utf8');
-        var pos = this.index.sightingFor_(
-          this.grammar_().findAxiomPosition(content, 'property', propName), filePath, opt_classId);
-        if ( pos ) {
-          return {
-            uri: 'file://' + filePath,
-            range: {
-              start: { line: pos.line, character: pos.col },
-              end:   { line: pos.line, character: pos.col + propName.length }
-            }
-          };
-        }
-      } catch ( e ) {}
+      /** Jump to a property definition within a file. */
+      var pos = this.index.memberPosition(filePath, opt_classId, propName, 7);
+      if ( pos ) {
+        return {
+          uri: 'file://' + filePath,
+          range: {
+            start: { line: pos.line, character: pos.col },
+            end:   { line: pos.line, character: pos.col + propName.length }
+          }
+        };
+      }
       // The class's own file may not declare the property at all — a
       // refinement in another file can, and the index knows where those are.
       // Without this, User.twoFactorEnabled navigated to User.js line 0 while

@@ -54,9 +54,8 @@ editors/vscode/                    src/
 
   extension.ts ──stdio──►  server.js (JSON-RPC main loop)
   FoamTreeProvider.ts                │
-  FoamAnalysisRunner.ts              ├── FileModelCache.js (eval-intercept model extraction)
+  FoamAnalysisRunner.ts              ├── FileModelCache.js (models of a file, from its tree)
                                      ├── FoamIndex.js (class registry queries)
-                                     ├── FoamClassGrammar.js (FOAM grammar parser)
                                      ├── CursorAnalyzer.js (shared text utilities)
                                      └── handlers/
                                          ├── CompletionHandler.js
@@ -75,17 +74,17 @@ editors/vscode/                    src/
 1. `lsp-start.js` redirects console.log to stderr, sets buildlib globals
 2. `pmake` loads FOAM runtime via `foam_node.js`, walks all POMs, loads all models
 3. `LSPMaker.js` runs after POM traversal — builds file index, starts server
-4. `server.js` creates FoamIndex, FileModelCache, grammar, handlers — listens on stdio for JSON-RPC
+4. `server.js` creates FoamIndex, FileModelCache, handlers — listens on stdio for JSON-RPC
 
 ### Key Components
 
 #### FileModelCache (`src/FileModelCache.js`)
-Eval-intercept cache that captures FOAM model objects directly. Same pattern as `ModelFileDAO.js` — executes file text with overridden `foam.CLASS/ENUM/INTERFACE` to capture the raw JS objects passed to each call. This gives handlers direct access to all model fields (`extends`, `requires`, `properties`, `javaImports`, etc.) without any regex parsing.
+The questions handlers ask about a file's models, answered from the syntax tree (`lib/read/models.js`), half-typed files included. No file code runs.
 
-- **`getModels(uri, text)`**: returns cached array of model objects, or parses fresh
-- **`getModelAt(uri, text, line)`**: returns the model at a given line number
-- **`parseFileModels(text)`**: eval-intercept extraction, with bracket-matching fallback for SyntaxError
-- **Caching**: per-URI, invalidated on file change
+- **`getModels(uri, text)`** / **`parseFileModels(text)`**: the models, with fields written as literals (`extends`, `requires`, `properties`, `javaImports`, etc.)
+- **`getModelAt(uri, text, line)`**: the model at a line
+- **`buildRequiresMap(model)`**, **`resolveShortName(uri, text, name, opt_line)`**: short names to class ids
+
 
 #### FoamIndex (`src/FoamIndex.js`)
 The query layer over the FOAM runtime. All handlers go through FoamIndex, never touch `foam.*` directly.
@@ -96,40 +95,21 @@ The query layer over the FOAM runtime. All handlers go through FoamIndex, never 
 - **Java mappings**: `getJavaImportMappings()`, `getPropertyJavaType()`
 - **Documentation**: `getClassDoc()`, `getPropertyDoc()`
 
-#### FoamClassGrammar (`src/FoamClassGrammar.js`)
-FOAM grammar that parses entire `.js` files using a skip-and-match pattern, for the positions of names, values and spans. Its `sug()` suggestions are for `pom.js` only.
-
-```
-START = repeat(alt(foamCall, ignoredContent))
-foamCall = foam.CLASS/ENUM/INTERFACE + classBody
-ignoredContent = anyChar()  // skip one character, try again
-```
-
-Dynamic parsers built from FOAM registry: property type names (subclasses of `foam.lang.Property`) and class ids.
-
 #### CursorAnalyzer (`src/CursorAnalyzer.js`)
-Shared text/position utilities used by handlers. Provides fallback regex parsing for incomplete files where eval fails.
+Shared text/position utilities used by handlers.
 
-9 methods: `offsetToPosition`, `positionToOffset`, `getDottedWordAtPosition`, `getSegmentAtPosition`, `resolveClassId`, `parseRequires`, `parseImports`, `resolveShortName`, `getMethodSignature`
+Methods: `offsetToPosition`, `positionToOffset`, `getDottedWordAtPosition`, `getSegmentAtPosition`, `getMethodSignature`
+
 
 ## Data Flow
 
 ```
-File text ──► FileModelCache.parseFileModels()
+File text ──► lib/read (acorn, acorn-loose when it does not parse)
                   │
-                  ├── eval with overridden foam.CLASS ──► model objects
-                  │     (captures: package, name, extends, requires,
-                  │      implements, properties, methods, javaImports, ...)
+                  ├── declarations.calls ──► models ──► FileModelCache ──► handlers
+                  │     (package, name, extends, requires, properties, methods, ...)
                   │
-                  └── SyntaxError fallback ──► bracket-matching + individual eval
-                  │
-                  ▼
-              model objects ──► handlers read fields directly
-                  │
-                  ├── HoverHandler: model.package + model.name → classId → FoamIndex
-                  ├── MemberCompletionHandler: model.requires, model.imports
-                  ├── SymbolHandler: model.properties, model.methods → document outline
-                  └── InlayHintHandler: model.properties, model.extends → inline notes
+                  └── outline ──► where members, strings, css, comments and pom entries are written
 ```
 
 ## Features
@@ -524,8 +504,7 @@ cd <foam3 or app root> && node <FOAM-LSP>/test/run.js
 
 123 tests covering:
 - FoamIndex queries (class discovery, property types, file index)
-- Grammar parsing (5 real FOAM files)
-- FileModelCache (single/multi-class, enums, refines, implements, broken files, caching)
+- FileModelCache (single/multi-class, enums, refines, implements, broken files)
 - Completion (property types, class names, partial values, this., .create({}))
 - Hover (class, property type, short names, create, methods)
 - Diagnostics (valid/invalid classes, property types, constants)
@@ -560,9 +539,8 @@ FOAM-LSP/
 ├── lib/resolveFoam.js             # Finds the project's foam3
 ├── src/
 │   ├── pom.js
-│   ├── FileModelCache.js          # Eval-intercept model extraction
+│   ├── FileModelCache.js          # Models of a file, from its tree
 │   ├── FoamIndex.js               # Class registry queries
-│   ├── FoamClassGrammar.js        # FOAM grammar parser
 │   ├── CursorAnalyzer.js          # Shared text utilities
 │   ├── server.js                  # JSON-RPC main loop (500+ lines)
 │   ├── lintChecks.js              # foam-lint check names (one list for every surface)
@@ -583,7 +561,6 @@ FOAM-LSP/
 │       ├── pom.js
 │       ├── tests.jrl
 │       ├── FoamIndexTest.js
-│       ├── FoamClassGrammarTest.js
 │       ├── HandlersTest.js
 │       ├── JavaBlockValidatorTest.js
 │       └── LSPIntegrationTest.js
@@ -615,7 +592,7 @@ FOAM-LSP/
 
 ## Known Limitations
 
-1. **Incomplete files**: When user is mid-edit with syntax errors, eval-intercept falls back to regex for requires/imports
+1. **Incomplete files**: a half-typed file is read by acorn-loose, so what it cannot recover is missing until the syntax is whole
 2. **Java-only properties**: Properties added by Java code generation (not in JS model) can't be validated
 3. **Flag toggle**: Changing flags shows a message but requires LSP restart to take effect
 4. **Refinement properties**: Some properties added by refinements after class boot may not be visible

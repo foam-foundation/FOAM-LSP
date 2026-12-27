@@ -131,9 +131,7 @@ test(!! hierLenses[0] && hierLenses[0].command.title === '2 subclasses',
   'title is the literal, known subclass count (HierSubA + HierSubB) — no reference count');
 test(!! hierLenses[0] && hierLenses[0].command.command === 'foam.lens.info',
   'hierarchy lens is informational by design — anchored on the advertised no-op command foam.lens.info, never an empty command id (Neovim executes whatever command field is present)');
-// HIER_SRC's single foam.CLASS() call is the first (and only) call in the
-// text, so FileModelCache.findCallLine always resolves it to line 0 — see
-// FileModelCache.js:315 ("For single-class files sourceLine_ is always 0").
+// HIER_SRC writes its one foam.CLASS() on the first line.
 test(!! hierLenses[0] && hierLenses[0].range.start.line === 0 && hierLenses[0].range.end.line === 0,
   'range anchored at the class\'s own foam.CLASS() line (exact line, model.sourceLine_)');
 

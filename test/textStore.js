@@ -330,7 +330,7 @@ function serverRows(file) {
   var index = foam.parse.lsp.FoamIndex.create();
   var rows  = index.fileModelSummary_(file, fs);
   index.saveDiskCaches_();
-  return { index: index, evals: index.fileModelEvals_ || 0, names: rows.map(function(r) { return r.name; }).join() };
+  return { index: index, reads: index.fileModelReads_ || 0, names: rows.map(function(r) { return r.name; }).join() };
 }
 
 function sharedModels() {
@@ -349,10 +349,10 @@ function sharedModels() {
     var model = function(n) { return "foam.CLASS({ package: 'm', name: '" + n + "' });\n"; };
     write(one, 'M.js', model('One')); write(two, 'sub/M.js', model('One')); write(one, 'N.js', model('Nnn'));
     var first = serverRows(a), second = elsewhere(b);
-    test(first.evals === 1 && second.evals === 0 && second.names === 'One', 'the same text in another worktree is not parsed again');
+    test(first.reads === 1 && second.reads === 0 && second.names === 'One', 'the same text in another worktree is not parsed again');
     sneak(b, model('Two'));
     var edited = serverRows(b);
-    test(edited.evals === 1 && edited.names === 'Two', 'an edit with the same size and mtime is');
+    test(edited.reads === 1 && edited.names === 'Two', 'an edit with the same size and mtime is');
     var files = function() { return fs.readdirSync(cache).filter(function(n) { return n.startsWith('models-'); }); };
     test(files().length === 1 && ( fs.statSync(path.join(cache, files()[0])).mode & 0o777 ) === 0o600, 'one file for the repository, readable by its owner only');
 
@@ -362,9 +362,9 @@ function sharedModels() {
     live.fileModelSummary_(b, fs);
     var still = live.fileChanges_;
     write(two, 'sub/M.js', model('One') + '\n'); live.fileModelSummary_(b, fs);
-    var evals = live.fileModelEvals_;
+    var evals = live.fileModelReads_;
     write(two, 'sub/M.js', model('Two')); live.fileModelSummary_(b, fs);
-    test(still === changes && live.fileChanges_ === changes + 2 && live.fileModelEvals_ === evals, 'an edit undone counts as a change, though its rows come from the cache');
+    test(still === changes && live.fileChanges_ === changes + 2 && live.fileModelReads_ === evals, 'an edit undone counts as a change, though its rows come from the cache');
 
     // A whole-second time, which utimes puts back exactly.
     fs.utimesSync(b, 1700000000, 1700000000); live.fileModelSummary_(b, fs);
@@ -375,16 +375,9 @@ function sharedModels() {
     test(reads === 0 && live.fileModelSummary_(b, fs)[0].name === 'Six', 'a running server reads a file again only when it was touched, its mtime put back or not');
     sneak(b, model('Two'));
 
-    var half = path.join(one, 'H.js');
-    write(one, 'H.js', model('H1') + 'foam.lspTestHelper_();\n' + model('H2'));
-    var early = serverRows(half), again = serverRows(half), full;
-    foam.lspTestHelper_ = function() {};
-    try { full = elsewhere(half); } finally { delete foam.lspTestHelper_; }
-    test(early.names === 'H1' && again.evals === 0 && full.names === 'H1,H2', 'the rows of an eval that stopped early are not another worktree\'s');
-
     globalThis.__foamLSPRepo__.sha = function(f) { return f === c ? manifest.blobSha(Buffer.from(model('One'))) : null; };
     var told = serverRows(c), untold = serverRows(a);
-    test(told.names === 'One' && told.evals === 0 && untold.names === 'One', 'a sha the text store is sure of saves reading the file');
+    test(told.names === 'One' && told.reads === 0 && untold.names === 'One', 'a sha the text store is sure of saves reading the file');
     globalThis.__foamLSPRepo__.sha = function(f) { return f === c ? manifest.blobSha(fs.readFileSync(c)) : null; };
     live.fileModelSummary_(a, fs);
     test(live.fileModelSummary_(c, fs)[0].name === 'Nnn', '... and a sha with no rows yet has the file itself parsed, not the one before it');
@@ -395,7 +388,7 @@ function sharedModels() {
     write(one, 'X.js', model('Xx')); write(one, 'Y.js', model('Yy'));
     x.fileModelSummary_(path.join(one, 'X.js'), fs); y.fileModelSummary_(path.join(one, 'Y.js'), fs);
     x.saveDiskCaches_(); y.saveDiskCaches_();
-    test(serverRows(path.join(one, 'X.js')).evals === 0 && serverRows(path.join(one, 'Y.js')).evals === 0, 'two servers writing keep each other\'s rows');
+    test(serverRows(path.join(one, 'X.js')).reads === 0 && serverRows(path.join(one, 'Y.js')).reads === 0, 'two servers writing keep each other\'s rows');
 
     var merged = foam.parse.lsp.FoamIndex.create(), worker = {};
     var bytes = Buffer.from(model('Worker'));
@@ -403,13 +396,13 @@ function sharedModels() {
     merged.diskCache_('file-models').merge(worker); merged.saveDiskCaches_();
     write(one, 'W.js', String(bytes));
     var w = serverRows(path.join(one, 'W.js'));
-    test(w.evals === 0 && w.names === 'Worker', 'a harvest worker\'s row is kept under the sha it parsed');
+    test(w.reads === 0 && w.names === 'Worker', 'a harvest worker\'s row is kept under the sha it parsed');
 
     var file = path.join(cache, files()[0]), whole = fs.readFileSync(file);
     fs.writeFileSync(file, whole.subarray(0, whole.length - 20));
     var errors = console.error; console.error = function() {};
     var cut; try { cut = serverRows(a); } finally { console.error = errors; }
-    test(cut.evals === 1 && cut.names === 'One', 'a cut-off file is read as empty');
+    test(cut.reads === 1 && cut.names === 'One', 'a cut-off file is read as empty');
 
     serverRows(c);
     var facts = path.join(cache, 'facts-x-' + require('crypto').createHash('sha1').update(globalThis.__foamLSPRepo__.id).digest('hex').slice(0, 12) + '.jsonl');
@@ -420,7 +413,7 @@ function sharedModels() {
     fs.writeFileSync(old, '{"key":"","files":{"x":[]}}'); fs.utimesSync(old, new Date(0), new Date(0));
     factStore.prune(facts, new Set([ manifest.blobSha(fs.readFileSync(a)) + ':js' ]));
     test(! fs.existsSync(old) && Math.abs(fs.statSync(used).mtimeMs - week) < 1000, 'prune drops the cache of another version unused for a week, and a cut is not a use');
-    test(serverRows(a).evals === 0 && serverRows(c).evals === 1, 'prune drops the rows of texts no worktree holds');
+    test(serverRows(a).reads === 0 && serverRows(c).reads === 1, 'prune drops the rows of texts no worktree holds');
 
     delete globalThis.__foamLSPRepo__;
     // A whole-second time, which utimes puts back exactly.

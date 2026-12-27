@@ -11,13 +11,6 @@ foam.CLASS({
   documentation: 'Shared text analysis utilities for LSP handlers.',
 
   methods: [
-    function classIdOf(model) {
-      /** Mirror of FileModelCache.getClassId — for use where cache isn't injected. */
-      if ( ! model ) return null;
-      if ( model.refines ) return model.refines;
-      return model.package ? model.package + '.' + model.name : model.name;
-    },
-
     function offsetToPosition(text, offset) {
       /** Convert a character offset to { line, character } position. */
       var line = 0;
@@ -164,68 +157,6 @@ foam.CLASS({
       while ( end < line.length && /[a-zA-Z0-9_$]/.test(line[end]) ) end++;
 
       return line.substring(start, end);
-    },
-
-    // -----------------------------------------------------------------
-    // The four methods below (resolveClassId / parseRequires / parseImports
-    // / resolveShortName) are MID-EDIT FALLBACKS only.
-    //
-    // The handlers prefer the cache-based path (cache.getClassIdAt,
-    // cache.resolveRequiresMap, cache.resolveShortName) which reads from
-    // the eval-intercepted model. When the file fails to eval (mid-edit
-    // SyntaxError, broken function bodies), the model is unavailable and
-    // these regex helpers parse axiom values directly from text so
-    // completion / hover / definition don't go dark while the user types.
-    //
-    // The eventual replacement is a grammar-driven model-field
-    // extractor — FoamClassGrammar already parses axiom positions, so
-    // the extractor can read values without `eval`. Once that lands,
-    // these methods are deletable. Until then, treat them as a single
-    // tactical surface — do NOT add new regex parsers of FOAM model
-    // structure elsewhere in the LSP.
-    // -----------------------------------------------------------------
-
-    function resolveClassId(text) {
-      /** FALLBACK: extract `package.name` directly from text when no model is available. */
-      var pkgMatch  = text.match(/package\s*:\s*['"]([^'"]+)['"]/);
-      var nameMatch = text.match(/name\s*:\s*['"]([^'"]+)['"]/);
-      if ( ! nameMatch ) return null;
-      return pkgMatch ? pkgMatch[1] + '.' + nameMatch[1] : nameMatch[1];
-    },
-
-    function parseRequires(text) {
-      /** FALLBACK: parse the requires: array via regex when no model is available. */
-      // No prototype: a name from source may be `toString`.
-      var map = Object.create(null);
-      var requiresMatch = text.match(/requires\s*:\s*\[([\s\S]*?)\]/);
-      if ( ! requiresMatch ) return map;
-      var regex = /['"]([a-zA-Z][\w.]+\.(\w+))(?:\s+as\s+(\w+))?['"]/g;
-      var m;
-      while ( ( m = regex.exec(requiresMatch[1]) ) !== null ) {
-        var fullId    = m[1];
-        var shortName = m[3] || m[2];
-        map[shortName] = fullId;
-      }
-      return map;
-    },
-
-    function parseImports(text) {
-      /** FALLBACK: parse the imports: array via regex when no model is available. */
-      var names = [];
-      var importsMatch = text.match(/imports\s*:\s*\[([\s\S]*?)\]/);
-      if ( ! importsMatch ) return names;
-      var regex = /['"]((?:[\w.]+\s+)?\w[\w?]*(?:\s+as\s+\w+)?)['"]/g;
-      var m;
-      while ( ( m = regex.exec(importsMatch[1]) ) !== null ) {
-        names.push(require('../lib/importEntry')(m[1]).name);
-      }
-      return names;
-    },
-
-    function resolveShortName(text, name) {
-      /** FALLBACK: short-name → full-id via the regex requires-parse. */
-      var map = this.parseRequires(text);
-      return map[name] || null;
     },
 
     function getMethodSignature(method) {

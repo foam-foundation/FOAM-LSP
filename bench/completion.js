@@ -63,7 +63,7 @@ function answers(root, checkout, corpus, positions, out, per) {
   const typeTracker = lsp.TypeTracker && lsp.TypeTracker.create({ cache: cache });
   const shared = { index: index, cache: cache, fileClassifier: classifier, resolver: resolver, typeTracker: typeTracker };
   const member = handlers.MemberCompletionHandler.create(shared);
-  const completion = handlers.CompletionHandler.create(Object.assign({ grammar: index.getGrammar() }, shared));
+  const completion = handlers.CompletionHandler.create(shared);
   const tokens = handlers.SemanticTokenHandler.create(shared);
 
   // The classes a list is taken from: whose members the request read.
@@ -78,7 +78,7 @@ function answers(root, checkout, corpus, positions, out, per) {
   const java = resolver.javaBinder, javaListed = java && java.membersOf;
   if ( javaListed ) java.membersOf = function(type) { if ( type && type.id ) asked.push(type.id); return javaListed.apply(this, arguments); };
 
-  // As server.js: members first, else the grammar's completion.
+  // As server.js: members first, else CompletionHandler's.
   const complete = function(text, position, uri) {
     let got = member.handle(text, position, uri);
     if ( ! got || ! got.items.length ) got = completion.handle(text, position, uri);

@@ -11,10 +11,9 @@ foam.CLASS({
   documentation: `textDocument/documentLink: makes FOAM class-id strings
     clickable, targeting the file (and line) that declares the class.
 
-    Model files: every class reference the FoamClassGrammar harvests —
-    extends:, refines:, implements:, requires:, of:, class:, view:,
-    sourceModel:/targetModel: and { class: 'x.Y' } specs in code. The grammar
-    only matches registered ids, so an unknown id gets no link.
+    Model files: every string that is a registered class id, or a
+    "x.Y as Z" entry of requires:, so a reference in any slot gets a link and
+    an unknown id gets none.
 
     Journals (.jrl): the refs FoamIndex.scanJrlClassRefs already resolves for
     semantic tokens ("class" values, ids inside serviceScript/javaCode and
@@ -81,25 +80,12 @@ foam.CLASS({
     },
 
     function modelSpans_(text) {
-      var map = this.index.getGrammar().collectAxiomPositions(text);
-      var out = [];
-      var kinds = [ 'classRef', 'instClassRef' ];
-      for ( var k = 0 ; k < kinds.length ; k++ ) {
-        var byName = map[kinds[k]] || {};
-        for ( var id in byName ) {
-          var recs = byName[id];
-          for ( var i = 0 ; i < recs.length ; i++ ) {
-            // The grammar tries class ids as bare literals, and the record is
-            // written when the literal matches, before the closing quote is
-            // checked. So `requires: [ 'foam.u2.ViewXYZ' ]`, an unknown id,
-            // leaves a record for the registered prefix `foam.u2.View`.
-            // Linking that would open the wrong class. A real reference is a
-            // whole string: a quote on both sides of the span.
-            if ( ! this.isQuotedWhole_(text, recs[i].startPos, recs[i].endPos) ) continue;
-            out.push({ classId: id, start: recs[i].startPos, end: recs[i].endPos });
-          }
-        }
-      }
+      var index = this.index, out = [];
+      var outline = require('../../lib/read/outline');
+      outline.strings(require('../../lib/read/models').read(text).root).forEach(function(s) {
+        var id = s.value.replace(/[ \t]+as[ \t]+[A-Za-z_$][\w$]*$/, '');
+        if ( id.indexOf('.') !== -1 && index.classExists(id) ) out.push({ classId: id, start: s.start, end: s.start + id.length });
+      });
       return out;
     },
 
@@ -137,9 +123,8 @@ foam.CLASS({
     },
 
     function toLinks_(text, spans) {
-      // Both harvests can name the same span (a jrl "class" value is found by
-      // both), and the grammar re-records a span when it backtracks. One link
-      // per span; on overlap the earlier-starting, longer span wins.
+      // Both journal harvests find a "class" value, and JrlGrammar re-records a
+      // span when it backtracks, so one link per span; on overlap the earlier-starting, longer span wins.
       spans.sort(function(a, b) { return a.start - b.start || b.end - a.end; });
       var lineStarts = this.lineStarts_(text);
       var targets = {};

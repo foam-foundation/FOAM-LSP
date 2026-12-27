@@ -79,17 +79,11 @@ foam.CLASS({
       var word = this.analyzer.getDottedWordAtPosition(text, position);
       if ( ! word ) return null;
 
-      // F1: suppress hover inside comments and documentation values. Detection
-      // is grammar-driven via collectRanges (no regex). The documentation KEY
-      // sits before its value span, so axiom-key hover is unaffected.
-      var grammar = ! isJava && this.index.getGrammar && this.index.getGrammar();
-      if ( grammar && grammar.collectRanges ) {
-        var hoverOffset = this.analyzer.positionToOffset(text, position);
-        var ncRanges = grammar.collectRanges(text);
-        if ( this.offsetInRanges_(hoverOffset, ncRanges.comment) ||
-             this.offsetInRanges_(hoverOffset, ncRanges.documentation) ) {
-          return null;
-        }
+      // F1: suppress hover inside comments and documentation values. The
+      // documentation KEY sits before its value span, so axiom-key hover is unaffected.
+      if ( ! isJava && this.offsetInRanges_(this.analyzer.positionToOffset(text, position),
+             require('../../lib/read/outline').quietSpans(text)) ) {
+        return null;
       }
 
       var name = this.resolver.at(text, position, opt_uri);
@@ -117,7 +111,7 @@ foam.CLASS({
 
       // Axiom key hover: cursor on `requires:`, `properties:`, `messages:`,
       // `sections:`, `searchColumns:`, etc. — show the description from
-      // AxiomCatalog (single source of truth shared with the grammar).
+      // AxiomCatalog (single source of truth shared with completion).
       var axiomKeyHover = this.axiomKeyHover_(text, position);
       if ( axiomKeyHover ) return axiomKeyHover;
 
@@ -224,7 +218,7 @@ foam.CLASS({
        * 'propKey' inside a property object, or 'topKey' as the default.
        * A foam.RELATIONSHIP's `sourceProperty: { ... }` / `targetProperty:
        * { ... }` is a property object too, though no `properties: [` holds
-       * it: the grammar says when the innermost `{` opens one.
+       * it: relationshipPropertyAt says when the innermost `{` opens one.
        *
        * String / comment bodies are skipped so cursors inside javaCode
        * blocks don't false-match brackets in the code.
@@ -239,8 +233,7 @@ foam.CLASS({
         properties: 'propKey'
       };
       var offset = this.analyzer.positionToOffset(text, position);
-      var grammar = this.index.getGrammar && this.index.getGrammar();
-      var rel = grammar && grammar.relationshipPropertyAt(text, offset);
+      var rel = require('../../lib/read/outline').relationshipPropertyAt(text, offset);
 
       // A `//` comment with a quote or a bracket in it must not be read.
       text = this.analyzer.blankCode(text);
