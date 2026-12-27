@@ -489,14 +489,16 @@ foam.CLASS({
     function getProperties(classId) {
       /** Returns property axioms for a class. */
       var cls = this.getClass(classId);
-      if ( ! cls ) return [];
+      // A relationship's id is registered and is no class.
+      if ( ! cls || ! cls.getAxiomsByClass ) return [];
       return cls.getAxiomsByClass(foam.lang.Property);
     },
 
     function getMethods(classId) {
       /** Returns method axioms for a class. */
       var cls = this.getClass(classId);
-      if ( ! cls ) return [];
+      // A relationship's id is registered and is no class.
+      if ( ! cls || ! cls.getAxiomsByClass ) return [];
       return cls.getAxiomsByClass(foam.lang.Method);
     },
 
@@ -569,7 +571,8 @@ foam.CLASS({
     function getActions(classId) {
       /** Returns action axioms for a class. */
       var cls = this.getClass(classId);
-      if ( ! cls ) return [];
+      // A relationship's id is registered and is no class.
+      if ( ! cls || ! cls.getAxiomsByClass ) return [];
       return cls.getAxiomsByClass(foam.lang.Action);
     },
 
@@ -1045,7 +1048,7 @@ foam.CLASS({
       var info = { found: false, propClassName: null, isEnum: false,
                    enumId: null, enumValues: [], primitiveKind: null };
       var cls = this.getClass(classId);
-      if ( ! cls ) return info;
+      if ( ! cls || ! cls.getAxiomByName ) return info;
       var prop = cls.getAxiomByName(propName);
       if ( ! prop || ! foam.lang.Property.isInstance(prop) ) return info;
       info.found = true;
@@ -1404,6 +1407,8 @@ foam.CLASS({
       delete this.cache_[classId];
       delete this.cache_.propertyTypes;
       delete this.cache_.interfaceIds;
+      delete this.cache_.javaOnly;
+      delete this.cache_.completionUsage;
 
       // A save can add or drop a class under any target of the reverse maps.
       delete this.cache_.reverseMaps;
