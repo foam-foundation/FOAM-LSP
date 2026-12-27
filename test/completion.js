@@ -471,6 +471,29 @@ var above = pomCh.handle("foam.POM({\n  files: [\n    { name: 'a' }\n  ]\n});", 
 test(above.join() === entries.join(), 'POM: a new entry typed above another is offered as an entry');
 var javaNames = pomCh.handle("foam.POM({ javaFiles: [ { name: '' } ] });", { line: 0, character: 33 }).items;
 test(javaNames.every(function(i) { return i.kind === 17; }), 'POM: javaFiles: names are files');
+// Accepts the first item (or the one labelled `label`) at the | of `src`, as an editor does.
+function acceptPom(src, label) {
+  var at = src.indexOf('|'), text = src.replace('|', '');
+  var item = pomCh.handle(text, { line: 0, character: at }).items.find(function(i) { return ! label || i.label === label; });
+  if ( ! item ) return null;
+  var from = item.textEdit ? item.textEdit.range.start.character : at - /[\w$]*$/.exec(text.slice(0, at))[0].length;
+  return text.slice(0, from) + ( item.textEdit ? item.textEdit.newText : item.insertText ) + text.slice(at);
+}
+[
+  [ "foam.POM({ files: [ { name: 'a', flags: | } ] })", 'js', "foam.POM({ files: [ { name: 'a', flags: 'js' } ] })", 'a value with no quotes gets them' ],
+  [ "foam.POM({ files: [ { name: 'a' | } ] })", '', null, 'no key right after a value' ],
+  [ "foam.POM({ files: [ { name: 'a' /* , */ | } ] })", '', null, 'a comma in a comment separates nothing' ],
+  [ "foam.POM({ files: [ { name: 'a', /* x */ | } ] })", '', "foam.POM({ files: [ { name: 'a', /* x */ flags:  } ] })", 'a comment after the comma hides no key' ],
+  [ "foam.POM({ files: [ { name: 'a' } | ] })", '', null, 'no entry right after an entry' ],
+  [ "foam.POM({ files: [ |{ name: 'a' } ] })", '', "foam.POM({ files: [ { name: '', flags: 'js' },{ name: 'a' } ] })", 'an entry above another gets its comma' ],
+  [ "foam.POM({ name|: 'x' })", 'name: ', "foam.POM({ name: 'x' })", 'a key keeps the colon it has' ],
+  [ "foam.POM({ 'na|': 'x' })", 'name: ', "foam.POM({ 'name': 'x' })", 'a quoted key gets no colon inside' ],
+  [ "foam.POM({ javaDependencies: | })", '', null, 'a dependency goes in the list' ],
+  [ "foam.POM({ javaDependencies: [ | 'z:z:1' ] })", 'org.json:json:20231013', "foam.POM({ javaDependencies: [ 'org.json:json:20231013', 'z:z:1' ] })", 'a dependency above another gets its comma' ]
+].forEach(function(c) {
+  var got = acceptPom(c[0], c[1]);
+  test(got === c[2], 'POM accept: ' + c[3] + ': ' + got);
+});
 
 // === Migration coverage: grammar emits 'property' and 'method' positions ===
 

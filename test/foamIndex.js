@@ -191,6 +191,23 @@ var parsedAt = Date.now();
 var openModels = cache.parseFileModels(openTemplate);
 test(openModels.length === 1 && openModels[0].name === 'Big' && Date.now() - parsedAt < 2000,
   'a long template literal left open is read without going over it again for each character');
+var errorFirst = "foam.CLASS({ name: 'Big', order: , css: `" + 'a b\n'.repeat(20000);
+parsedAt = Date.now();
+openModels = cache.parseFileModels(errorFirst);
+test(openModels.length === 1 && openModels[0].name === 'Big' && Date.now() - parsedAt < 2000,
+  'and with another syntax error before it: ' + ( Date.now() - parsedAt ) + ' ms');
+var fnLib = index.getLibEntry('foam.Function');
+test(fnLib && [ 'setName', 'memoize1', 'argNames' ].every(function(n) { return fnLib.methods.indexOf(n) !== -1; }),
+  'a LIB written in several calls of a file keeps the functions of each: ' + ( fnLib && fnLib.methods.length ));
+var relText = "foam.RELATIONSHIP({ sourceModel: 'test.rel.Group', targetModel: 'test.rel.User', forwardName: 'users' });";
+var relRow = index.modelRows_(relText)[0];
+test(cache.getClassIdAt('', relText, 0) === 'test.rel.GroupUserUsersRelationship' && relRow.package + '.' + relRow.name === 'test.rel.GroupUserUsersRelationship',
+  'a relationship has one id, in its file and in the index: ' + cache.getClassIdAt('', relText, 0));
+test(index.getClass('foam.core.auth.GroupUserUsersRelationship') === null && ! index.getProperties('foam.core.auth.GroupUserUsersRelationship').length,
+  'a relationship is registered as an object, so it is no class to read members of');
+[ "foam.CLASS({ package: PKG, name: 'Coded' });", "foam.CLASS({ package: 'test', name: 'Coded', refines: TARGET });" ].forEach(function(t) {
+  test(cache.getClassIdAt('', t, 0) === null && ! index.modelRows_(t)[0].name, 'a package or refines given by a variable leaves no id, not a wrong one: ' + t);
+});
 
 // Real file
 var realText2 = fs.readFileSync(path.resolve(process.cwd(), 'foam3/src/foam/core/controller/ApplicationController.js'), 'utf8');

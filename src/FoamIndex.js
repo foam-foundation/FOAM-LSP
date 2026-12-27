@@ -108,7 +108,9 @@ foam.CLASS({
        *  first lookup of a class it cannot build (its parent is not loaded)
        *  and answers null from then on: null both times here. */
       try {
-        return this.classExists(id) ? foam.maybeLookup(id) : null;
+        var cls = this.classExists(id) ? foam.maybeLookup(id) : null;
+        // A relationship is registered as an object, not as a class.
+        return cls && cls.getAxiomsByClass ? cls : null;
       } catch ( e ) {
         require('./logError').logLspError('getClass ' + id, e);
         return null;
@@ -1478,11 +1480,14 @@ foam.CLASS({
 
           if ( m.type_ === 'LIB' ) {
             if ( ! m.name ) continue;
+            // A file adds to one LIB in several calls, some of which only run on another platform.
+            var before = models.slice(0, i).filter(function(b) { return b.type_ === 'LIB' && b.name === m.name; });
+            var all    = function(key) { return Array.from(new Set(before.concat([ m ]).flatMap(function(b) { return b[key] || []; }))); };
             this.libIndex_[m.name] = {
               path:      filePath,
-              line:      m.sourceLine_ || 0,
-              methods:   m.methods,
-              constants: m.constants
+              line:      ( before[0] || m ).sourceLine_ || 0,
+              methods:   all('methods'),
+              constants: all('constants')
             };
             continue;
           }
@@ -1572,6 +1577,8 @@ foam.CLASS({
           row.name    = id.slice(id.lastIndexOf('.') + 1);
           row.package = row.package || id.slice(0, Math.max(0, id.lastIndexOf('.')));
         }
+        // A package or a refines that is no string leaves the class without an id, not with a wrong one.
+        if ( [ 'package', 'refines' ].some(function(k) { return keys.has(k) && str(k) === undefined; }) ) row.name = row.refines = undefined;
         if ( c.type === 'LIB' ) {
           row.methods   = names('methods', false);
           row.constants = names('constants', true);
