@@ -31,7 +31,7 @@ var src = [
   "foam.CLASS({",
   "  package: 'foam.parse.lsp.test.typing',",
   "  name: 'Sample',",
-  "  imports: [ 'plainImport', { name: 'typedImport', key: 'typedImport', type: 'String' },",
+  "  imports: [ 'plainImport', 'foam.core.auth.AuthService writtenImport', { name: 'typedImport', key: 'typedImport', type: 'String' },",
   "    { name: 'loneDAO', key: 'loneDAO', type: 'foam.dao.DAO' },",
   "    { name: 'goodDAO', key: 'goodDAO', type: 'foam.dao.DAO', of: 'foam.core.auth.User' } ],",
   "  properties: [",
@@ -66,6 +66,8 @@ test(named(ds, 'typing-untyped-args', 'genericArgs').length === 0, "typing: a co
 test(named(ds, 'typing-untyped-args', 'halfTyped').length === 1, 'typing: an arg with no type is flagged');
 test(named(ds, 'typing-import-no-type', 'plainImport').length === 1, 'typing: a string import has no type');
 test(named(ds, 'typing-import-no-type', 'typedImport').length === 0, 'typing: an import with a type is fine');
+test(named(ds, 'typing-import-no-type', 'writtenImport').length === 0 && named(ds, 'typing-import-no-type', 'foam.core.auth.AuthService writtenImport').length === 0,
+  'typing: an import written with its type is fine');
 test(named(ds, 'typing-dao-import-no-of', 'loneDAO').length === 1, 'typing: a DAO import with no of is flagged');
 test(named(ds, 'typing-dao-import-no-of', 'goodDAO').length === 0, 'typing: a DAO import with of is fine');
 

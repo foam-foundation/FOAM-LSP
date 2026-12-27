@@ -719,10 +719,10 @@ try {
     var dir = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-harvest-test-'));
     var out = pathH.join(dir, 'out.json');
     fsH.writeFileSync(pathH.join(dir, 'params.json'), JSON.stringify(Object.assign({
-      mode: mode, roots: globalThis.__foamLSPRoots__, files: files, out: out, workers: 2
+      mode: mode, roots: globalThis.__foamLSPRoots__, files: files, out: out, workers: 2, bootDeadlineMs: h.WAIT_MS
     }, extra)));
     require('child_process').spawnSync(process.execPath,
-      [ pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(dir, 'params.json') ], { stdio: 'ignore', timeout: 60000 });
+      [ pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(dir, 'params.json') ], { stdio: 'ignore', timeout: h.WAIT_MS });
     var got = JSON.parse(fsH.readFileSync(out, 'utf8'));
     fsH.rmSync(dir, { recursive: true, force: true });
     return got;
@@ -770,6 +770,7 @@ try {
   // The cache key moves when either harvest worker file changes: their rows are cached too.
   var keyRoot = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-key-'));
   fsH.cpSync(pathH.join(__dirname, '..', 'src'), pathH.join(keyRoot, 'src'), { recursive: true });
+  fsH.cpSync(pathH.join(__dirname, '..', 'lib'), pathH.join(keyRoot, 'lib'), { recursive: true });
   fsH.mkdirSync(pathH.join(keyRoot, 'bin'));
   fsH.copyFileSync(pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(keyRoot, 'bin', 'harvest.js'));
   fsH.copyFileSync(pathH.join(__dirname, '..', 'HarvestMaker.js'), pathH.join(keyRoot, 'HarvestMaker.js'));
@@ -779,9 +780,12 @@ try {
   var key1 = keyOf();
   fsH.appendFileSync(pathH.join(keyRoot, 'HarvestMaker.js'), '\n');
   var key2 = keyOf();
+  fsH.appendFileSync(pathH.join(keyRoot, 'lib', 'read', 'declarations.js'), '\n');
+  var key3 = keyOf();
   fsH.rmSync(keyRoot, { recursive: true, force: true });
   test(key0 === require('../src/sourceHash')(globalThis.__foamLSPRoots__.foam3) && key1 !== key0 && key2 !== key1,
     'the source key covers bin/harvest.js and HarvestMaker.js');
+  test(key3 !== key2, 'and lib/read, which writes cached rows');
 
   var grid = index.getFilePath('foam.demos.grid.Controller');
   if ( grid ) test(! ( grid in runHarvest('models', [ grid ], {}) ),
@@ -791,9 +795,10 @@ try {
   var stallDir  = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-stall-'));
   var stallFile = pathH.join(stallDir, 'Stall.js');
   fsH.writeFileSync(stallFile, "foam.CLASS({ package: 'test.stall', name: 'Stall' });\nwhile ( true ) {}\n");
+  // The short limit is for the batch only: a loaded machine can take long to boot the worker.
   var t0H     = Date.now();
   var stalled = runHarvestFull('models', [ stallFile ], { workers: 1, deadlineMs: 1000 });
-  test(Date.now() - t0H < 60000, 'a stalled worker does not hold the coordinator past its deadline');
+  test(Date.now() - t0H < h.WAIT_MS, 'a stalled worker does not hold the coordinator past its deadline');
   test(! ( stallFile in stalled.results ), 'the stalled file is left for the LSP');
   test(stalled.failed.length === 1 && /over 1000 ms and was killed with 1 files/.test(stalled.failed[0]),
     'the result says the worker was killed holding the stalled file: ' + JSON.stringify(stalled.failed));
@@ -802,7 +807,7 @@ try {
   var earlyDir = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-early-'));
   var earlyOut = pathH.join(earlyDir, 'out.json');
   fsH.writeFileSync(pathH.join(earlyDir, 'params.json'), JSON.stringify({
-    mode: 'models', roots: globalThis.__foamLSPRoots__, files: [ stallFile ], out: earlyOut, workers: 1, deadlineMs: 60000 }));
+    mode: 'models', roots: globalThis.__foamLSPRoots__, files: [ stallFile ], out: earlyOut, workers: 1, deadlineMs: 60000, bootDeadlineMs: h.WAIT_MS }));
   // Runs harvest.js, waits for its worker to boot, then stops it with `stop`.
   var untilWorkerUp = function(dir, stop) {
     return 'var fs = require("fs"), cp = require("child_process");' +
@@ -814,7 +819,7 @@ try {
   require('child_process').spawnSync(process.execPath, [ '-e',
     untilWorkerUp(earlyDir, 'c.kill("SIGTERM"); c.on("exit", function() { process.exit(0); });'),
     pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(earlyDir, 'params.json') ],
-    { stdio: 'ignore', timeout: 60000 });
+    { stdio: 'ignore', timeout: h.WAIT_MS });
   var early = fsH.existsSync(earlyOut) && JSON.parse(fsH.readFileSync(earlyOut, 'utf8'));
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
   var orphans = ( require('child_process').spawnSync('pgrep', [ '-f', earlyDir ], { encoding: 'utf8' }).stdout || '' ).trim();
@@ -829,10 +834,10 @@ try {
   var goneStall = pathH.join(goneDir, 'Stall.js');
   fsH.writeFileSync(goneStall, "foam.CLASS({ package: 'test.stall', name: 'Stall' });\nwhile ( true ) {}\n");
   fsH.writeFileSync(pathH.join(goneDir, 'params.json'), JSON.stringify({
-    mode: 'models', roots: globalThis.__foamLSPRoots__, files: [ goneStall ], out: pathH.join(goneDir, 'out.json'), workers: 1, deadlineMs: 60000 }));
+    mode: 'models', roots: globalThis.__foamLSPRoots__, files: [ goneStall ], out: pathH.join(goneDir, 'out.json'), workers: 1, deadlineMs: 60000, bootDeadlineMs: h.WAIT_MS }));
   require('child_process').spawnSync(process.execPath, [ '-e',
     untilWorkerUp(goneDir, 'process.exit(0);'),
-    pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(goneDir, 'params.json') ], { stdio: 'ignore', timeout: 60000 });
+    pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(goneDir, 'params.json') ], { stdio: 'ignore', timeout: h.WAIT_MS });
   var goneLeft = '';
   for ( var g = 0 ; g < 50 ; g++ ) {
     goneLeft = ( require('child_process').spawnSync('pgrep', [ '-f', goneDir ], { encoding: 'utf8' }).stdout || '' ).trim();
