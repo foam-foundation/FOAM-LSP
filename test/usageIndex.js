@@ -285,6 +285,22 @@ module.exports.done = (async function() {
       var after = await named('zebra');
       test(after === 'edited.js new.js tracked.js', 'candidates: a saved, a new and a removed file show (got ' + after + ')');
       test(( await named('b$c') ) === 'tracked.js', 'candidates: a name no single word holds is searched by git');
+
+      // A folder with tracked files that can no longer be read.
+      var shut = pathR.join(repo, 'shut'), loggedL = console.error, told = 0, others;
+      fsR.mkdirSync(shut);
+      write('shut/in.js', 'a.zebra();\n');
+      write('shut/two.js', 'a.zebra();\n');
+      require('child_process').execFileSync('git', [ '-C', repo, 'add', 'shut' ], { env: require('../lib/manifest').gitEnv() });
+      var readable = await named('zebra');
+      console.error = function(text) { if ( String(text).indexOf(shut) === -1 ) loggedL.apply(console, arguments); else told++; };
+      try {
+        fsR.chmodSync(shut, 0);
+        others = await named('zebra').catch(function(e) { return e.code; });
+      } finally { console.error = loggedL; fsR.chmodSync(shut, 0o700); }
+      // root reads any folder
+      if ( process.getuid && process.getuid() !== 0 ) test(readable === 'edited.js new.js in.js two.js tracked.js' && others === 'edited.js new.js tracked.js' && told === 1,
+        'candidates: a tracked folder that can no longer be read is logged once, and the rest searched (got ' + readable + ' / ' + others + ', ' + told + ' lines)');
     } finally {
       fsR.rmSync(repo, { recursive: true, force: true });
     }

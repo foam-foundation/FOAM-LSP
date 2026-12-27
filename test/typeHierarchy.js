@@ -394,6 +394,17 @@ section('Classes that are not loaded');
 
     var hover = h.hoverHandler.buildClassHover(SQUARE);
     test(!! hover && /sideLength/.test(hover.contents.value) && /Not loaded/.test(hover.contents.value), 'it has a hover');
+    // Registered and not built, as a class whose parent is missing.
+    var existsS = index.classExists, declaredS = index.declaredClass, unbuilt, kin;
+    try {
+      index.classExists = function(id) { return id === SQUARE || existsS.call(this, id); };
+      unbuilt = h.hoverHandler.buildClassHover(SQUARE);
+      index.classExists = existsS;
+      index.declaredClass = function() { return { row: { k: 'RELATIONSHIP', id: 'test.decl.Kin', ln: 1 } }; };
+      kin = h.hoverHandler.buildDeclaredHover('test.decl.Kin');
+    } finally { index.classExists = existsS; index.declaredClass = declaredS; }
+    test(!! unbuilt && /Not loaded/.test(unbuilt.contents.value), 'the hover of a registered class that FOAM cannot build says it is not loaded');
+    test(!! kin && /Not loaded/.test(kin.contents.value), 'and so does that of a relationship that is not loaded');
     var propertyHover = h.hoverHandler.buildDeclaredHover(SQUARE, 'sideLength');
     test(!! propertyHover && /test\.decl\.Square\.sideLength/.test(propertyHover.contents.value) && /Int/.test(propertyHover.contents.value),
       'and so has its property (got ' + JSON.stringify(propertyHover) + ')');

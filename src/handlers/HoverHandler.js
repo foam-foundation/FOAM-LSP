@@ -522,8 +522,8 @@ foam.CLASS({
           if ( row[k[0]] ) md += '\n**' + k[1] + '**: ' + row[k[0]].map(function(e) { return '`' + e[0] + '`'; }).join(', ') + '\n';
         });
       }
-      // A relationship's id is registered, and stands for no class.
-      if ( ! this.index.classExists(classId) ) md += '\n*Not loaded in this server: read from its file.*';
+      // A loaded relationship is registered and is no class. A class whose parent is missing is registered too, and not loaded.
+      if ( row.k !== 'RELATIONSHIP' || ! this.index.classExists(classId) ) md += '\n*Not loaded in this server: read from its file.*';
       return { contents: { kind: 'markdown', value: md } };
     },
 
