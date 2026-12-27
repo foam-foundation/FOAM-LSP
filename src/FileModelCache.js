@@ -69,6 +69,7 @@ foam.CLASS({
        * Handlers used to inline this expression 10+ times — use this helper.
        */
       if ( ! model ) return null;
+      if ( [ 'name', 'refines' ].some(function(k) { return model[k] && typeof model[k] !== 'string'; }) ) return null;
       if ( model.type_ === 'LIB' ) return model.name;
       if ( model.refines ) return model.refines;
       // A name, package or refines a loop or a variable gives is only known by running the file.

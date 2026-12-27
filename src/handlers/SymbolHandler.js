@@ -5,7 +5,8 @@
  */
 
 // textDocument/documentSymbol from the syntax tree. range is the whole definition,
-// selectionRange the name inside it (outline.members).
+// selectionRange the name inside it (outline.members). A foam.SCRIPT lists the named
+// functions of its code (outline.scripts).
 
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
@@ -42,9 +43,10 @@ foam.CLASS({
   methods: [
     function handle(text, opt_uri) {
       /**
-       * DocumentSymbol[] — each model with its properties and methods. `range` is
-       * the whole definition and `selectionRange` the name inside it, as the LSP
-       * spec requires.
+       * DocumentSymbol[] — each model with its properties and methods, and each
+       * foam.SCRIPT with the functions its code writes, in the order of the text.
+       * `range` is the whole definition and `selectionRange` the name inside it, as
+       * the LSP spec requires.
        */
       if ( this.fileClassifier.classify(opt_uri || '', text) !== 'class' ) return [];
 
@@ -53,7 +55,7 @@ foam.CLASS({
       var range   = function(start, end) { return { start: pos(start), end: pos(end) }; };
       var cache   = this.cache;
 
-      return cache.getModels(opt_uri || '', text).map(function(m) {
+      var symbols = cache.getModels(opt_uri || '', text).map(function(m) {
         var call = m.call_;
         var name = outline.stringSpan(m, 'name');
         var children = function(key, kind) {
@@ -70,6 +72,15 @@ foam.CLASS({
           selectionRange: name ? range(name.start, name.end) : range(call.start, call.callee.end),
           children: children('properties', 7).concat(children('methods', 6))
         };
+      });
+      outline.scripts(text).forEach(function(s) {
+        symbols.push({ name: s.name, kind: 2, range: range(s.start, s.end), selectionRange: range(s.nameStart, s.nameEnd),
+          children: s.functions.map(function(f) {
+            return { name: f.name, kind: 12, range: range(f.start, f.end), selectionRange: range(f.nameStart, f.nameEnd) };
+          }) });
+      });
+      return symbols.sort(function(a, b) {
+        return a.range.start.line - b.range.start.line || a.range.start.character - b.range.start.character;
       });
     }
   ]

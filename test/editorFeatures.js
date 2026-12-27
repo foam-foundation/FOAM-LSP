@@ -369,6 +369,17 @@ function contains(outer, inner) { return posLE(outer.start, inner.start) && posL
 function childNamed(sym, n) { return ( sym.children || [] ).filter(function(c) { return c.name === n; })[0]; }
 
 test(extSyms.length === 2, 'two models, the commented foam.CLASS not among them: ' + extSyms.length);
+var scriptSyms = symExtHandler.handle(
+  "foam.SCRIPT({\n  package: 'test.ext',\n  name: 'Setup',\n  code: function() {\n" +
+  "    function one() { function inner() {} }\n" +
+  "    foam.LIB({ name: 'test.lib', methods: [ function two() {} ] });\n  }\n});\n" +
+  "foam.CLASS({ name: 'After' });\n", 'file:///Setup.js');
+test(scriptSyms.map(function(s) { return s.name; }).join() === 'test.ext.Setup,After' &&
+  scriptSyms[0].children.map(function(c) { return c.name; }).join() === 'one,two' &&
+  scriptSyms[0].selectionRange.start.line === 2 && scriptSyms[0].range.end.line === 7,
+  'a foam.SCRIPT is in the outline with the functions its code writes: ' + JSON.stringify(scriptSyms));
+test(symExtHandler.handle("foam.SCRIPT({ package: 'test.ext', name: 'Setup', code: function() {\n  function \n} });", 'file:///Setup.js')
+  .every(function(s) { return s.children.length === 0; }), 'a function whose name is still to be typed is not in the outline');
 var extCls = extSyms[0];
 test(extCls && extCls.range.start.line === 1 && extCls.range.start.character === 0,
   'class range starts at foam.CLASS( on line 1: ' + JSON.stringify(extCls && extCls.range.start));
@@ -985,6 +996,10 @@ section('SymbolHandler: what a member list names');
   test(got === 'a', 'outline: a string with spaces is no property (got ' + got + ')');
   got = names("methods: [ 'b', function c() {} ]");
   test(got === 'c', 'outline: a string declares no method (got ' + got + ')');
+  var signed = "foam.CLASS({ name: 'O', methods: [ 'int f(Object a)', { signature: 'void g()' }, { name: 'h' } ] });";
+  got = require('../lib/read/outline').members(cache.parseFileModels(signed)[0], 'methods')
+    .map(function(e) { return e.name + '=' + signed.slice(e.nameStart, e.nameEnd); }).join();
+  test(got === 'f=f,g=g,h=h', 'outline: a method written as a signature is at its name in the string (got ' + got + ')');
   got = require('../lib/read/outline').members(cache.parseFileModels("foam.CLASS({ name: 'O', listeners: [ 'd', function e() {} ] });")[0], 'listeners')
     .map(function(e) { return e.name; }).join();
   test(got === 'e', 'outline: a string declares no listener (got ' + got + ')');

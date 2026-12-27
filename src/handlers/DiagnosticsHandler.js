@@ -270,7 +270,7 @@ foam.CLASS({
           var base = n.value.split('.')[0];   // 'owner.name' reads owner
           if ( props[base] || isTable && actions[base] ) return;
           this.addDiag_(diagnostics, text, n.start + 1, n.value.length, 2,
-            ( isTable ? "Property or action '" : "Property '" ) + n.value + "' does not exist on " + classId);
+            ( isTable ? "Property or action '" : "Property '" ) + n.value + "' does not exist on " + ( classId || 'this class' ));
         }, this);
       }, this);
     },
@@ -850,7 +850,8 @@ foam.CLASS({
       // in inherits it. Element has the myClass() all of them share.
       var ids = this.index.getInheritanceChain(model.refines || model.extends);
       if ( ids.indexOf('foam.u2.Element') !== -1 ) ids.length = ids.indexOf('foam.u2.Element');
-      var down = [ this.cache.getClassId(model) ];
+      // A class whose name is still empty has no id, and nothing below it.
+      var down = [ this.cache.getClassId(model) ].filter(Boolean);
       for ( var s = 0 ; s < down.length ; s++ ) {
         // A half-typed class can extend or mix in itself.
         this.index.getSubclasses(down[s], true).forEach(function(id) {
@@ -1033,7 +1034,7 @@ foam.CLASS({
       var keys = decl.keys(m.node_);
       var scopes = [ this.buildPropScope_(classId, m, m.node_) ];
       ( m.classes || [] ).forEach(function(inner, i) {
-        if ( inner && inner.node_ ) scopes.push(this.buildPropScope_(classId + '.' + ( inner.name || 'InnerClass' + i ), inner, inner.node_));
+        if ( inner && inner.node_ ) scopes.push(this.buildPropScope_(( classId ? classId + '.' : '' ) + ( inner.name || 'InnerClass' + i ), inner, inner.node_));
       }, this);
       // A host the registry does not know gets no scope of names to check against.
       if ( m.type_ === 'RELATIONSHIP' ) [ 'source', 'target' ].forEach(function(side) {
@@ -1069,7 +1070,7 @@ foam.CLASS({
       if ( /^[_$]?$/.test(first) || first === 'x' || first === 'data' || first === 'self' || first === 'this' ) return;
       if ( ! scope.propNames[first] ) {
         this.addDiag_(diagnostics, text, param.start, param.end - param.start, 2,
-          "Property '" + first + "' does not exist on " + scope.classId);
+          "Property '" + first + "' does not exist on " + ( scope.classId || 'this class' ));
         return;
       }
       var classId = segments.length > 1 && this.index.resolvePropertyTypeClassId(scope.classId, first);

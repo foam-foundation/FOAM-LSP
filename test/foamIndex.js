@@ -468,6 +468,17 @@ test(buttonStyle && buttonStyle.file === 'Action.js' && buttonStyle.line === 46,
   'own declaration wins: Action.buttonStyle stays at Action.js:46 though ActionView.js refines it'
   + ' (got ' + ( buttonStyle ? buttonStyle.file + ':' + buttonStyle.line : 'null' ) + ')');
 
+// types.js, the file of foam.lang.String, declares displayWidth on another class.
+var displayWidth = refPos('foam.lang.String', 'displayWidth');
+test(displayWidth && displayWidth.file === 'Element2.js',
+  'a refinement comes before another class of the same file: String.displayWidth is in Element2.js'
+  + ' (got ' + ( displayWidth ? displayWidth.file + ':' + displayWidth.line : 'null' ) + ')');
+
+var longWidth = refPos('foam.lang.Long', 'displayWidth');
+test(longWidth && longWidth.file === 'Element2.js',
+  'so does a parent: Long.displayWidth is where Int gets it, not on another class of types.js'
+  + ' (got ' + ( longWidth ? longWidth.file + ':' + longWidth.line : 'null' ) + ')');
+
 // FromCsvRefines.js declares `fromCSV` six times, once per refined class, and
 // the file's position map recorded only the first (line 14, the
 // foam.lang.Property refinement). Both assertions below would land on 14
@@ -1365,6 +1376,10 @@ section('FoamIndex — a save next to a class that does not build, inner classes
     test(index.hasClassesFrom(file('CR')), 'the index knows the file holds classes');
     save('CR', refine('CR', 'C', "'refined' 'typo'") + model('C', "properties: [ 'id', 'moved' ]"));
     test(has('C', 'moved') && has('C', 'refined'), 'the same when the class it refines is saved in the same file');
+    save('CR', refine('CR', 'C', "'refined'") + 'nope();\n' + model('D', "properties: [ 'd' ]"));
+    test(has('C', 'refined') && has('D', 'd'), 'a line that throws keeps the classes after it');
+    save('CR', refine('CR', 'C', "{ name: 'refined', value: NOPE.x }") + model('D', "properties: [ 'd' ]"));
+    test(has('C', 'refined') && has('D', 'd'), 'a name nothing defines in a class keeps that class and those after it');
     save('CR', refine('CR', 'C', "'refined'") + model('D', "properties: [ 'd' ]"));
     save('C', model('C', "properties: [ 'id' ]"));
     save('CR', '// all commented out');

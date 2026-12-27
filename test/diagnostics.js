@@ -195,6 +195,15 @@ test(unusedWarns.some(function(d) { return d.message.indexOf("'^bar'") !== -1; }
 test(! unusedWarns.some(function(d) { return d.message.indexOf("'^foo'") !== -1; }),
   'Unused ^classname: ^foo (applied via myClass) is NOT flagged');
 
+test(diagWithTokens.handle(unusedSrc.replace("'UnusedCss'", "''")).some(function(d) { return d.message.indexOf("'^bar'") !== -1; }),
+  'Unused ^classname: a class whose name is still empty keeps its diagnostics');
+test(diagWithTokens.handle(unusedSrc.replace("package: 'test',\n  name: 'UnusedCss'", "name: 5")).some(function(d) { return d.message.indexOf("'^bar'") !== -1; }),
+  'and so does one whose name is no string');
+var unnamed = diagWithTokens.handle("foam.CLASS({\n  package: 'test',\n  name: '',\n  tableColumns: [ 'gone' ],\n  properties: [ { name: 'a', expression: function(lost) {} } ],\n" +
+  "  classes: [ { name: 'In', properties: [ { name: 'b', expression: function(away) {} } ] } ]\n})").map(function(d) { return d.message; });
+test([ "'gone' does not exist on this class", "'lost' does not exist on this class", "'away' does not exist on In" ].every(function(end) {
+  return unnamed.some(function(m) { return m.endsWith(end); }); }), 'a message about a class without a name does not call it null: ' + unnamed.join(' | '));
+
 var protoCss = diagWithTokens.handle(unusedSrc.replace('^bar', '^toString'));
 test(protoCss.some(function(d) { return d.message.indexOf("'^toString'") !== -1; }),
   'Unused ^classname: a name of Object.prototype is flagged like any other');

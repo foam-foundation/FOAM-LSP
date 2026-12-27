@@ -428,7 +428,7 @@ foam.CLASS({
       if ( name ) return this.classId_(name);
       var parent = this.classId_(require('../lib/read/declarations').str(( place.model.keys.get('extends') || {} ).value));
       var cls = parent && this.index.getClass(parent);
-      var p = cls && cls.getAxiomByName && cls.getAxiomByName(this.written_(place, 'name') || '');
+      var p = cls && cls.getAxiomByName(this.written_(place, 'name') || '');
       return p && p.cls_ && p.cls_.id ? p.cls_.id : 'foam.lang.String';
     },
 

@@ -32,7 +32,7 @@ Hand-written `.java` methods (`getJavaMethods`) are kept per file in
 
 A refined class keeps its own file as its definition site; `fileIndex_` falls back to a refining file only when nothing else claims the id. So a member that only a refinement declares is in another file.
 
-`refinementIndex_` (built next to `fileIndex_`) maps a refined class id to every file that refines it, each with the refining model's own `[line, endLine)` range. `refinementMemberPosition_` asks `memberPosition` of each file and accepts a hit only inside the range, because a refinement usually shares a file with a class that declares the same member name, and one file can declare one name several times (`FromCsvRefines.js` declares `fromCSV` for six classes).
+`refinementIndex_` (built next to `fileIndex_`) maps a refined class id to every file that refines it, each with the refining model's own `[line, endLine)` range. `refinementMemberPosition_` asks `memberSightings_` of each file and accepts a hit only inside the range, because a refinement usually shares a file with a class that declares the same member name, and one file can declare one name several times (`FromCsvRefines.js` declares `fromCSV` for six classes).
 
 A refinement's `name:` is optional, so the index's name guard runs after the `refines` branch.
 

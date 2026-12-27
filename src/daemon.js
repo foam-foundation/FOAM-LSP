@@ -96,7 +96,7 @@ function listen(sockPath) {
     var t0 = Date.now();
     // A new client may follow edits and checkouts made since the daemon booted.
     // The derived indexes are dropped only when a file's mtime or size changed (not
-    // when one was evaled: another worktree may have cached its text), and the
+    // when one was only read: another worktree may have cached its text), and the
     // registry takes the changed files' classes again. An edit that registering
     // again cannot follow ends the daemon, so the client boots a fresh one.
     try {

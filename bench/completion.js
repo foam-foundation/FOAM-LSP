@@ -78,7 +78,7 @@ function answers(root, checkout, corpus, positions, out, per) {
   const java = resolver.javaBinder, javaListed = java && java.membersOf;
   if ( javaListed ) java.membersOf = function(type) { if ( type && type.id ) asked.push(type.id); return javaListed.apply(this, arguments); };
 
-  // As server.js: members first, else the grammar's completion.
+  // As server.js: members first, else CompletionHandler's.
   const complete = function(text, position, uri) {
     let got = member.handle(text, position, uri);
     if ( ! got || ! got.items.length ) got = completion.handle(text, position, uri);

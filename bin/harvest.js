@@ -84,7 +84,7 @@ function coordinator(paramsFile) {
   });
   process.on('uncaughtException', function(e) { failed.push('coordinator: ' + e.message); process.exit(1); });
 
-  // A worker that stops answering (a file whose eval never returns) is killed,
+  // A worker that stops answering (a file that never finishes parsing) is killed,
   // and the files in its hands are left for the LSP to parse itself.
   var arm = function(c, ms) {
     clearTimeout(c.timer);

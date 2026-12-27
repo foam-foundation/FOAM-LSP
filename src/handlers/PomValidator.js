@@ -6,7 +6,7 @@
 
 // Also foam/validatePoms. validateEntries(text, pomPath) checks entries:
 // pom-name-whitespace and pom-flag-whitespace (ERROR), pom-flag-unknown (WARNING),
-// pom-file-missing (ERROR). Positions come from the grammar harvest.
+// pom-file-missing (ERROR). Positions come from pom() in lib/read/outline.js.
 //
 // An open pom is checked again on every save (reindexFile), not only for affected
 // classes: pom-file-missing reads the disk, so the save that clears it may be the one
