@@ -211,10 +211,13 @@ foam.CLASS({
       };
       var open = this.opened && this.opened.path, dot = id.lastIndexOf('.');
       var own = this.index.getFilePath(id);
+      // A loaded inner class, at any depth, is in its outer's file. This comes first: getDeclaringFile may read every file.
+      for ( var at = id ; ! own && at.indexOf('.') !== -1 && this.index.classExists(at) ; ) {
+        at  = at.slice(0, at.lastIndexOf('.'));
+        own = this.index.getFilePath(at);
+      }
       // Two files that no pom lists may declare one id: the open file's own class is meant there.
       var here = ! own && open && this.opened.models.some(function(m) { return m.id === id; });
-      // An inner class has no file of its own. Its outer's comes first: getDeclaringFile may read every file.
-      if ( ! own && ! here && dot !== -1 && this.index.classExists(id) ) own = this.index.getFilePath(id.slice(0, dot));
       if ( ! own && ! here ) own = this.index.getDeclaringFile(id) || dot !== -1 && this.index.getDeclaringFile(id.slice(0, dot));
       add(own, false);
       // A class that no pom lists yet is in the open file only, and so may a refinement be.

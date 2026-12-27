@@ -1414,6 +1414,15 @@ section('DefinitionHandler — two files that no pom lists declare one class');
     });
     test(!! inner && foam.parse.lsp.World.create({ index: index }).modelsOf(inner) && read.length === 0,
       'a loaded inner class is looked up in the file of its outer class only (' + inner + ')');
+    var nest = write('Nest.js', "foam.CLASS({ package: 'test.twins', name: 'Nest', classes: [ { name: 'Mid', classes: [ { name: 'Low' } ] } ] });\n");
+    var world = foam.parse.lsp.World.create({ index: {
+      getFilePath: function(id) { return id === 'test.twins.Nest' ? path.join(dir, 'src', 'Nest.js') : null; },
+      classExists: function(id) { return id.indexOf('test.twins.Nest') === 0; },
+      getDeclaringFile: function() { return null; }, getRefinements: function() { return []; }, getClass: function() { return null; }
+    } });
+    test(world.modelsOf('test.twins.Nest.Mid.Low').length === 1, '... and so is an inner class of an inner class');
+    world.opened = Object.assign(world.readText('// a copy\n' + nest), { path: '(copy)' });
+    test(world.modelsOf('test.twins.Nest.Mid').length === 2, "... and an open copy of a listed file does not hide the listed file's inner class");
   } finally {
     index.declaredClass = readAll;
     roots.project = saved;
@@ -1451,6 +1460,8 @@ section('DefinitionHandler — members that stand in no members list');
   is(go(sub, 'this.notificationSettings', 5), 'auth/Relationships.js', "forwardName: 'notificationSettings'", 'a class that inherits the relationship');
   var rel = path.join(h.roots.foam3, 'src/foam/dao/Relationship.js');
   index.reregisterModels(cache.parseFileModels(fs.readFileSync(rel, 'utf8')), rel);
+  // The asks above left Group's axioms cached by class, which hides a lookup by the old class.
+  foam.maybeLookup('foam.core.auth.Group').private_.axiomCache = {};
   is(go(inGroup('this.permissions;'), 'this.permissions', 5), 'auth/Relationships.js', "forwardName: 'permissions'", '... after a save of Relationship.js');
 
   var copies = [
