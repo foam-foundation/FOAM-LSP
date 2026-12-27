@@ -170,8 +170,7 @@ foam.CLASS({
        *  name/flags values, unknown flag tokens, entries pointing at files
        *  that don't exist on disk. Returns
        *  [{severity: 1|2, start, end, code, message}] with offsets into
-       *  `text`. Positions come from the grammar harvest (pomFileName /
-       *  pomJavaFileName / pomFlagValue kinds) — never from regex scans.
+       *  `text`, read from the pom's syntax tree.
        *
        *  Deliberately validates WITHOUT trimming: it mirrors what
        *  foam.checkFlags actually matches (src/foam.js), so a spaced token
@@ -180,7 +179,7 @@ foam.CLASS({
       var fs     = require('fs');
       var path   = require('path');
       var issues = [];
-      var map    = this.grammar_().collectAxiomPositions(text);
+      var pom    = require('../../lib/read/outline').pom(text);
       var pomDir = pomPath ? path.dirname(pomPath) : null;
 
       // Flag vocabulary measured across the repo's poms (2026-08-23).
@@ -189,29 +188,14 @@ foam.CLASS({
       var KNOWN = { js: 1, java: 1, web: 1, test: 1, node: 1, swift: 1,
         debug: 1, demo: 1, dev: 1, genjava: 1, sql: 1, firebase: 1, gcloud: 1 };
 
-      function push(rec, severity, code, message) {
-        issues.push({ severity: severity, code: code, message: message,
-          start: rec.startPos, end: rec.endPos });
+      function push(at, severity, code, message) {
+        issues.push({ severity: severity, code: code, message: message, start: at.start, end: at.end });
       }
 
-      // Every span of a kind, flattened; single-occurrence kinds hold one
-      // record per name, MULTI kinds an array. Dedupe by startPos — the
-      // grammar's backtracking can record the same span twice.
-      function eachSpan(kind, cb) {
-        var byName = map[kind] || {}, seen = {};
-        for ( var name in byName ) {
-          var recs = byName[name];
-          if ( ! Array.isArray(recs) ) recs = [ recs ];
-          for ( var i = 0 ; i < recs.length ; i++ ) {
-            if ( seen[recs[i].startPos] ) continue;
-            seen[recs[i].startPos] = true;
-            cb(name, recs[i]);
-          }
-        }
-      }
-
-      function checkName(kind, ext) {
-        eachSpan(kind, function(content, rec) {
+      function checkName(list, ext) {
+        pom[list].forEach(function(e) {
+          var rec = e.name, content = rec && rec.value;
+          if ( ! rec ) return;
           if ( content !== content.trim() || /\s/.test(content) ) {
             push(rec, 1, 'pom-name-whitespace',
               'whitespace in pom file name ' + "'" + content + "'" +
@@ -225,10 +209,12 @@ foam.CLASS({
           }
         });
       }
-      checkName('pomFileName',     '.js');
-      checkName('pomJavaFileName', '.java');
+      checkName('files',     '.js');
+      checkName('javaFiles', '.java');
 
-      eachSpan('pomFlagValue', function(content, rec) {
+      pom.files.concat(pom.javaFiles, pom.projects).forEach(function(e) {
+        var rec = e.flags, content = rec && rec.value;
+        if ( ! rec ) return;
         // Tokens exactly as foam.checkFlags sees them: split on | then &,
         // no trimming.
         var ors = content.split('|');
@@ -256,15 +242,6 @@ foam.CLASS({
       });
 
       return issues;
-    },
-
-    function grammar_() {
-      /** Lazy grammar for position harvesting — same pattern as
-       *  DefinitionHandler.grammar_(). */
-      if ( ! this.grammarInstance_ ) {
-        this.grammarInstance_ = foam.parse.lsp.FoamClassGrammar.create({ index: this.index });
-      }
-      return this.grammarInstance_;
     },
 
     function detectSourceRoots_(indexedPaths) {

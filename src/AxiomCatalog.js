@@ -13,8 +13,8 @@ foam.CLASS({
 
     Each entry describes one axiom slot — what it does, where it lives
     (top-level vs property vs POM), and whether its value is treated
-    as a class id. ModelCompletion (keys), FoamClassGrammar (pom.js
-    keys) and HoverHandler (hover text) read from this catalog so the
+    as a class id. ModelCompletion and CompletionHandler (keys) and
+    HoverHandler (hover text) read from this catalog so the
     descriptions exist in exactly one place.
 
     Adding a new axiom slot requires touching only this file:

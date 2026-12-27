@@ -12,10 +12,9 @@ Zed, or any LSP-compatible editor.
   ─────────────────          ────────────────────────────────
   VS Code extension          server.js  (JSON-RPC main loop)
   Emacs eglot/lsp-mode           │
-  Zed extension                  ├── FileModelCache.js  (eval-intercept model extraction)
+  Zed extension                  ├── FileModelCache.js  (models of a file, from its tree)
   Neovim lspconfig               ├── FoamIndex.js       (class registry queries)
-  Any LSP client                 ├── FoamClassGrammar.js (grammar parser for completions)
-                                 ├── CursorAnalyzer.js   (shared text/position utilities)
+  Any LSP client                 ├── CursorAnalyzer.js   (shared text/position utilities)
        ──stdio──►                ├── NameResolver.js     (what a name is, from the binders)
     JSON-RPC 2.0                 ├── CSSTokenResolver.js (CSS token resolution)
     over stdin/stdout            └── handlers/
@@ -278,8 +277,7 @@ cd <your-project>
 node <FOAM-LSP>/test/run.js
 ```
 
-This runs 200+ tests covering all handlers, the grammar, file model cache, and
-type tracker.
+This runs 200+ tests covering all handlers, the binders and the file index.
 
 ## Further Reading
 

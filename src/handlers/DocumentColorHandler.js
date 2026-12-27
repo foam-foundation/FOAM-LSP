@@ -76,14 +76,14 @@ foam.CLASS({
       /** ColorInformation[] for the css: blocks of a FOAM class file. */
       if ( ! text || this.fileClassifier.classify(uri, text) !== 'class' ) return [];
 
-      var blocks = this.index.getGrammar().collectCssBlocks(text);
+      var blocks = require('../../lib/read/outline').cssSpans(require('../../lib/read/models').read(text).root);
       if ( ! blocks.length ) return [];
 
       var lineStarts = this.lineStarts_(text);
       var out = [];
       for ( var i = 0 ; i < blocks.length ; i++ ) {
         var classId = this.cache ?
-          this.cache.getClassIdAt(uri, text, this.toPosition_(lineStarts, blocks[i].startPos).line) : null;
+          this.cache.getClassIdAt(uri, text, this.toPosition_(lineStarts, blocks[i].start).line) : null;
         this.collectBlock_(text, blocks[i], lineStarts, out, classId);
       }
       return out;
@@ -94,14 +94,14 @@ foam.CLASS({
       // else scans the block. Otherwise the apostrophe in `/* don't */` opens
       // a "string" that swallows the real `color: #ff0000;` after it, and
       // that swatch is lost.
-      var css  = text.substring(block.startPos, block.endPos)
+      var css  = text.substring(block.start, block.end)
         .replace(this.COMMENT_RE, function(c) { return c.replace(/[^\n]/g, ' '); });
       var self = this;
       var push     = function(start, length, color) {
         out.push({
           range: {
-            start: self.toPosition_(lineStarts, block.startPos + start),
-            end:   self.toPosition_(lineStarts, block.startPos + start + length)
+            start: self.toPosition_(lineStarts, block.start + start),
+            end:   self.toPosition_(lineStarts, block.start + start + length)
           },
           color: color
         });

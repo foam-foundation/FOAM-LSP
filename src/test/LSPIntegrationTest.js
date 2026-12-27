@@ -15,9 +15,8 @@ foam.CLASS({
       // We test the end-to-end handler chain directly.
 
       var index   = foam.parse.lsp.FoamIndex.create();
-      var grammar = foam.parse.lsp.FoamClassGrammar.create({ index: index });
 
-      var completionHandler  = foam.parse.lsp.handlers.CompletionHandler.create({ index: index, grammar: grammar });
+      var completionHandler  = foam.parse.lsp.handlers.CompletionHandler.create({ index: index });
       var hoverHandler       = foam.parse.lsp.handlers.HoverHandler.create({ index: index });
       var definitionHandler  = foam.parse.lsp.handlers.DefinitionHandler.create({ index: index });
       var diagnosticsHandler = foam.parse.lsp.handlers.DiagnosticsHandler.create({ index: index });
@@ -48,7 +47,7 @@ foam.CLASS({
 
       // Symbols: outline
       var s1 = symbolHandler.handle(testFile);
-      x.test(s1.length >= 3, 'Integration: symbols include class + properties + methods');
+      x.test(s1.length === 1 && s1[0].children.length === 3, 'Integration: symbols include class + properties + methods');
 
       // Member completion: this. lists members of a class in the registry,
       // which the server's boot fills from the workspace; register it here.
@@ -77,7 +76,7 @@ foam.CLASS({
       x.test(resolver.tokenExists('primary400'), 'Integration: primary400 exists in resolver');
 
       // CSS completion
-      var cssCompletion = foam.parse.lsp.handlers.CompletionHandler.create({ index: index, grammar: grammar, cssTokenResolver: resolver });
+      var cssCompletion = foam.parse.lsp.handlers.CompletionHandler.create({ index: index, cssTokenResolver: resolver });
       var cssFile = "foam.CLASS({\n  package: 'test.integ',\n  name: 'CSSModel',\n  css: `\n    ^ { color: $\n  `\n})";
       var cssC = cssCompletion.handle(cssFile, { line: 4, character: 17 });
       x.test(cssC.items.length > 0, 'Integration: CSS completion returns token items');

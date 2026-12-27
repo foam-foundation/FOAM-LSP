@@ -140,16 +140,18 @@ test(twoFactorHits.length > 0 && twoFactorHits[0].location.uri.indexOf('UserRefi
   + ' (got ' + ( twoFactorHits.length ? twoFactorHits[0].location.uri.split('/').pop() + ':'
     + twoFactorHits[0].location.range.start.line : 'no hit' ) + ')');
 
-// The same discard broke the Java side long before refinements existed:
-// fclone has no JS axiom on foam.core.partition.All and resolves to FObject.java.
+// A method written only in javaCode is written in the .js; one only in the sibling
+// .java has no other place.
 var fcloneHits = wsSymbolHandler.handle('fclone').filter(function(sym) {
   return sym.name === 'fclone' && sym.containerName === 'foam.core.partition.All';
 });
-test(fcloneHits.length > 0 && fcloneHits[0].location.uri.endsWith('.java'),
-  'WorkspaceSymbol: a Java-resolved member points at the .java file, not the .js'
-  + ' (got ' + ( fcloneHits.length ? fcloneHits[0].location.uri.split('/').pop() : 'no hit' ) + ')');
+test(fcloneHits.length > 0 && fcloneHits[0].location.uri.endsWith('/All.js') && fcloneHits[0].location.range.start.line === 18,
+  'WorkspaceSymbol: a method with javaCode only is at its name in the .js');
+var javaName = index.getJavaMethods('foam.lang.FObject')[0].name;
+var javaOnly = index.getSymbolPosition('foam.lang.FObject', javaName, 6);
+test(javaOnly.uri.endsWith('/FObject.java') && javaOnly.line > 0,
+  'a method the .js does not write resolves into the sibling .java: ' + javaName + ' ' + JSON.stringify(javaOnly));
 
-// Empty index → empty results (no crash).
 var emptyIndex = foam.parse.lsp.FoamIndex.create();
 var emptyHandler = foam.parse.lsp.handlers.WorkspaceSymbolHandler.create({ index: emptyIndex });
 var none = emptyHandler.handle('Anything');
@@ -203,6 +205,15 @@ test(selfTypes.indexOf('4:13') !== -1 && selfTypes.indexOf('5:4') !== -1,
   'Semantic tokens: <<popup-title and ^old are each one type token (got ' + selfTypes.join(', ') + ')');
 
 
+// An interpolated css: block keeps its swatches and tokens, after a value that is code.
+var mixedCss = "foam.CLASS({\n  name: 'MixedCss',\n  constants: { T: new Date(0) },\n  css: `\n    ^ { width: ${W}px; color: #ff0000; }\n  `\n});";
+var mixedColors = foam.parse.lsp.handlers.DocumentColorHandler.create({ index: index, cssTokenResolver: cssTokenResolver, cache: cache })
+  .handle(mixedCss, 'file:///tmp/lsp-color/MixedCss.js');
+var mixedTokens = tokenLines(semanticHandler.handle(mixedCss, 'file:///tmp/lsp-color/MixedCss.js').data);
+test(mixedColors.length === 1 && mixedColors[0].range.start.line === 4 && mixedTokens.indexOf(4) !== -1,
+  'an interpolated css: block gets its swatch and its tokens: ' + JSON.stringify(mixedColors));
+
+
 // === Semantic tokens — u2 builder calls by intent (#8) ===
 //
 // In u2 view code start() and end() read like any other call, so where a
@@ -234,23 +245,9 @@ var u2Text = [
   "});"
 ].join('\n');
 
-var u2Calls = h.index.getGrammar().collectU2Calls(u2Text).map(function(c) {
-  return c.line + ':' + c.col + ' ' + c.name + ' ' + c.intent;
-});
-test(JSON.stringify(u2Calls) === JSON.stringify([
-  '5:11 addClass u2Styling', '5:22 start u2Pair', '6:9 enableClass u2Styling',
-  '7:9 style u2Styling', '7:33 attrs u2Styling', '8:9 add u2Content',
-  '8:18 dynamic u2Reactive', '8:45 tag u2Content', '10:9 add u2Content',
-  '11:9 start u2Pair', '11:24 end u2Pair', '12:7 end u2Pair'
-]), 'collectU2Calls: every builder call, on this/self/a chain, with its intent; ' +
-  'none in comments or strings, none for startFoo/addClassName or an uncalled this.start (got ' +
-  JSON.stringify(u2Calls) + ')');
-test(Object.keys(h.index.getGrammar().collectAxiomPositions(u2Text).memberRef).indexOf('this.start') !== -1,
-  'collectU2Calls: this.start is still a memberRef record for references');
-
 var MODS = semanticHandler.TOKEN_MODIFIERS, METHOD = semanticHandler.TOKEN_TYPES.indexOf('method');
-test(Object.keys(foam.parse.lsp.FoamClassGrammar.U2_BUILDER_CALLS).every(function(n) {
-  return MODS.indexOf(foam.parse.lsp.FoamClassGrammar.U2_BUILDER_CALLS[n]) !== -1;
+test(Object.keys(semanticHandler.U2_BUILDER_CALLS).every(function(n) {
+  return MODS.indexOf(semanticHandler.U2_BUILDER_CALLS[n]) !== -1;
 }), 'Semantic tokens: every U2_BUILDER_CALLS intent is a declared token modifier');
 
 function tokensAt(data) {
@@ -279,6 +276,9 @@ test(oneU2('5:11', 8, 'u2Styling') && oneU2('6:9', 11, 'u2Styling') &&
   'Semantic tokens: addClass/enableClass/style/attrs carry u2Styling');
 test(oneU2('8:18', 7, 'u2Reactive'), 'Semantic tokens: dynamic() carries u2Reactive');
 test(! u2Tok['9:12'] && ! u2Tok['10:14'], 'Semantic tokens: no u2 token in a comment or a string');
+test(Object.keys(u2Tok).filter(function(k) { return k.indexOf('13:') === 0; }).every(function(k) {
+  return u2Tok[k].every(function(t) { return t.modifiers < u2Mod('u2Pair'); });
+}), 'Semantic tokens: startFoo, addClassName and an uncalled this.start are no u2 calls');
 
 // One request looks at each file once, and the memo ends with it, also when it throws.
 var fsReal = require('fs'), statReal = fsReal.statSync, statted = {};
@@ -341,7 +341,7 @@ test(lockOffTok['5:18'] && lockOffTok['5:18'][0].modifiers === 0,
 // must sit inside it — the LSP spec's own requirement.
 
 section('DocumentSymbol extents');
-var symExtHandler = foam.parse.lsp.handlers.SymbolHandler.create({ cache: cache, grammar: h.grammar });
+var symExtHandler = foam.parse.lsp.handlers.SymbolHandler.create({ cache: cache });
 var extText =
   "// foam.CLASS({ name: 'InAComment' })\n" +               // line 0
   "foam.CLASS({\n" +                                         // line 1
@@ -369,6 +369,17 @@ function contains(outer, inner) { return posLE(outer.start, inner.start) && posL
 function childNamed(sym, n) { return ( sym.children || [] ).filter(function(c) { return c.name === n; })[0]; }
 
 test(extSyms.length === 2, 'two models, the commented foam.CLASS not among them: ' + extSyms.length);
+var scriptSyms = symExtHandler.handle(
+  "foam.SCRIPT({\n  package: 'test.ext',\n  name: 'Setup',\n  code: function() {\n" +
+  "    function one() { function inner() {} }\n" +
+  "    foam.LIB({ name: 'test.lib', methods: [ function two() {} ] });\n  }\n});\n" +
+  "foam.CLASS({ name: 'After' });\n", 'file:///Setup.js');
+test(scriptSyms.map(function(s) { return s.name; }).join() === 'test.ext.Setup,After' &&
+  scriptSyms[0].children.map(function(c) { return c.name; }).join() === 'one,two' &&
+  scriptSyms[0].selectionRange.start.line === 2 && scriptSyms[0].range.end.line === 7,
+  'a foam.SCRIPT is in the outline with the functions its code writes: ' + JSON.stringify(scriptSyms));
+test(symExtHandler.handle("foam.SCRIPT({ package: 'test.ext', name: 'Setup', code: function() {\n  function \n} });", 'file:///Setup.js')
+  .every(function(s) { return s.children.length === 0; }), 'a function whose name is still to be typed is not in the outline');
 var extCls = extSyms[0];
 test(extCls && extCls.range.start.line === 1 && extCls.range.start.character === 0,
   'class range starts at foam.CLASS( on line 1: ' + JSON.stringify(extCls && extCls.range.start));
@@ -416,7 +427,7 @@ test(extAdded && extAdded.range.start.line === 18 && contains(extRef.range, extA
 // its own — exactly the case where the type is invisible in the source.
 
 section('InlayHintHandler');
-var inlayHandler = foam.parse.lsp.handlers.InlayHintHandler.create({ index: index, cache: cache, grammar: h.grammar });
+var inlayHandler = foam.parse.lsp.handlers.InlayHintHandler.create({ index: index, cache: cache });
 var inlayText =
   "foam.CLASS({\n" +                                        // line 0
   "  package: 'foam.dao',\n" +                               // line 1
@@ -520,65 +531,25 @@ test(lockHints(6).length === 0, 'a property needing no permission gets no lock h
 
 // === DocumentSymbol: a parse that stops early is not a finished range ===
 //
-// The grammar's closing `}` / `)` are optional (completion needs that
-// mid-edit), so a parse that gives up partway used to record a span ending
-// wherever it stopped — a class "ending" halfway through its methods. `new
-// Date(0)` is a value shape the grammar has no arm for: the property holding
-// it and the class around it both stop there. Neither may claim an extent.
+section('DocumentSymbol: a file with a syntax error keeps its outline');
+var halfText =
+  "foam.CLASS({\n" +                                        // line 0
+  "  name: 'Half',\n" +                                     // line 1
+  "  properties: [ { name: 'when', value: new Date(0) } ],\n" + // line 2
+  "  methods: [\n" +                                        // line 3
+  "    function go() { this.when.\n" +                        // line 4
+  "    },\n" +                                               // line 5
+  "    function after() {}\n" +                              // line 6
+  "  ]\n" +                                                  // line 7
+  "});\n";
+var half = symExtHandler.handle(halfText, 'file:///Half.js')[0];
+var after = half && childNamed(half, 'after');
+test(after && after.selectionRange.start.line === 6 && childNamed(half, 'when') && childNamed(half, 'go'),
+  'members before and after the error are listed: ' + JSON.stringify(half && half.children.map(function(c) { return c.name; })));
+test(half && half.children.every(function(c) { return contains(half.range, c.range) && contains(c.range, c.selectionRange); }),
+  'and their ranges stay inside the class');
 
-section('DocumentSymbol: early-stopping parses keep a point range');
-var stopText =
-  "foam.CLASS({\n" +                                         // line 0
-  "  package: 'test.ext',\n" +                               // line 1
-  "  name: 'Stops',\n" +                                     // line 2
-  "  properties: [\n" +                                      // line 3
-  "    { name: 'fine' },\n" +                                 // line 4
-  "    { name: 'when', value: new Date(0) },\n" +             // line 5
-  "    'after'\n" +                                           // line 6
-  "  ],\n" +                                                  // line 7
-  "  methods: [\n" +                                         // line 8
-  "    function go() {}\n" +                                  // line 9
-  "  ]\n" +                                                   // line 10
-  "});\n" +                                                   // line 11
-  "foam.CLASS({ name: 'Next', properties: [ 'n' ] });\n" +    // line 12
-  "foam.CLASS({ name: 'Third', constants: { T: new Date(0) }, methods: [ function go() {} ] });\n"; // line 13
-var stopSyms = symExtHandler.handle(stopText, 'file:///Stops.js');
-function isPoint(r) { return r.start.line === r.end.line && r.start.character === r.end.character; }
-var stopCls = stopSyms[0];
-// With no closed extent the class range is synthesized — its call to the
-// furthest member — rather than the partial span the grammar stopped at
-// (0:0-5:31, which ended in the middle of `when`).
-test(stopCls && stopCls.range.start.line === 0 && stopCls.range.start.character === 0 &&
-  stopCls.range.end.line === 9 && stopCls.range.end.character === 4,
-  'a class whose parse stopped before its closing }) spans its call to its last member, not the partial parse: ' +
-  JSON.stringify(stopCls && stopCls.range));
-var stopFine = stopCls && childNamed(stopCls, 'fine');
-var stopGo   = stopCls && childNamed(stopCls, 'go');
-test(stopFine && stopFine.range.start.line === 4 && stopFine.range.start.character === 13 &&
-  stopGo && stopGo.range.start.line === 9 && stopGo.range.start.character === 4,
-  'members of a class with no extent keep their own positions, not the class line: ' +
-  JSON.stringify([ stopFine && stopFine.range.start, stopGo && stopGo.range.start ]));
-var stopWhen = stopCls && childNamed(stopCls, 'when');
-test(stopWhen && stopWhen.range.start.line === 5 && stopWhen.range.start.character === 13 &&
-  stopWhen.range.end.line === 5 && stopWhen.range.end.character === 17,
-  'a property whose parse stopped before its } gets just its name, not the partial span: ' +
-  JSON.stringify(stopWhen && stopWhen.range));
-test(stopSyms[1] && stopSyms[1].range.start.line === 12 && stopSyms[1].range.end.line === 12 &&
-  ! isPoint(stopSyms[1].range),
-  'the next, well-formed model in the same file still gets its full extent');
-
-var third = stopSyms[2];
-var thirdGo = third && childNamed(third, 'go');
-var thirdGoCol = stopText.split('\n')[13].indexOf('function go');
-test(thirdGo && thirdGo.range.start.line === 13 && thirdGo.range.start.character === thirdGoCol,
-  'a no-extent member is searched for in its own model: Third.go is at 13:' + thirdGoCol +
-  ', not Stops.go on line 9 nor Third\'s call: ' + JSON.stringify(thirdGo && thirdGo.range.start));
-
-// An extent can "close" on a `}))` that belongs to one of its own methods:
-// the arrow function below throws the grammar's brace matching off, and the
-// class call appeared to end after send(), with resetIdle still to come
-// (src/foam/box/KeepAliveBox.js, 86:8 against 88:4). Code after an extent's
-// end is what gives that away, so such an extent is refused.
+// A `}))` inside an arrow function of a method ends neither the class nor its members.
 var arrowText =
   "foam.CLASS({\n" +                                                   // 0
   "  name: 'KA',\n" +                                                  // 1
@@ -600,15 +571,12 @@ var arrowText =
 var arrowSyms = symExtHandler.handle(arrowText, 'file:///KA.js');
 var arrowReset = arrowSyms[0] && childNamed(arrowSyms[0], 'resetIdle');
 test(arrowReset && arrowReset.range.start.line === 14 && arrowReset.range.start.character === 4,
-  'a member after an extent that closed too early keeps its own position: ' +
+  'a member after a nested }) keeps its own position: ' +
   JSON.stringify(arrowReset && arrowReset.range.start));
 test(arrowSyms[0] && arrowSyms[0].range.end.line >= 14,
   'and the class range reaches it: ' + JSON.stringify(arrowSyms[0] && arrowSyms[0].range));
 
-// Models pair with extents by name, not by position. A foam.CLASS run inside
-// a method is a top-level-looking call the model cache never captures (or
-// captures out of order), which shifted every later model onto the call before
-// it (src/foam/dao/Relationship.js:329, junctionDAO 517:6 -> 396:0).
+// A foam.CLASS run inside a method is that method's code, not a model of the file.
 var runtimeText =
   "foam.CLASS({\n" +                                                   // 0
   "  name: 'Maker',\n" +                                               // 1
@@ -625,14 +593,10 @@ var later = runtimeSyms.filter(function(x) { return x.name === 'Later'; })[0];
 var deep  = later && childNamed(later, 'deep');
 test(later && later.range.start.line === 6 && later.selectionRange.start.line === 7 &&
   deep && deep.selectionRange.start.line === 8 && deep.selectionRange.start.character === 25,
-  'a class after a runtime foam.CLASS pairs with its own call: ' +
+  'a class after a runtime foam.CLASS has its own range: ' +
   JSON.stringify([ later && later.range, deep && deep.selectionRange ]));
 
-// Shaped like src/foam/core/reflow/Mapping.js and src/foam/core/Boot.js: a
-// model whose parse stopped early (no extent) and one of whose methods builds
-// a class at runtime. That inner foam.CLASS( is a significant call, but it is
-// the model's own code — ending the member search there put every later member
-// on the model's own line (Mapping.js `process` at L136 instead of L415).
+// Members after a runtime foam.CLASS in the same model stay the outer model's.
 var nestedText =
   "foam.CLASS({\n" +                                                   // 0
   "  name: 'Mapping',\n" +                                             // 1
@@ -656,12 +620,9 @@ test(prop && prop.selectionRange.start.line === 9,
   'and so does a property declared after it: ' + JSON.stringify(prop && prop.selectionRange.start));
 var afterEnd = nestedSyms[1] && childNamed(nestedSyms[1], 'end');
 test(afterEnd && afterEnd.range.start.line === 11,
-  'the next top-level model is still where the window ends');
+  'the next top-level model keeps its own member');
 
-// A class followed by ordinary script code is a finished class. Refusing its
-// extent for the code after it cost 16 such models their extents and inlay
-// hints (src/foam/lang/stdlib.js, most demos). Only a member of the model
-// sitting past the extent's end (the KeepAliveBox shape above) refuses it.
+// A class followed by ordinary script code is a finished class.
 var scriptText =
   "foam.CLASS({\n" +                                                   // 0
   "  name: 'Scripted',\n" +                                            // 1
@@ -674,7 +635,7 @@ test(scriptSyms[0] && scriptSyms[0].range.start.line === 0 && scriptSyms[0].rang
   scriptSyms[0].range.end.character === 2,
   'a class followed by script code keeps its extent: ' + JSON.stringify(scriptSyms[0] && scriptSyms[0].range));
 
-var allSyms = extSyms.concat(stopSyms, arrowSyms, runtimeSyms, nestedSyms, scriptSyms);
+var allSyms = extSyms.concat([ half ], arrowSyms, runtimeSyms, nestedSyms, scriptSyms);
 test(allSyms.every(function(s) {
   return ( s.children || [] ).every(function(c) {
     return contains(s.range, c.range) && contains(c.range, c.selectionRange);
@@ -852,6 +813,12 @@ test(aliasLink.length === 1 && aliasLink[0].target === linkTarget('foam.u2.View'
 test(linkOn(aliasLinks, 6).length === 0,
   'DocumentLink: an unknown id with an alias still gets no link for its registered prefix');
 
+var anyText = "// extends: 'foam.dao.MDAO'\nfoam.CLASS({\n  name: 'AnySlot',\n" +
+  "  properties: [ { class: 'FObjectProperty', of: 'foam.dao.MDAO', value: new Date(0) }, { name: 'p', expectedParser: 'foam.u2.View' } ]\n});\n";
+var anyLinks = linkHandler.handle(anyText, 'file:///tmp/lsp-link/AnySlot.js');
+test(linkOn(anyLinks, 0).length === 0 && linkOn(anyLinks, 3).length === 2,
+  'DocumentLink: an id links in any slot, and not in a comment: ' + JSON.stringify(anyLinks.map(function(l) { return l.tooltip; })));
+
 var jrlText = 'p({"class":"foam.dao.MDAO","of":"foam.u2.View"})\n' +
               'p({"class":"no.such.ClazzZq9"})\n';
 var jrlLinks = linkHandler.handle(jrlText, 'file:///tmp/lsp-link/x.jrl');
@@ -1014,4 +981,28 @@ section('SignatureHelpHandler — the call under the cursor');
   test(lambda === null, 'SignatureHelp: the body of a Java lambda is no argument');
   var dao = help('this.dao.where(');
   test(dao && dao.indexOf('where(') === 0, 'SignatureHelp: a property receiver is followed (got ' + dao + ')');
+})();
+
+// === Document outline ===
+
+section('SymbolHandler: what a member list names');
+(function() {
+  var symbols = foam.parse.lsp.handlers.SymbolHandler.create({ cache: cache });
+  var names = function(body) {
+    return symbols.handle("foam.CLASS({ name: 'O', " + body + " });", 'file:///tree/O.js')[0]
+      .children.map(function(c) { return c.name; }).join();
+  };
+  var got = names("properties: [ 'a', 'Text left where a name goes' ]");
+  test(got === 'a', 'outline: a string with spaces is no property (got ' + got + ')');
+  got = names("methods: [ 'b', function c() {} ]");
+  test(got === 'c', 'outline: a string declares no method (got ' + got + ')');
+  var signed = "foam.CLASS({ name: 'O', methods: [ 'int f(Object a)', { signature: 'void g()' }, { name: 'h' } ] });";
+  got = require('../lib/read/outline').members(cache.parseFileModels(signed)[0], 'methods')
+    .map(function(e) { return e.name + '=' + signed.slice(e.nameStart, e.nameEnd); }).join();
+  test(got === 'f=f,g=g,h=h', 'outline: a method written as a signature is at its name in the string (got ' + got + ')');
+  got = require('../lib/read/outline').members(cache.parseFileModels("foam.CLASS({ name: 'O', listeners: [ 'd', function e() {} ] });")[0], 'listeners')
+    .map(function(e) { return e.name; }).join();
+  test(got === 'e', 'outline: a string declares no listener (got ' + got + ')');
+  got = symbols.handle("foam.CLASS({ package: , name: 'O' });", 'file:///tree/O.js')[0].name;
+  test(got === 'O', 'outline: a class with its package half typed keeps its name (got ' + got + ')');
 })();

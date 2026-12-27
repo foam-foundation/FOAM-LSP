@@ -60,6 +60,9 @@ test(result.orphans.indexOf(path_.join(foam3Root_, 'src/foam/lang/Boot.js')) ===
   'foam/lang/Boot.js (listed in src/pom.js) is not reported as in no pom');
 
 
+test(require('../lib/read/outline').pom("foam.POM({ files: [ { name: 'Halfway").files[0].name === undefined,
+  'a pom name still being typed is not reported without its last character');
+
 // === Pull diagnostics — DiagnosticsHandler shape suitable for textDocument/diagnostic ===
 
 section('Pull-diagnostic shape');

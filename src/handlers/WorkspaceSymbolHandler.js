@@ -28,8 +28,7 @@ foam.CLASS({
       for ( var i = 0 ; i < hits.length ; i++ ) {
         var h = hits[i];
         // Class-level hits (Class/Interface/Enum) sit at the foam.CLASS call;
-        // member hits resolve to their axiom line via the grammar position map
-        // (one parse per file, cached in FoamIndex.getFilePosMap_).
+        // member hits resolve to their axiom line via getSymbolPosition.
         // The position's own uri is authoritative: a member can be declared
         // in another file entirely — a refinement of the class, or its Java
         // side. Keeping h.filePath and taking only the line pairs a number

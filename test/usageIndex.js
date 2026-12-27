@@ -292,6 +292,13 @@ module.exports.done = (async function() {
     withScript.sourceFiles_ = function() { return { js: [ pathR.join(refsDir, 'Script.js') ], java: new Set() }; };
     await withScript.readDeclarationsInTurns();
     test(withScript.scriptDeclared('test.refs.Script') && ! withScript.scriptDeclared('test.refs.Nowhere'), 'declarations: read in turns they hold the scripts too');
+    // Read for one question, then deleted before every file is read.
+    var early = foam.parse.lsp.FoamIndex.create(), listed = [ pathR.join(refsDir, 'Script.js') ];
+    early.sourceFiles_ = function() { return { js: listed, java: new Set() }; };
+    early.classDeclared('test.refs.Nowhere');
+    var wasRead = Object.keys(early.scripts_).length;
+    listed = [];
+    test(wasRead === 1 && ! early.scriptDeclared('test.refs.Script'), 'declarations: a script whose file is gone is not declared (read before: ' + wasRead + ')');
 
     // A pull or another client's edit, looked for while the files are read.
     for ( var unlisted of [ false, true ] ) {
@@ -650,16 +657,14 @@ try {
   index.saveDiskCaches_();
 
   index.diskCaches_ = {};
-  var evals = 0, origParse = foam.parse.lsp.FileModelCache.prototype.parseFileModels;
-  foam.parse.lsp.FileModelCache.prototype.parseFileModels = function() { evals++; return origParse.apply(this, arguments); };
+  var reads = index.fileModelReads_ || 0;
   var rows2 = index.fileModelSummary_(viewFile2, fs2);
-  test(evals === 0, 'a second boot answers from the saved cache with no eval (evals: ' + evals + ')');
-  test(JSON.stringify(rows2) === JSON.stringify(rows), 'cached rows equal the evaluated rows');
+  test(index.fileModelReads_ === reads, 'a second boot answers from the saved cache with no parse');
+  test(JSON.stringify(rows2) === JSON.stringify(rows), 'cached rows equal the parsed rows');
 
   index.diskCaches_['file-models'].files[viewFile2].mtimeMs = 1;
   index.fileModelSummary_(viewFile2, fs2);
-  test(evals === 1, 'a file whose mtime changed is evaluated again (evals: ' + evals + ')');
-  foam.parse.lsp.FileModelCache.prototype.parseFileModels = origParse;
+  test(index.fileModelReads_ === reads + 1, 'a file whose mtime changed is parsed again');
   index.diskCaches_ = {};
   delete process.env.FOAM_LSP_CACHE_DIR;
 } catch (err) {
@@ -807,14 +812,11 @@ try {
     'the source key covers bin/harvest.js and HarvestMaker.js');
   test(key3 !== key2, 'and lib/read, which writes cached rows');
 
-  var grid = index.getFilePath('foam.demos.grid.Controller');
-  if ( grid ) test(! ( grid in runHarvest('models', [ grid ], {}) ),
-    'a file whose eval needs classes the worker lacks is left for the LSP (Grid.js)');
-
-  // A file whose eval never returns stalls its worker; the coordinator must still finish.
+  // A read of a pipe nobody writes to stalls its worker; the coordinator must still finish.
+  var stall = function(file) { require('child_process').execFileSync('mkfifo', [ file ]); };
   var stallDir  = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-stall-'));
   var stallFile = pathH.join(stallDir, 'Stall.js');
-  fsH.writeFileSync(stallFile, "foam.CLASS({ package: 'test.stall', name: 'Stall' });\nwhile ( true ) {}\n");
+  stall(stallFile);
   // The short limit is for the batch only: a loaded machine can take long to boot the worker.
   var t0H     = Date.now();
   var stalled = runHarvestFull('models', [ stallFile ], { workers: 1, deadlineMs: 1000 });
@@ -852,7 +854,7 @@ try {
   // The LSP that started a job exits mid-run: the job stops and removes its folder (startJob_'s ipc channel).
   var goneDir = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-gone-'));
   var goneStall = pathH.join(goneDir, 'Stall.js');
-  fsH.writeFileSync(goneStall, "foam.CLASS({ package: 'test.stall', name: 'Stall' });\nwhile ( true ) {}\n");
+  stall(goneStall);
   fsH.writeFileSync(pathH.join(goneDir, 'params.json'), JSON.stringify({
     mode: 'models', roots: globalThis.__foamLSPRoots__, files: [ goneStall ], out: pathH.join(goneDir, 'out.json'), workers: 1, deadlineMs: 60000, bootDeadlineMs: h.WAIT_MS }));
   require('child_process').spawnSync(process.execPath, [ '-e',
@@ -870,7 +872,7 @@ try {
   // A job past its time is killed and writes what it has done (nothing here): waitJob_ still cleans up.
   var lateDir = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-late-'));
   var lateStall = pathH.join(lateDir, 'Stall.js'), lateFiles = [];
-  fsH.writeFileSync(lateStall, "foam.CLASS({ package: 'test.stall', name: 'Stall' });\nwhile ( true ) {}\n");
+  stall(lateStall);
   for ( var lf = 0 ; lf < 200 ; lf++ ) lateFiles.push(lateStall);
   var noWorkersL = process.env.FOAM_LSP_NO_WORKERS, errLate = console.error;
   delete process.env.FOAM_LSP_NO_WORKERS;
