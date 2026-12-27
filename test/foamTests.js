@@ -13,7 +13,7 @@
 var h    = require('./_harness');
 var path = require('path');
 
-var TESTS = [ 'FoamIndexTest', 'FoamClassGrammarTest', 'HandlersTest',
+var TESTS = [ 'FoamIndexTest', 'HandlersTest',
               'LSPIntegrationTest', 'JavaBlockValidatorTest', 'CSSTokenResolverTest' ];
 
 h.section('FOAM-model tests (src/test)');

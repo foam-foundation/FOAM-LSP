@@ -11,7 +11,7 @@
 
 var h = require('./_harness');
 var test = h.test, section = h.section;
-var index = h.index, grammar = h.grammar;
+var index = h.index;
 var cache = h.cache, analyzer = h.analyzer;
 var completionHandler = h.completionHandler, memberHandler = h.memberHandler;
 var hoverHandler = h.hoverHandler, diagHandler = h.diagHandler;
@@ -194,6 +194,15 @@ test(unusedWarns.some(function(d) { return d.message.indexOf("'^bar'") !== -1; }
   'Unused ^classname: ^bar (unused) is flagged');
 test(! unusedWarns.some(function(d) { return d.message.indexOf("'^foo'") !== -1; }),
   'Unused ^classname: ^foo (applied via myClass) is NOT flagged');
+
+test(diagWithTokens.handle(unusedSrc.replace("'UnusedCss'", "''")).some(function(d) { return d.message.indexOf("'^bar'") !== -1; }),
+  'Unused ^classname: a class whose name is still empty keeps its diagnostics');
+test(diagWithTokens.handle(unusedSrc.replace("package: 'test',\n  name: 'UnusedCss'", "name: 5")).some(function(d) { return d.message.indexOf("'^bar'") !== -1; }),
+  'and so does one whose name is no string');
+var unnamed = diagWithTokens.handle("foam.CLASS({\n  package: 'test',\n  name: '',\n  tableColumns: [ 'gone' ],\n  properties: [ { name: 'a', expression: function(lost) {} } ],\n" +
+  "  classes: [ { name: 'Int', properties: [ { name: 'b', expression: function(label) {} } ] } ]\n})").map(function(d) { return d.message; });
+test([ "'gone' does not exist on this class", "'lost' does not exist on this class", "'label' does not exist on Int" ].every(function(end) {
+  return unnamed.some(function(m) { return m.endsWith(end); }); }), 'a message about a class without a name does not call it null: ' + unnamed.join(' | '));
 
 var protoCss = diagWithTokens.handle(unusedSrc.replace('^bar', '^toString'));
 test(protoCss.some(function(d) { return d.message.indexOf("'^toString'") !== -1; }),
@@ -1816,6 +1825,84 @@ section('Diagnostics from the tree');
   test(i18nHandler.scanMissingLanguages_('file:///tree/M.js', odd).length === 0,
     'tree: a messageMap only code can tell proves no language missing');
 })();
+
+// === Class-id slot recognition (axiom-driven) ===
+section('Diagnostics: class-id slots');
+
+// refines: names a class
+var refinesSrc = "foam.CLASS({ refines: " + Q + "foam.u2.View" + Q + ", properties: [] });";
+var refinesDiags = diagHandler.handle(refinesSrc);
+test(refinesDiags.filter(function(d) { return d.message.indexOf('Unknown') >= 0 }).length === 0,
+  'refines: with known class produces no Unknown-class diagnostic');
+
+var refinesBogus = "foam.CLASS({ refines: " + Q + "foo.bar.NoSuchClass" + Q + " });";
+var refinesBogusDiags = diagHandler.handle(refinesBogus);
+test(refinesBogusDiags.filter(function(d) { return d.message.indexOf('Unknown class') >= 0 }).length === 1,
+  'refines: with unknown class produces exactly 1 Unknown-class diagnostic');
+
+// sourceModel/targetModel — RELATIONSHIP class-id slots
+var relSrc = "foam.RELATIONSHIP({ sourceModel: " + Q + "foam.u2.View" + Q + ", targetModel: " + Q + "foam.lang.Property" + Q + ", forwardName: " + Q + "a" + Q + ", inverseName: " + Q + "b" + Q + " });";
+test(diagHandler.handle(relSrc).filter(function(d) { return d.message.indexOf('Unknown') >= 0 }).length === 0,
+  'RELATIONSHIP with known sourceModel/targetModel: no diagnostics');
+
+var relBogus = "foam.RELATIONSHIP({ sourceModel: " + Q + "foo.bar.None" + Q + ", targetModel: " + Q + "foam.lang.Property" + Q + ", forwardName: " + Q + "a" + Q + ", inverseName: " + Q + "b" + Q + " });";
+test(diagHandler.handle(relBogus).filter(function(d) { return d.message.indexOf('Unknown class') >= 0 }).length === 1,
+  'RELATIONSHIP with bogus sourceModel: 1 Unknown-class diagnostic');
+
+// class: 'foam.x.Y' — a dotted id is a class
+var dottedClassSrc = "foam.CLASS({ package: " + Q + "com.example" + Q + ", name: " + Q + "X" + Q + ", properties: [{ class: " + Q + "foam.u2.view.RichChoiceView" + Q + ", name: " + Q + "v" + Q + " }] });";
+var dottedDiags = diagHandler.handle(dottedClassSrc);
+test(dottedDiags.filter(function(d) { return d.message.indexOf('Unknown') >= 0 }).length === 0,
+  'class: with dotted real class produces no Unknown-class diagnostic');
+
+// class: 'String' — short propType still works (no false positive)
+var shortClassSrc = "foam.CLASS({ package: " + Q + "com.example" + Q + ", name: " + Q + "X" + Q + ", properties: [{ class: " + Q + "String" + Q + ", name: " + Q + "s" + Q + " }] });";
+test(diagHandler.handle(shortClassSrc).filter(function(d) { return d.message.indexOf('Unknown') >= 0 }).length === 0,
+  'class: with short propType String produces no diagnostic');
+
+// === Double-quote tolerance + style hint ===
+section('Diagnostics: double-quoted class refs');
+
+var dqExtSrc = 'foam.CLASS({ refines: "foam.u2.View" });';
+var dqDiags = diagHandler.handle(dqExtSrc);
+var hints = dqDiags.filter(function(d) { return d.severity === 4 && d.message.indexOf('single quotes') >= 0 });
+test(hints.length === 1,
+  'Double-quoted refines: emits 1 hint diagnostic (severity 4)');
+test(diagHandler.handle(dqExtSrc).filter(function(d) { return d.severity === 1 || d.severity === 2 }).length === 0,
+  'Double-quoted real class: no error/warning, only the style hint');
+
+// `name:` should NOT trigger the class-ref hint when double-quoted
+var dqNameSrc = 'foam.CLASS({ package: "com.example", name: "MyClass" });';
+test(diagHandler.handle(dqNameSrc).filter(function(d) { return d.message.indexOf('single quotes') >= 0 }).length === 0,
+  'Double-quoted name:/package: emits NO class-ref style hint');
+
+// Mismatched quotes (open " close ') do not throw
+var mismatchSrc = 'foam.CLASS({ refines: "foam.u2.View' + Q + ' });';
+test(diagHandler.handle(mismatchSrc).length >= 0,
+  'Mismatched-quote refines: does not throw');
+
+// === Regression: plain-string slots are not class refs ===
+// `label`, `documentation`, etc. carry human-readable strings that often
+// start with a capitalized word ("Transaction Details"). An over-broad
+// class-typed slot list would mis-flag these as Unknown-class diagnostics.
+section('Diagnostics: plain-string slots name no class');
+
+[
+  ['label',         "'Transaction Details'"],
+  ['documentation', "'Reason Code on the Dispute Case'"],
+  ['help',          "'Choose a Country to filter'"],
+  ['placeholder',   "'Card Number'"]
+].forEach(function(row) {
+  var slotName = row[0], stringValue = row[1];
+  var src = 'foam.CLASS({ package: ' + Q + 'com.example' + Q + ', name: ' + Q + 'X' + Q +
+    ', properties: [{ class: ' + Q + 'String' + Q + ', name: ' + Q + 'p' + Q +
+    ', ' + slotName + ': ' + stringValue + ' }] });';
+  var diags = diagHandler.handle(src);
+  var classDiags = diags.filter(function(d) { return d.message.indexOf('Unknown class') >= 0; });
+  test(classDiags.length === 0,
+    slotName + ': ' + stringValue + ' does NOT trigger Unknown-class diagnostic');
+});
+
 
 // === Review of the tree-read checks ===
 section('Diagnostics from the tree: what only code can tell');

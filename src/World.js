@@ -265,7 +265,7 @@ foam.CLASS({
        * foam.RELATIONSHIP call writes. FOAM installs them on the class after its own.
        */
       var self = this, cls = this.index.classExists(id) && this.index.getClass(id);
-      if ( ! cls || ! cls.axiomMap_ ) return [];   // a relationship's own id is registered too
+      if ( ! cls ) return [];
       // By field, not by class: a save of Relationship.js makes a new class, and these keep the old one.
       return this.index.ownAxioms_(id).filter(function(a) { return a.sourceModel && a.targetModel; }).flatMap(function(r) {
         var f, written;

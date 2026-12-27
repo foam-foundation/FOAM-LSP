@@ -11,7 +11,8 @@
 
 var h = require('./_harness');
 var test = h.test, section = h.section;
-var index = h.index, grammar = h.grammar;
+var index = h.index;
+var classifier = foam.parse.lsp.FileClassifier.create();
 var cache = h.cache, analyzer = h.analyzer;
 var completionHandler = h.completionHandler, memberHandler = h.memberHandler;
 var hoverHandler = h.hoverHandler, diagHandler = h.diagHandler;
@@ -36,7 +37,7 @@ test(pos.line === 1 && pos.character === 0, 'offsetToPosition: line 1 start');
 var offset = analyzer.positionToOffset(testText, { line: 1, character: 3 });
 test(offset === 9, 'positionToOffset: line1 char3 = offset 9, got: ' + offset);
 
-// classId resolution (grammar/eval-intercept based — no more analyzer.resolveClassId regex)
+// classId resolution (tree based — no more analyzer.resolveClassId regex)
 var classText = 'foam.CLASS({ package: ' + Q + 'foam.parse' + Q + ', name: ' + Q + 'Suggestion' + Q + ' })';
 test(cache.getClassIdAt('test:///x', classText, 0) === 'foam.parse.Suggestion',
   'cache.getClassIdAt extracts class id from captured model');
@@ -224,3 +225,160 @@ test(f00 === f00Short, 'findTokenForValue: 3-char hex normalizes to 6-char');
 
 // === CREATE CONTEXT (DEEP + STRINGS + COMMENTS) ===
 
+// === Tree-sitter grammar parity (VS Code TextMate + Zed scm) ===
+// The LSP handles foam.<X> generically AND treats refines /
+// sourceModel / targetModel / view / class as class-id slots. The
+// VS Code TextMate grammar and the Zed tree-sitter highlights MUST
+// follow suit so syntax highlighting matches LSP behavior. These
+// regex/text checks pin the grammar files so future grammar tweaks
+// can't silently drop coverage.
+section('Tree-sitter parity: foam.<X> highlight + class-id slots');
+
+var fs_ts  = require('fs');
+var path_ts = require('path');
+
+// VS Code TextMate grammar
+var vscodeJs = JSON.parse(fs_ts.readFileSync(
+  path_ts.join(__dirname, '../editors/vscode/syntaxes/foam-js.tmLanguage.json'),
+  'utf8'));
+var vscodePatterns = (vscodeJs.patterns || []).map(function(p) { return p.match || ''; }).join('\n');
+
+test(/foam.+\[A-Z\].*A-Z0-9_/.test(vscodePatterns),
+  'VS Code foam-js grammar matches generic foam.<UPPER>(...) call (not hardcoded names)');
+test(! /CLASS\|ENUM\|INTERFACE\|RELATIONSHIP\)\\\\s\*\(\?=/.test(vscodePatterns) ||
+     /\[A-Z\]\[A-Z0-9_\]\*/.test(vscodePatterns),
+  'VS Code foam-js grammar no longer hardcodes the model-type list');
+
+['refines', 'sourceModel', 'targetModel', 'view', 'class'].forEach(function(slot) {
+  test(vscodePatterns.indexOf(slot) >= 0,
+    'VS Code foam-js grammar lists "' + slot + '" as a class-id slot');
+});
+
+// Zed tree-sitter highlights
+var zedHi = fs_ts.readFileSync(
+  path_ts.join(__dirname, '../editors/zed-foam3/languages/foam-javascript/highlights.scm'),
+  'utf8');
+
+test(/#match\?\s+@function\.macro\s+"\^\[A-Z\]\[A-Z0-9_\]\*\$"/.test(zedHi) ||
+     /\[A-Z\]\[A-Z0-9_\]\*/.test(zedHi),
+  'Zed foam-javascript highlights match generic foam.<UPPER> call');
+test(/foam.*function\.macro/.test(zedHi.replace(/\s+/g, ' ')) ||
+     /\(\#eq\?\s+@\S+\s+"foam"\)/.test(zedHi),
+  'Zed foam-javascript highlights bind the receiver `foam` for the macro');
+['refines', 'sourceModel', 'targetModel', 'view', 'class'].forEach(function(slot) {
+  test(new RegExp('"' + slot + '"').test(zedHi),
+    'Zed foam-javascript highlights list "' + slot + '" as a class-id slot');
+});
+
+section('class-file gate routes through the injected classifier');
+
+var REAL_MODEL = 'foam.CLASS({ package: ' + Q + 'com.example' + Q +
+                 ', name: ' + Q + 'GateProbe' + Q + ', properties: [] });';
+
+// Sanity: the shared classifier does call this a class file.
+test(classifier.classify('file:///GateProbe.js', REAL_MODEL) === 'class',
+  'gate probe: the real model classifies as a class file');
+
+var refusingClassifier = { classify: function() { return 'other'; } };
+
+var gateSymbol = foam.parse.lsp.handlers.SymbolHandler.create({
+  cache: cache, fileClassifier: refusingClassifier });
+test(gateSymbol.handle(REAL_MODEL, 'file:///GateProbe.js').length === 0,
+  'SymbolHandler asks the classifier, not a regex of its own');
+
+// Character 6 sits where hover answers null whichever gate is in force, so
+// the refusing half alone passed against a handler with no gate at all.
+// Character 13 answers, which makes the pair mean something.
+var hoverArgs = { index: index, cache: cache,
+  cssTokenResolver: cssTokenResolver };
+var gateHoverOn = foam.parse.lsp.handlers.HoverHandler.create(
+  Object.assign({ fileClassifier: classifier }, hoverArgs));
+var gateHover = foam.parse.lsp.handlers.HoverHandler.create(
+  Object.assign({ fileClassifier: refusingClassifier }, hoverArgs));
+var HOVER_AT = { line: 0, character: 13 };
+test(gateHoverOn.handle(REAL_MODEL, HOVER_AT, 'file:///GateProbe.js') !== null,
+  'gate probe: Hover answers on the real model through the shared classifier');
+test(gateHover.handle(REAL_MODEL, HOVER_AT, 'file:///GateProbe.js') === null,
+  'HoverHandler asks the classifier, not a regex of its own');
+
+var gateCodeLens = foam.parse.lsp.handlers.CodeLensHandler.create({
+  index: index, cache: cache, fileClassifier: refusingClassifier });
+test(gateCodeLens.handle(REAL_MODEL, 'file:///GateProbe.js').length === 0,
+  'CodeLensHandler asks the classifier, not a regex of its own');
+
+// REAL_MODEL has no member to complete, so both gates answered with an empty
+// list and the refusing half passed against a handler with no gate at all.
+// This fixture is the one the completion category already proves answers.
+var MEMBER_MODEL = 'foam.CLASS({\n  package: ' + Q + 'test' + Q + ',\n  name: ' +
+  Q + 'Foo' + Q + ',\n  requires: [\n    ' + Q + 'foam.parse.Suggestion' + Q +
+  '\n  ],\n  imports: [\n    ' + Q + 'userDAO' + Q + '\n  ],\n  properties: [\n    { class: ' +
+  Q + 'String' + Q + ', name: ' + Q + 'bar' + Q + ' }\n  ],\n  methods: [\n    function doStuff() {\n      this.\n    }\n  ]\n})';
+var MEMBER_AT = { line: 14, character: 11 };
+var memberArgs = { index: index, cache: cache };
+var gateMemberOn = foam.parse.lsp.handlers.MemberCompletionHandler.create(
+  Object.assign({ fileClassifier: classifier }, memberArgs));
+var gateMember = foam.parse.lsp.handlers.MemberCompletionHandler.create(
+  Object.assign({ fileClassifier: refusingClassifier }, memberArgs));
+test(gateMemberOn.handle(MEMBER_MODEL, MEMBER_AT, 'file:///GateProbe.js')
+  .items.length > 0,
+  'gate probe: MemberCompletion answers on the real model through the shared classifier');
+test(gateMember.handle(MEMBER_MODEL, MEMBER_AT, 'file:///GateProbe.js')
+  .items.length === 0,
+  'MemberCompletionHandler asks the classifier, not a regex of its own');
+
+// The three below answer with something on a real model, so each pair pins the
+// gate from both sides: the shared classifier lets the answer through, the
+// refusing stub takes the same answer away. A one-sided assertion would pass
+// on a handler that had simply stopped answering.
+
+// Completion takes two values ('class' and 'pom'), the only gate here that
+// does, so a handler that kept a private single-value regex would diverge on
+// exactly this one.
+var completionArgs = { index: index, cache: cache,
+  cssTokenResolver: cssTokenResolver };
+var gateCompletionOn = foam.parse.lsp.handlers.CompletionHandler.create(
+  Object.assign({ fileClassifier: classifier }, completionArgs));
+var gateCompletionOff = foam.parse.lsp.handlers.CompletionHandler.create(
+  Object.assign({ fileClassifier: refusingClassifier }, completionArgs));
+var COMPLETE_AT = { line: 0, character: REAL_MODEL.indexOf('GateProbe') + 11 };
+test(gateCompletionOn.handle(REAL_MODEL, COMPLETE_AT, 'file:///GateProbe.js')
+  .items.length > 0,
+  'gate probe: Completion answers on the real model through the shared classifier');
+test(gateCompletionOff.handle(REAL_MODEL, COMPLETE_AT, 'file:///GateProbe.js')
+  .items.length === 0,
+  'CompletionHandler asks the classifier, not a regex of its own');
+
+// Diagnostics routes three ways ('pom' to the pom scan, 'class' to the model
+// scan, anything else to nothing), so it needs a model that actually reports
+// something for the shared-classifier half to mean anything.
+var BAD_MODEL = 'foam.CLASS({ package: ' + Q + 'com.example' + Q +
+                ', name: ' + Q + 'GateProbe' + Q + ', properties: [ { class: ' +
+                Q + 'NoSuchClassAtAll' + Q + ', name: ' + Q + 'x' + Q + ' } ] });';
+var diagArgs = { index: index, cache: cache, cssTokenResolver: cssTokenResolver,
+  i18nHandler: h.i18nHandler };
+var gateDiagOn = foam.parse.lsp.handlers.DiagnosticsHandler.create(
+  Object.assign({ fileClassifier: classifier }, diagArgs));
+var gateDiagOff = foam.parse.lsp.handlers.DiagnosticsHandler.create(
+  Object.assign({ fileClassifier: refusingClassifier }, diagArgs));
+test(gateDiagOn.handle(BAD_MODEL, 'file:///GateProbe.js').some(function(d) {
+    return d.message.indexOf('NoSuchClassAtAll') !== -1;
+  }),
+  'gate probe: Diagnostics reports the unknown property type through the shared classifier');
+test(gateDiagOff.handle(BAD_MODEL, 'file:///GateProbe.js').length === 0,
+  'DiagnosticsHandler asks the classifier, not a regex of its own');
+
+// Definition resolves the extends target, so the shared half lands on a real
+// file location rather than an empty list.
+var EXT_MODEL = 'foam.CLASS({ package: ' + Q + 'com.example' + Q + ', name: ' +
+                Q + 'GateProbe' + Q + ', extends: ' + Q + 'foam.lang.FObject' +
+                Q + ', properties: [] });';
+var EXT_AT = { line: 0, character: EXT_MODEL.indexOf('foam.lang.FObject') + 3 };
+var gateDefOn = foam.parse.lsp.handlers.DefinitionHandler.create({
+  index: index, fileClassifier: classifier });
+var gateDefOff = foam.parse.lsp.handlers.DefinitionHandler.create({
+  index: index, fileClassifier: refusingClassifier });
+var defHit = gateDefOn.handle(EXT_MODEL, EXT_AT, 'file:///GateProbe.js');
+test(defHit && defHit.uri && defHit.uri.indexOf('FObject.js') !== -1,
+  'gate probe: Definition resolves the extends target through the shared classifier');
+test(gateDefOff.handle(EXT_MODEL, EXT_AT, 'file:///GateProbe.js') === null,
+  'DefinitionHandler asks the classifier, not a regex of its own');

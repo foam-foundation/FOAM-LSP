@@ -8,84 +8,28 @@ foam.CLASS({
   package: 'foam.parse.lsp',
   name: 'FileModelCache',
 
-  documentation: 'Eval-intercept cache for FOAM model files. Captures foam.CLASS/ENUM/INTERFACE objects directly by executing the file with overridden foam.CLASS.',
-
-  requires: [
-    'foam.parse.lsp.CursorAnalyzer',
-    'foam.parse.lsp.FileClassifier'
-  ],
-
-  properties: [
-    {
-      name: 'cache_',
-      factory: function() { return {}; }
-    },
-    {
-      name: 'analyzer_',
-      factory: function() { return this.CursorAnalyzer.create(); }
-    },
-    {
-      name: 'classifier_',
-      documentation: `Supplies the significant-foam-call scan that sourceLine_
-        is read from. Its own instance rather than the server's: the two share
-        no cached answer, only the scan.`,
-      factory: function() { return this.FileClassifier.create(); }
-    }
-  ],
+  documentation: `The model objects of a .js file and what they require, read from its
+    syntax tree (lib/read/models.js): no code of the file runs, and a half-typed file
+    still has its models.`,
 
   methods: [
-    function scriptStandins_() {
-      /**
-       * Fresh for each file, so nothing one file sets leaks into the next.
-       * require and module read as absent (as in a browser, where FOAM model
-       * files also load), so a `typeof require` guard takes the browser path.
-       */
-      return {
-        process: {
-          argv: [], env: {}, platform: process.platform, version: process.version, versions: process.versions,
-          exit: function() {}, on: function() {}, once: function() {}, cwd: function() { return process.cwd(); },
-          nextTick: function() {}, stdout: { write: function() {} }, stderr: { write: function() {} }
-        },
-        require: undefined, module: undefined, exports: undefined,
-        setTimeout: function() {}, setInterval: function() {}, setImmediate: function() {}
-      };
+    function getModels(uri, text) {
+      /** The models of a file, in the order of the text; shared, not to be changed. */
+      return this.parseFileModels(text);
     },
 
-    function getModels(uri, text) {
-      /** Returns cached model objects for a file, or parses fresh. */
-      if ( this.cache_[uri] && this.cache_[uri].text === text ) {
-        return this.cache_[uri].models;
-      }
-      var models = this.parseFileModels(text);
-      this.cache_[uri] = { text: text, models: models };
-      return models;
+    function parseFileModels(text) {
+      return require('../lib/read/models').read(text).models;
     },
 
     function getModelAt(uri, text, line) {
-      /**
-       * Returns the model whose source range contains the given line.
-       * Uses sourceLine_ (set from the significant-call scan) to find the last model
-       * that starts at or before the given line. Essential for multi-class
-       * files where we need to know which model the cursor is inside.
-       */
+      /** The last model that starts at or before the 0-based `line`, else the first. */
       var models = this.getModels(uri, text);
-      if ( models.length === 0 ) return null;
-      if ( models.length === 1 ) return models[0];
-      var best = models[0];
+      var best = models[0] || null;
       for ( var i = 1 ; i < models.length ; i++ ) {
-        if ( models[i].sourceLine_ !== undefined && models[i].sourceLine_ <= line ) {
-          best = models[i];
-        }
+        if ( models[i].sourceLine_ <= line ) best = models[i];
       }
       return best;
-    },
-
-    function invalidate(uri) {
-      delete this.cache_[uri];
-    },
-
-    function invalidateAll() {
-      this.cache_ = {};
     },
 
     function parseRequiresEntry(entry) {
@@ -125,8 +69,11 @@ foam.CLASS({
        * Handlers used to inline this expression 10+ times — use this helper.
        */
       if ( ! model ) return null;
+      if ( [ 'name', 'refines' ].some(function(k) { return model[k] && typeof model[k] !== 'string'; }) ) return null;
       if ( model.type_ === 'LIB' ) return model.name;
       if ( model.refines ) return model.refines;
+      // A name, package or refines a loop or a variable gives is only known by running the file.
+      if ( ! model.name || 'package' in model && model.package === undefined || 'refines' in model ) return null;
       return model.package ? model.package + '.' + model.name : model.name;
     },
 
@@ -136,246 +83,21 @@ foam.CLASS({
     },
 
     function resolveRequiresMap(uri, text, opt_line) {
-      /**
-       * Single source of truth for requires → { alias: classId } resolution.
-       * Prefers the eval-captured model. When the file fails to eval
-       * (mid-edit SyntaxError, broken body), falls back to the analyzer's
-       * text-regex parse so completion/hover keep working while the user
-       * types. A grammar-driven axiom extractor will replace the regex
-       * fallback in a future pass; until then, this is the single
-       * fallback site.
-       */
-      var model = this.getModelAt(uri || '', text, opt_line == null ? 0 : opt_line);
-      if ( model ) return this.buildRequiresMap(model);
-      return this.analyzer_.parseRequires(text);
+      /** { alias: classId } of the model at `opt_line`. */
+      return this.buildRequiresMap(this.getModelAt(uri || '', text, opt_line || 0));
     },
 
     function resolveShortName(uri, text, name, opt_line) {
-      /**
-       * Resolve a short class name (`DetailView`) to a full class id
-       * (`foam.u2.DetailView`). Reads the eval-captured model's requires axiom
-       * when available; otherwise falls back to text-regex via analyzer_
-       * (mid-edit safety net — see resolveRequiresMap comment).
-       */
-      var map = this.resolveRequiresMap(uri, text, opt_line);
-      return map[name] || null;
+      /** The full id of a short class name such as `DetailView`, or null. */
+      return this.resolveRequiresMap(uri, text, opt_line)[name] || null;
     },
 
     function resolveImports(uri, text, opt_line) {
-      /** Imports as a flat name array. Mid-edit fallback via analyzer when no model. */
-      var model = this.getModelAt(uri || '', text, opt_line == null ? 0 : opt_line);
-      if ( model ) {
-        var out = [];
-        var imports = model.imports || [];
-        for ( var i = 0 ; i < imports.length ; i++ ) {
-          var imp = imports[i];
-          var name = typeof imp === 'string' ? ( require('../lib/importEntry')(imp) || {} ).name : imp.name;
-          if ( name ) out.push(name.replace(/\?$/, ''));
-        }
-        return out;
-      }
-      return this.analyzer_.parseImports(text);
-    },
-
-    function parseFileModels(text) {
-      /**
-       * Execute file text with overridden foam.<X>(...) calls to capture
-       * model objects. Same pattern as ModelFileDAO.js:47-108.
-       *
-       * Generic on purpose: any uppercase foam call (foam.CLASS, foam.ENUM,
-       * foam.FSM, future extensions) is captured. Specials with non-class
-       * bodies (POM, SCRIPT) are no-ops; LIB and RELATIONSHIP have custom
-       * shape handling. Everything else routes through `captureGeneric`.
-       *
-       * Returns array of raw model JS objects with all fields:
-       * { package, name, extends, implements, requires, imports, exports,
-       *   properties, methods, javaImports, javaCode, refines, type_, ... }
-       */
-      var models = [];
-      var modelCount = 0;
-
-      // Where each model starts, taken from the significant-call scan — calls
-      // written inside comments and string literals are not in it. Counting
-      // raw foam.<X>( matches instead put every model after a doc comment
-      // that mentions foam.CLASS( onto the comment's line.
-      var calls      = this.classifier_.significantCalls(text);
-      var classLines = [];
-      var classOffs  = [];
-      var libLines   = [];
-      var libOffs    = [];
-      for ( var ci = 0 ; ci < calls.length ; ci++ ) {
-        var callName = calls[ci].name;
-        // POM and SCRIPT never enter `models` (their overrides are no-ops), a
-        // call inside another one does not run, and LIB is counted separately,
-        // so none of them may shift the class index.
-        if ( callName === 'LIB' ) {
-          libLines.push(calls[ci].line);
-          libOffs.push(calls[ci].offset);
-        } else if ( callName !== 'POM' && callName !== 'SCRIPT' && ! calls[ci].nested ) {
-          classLines.push(calls[ci].line);
-          classOffs.push(calls[ci].offset);
-        }
-      }
-
-      // The SyntaxError fallback evaluates one call at a time and knows exactly
-      // which call it is on, so it sets the line directly. A running count is
-      // wrong there twice over: a block that fails to eval does not advance it,
-      // and the fallback used to find its blocks with a regex of its own, which
-      // happily evaluated a call written inside a comment and shifted every
-      // real model behind it.
-      //
-      // sourceOffset_ rides along with sourceLine_, with the same caveat: it
-      // is the Nth top-level call for the Nth captured model, so one call that
-      // runs in a loop shifts every later model's offset.
-      // FoamClassGrammar.modelEntryFor therefore pairs models with extents by
-      // name and uses the offset only to break ties.
-      var evalState = { forcedLine: -1, forcedOffset: -1 };
-
-      var captureClass = function(m) {
-        m.sourceLine_ = evalState.forcedLine >= 0
-          ? evalState.forcedLine
-          : ( classLines[modelCount] || 0 );
-        m.sourceOffset_ = evalState.forcedOffset >= 0
-          ? evalState.forcedOffset
-          : classOffs[modelCount];
-        m.type_ = m.type_ || 'CLASS';
-        models.push(m);
-        modelCount++;
-      };
-
-      // Generic capturer for any foam.<TYPE>(model). Sets type_ from the call
-      // name (FSM → 'FSM'); the real function sets the model's `class`.
-      var captureGeneric = function(typeName) {
-        return function(m) {
-          if ( ! m ) return;
-          m.type_ = typeName;
-          captureClass(m);
-        };
-      };
-
-      var overrides = {
-        CLASS: captureClass,
-        ENUM: captureGeneric('ENUM'),
-        INTERFACE: captureGeneric('INTERFACE'),
-        RELATIONSHIP: function(r) {
-          if ( ! r ) return;
-          r.class = r.class || 'foam.dao.Relationship';
-          r.type_ = 'RELATIONSHIP';
-          if ( ! r.name && r.sourceModel ) {
-            var s = r.sourceModel;
-            var t = r.targetModel || '';
-            r.package = r.package || s.substring(0, s.lastIndexOf('.'));
-            r.name = s.split('.').pop() + t.split('.').pop() + 'Relationship';
-          }
-          captureClass(r);
-        },
-        SCRIPT: function() {},
-        POM:    function() {},
-        LIB:    function(m) {
-          if ( ! m || ! m.name ) return;
-          m.type_ = 'LIB';
-          var libIndex = 0;
-          for ( var li = 0 ; li < models.length ; li++ ) {
-            if ( models[li].type_ === 'LIB' ) libIndex++;
-          }
-          m.sourceLine_ = evalState.forcedLine >= 0
-            ? evalState.forcedLine
-            : ( libLines[libIndex] || 0 );
-          m.sourceOffset_ = evalState.forcedOffset >= 0
-            ? evalState.forcedOffset
-            : libOffs[libIndex];
-          models.push(m);
-        }
-      };
-
-      // Proxy intercepts every foam.<X> read inside the eval'd text so unknown
-      // uppercase types (foam.FSM and any future extension) get a generic
-      // capturer instead of falling through to the real foam[<X>] (which
-      // would actually register the class for real — bad side-effect).
-      var foamProxy = new Proxy(Object.create(foam), {
-        get: function(target, prop) {
-          if ( typeof prop === 'string' && Object.prototype.hasOwnProperty.call(overrides, prop) ) {
-            return overrides[prop];
-          }
-          if ( typeof prop === 'string' && /^[A-Z][A-Z0-9_]*$/.test(prop) ) {
-            return captureGeneric(prop);
-          }
-          // Model.js reads foam.boot.buildClass, and FOAM deletes foam.boot once it has booted.
-          if ( prop === 'boot' && ! target.boot ) return { buildClass: { name: 'buildClass' } };
-          return target[prop];
-        }
-      });
-      // The file's top-level code runs here, in the server's process. A
-      // source folder can hold plain scripts too (a test runner ending in
-      // process.exit(...) stopped the whole server when it was opened), so
-      // what a script reaches for outside FOAM gets a stand-in that does
-      // nothing: the process, require, and timers.
-      var context = Object.assign({ foam: foamProxy }, this.scriptStandins_());
-
-      try {
-        with ( context ) { eval(text); }
-      } catch (e) {
-        // SyntaxError prevents ALL execution — JS parses before running.
-        // Fall back to extracting individual foam.<X>(...) blocks and eval each.
-        if ( e instanceof SyntaxError && models.length === 0 ) {
-          modelCount = 0;
-          this.evalIndividualBlocks_(text, context, calls, evalState);
-        }
-        // RuntimeError after some models captured — partial results are fine
-        // A reader must not take a class missing from them as removed.
-        models.partial = true;
-      }
-
-      // A save registers these models, so their functions run later and look names up
-      // here: emptied, they find the real foam, require and timers.
-      Object.keys(context).forEach(function(k) { delete context[k]; });
-
-      return models;
-    },
-
-    function evalIndividualBlocks_(text, context, calls, evalState) {
-      /**
-       * Fallback for SyntaxError: bracket-match each foam.<X>(...) block and
-       * eval it on its own. Generic on the call name so foam.FSM /
-       * foam.RELATIONSHIP / etc. all participate.
-       *
-       * Blocks come from the significant-call scan, not a regex of this
-       * function's own. A regex sees a `foam.CLASS(` written in a comment as a
-       * block, evaluates it into a real model, and every model behind it then
-       * answers with the line of the one in front.
-       */
-      for ( var ci = 0 ; ci < calls.length ; ci++ ) {
-        var start = calls[ci].offset;
-        var depth = 0;
-        var end = -1;
-        for ( var i = text.indexOf('(', start) + 1 ; i < text.length ; i++ ) {
-          var ch = text[i];
-          if ( ch === '(' || ch === '{' || ch === '[' ) depth++;
-          else if ( ch === ')' || ch === '}' || ch === ']' ) {
-            if ( depth === 0 ) { end = i + 1; break; }
-            depth--;
-          }
-          // Skip strings
-          else if ( ch === "'" || ch === '"' || ch === '`' ) {
-            var q = ch;
-            for ( i++ ; i < text.length ; i++ ) {
-              if ( text[i] === '\\' ) { i++; continue; }
-              if ( text[i] === q ) break;
-            }
-          }
-        }
-        if ( end === -1 ) continue;
-        evalState.forcedLine   = calls[ci].line;
-        evalState.forcedOffset = calls[ci].offset;
-        try {
-          with ( context ) { eval(text.substring(start, end)); }
-        } catch (e2) {
-          // This block is incomplete/broken — skip it
-        }
-      }
-      evalState.forcedLine   = -1;
-      evalState.forcedOffset = -1;
+      /** Imports as a flat name array. */
+      var model = this.getModelAt(uri || '', text, opt_line || 0);
+      return ( model && model.imports || [] ).map(function(imp) {
+        return ( typeof imp === 'string' ? ( require('../lib/importEntry')(imp) || {} ).name || '' : imp.name || '' ).replace(/\?$/, '');
+      }).filter(Boolean);
     }
   ]
 });
-

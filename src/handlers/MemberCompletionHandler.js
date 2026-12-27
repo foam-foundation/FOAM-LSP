@@ -109,7 +109,7 @@ foam.CLASS({
       var prefix = line.substring(0, position.character);
 
       // Value-mode (F3): cursor on an enum-typed property value inside
-      // X.create({…}) / .tag(this.X, {…}). Grammar-driven detection.
+      // X.create({…}) / .tag(this.X, {…}), found in the syntax tree.
       var instItems = this.instantiationValueItems_(text, position, opt_uri);
       if ( instItems ) return instItems;
 
@@ -195,7 +195,7 @@ foam.CLASS({
 
       Array.prototype.push.apply(items, this.restItems_(classId));
 
-      // Required classes (model-first, text fallback) — this.ShortName is available
+      // Required classes — this.ShortName is available
       var layout = this.requiresLayout_(text, this.analyzer.positionToOffset(text, position));
       // The cache knows top-level models only; an inner class has lists of its own.
       var innerList = layout && layout.inner && function(key) {
@@ -230,7 +230,7 @@ foam.CLASS({
       }
 
       // Imports — model-first (preserves shape), text fallback
-      // Imports list (model.imports when available, mid-edit regex fallback otherwise).
+      // Imports list (the innermost model's, else those of the model around the line).
       var importNames = innerList ? innerList('imports').map(function(a) { return a.name; }) :
         this.cache.resolveImports(opt_uri, text, position.line);
       for ( var i = 0 ; i < importNames.length ; i++ ) {

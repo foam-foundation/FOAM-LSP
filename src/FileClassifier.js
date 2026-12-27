@@ -16,8 +16,7 @@ foam.CLASS({
 
     Classification is BY PARSE, not by pattern: the first significant
     foam.UPPERCASE( call decides, where "significant" means outside
-    comments and string literals — parser combinators for those are
-    mirrored from FoamClassGrammar, so a "// foam.POM(" comment or a
+    comments and string literals — parser combinators skip those, so a "// foam.POM(" comment or a
     'foam.CLASS(' inside a string can never misroute a file.
 
     The single non-parser shortcut is a substring fast-reject:
@@ -38,8 +37,7 @@ foam.CLASS({
       name: 'parsers_',
       documentation: `Raw combinator parsers, built once: skip parsers for
         the three token shapes a call must not be found inside (block
-        comment, line comment, string literal — quote/escape shape
-        mirrored from FoamClassGrammar), and callName, which matches
+        comment, line comment, string literal), and callName, which matches
         foam.NAME( at the cursor and yields NAME.`,
       factory: function() {
         var P = foam.parse.Parsers.create();
@@ -104,14 +102,6 @@ foam.CLASS({
         than tracked with an LRU: the working set is the open editor tabs, and
         a rebuild costs one scan.`,
       factory: function() { return {}; }
-    },
-    {
-      name: 'callsMemo_',
-      documentation: `The last significantCalls() answer and the text it came
-        from. A caller asking where the models in a file start asks once per
-        model, and the scan is over the whole file; one entry covers that loop
-        because a file is processed start to finish before the next one.`,
-      value: null
     }
   ],
 
@@ -154,65 +144,17 @@ foam.CLASS({
       return !! uri && ( uri === 'pom.js' || uri.endsWith('/pom.js') );
     },
 
-    function significantCalls(text) {
-      /**
-       * Every foam.NAME( call in `text` that sits outside comments and string
-       * literals, in source order: { name, offset, line, nested }.
-       *
-       * `nested` is true for a call inside another foam call's parentheses —
-       * a class a method builds at runtime (src/foam/core/Boot.js:263,
-       * src/foam/core/reflow/Mapping.js:249). Such a call is part of the model
-       * around it, not the next model, so anything asking where a model ENDS
-       * skips it.
-       *
-       * This is the same walk classify() runs, just not stopped at the first
-       * hit. Anything that needs to know where a file's models START or END
-       * asks here, so no caller has to re-scan the source with a regex of its
-       * own — a regex sees the `foam.CLASS(` in a doc comment and in a test
-       * fixture string exactly as it sees the file's own call.
-       */
-      if ( ! text ) return [];
-      if ( this.callsMemo_ && this.callsMemo_.text === text ) return this.callsMemo_.calls;
-
-      var calls = this.scanCalls_(text, false);
-
-      // Line numbers in one pass over the text, not one pass per call.
-      var line = 0;
-      var ci   = 0;
-      for ( var i = 0 ; i < text.length && ci < calls.length ; i++ ) {
-        while ( ci < calls.length && calls[ci].offset === i ) calls[ci++].line = line;
-        if ( text.charCodeAt(i) === 10 ) line++;
-      }
-      while ( ci < calls.length ) calls[ci++].line = line;
-
-      this.callsMemo_ = { text: text, calls: calls };
-      return calls;
-    },
-
     function firstSignificantCall_(text) {
-      /** Name of the first significant foam.NAME( call, or null. */
-      var calls = this.scanCalls_(text, true);
-      return calls.length ? calls[0].name : null;
-    },
-
-    function scanCalls_(text, stopAtFirst) {
       /**
-       * Walk `text` collecting { name, offset } for each foam.NAME( call
-       * outside comments and strings. The cursor only stops at characters
-       * that can open something interesting — '/', a quote, or 'f' —
-       * everything else advances without a parser attempt, which is what
-       * keeps this near the substring scan's cost instead of the full
-       * parse's. `line` is filled in by significantCalls().
+       * Name of the first foam.NAME( call outside comments, strings and regex
+       * literals, or null. The cursor only stops at characters that can open
+       * something interesting ('/', a quote, or 'f'), which keeps this near the
+       * cost of a substring scan.
        */
       var skips    = this.parsers_.skips;
       var callName = this.parsers_.callName;
       var len      = text.length;
       var pos      = 0;
-      var calls    = [];
-      // Open brackets, each marked with whether it is a foam call's own '(';
-      // foamOpen counts the marked ones still open.
-      var open     = [];
-      var foamOpen = 0;
 
       while ( pos < len ) {
         var c = text.charCodeAt(pos);
@@ -233,34 +175,18 @@ foam.CLASS({
         }
         if ( c === 102 /* f */ && text.startsWith('foam.', pos) ) {
           var res = callName.parse(this.streamAt_(text, pos));
-          if ( res && res.value ) {
-            calls.push({ name: res.value, offset: pos, line: 0, nested: foamOpen > 0 });
-            if ( stopAtFirst ) return calls;
-            // callName consumed the call's '(' itself.
-            open.push(true);
-            foamOpen++;
-            pos = res.pos;
-            continue;
-          }
-        }
-        if ( c === 40 /* ( */ || c === 91 /* [ */ || c === 123 /* { */ ) {
-          open.push(false);
-        } else if ( c === 41 /* ) */ || c === 93 /* ] */ || c === 125 /* } */ ) {
-          if ( open.length && open.pop() ) foamOpen--;
+          if ( res && res.value ) return res.value;
         }
         pos++;
       }
-      return calls;
+      return null;
     },
 
     function regexCanStart_(text, pos) {
       /**
        * Whether a '/' at `pos` opens a regex literal rather than dividing:
-       * true after an operator or opening bracket, or the keyword `return`
-       * (the usual previous-token rule). Needed for bracket counting: the
-       * `(\(([^)]*)\)` in src/foam/lang/stdlib.js:255 is unbalanced once
-       * its escapes are ignored, and read as code it left every later call
-       * in that file "nested" inside the one before.
+       * true after an operator or opening bracket, or the keyword `return`.
+       * A quote or a foam call written inside one is not code.
        */
       var i = pos - 1;
       while ( i >= 0 && ' \t\r\n'.indexOf(text.charAt(i)) !== -1 ) i--;

@@ -61,7 +61,6 @@ function start(opts) {
 
   var index = globalThis.__foamLSPIndex__ || foam.parse.lsp.FoamIndex.create();
   if ( ! globalThis.__foamLSPIndex__ ) index.buildFileIndex();
-  var grammar = index.getGrammar();
   var fileModelCache = foam.parse.lsp.FileModelCache.create();
 
   var cssTokenResolver = foam.parse.lsp.CSSTokenResolver.create();
@@ -78,7 +77,7 @@ function start(opts) {
   // One binder of each kind for every handler that asks what a name is.
   var nameResolver = foam.parse.lsp.NameResolver.create({ index: index, cache: fileModelCache });
 
-  var completionHandler  = foam.parse.lsp.handlers.CompletionHandler.create({ fileClassifier: fileClassifier, index: index, grammar: grammar, cache: fileModelCache, cssTokenResolver: cssTokenResolver, resolver: nameResolver });
+  var completionHandler  = foam.parse.lsp.handlers.CompletionHandler.create({ fileClassifier: fileClassifier, index: index, cache: fileModelCache, cssTokenResolver: cssTokenResolver, resolver: nameResolver });
   var hoverHandler       = foam.parse.lsp.handlers.HoverHandler.create({ fileClassifier: fileClassifier, index: index, cache: fileModelCache, resolver: nameResolver, cssTokenResolver: cssTokenResolver });
   // Created before definitionHandler because that handler takes it: a `var`
   // declared further down is hoisted but still undefined here.
@@ -91,7 +90,7 @@ function start(opts) {
   var provider = foam.parse.lsp.HttpChatProvider.create();
   i18nHandler.provider = provider;
   var diagnosticsHandler = foam.parse.lsp.handlers.DiagnosticsHandler.create({ fileClassifier: fileClassifier, index: index, cache: fileModelCache, cssTokenResolver: cssTokenResolver, i18nHandler: i18nHandler, featureConfig: featureConfig });
-  var symbolHandler      = foam.parse.lsp.handlers.SymbolHandler.create({ fileClassifier: fileClassifier, cache: fileModelCache, grammar: grammar });
+  var symbolHandler      = foam.parse.lsp.handlers.SymbolHandler.create({ fileClassifier: fileClassifier, cache: fileModelCache });
   var memberHandler      = foam.parse.lsp.handlers.MemberCompletionHandler.create({ fileClassifier: fileClassifier, index: index, cache: fileModelCache, resolver: nameResolver });
 
   var semanticTokenHandler = foam.parse.lsp.handlers.SemanticTokenHandler.create({ index: index, cache: fileModelCache, resolver: nameResolver, cssTokenResolver: cssTokenResolver });
@@ -112,7 +111,7 @@ function start(opts) {
   var foldingRangeHandler    = foam.parse.lsp.handlers.FoldingRangeHandler.create();
   var codeActionHandler      = foam.parse.lsp.handlers.CodeActionHandler.create({ index: index, cssTokenResolver: cssTokenResolver, i18nHandler: i18nHandler, featureConfig: featureConfig, cache: fileModelCache, typingChecker: diagnosticsHandler.typingChecker });
   var codeLensHandler        = foam.parse.lsp.handlers.CodeLensHandler.create({ fileClassifier: fileClassifier, index: index, cache: fileModelCache, i18nHandler: i18nHandler, featureConfig: featureConfig });
-  var inlayHintHandler       = foam.parse.lsp.handlers.InlayHintHandler.create({ fileClassifier: fileClassifier, index: index, cache: fileModelCache, grammar: grammar });
+  var inlayHintHandler       = foam.parse.lsp.handlers.InlayHintHandler.create({ fileClassifier: fileClassifier, index: index, cache: fileModelCache });
   var workspaceSymbolHandler = foam.parse.lsp.handlers.WorkspaceSymbolHandler.create({ index: index });
   var typeHierarchyHandler   = foam.parse.lsp.handlers.TypeHierarchyHandler.create({ index: index, cache: fileModelCache });
   var implementationHandler  = foam.parse.lsp.handlers.ImplementationHandler.create({ index: index, cache: fileModelCache });
@@ -450,20 +449,18 @@ function start(opts) {
      * keystroke, since mid-edit text is often syntactically broken.
      *
      * Steps:
-     *   1. Invalidate the per-URI FileModelCache entry.
-     *   2. Eval the file text in a context that calls the real foam.CLASS /
+     *   1. Run the file text in a context that calls the real foam.CLASS /
      *      foam.ENUM / foam.INTERFACE, which re-registers (or refines) the
      *      classes in the global foam.__context__.__cache__ registry.
-     *   3. Invalidate any FoamIndex caches keyed on classes defined in the
+     *   2. Invalidate any FoamIndex caches keyed on classes defined in the
      *      file so subsequent queries rebuild from the fresh axioms.
-     *   4. Re-push diagnostics for this file AND every open JRL — JRL
+     *   3. Re-push diagnostics for this file AND every open JRL — JRL
      *      validates property/class names against the live registry, so a
      *      newly-added property here should immediately clear matching
      *      "Unknown property" warnings in any open .jrl file.
      */
     var doc = documents[uri];
     if ( ! doc ) return;
-    fileModelCache.invalidate(uri);
 
     // POM saves don't go through the foam.CLASS reindex path. Drop the cached
     // entry positions for this pom so class→pom navigation reflects the edit
@@ -495,7 +492,7 @@ function start(opts) {
 
     var changedClassIds = [];
     if ( savedKind === 'class' ) {
-      var models = fileModelCache.getModels(uri, doc.text);
+      var models = index.runModels_(doc.text);
 
       // Re-register the classes via real foam.CLASS; foam.CLASS records
       // foam.sourceFile as the class's source file.
@@ -504,7 +501,6 @@ function start(opts) {
       catch ( e ) { require('./logError').logLspError('reindex: source path of ' + uri, e); }
       // The classes this file defines, or did, feed the targeted re-analyze pass below.
       changedClassIds = index.reregisterModels(models, sourcePath);
-      refreshGrammar_();
       for ( var i = 0 ; i < models.length ; i++ ) {
         var classId = fileModelCache.getClassId(models[i]);
         if ( classId ) changedClassIds.push(classId);
@@ -535,7 +531,6 @@ function start(opts) {
       var otext = documents[ouri].text;
       var rkind = fileClassifier.classify(ouri, otext);
       if ( ouri === uri ) {
-        fileModelCache.invalidate(ouri);
         if ( rkind === 'jrl' ) pushJrlDiagnostics(ouri, otext);
         else if ( rkind === 'class' || rkind === 'pom' ) pushDiagnostics(ouri, otext);
         continue;
@@ -554,7 +549,6 @@ function start(opts) {
         // Only re-diagnose if this file's path is in the affected set.
         var opath = uriToPath_(ouri);
         if ( opath && affectedPathsSet[opath] ) {
-          fileModelCache.invalidate(ouri);
           pushDiagnostics(ouri, otext);
         }
       }
@@ -596,7 +590,6 @@ function start(opts) {
       // reindexFile pushed the disk text's diagnostics for this uri: push the
       // editor's own again, or they sit on the disk text's lines.
       if ( doc && doc.text !== text ) {
-        fileModelCache.invalidate(uri);
         var kind = fileClassifier.classify(uri, doc.text);
         if ( kind === 'jrl' ) pushJrlDiagnostics(uri, doc.text);
         else if ( kind === 'class' || kind === 'pom' ) pushDiagnostics(uri, doc.text);
@@ -618,12 +611,10 @@ function start(opts) {
       console.error('[LSP] ' + changes.length + ' files changed during the start');
       var registered = index.catchUp(changes);
       journalEntryIndex.invalidate();
-      refreshGrammar_();
       var checked = ftc ? registered.filter(ftc.inSources) : [];
       if ( checked.length ) ftc.write(checked);
       for ( var uri in documents ) {
         var text = documents[uri].text;
-        fileModelCache.invalidate(uri);
         var kind = fileClassifier.classify(uri, text);
         if ( kind === 'jrl' ) pushJrlDiagnostics(uri, text);
         else if ( kind === 'class' || kind === 'pom' ) pushDiagnostics(uri, text);
@@ -751,17 +742,7 @@ function start(opts) {
     result.then(function(r) { respond(id, r); }).catch(onError);
   }
 
-  // The grammar holds the list of class ids (completion, unknown-class
-  // findings), so the index drops it at each save, of any client.
-  function refreshGrammar_() {
-    if ( grammar === index.getGrammar() ) return;
-    grammar = index.getGrammar();
-    [ completionHandler, diagnosticsHandler, diagnosticsHandler.typingChecker, symbolHandler, inlayHintHandler ].
-      forEach(function(h) { h.grammar = grammar; });
-  }
-
   function handleMessage(msg) {
-    refreshGrammar_();
     var method = msg.method;
     var params = msg.params;
     var id     = msg.id;
@@ -1099,7 +1080,6 @@ function start(opts) {
         var uri = params.textDocument.uri;
         if ( params.contentChanges.length > 0 ) {
           documents[uri] = { text: params.contentChanges[0].text, version: params.textDocument.version || 0 };
-          fileModelCache.invalidate(uri);
           var ckind = fileClassifier.classify(uri, documents[uri].text);
           if ( ckind === 'class' || ckind === 'pom' ) pushDiagnostics(uri, documents[uri].text);
           if ( ckind === 'jrl' ) pushJrlDiagnostics(uri, documents[uri].text);
@@ -1112,9 +1092,9 @@ function start(opts) {
         // reaches index.invalidate only for a file that classifies as a
         // class, so a journal save reaches none of these on its own:
         //   - journalEntryIndex — entry positions for go-to-definition
-        //   - symbol + string-usage indexes — these carry the services.jrl
-        //     rows, and a renamed service kept answering workspace symbol
-        //     search under its old name until an unrelated .js save
+        //   - symbol index: it carries the services.jrl rows, and a renamed
+        //     service would keep answering workspace symbol search under its
+        //     old name until an unrelated .js save
         //   - jrl usage index — journal references in find-references
         if ( isJrlFile(params.textDocument.uri) ) {
           journalEntryIndex.invalidate();
@@ -1154,7 +1134,7 @@ function start(opts) {
           var result;
           // Try member completion first (this., .create({), or inside create block)
           result = memberHandler.handle(doc.text, params.position, params.textDocument.uri);
-          // Fall back to grammar-based completion
+          // Then the completion handler.
           if ( ! result || result.items.length === 0 ) {
             result = completionHandler.handle(doc.text, params.position, params.textDocument.uri);
           }

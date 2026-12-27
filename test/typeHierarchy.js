@@ -407,7 +407,7 @@ section('Classes that are not loaded');
     var uri = 'file://' + path_.join(dir, 'src', 'Base.js');
     var item = tyHandler.prepare(named, at, uri);
     test(!! item && item[0].detail === 'test.decl.Base', 'a bare name is the file\'s class, not a demo\'s with no package (got ' + JSON.stringify(item && item[0].detail) + ')');
-    var under = implHandler.handle("requires: [ 'test.decl.Base' ]\nthis.Base", { line: 1, character: 7 }, uri).map(function(l) { return l.uri; });
+    var under = implHandler.handle("foam.CLASS({ requires: [ 'test.decl.Base' ], methods: [ function f() {\nthis.Base", { line: 1, character: 7 }, uri).map(function(l) { return l.uri; });
     test(under.length === 1 && /Leaf\.js$/.test(under[0]), 'implementation too (got ' + under + ')');
     test(index.getWorld().classId('Base') === null, 'and a written extends: or class: does not name the demo');
 

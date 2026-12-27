@@ -11,7 +11,7 @@
 
 var h = require('./_harness');
 var test = h.test, section = h.section;
-var index = h.index, grammar = h.grammar;
+var index = h.index;
 var cache = h.cache, analyzer = h.analyzer;
 var completionHandler = h.completionHandler, memberHandler = h.memberHandler;
 var hoverHandler = h.hoverHandler, diagHandler = h.diagHandler;
@@ -136,23 +136,30 @@ test(refinesModels.length === 2, 'Multi-refines: 2 models');
 test(refinesModels[0].refines === 'foam.core.reflow.TableDAOAgent', 'Refines: first target');
 test(refinesModels[1].refines === 'foam.core.reflow.Flow', 'Refines: second target');
 
-// A plain script in a source folder: its top-level code reaches only stand-ins.
+// Reading a file runs none of it.
+var ran = cache.parseFileModels("globalThis.__lspRan = 1;\nfoam.CLASS({ package: 'test.script', name: 'Quiet' });");
+test(ran.length === 1 && ran[0].name === 'Quiet' && globalThis.__lspRan === undefined, 'parseFileModels reads the tree: no code of the file runs');
+
+// Re-registering runs the file, where a plain script reaches only stand-ins.
+var runner = foam.parse.lsp.FoamIndex.create();
 var realExit = process.exit, exited = false;
 process.exit = function() { exited = true; };
-var scriptModels = cache.parseFileModels(
+var scriptModels = runner.runModels_(
   "foam.CLASS({ package: 'test.script', name: 'Runner' });\n" +
   "foam.CLASS({ package: 'test.script', name: setTimeout(function() {}, 0) === undefined ? 'NoTimer' : 'RealTimer' });\n" +
   "process.exitCode = 3;\nprocess.exit(1);\nrequire('child_process').execSync('false');");
 process.exit = realExit;
-test(! exited && process.exitCode !== 3, 'parseFileModels: a script calling process.exit does not stop the server');
-test(scriptModels.length === 2 && scriptModels[0].name === 'Runner', 'parseFileModels: the script still gives its model');
-test(scriptModels[1] && scriptModels[1].name === 'NoTimer', 'parseFileModels: a timer the script sets is a stand-in, never run');
-var guarded = cache.parseFileModels(
+test(! exited && process.exitCode !== 3, 'runModels_: a script calling process.exit does not stop the server');
+test(scriptModels.length === 2 && scriptModels[0].name === 'Runner', 'runModels_: the script still gives its model');
+test(scriptModels[1] && scriptModels[1].name === 'NoTimer', 'runModels_: a timer the script sets is a stand-in, never run');
+var guarded = runner.runModels_(
   "foam.CLASS({ package: 'test.script', name: typeof require === 'undefined' && typeof module === 'undefined' ? 'BrowserPath' : 'NodePath' });\n" +
   "process.argv.push('leak');");
-test(guarded.length === 1 && guarded[0].name === 'BrowserPath', 'parseFileModels: a typeof require guard takes the browser path');
-var next = cache.parseFileModels("foam.CLASS({ package: 'test.script', name: process.argv.length === 0 ? 'Clean' : 'Leaked' });");
-test(next.length === 1 && next[0].name === 'Clean', 'parseFileModels: what one file does to the stand-ins does not reach the next');
+test(guarded.length === 1 && guarded[0].name === 'BrowserPath', 'runModels_: a typeof require guard takes the browser path');
+var next = runner.runModels_("foam.CLASS({ package: 'test.script', name: process.argv.length === 0 ? 'Clean' : 'Leaked' });");
+test(next.length === 1 && next[0].name === 'Clean', 'runModels_: what one file does to the stand-ins does not reach the next');
+var real = runner.runModels_("var SIZE = 3;\nfoam.CLASS({ name: 'Sized', methods: [ function size() { return SIZE; } ] });");
+test(real.length === 1 && real[0].methods[0]() === 3, 'runModels_: a method is the file\'s own function, not a stand-in');
 
 // ENUM
 var enumText = 'foam.ENUM({ package: ' + Q + 'test' + Q + ', name: ' + Q + 'Status' + Q + ', values: [{ name: ' + Q + 'ACTIVE' + Q + ' }] })';
@@ -174,12 +181,39 @@ test(brokenModels.length >= 1, 'Broken file: at least 1 model recovered');
 // Caching
 var cached1 = cache.getModels('file:///test.js', singleText);
 var cached2 = cache.getModels('file:///test.js', singleText);
-test(cached1 === cached2, 'Cache hit: same reference returned');
-
-// Cache invalidation
-cache.invalidate('file:///test.js');
-var cached3 = cache.getModels('file:///test.js', singleText);
-test(cached3 !== cached1, 'Cache invalidated: new reference');
+test(cached1 === cached2, 'one text is read once');
+test(cache.getModelAt('', multiText, 1).name === 'B' && cache.getModelAt('', multiText, 0).name === 'A', 'getModelAt answers the model that starts last before the line');
+var halfTyped = "foam.CLASS({ package: 'test', name: 'Half', requires: [ 'foam.u2.View' ], imports: [ 'data?' ], methods: [ function f() { this.View.";
+test(cache.resolveShortName('', halfTyped, 'View') === 'foam.u2.View' && cache.resolveImports('', halfTyped).join() === 'data', 'a half-typed file keeps its requires and imports');
+test(cache.getClassIdAt('', "[ 'A' ].forEach(function(n) { foam.CLASS({ package: 'test', name: n }); });", 0) === null, 'a class named by a variable has no id');
+var openTemplate = "foam.CLASS({ name: 'Big', css: `" + 'a b\n'.repeat(20000);
+var parsedAt = Date.now();
+var openModels = cache.parseFileModels(openTemplate);
+test(openModels.length === 1 && openModels[0].name === 'Big' && Date.now() - parsedAt < 2000,
+  'a long template literal left open is read without going over it again for each character');
+var errorFirst = "foam.CLASS({ name: 'Big', order: , css: `" + 'a b\n'.repeat(20000);
+parsedAt = Date.now();
+openModels = cache.parseFileModels(errorFirst);
+test(openModels.length === 1 && openModels[0].name === 'Big' && Date.now() - parsedAt < 2000,
+  'and with another syntax error before it: ' + ( Date.now() - parsedAt ) + ' ms');
+[ [ 'a comment', '// it`s\n' + errorFirst ], [ 'a regex', 'var r = /`/;\n' + errorFirst ], [ 'an escape', 'var s = `\\``;\n' + errorFirst ] ].forEach(function(c) {
+  parsedAt = Date.now();
+  openModels = cache.parseFileModels(c[1]);
+  test(openModels.length === 1 && openModels[0].name === 'Big' && Date.now() - parsedAt < 2000,
+    'and with one more backtick in ' + c[0] + ': ' + ( Date.now() - parsedAt ) + ' ms');
+});
+var fnLib = index.getLibEntry('foam.Function');
+test(fnLib && [ 'setName', 'memoize1', 'argNames' ].every(function(n) { return fnLib.methods.indexOf(n) !== -1; }),
+  'a LIB written in several calls of a file keeps the functions of each: ' + ( fnLib && fnLib.methods.length ));
+var relText = "foam.RELATIONSHIP({ sourceModel: 'test.rel.Group', targetModel: 'test.rel.User', forwardName: 'users' });";
+var relRow = index.modelRows_(relText)[0];
+test(cache.getClassIdAt('', relText, 0) === 'test.rel.GroupUserUsersRelationship' && relRow.package + '.' + relRow.name === 'test.rel.GroupUserUsersRelationship',
+  'a relationship has one id, in its file and in the index: ' + cache.getClassIdAt('', relText, 0));
+test(index.getClass('foam.core.auth.GroupUserUsersRelationship') === null && ! index.getProperties('foam.core.auth.GroupUserUsersRelationship').length,
+  'a relationship is registered as an object, so it is no class to read members of');
+[ "foam.CLASS({ package: PKG, name: 'Coded' });", "foam.CLASS({ package: 'test', name: 'Coded', refines: TARGET });" ].forEach(function(t) {
+  test(cache.getClassIdAt('', t, 0) === null && ! index.modelRows_(t)[0].name, 'a package or refines given by a variable leaves no id, not a wrong one: ' + t);
+});
 
 // Real file
 var realText2 = fs.readFileSync(path.resolve(process.cwd(), 'foam3/src/foam/core/controller/ApplicationController.js'), 'utf8');
@@ -212,7 +246,7 @@ var clsCaught = libModels.some(function(m) {
 });
 test(clsCaught, 'parseFileModels still captures sibling foam.CLASS in the same file');
 
-// Syntax-error fallback still finds LIB (LIB added to evalIndividualBlocks_ regex).
+// A syntax error before a LIB.
 var brokenLibSrc =
   "foam.CLASS({ package: 'test', name: 'BrokenSibling' });\n" +
   "this is not valid JS + syntax\n" +
@@ -221,10 +255,11 @@ var brokenLibSrc =
   "  methods: [ function ok() { return 1; } ]\n" +
   "});\n";
 var brokenModels = cacheInst.parseFileModels(brokenLibSrc);
+test(runner.runModels_(brokenLibSrc).some(function(m) { return m.name === 'test.RecoveredLib'; }), 'runModels_ runs each call of a file with a syntax error alone');
 var recovered = brokenModels.some(function(m) {
   return m.type_ === 'LIB' && m.name === 'test.RecoveredLib';
 });
-test(recovered, 'evalIndividualBlocks_ fallback recovers foam.LIB from a file with a syntax error');
+test(recovered, 'foam.LIB behind a syntax error is still read');
 
 // === Migration coverage: FoamIndex POM eval parsers ===
 
@@ -424,6 +459,20 @@ test(buttonStyle && buttonStyle.file === 'Action.js' && buttonStyle.line === 46,
   'own declaration wins: Action.buttonStyle stays at Action.js:46 though ActionView.js refines it'
   + ' (got ' + ( buttonStyle ? buttonStyle.file + ':' + buttonStyle.line : 'null' ) + ')');
 
+// types.js, the file of foam.lang.String, declares displayWidth on another class.
+var displayWidth = refPos('foam.lang.String', 'displayWidth');
+test(displayWidth && displayWidth.file === 'Element2.js',
+  'a refinement comes before another class of the same file: String.displayWidth is in Element2.js'
+  + ' (got ' + ( displayWidth ? displayWidth.file + ':' + displayWidth.line : 'null' ) + ')');
+
+var longWidth = refPos('foam.lang.Long', 'displayWidth');
+test(longWidth && longWidth.file === 'Element2.js',
+  'so does a parent: Long.displayWidth is where Int gets it, not on another class of types.js'
+  + ' (got ' + ( longWidth ? longWidth.file + ':' + longWidth.line : 'null' ) + ')');
+
+var summary = index.getSymbolPosition('foam.core.crunch.AgentCapabilityJunction', 'toSummary', 6);
+test(summary.uri.endsWith('UserCapabilityJunctionRefine.js'), 'a parent in the same file comes before the Java of a class above it (got ' + summary.uri.split('/').pop() + ':' + summary.line + ')');
+
 // FromCsvRefines.js declares `fromCSV` six times, once per refined class, and
 // the file's position map recorded only the first (line 14, the
 // foam.lang.Property refinement). Both assertions below would land on 14
@@ -525,11 +574,9 @@ section('FoamIndex — swallowed catches leave a trace');
   var os = require('os'), fs = require('fs'), path = require('path');
   var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'foamindex-catch-'));
   var bad = path.join(dir, 'Broken.js');
-  // FileModelCache.parseFileModels swallows a plain syntax error internally
-  // (returns [] without throwing), so force the throw past that layer: the
-  // eval-intercept executes the object literal, so a throwing getter fires
-  // while indexFileClasses_'s own model-walk loop is still running.
-  fs.writeFileSync(bad, "foam.CLASS({ get name() { throw new Error('boom'); } });");
+  fs.writeFileSync(bad, "foam.CLASS({ name: 'Broken' });");
+  var rowsOf = index.modelRows_;
+  index.modelRows_ = function() { throw new Error('boom'); };
 
   var captured = [];
   var orig = console.error;
@@ -537,43 +584,12 @@ section('FoamIndex — swallowed catches leave a trace');
   try {
     index.indexFileClasses_(bad, [], 'pom.js', 'Broken', fs);
   } finally {
+    index.modelRows_ = rowsOf;
     console.error = orig;
   }
   test(captured.some(function(m) {
     return typeof m === 'string' && m.indexOf('[foam-lsp]') === 0 && m.indexOf('Broken.js') !== -1;
   }), 'indexFileClasses_ failure leaves a [foam-lsp] trace naming the file, got: ' + JSON.stringify(captured));
-})();
-
-section('FoamIndex — failed grammar parse must not be cached against mtime');
-
-// --- a transient parse fault is retried, not pinned to the file's mtime ---
-(function() {
-  var os = require('os'), fs = require('fs'), path = require('path');
-  var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'foamindex-poscache-'));
-  var f = path.join(dir, 'X.js');
-  fs.writeFileSync(f, "foam.CLASS({ package: 'x', name: 'X', properties: [ 'a' ] });");
-
-  var grammar = index.getGrammar();
-  var origCollect = grammar.collectAxiomPositions;
-  var calls = 0;
-  grammar.collectAxiomPositions = function(content) {
-    calls++;
-    if ( calls === 1 ) throw new Error('transient parse fault');
-    return origCollect.call(grammar, content);
-  };
-  var origErr = console.error;
-  var first, second;
-  try {
-    console.error = function() {};
-    first  = index.getFilePosMap_(f);   // parse throws -> null, NOT cached
-    second = index.getFilePosMap_(f);   // must RETRY (mtime unchanged)
-  } finally {
-    console.error = origErr;
-    grammar.collectAxiomPositions = origCollect;
-  }
-  test(first === null, 'failed parse returns null');
-  test(calls === 2, 'failed parse retried on next request, calls=' + calls);
-  test(second && typeof second === 'object', 'retry succeeds and returns a posMap');
 })();
 
 // --- getOfUsers matches adapted (object-form) `of` values ---
@@ -1071,7 +1087,7 @@ section('FoamIndex — a save rebuilds what was built from the saved classes');
   var save = function(n, text) {
     write(n, text);
     index.reindexPath(file(n), 'class');
-    index.reregisterModels(cache.parseFileModels(text), file(n));
+    index.reregisterModels(index.runModels_(text), file(n));
   };
   var props = function(id) { return index.getProperties('lsp.rebuild.' + id).map(function(p) { return p.name; }); };
   var has = function(id, name) { return props(id).indexOf(name) !== -1; };
@@ -1140,7 +1156,7 @@ section('FoamIndex — a save over classes not built yet, or broken by the save 
   var file = function(n) { return path.join(tmpDir, n + '.js'); };
   var model = function(name, extra) { return "foam.CLASS({ package: 'lsp.rebuild2', name: '" + name + "', " + extra + " });\n"; };
   var load = function(n, text) { fs.writeFileSync(file(n), text); foam.sourceFile = file(n); eval(text); foam.sourceFile = undefined; };
-  var save = function(n, text) { fs.writeFileSync(file(n), text); index.reregisterModels(cache.parseFileModels(text), file(n)); };
+  var save = function(n, text) { fs.writeFileSync(file(n), text); index.reregisterModels(index.runModels_(text), file(n)); };
   var has = function(id, name) { return !! foam.lookup('lsp.rebuild2.' + id).getAxiomByName(name); };
   var label = function() { return foam.lookup('lsp.rebuild2.L').getAxiomByName('x').label; };
   var L = "properties: [ { name: 'x', label: 'base' } ]";
@@ -1186,7 +1202,7 @@ section('FoamIndex — a save over classes not built yet, or broken by the save 
     test(has('B', 'others') && has('BC', 'others') && has('BC', 'childOthers'), 'saves with a bad extends, then a good one: the relationships are back');
 
     var rel = path.join(h.roots.foam3, 'src/foam/dao/Relationship.js');
-    index.reregisterModels(cache.parseFileModels(fs.readFileSync(rel, 'utf8')), rel);
+    index.reregisterModels(index.runModels_(fs.readFileSync(rel, 'utf8')), rel);
     save('B', model('B', "properties: [ 'id' ]"));
     test(has('B', 'others') && has('BC', 'childOthers'), 'a save of Relationship.js, then of a class: its relationships are kept');
   } finally {
@@ -1205,7 +1221,7 @@ section('FoamIndex — a custom property type, a rename, and a parent saved afte
   var save = function(n, text) {
     fs.writeFileSync(file(n), text);
     index.reindexPath(file(n), 'class');
-    index.reregisterModels(cache.parseFileModels(text), file(n));
+    index.reregisterModels(index.runModels_(text), file(n));
   };
   var lookup = function(id) { try { return foam.maybeLookup('lsp.rebuild3.' + id); } catch ( e ) { return null; } };
   var has = function(id, name) { return !! ( lookup(id) && lookup(id).getAxiomByName(name) ); };
@@ -1260,7 +1276,7 @@ section('FoamIndex — a save next to a class that does not build, inner classes
   var save = function(n, text) {
     fs.writeFileSync(file(n), text);
     index.reindexPath(file(n), 'class');
-    return index.reregisterModels(cache.parseFileModels(text), file(n));
+    return index.reregisterModels(index.runModels_(text), file(n));
   };
   var lookup = function(id) { try { return foam.maybeLookup('lsp.rebuild4.' + id); } catch ( e ) { return null; } };
   var has = function(id, name) { return !! ( lookup(id) && lookup(id).getAxiomByName(name) ); };
@@ -1314,6 +1330,10 @@ section('FoamIndex — a save next to a class that does not build, inner classes
     test(index.hasClassesFrom(file('CR')), 'the index knows the file holds classes');
     save('CR', refine('CR', 'C', "'refined' 'typo'") + model('C', "properties: [ 'id', 'moved' ]"));
     test(has('C', 'moved') && has('C', 'refined'), 'the same when the class it refines is saved in the same file');
+    save('CR', refine('CR', 'C', "'refined'") + 'nope();\n' + model('D', "properties: [ 'd' ]"));
+    test(has('C', 'refined') && has('D', 'd'), 'a line that throws keeps the classes after it');
+    save('CR', refine('CR', 'C', "{ name: 'refined', value: NOPE.x }") + model('D', "properties: [ 'd' ]"));
+    test(has('C', 'refined') && has('D', 'd'), 'a name nothing defines in a class keeps that class and those after it');
     save('CR', refine('CR', 'C', "'refined'") + model('D', "properties: [ 'd' ]"));
     save('C', model('C', "properties: [ 'id' ]"));
     save('CR', '// all commented out');
@@ -1359,7 +1379,7 @@ section('FoamIndex — a save after FOAM refused a class, and classes a file mak
   var save = function(n, text) {
     fs.writeFileSync(file(n), text);
     index.reindexPath(file(n), 'class');
-    return index.reregisterModels(cache.parseFileModels(text), file(n));
+    return index.reregisterModels(index.runModels_(text), file(n));
   };
   var lookup = function(id) { try { return foam.maybeLookup('lsp.rebuild5.' + id); } catch ( e ) { return null; } };
   var has = function(id, name) { return !! ( lookup(id) && lookup(id).getAxiomByName(name) ); };
@@ -1462,7 +1482,7 @@ section('FoamIndex — a save takes away nothing the files still declare');
   var saveIn = function(idx, n, text) {
     fs.writeFileSync(file(n), text);
     idx.reindexPath(file(n), 'class');
-    return idx.reregisterModels(cache.parseFileModels(text), file(n));
+    return idx.reregisterModels(idx.runModels_(text), file(n));
   };
   var save = function(n, text) { return saveIn(index, n, text); };
   var lookup = function(id) { try { return foam.maybeLookup('lsp.keep.' + id); } catch ( e ) { return null; } };
@@ -1486,9 +1506,9 @@ section('FoamIndex — a save takes away nothing the files still declare');
     save('U', joined);
     test(has('UUJunction', 'note') && has('UUJunction', 'sourceId'), 'a junction that its relationship\'s file also refines stays');
 
-    var parsed = cache.parseFileModels(model('Caller', "methods: [ function seen() { return [ foam, setTimeout ]; } ]"));
+    var parsed = index.runModels_(model('Caller', "methods: [ function seen() { return [ foam, setTimeout ]; } ]"));
     var seen = parsed[0].methods[0]();
-    test(seen[0] === foam && seen[1] === setTimeout, 'a function of a parsed model runs with the real foam and timers');
+    test(seen[0] === foam && seen[1] === setTimeout, 'a function of a saved model runs with the real foam and timers');
 
     var mood = "foam.ENUM({ package: 'lsp.keep', name: 'Mood', values: [ 'ON', 'OFF' ] });\n";
     save('Mood', mood);
@@ -1549,7 +1569,7 @@ section('FoamIndex — a save that rebuilds, repeated, broken or declared twice'
   var saveIn = function(idx, n, text) {
     fs.writeFileSync(file(n), text);
     idx.reindexPath(file(n), 'class');
-    return idx.reregisterModels(cache.parseFileModels(text), file(n));
+    return idx.reregisterModels(idx.runModels_(text), file(n));
   };
   var save = function(n, text) { return saveIn(index, n, text); };
   var lookup = function(id) { try { return foam.maybeLookup('lsp.again.' + id); } catch ( e ) { return null; } };
@@ -1649,7 +1669,7 @@ section('FoamIndex — a save that rebuilds, repeated, broken or declared twice'
     tried.buildFileIndex();
     tried.reregisterFiles([
       { models: null, filePath: file('Unreadable') },
-      { models: cache.parseFileModels(model('Fine', "properties: [ 'b' ]")), filePath: file('Fine') }
+      { models: tried.runModels_(model('Fine', "properties: [ 'b' ]")), filePath: file('Fine') }
     ]);
     test(has('Fine', 'b'), 'a file that fails to register does not stop the next');
 
@@ -1680,8 +1700,9 @@ section('FoamIndex — a POM entry whose file makes its classes in a loop');
     var idx = foam.parse.lsp.FoamIndex.create();
     idx.fileIndex_ = {}; idx.pathIndex_ = {};
     idx.indexFileClasses_(file, [ 'js' ], path.join(dir, 'pom.js'), 'loop', fsx);
-    var id = idx.getClassForPomEntry(path.join(dir, 'pom.js'), 'loop');
-    test(id === 'lsptest.loop.LoopA' && idx.getClassLine(id) === 2, 'opens at the call, not at line 0 (got ' + id + ':' + idx.getClassLine(id) + ')');
+    var pom = "foam.POM({ files: [ { name: 'loop' } ] });";
+    var to  = foam.parse.lsp.handlers.DefinitionHandler.create({ index: idx }).handlePomToClass_(pom, { line: 0, character: pom.indexOf('loop') + 1 }, 'file://' + path.join(dir, 'pom.js'));
+    test(to && to.uri === 'file://' + file && to.range.start.line === 2, 'definition on the entry opens the file at the call, not at line 0 (got ' + JSON.stringify(to) + ')');
   } finally { fsx.rmSync(dir, { recursive: true, force: true }); }
 })();
 
@@ -1789,7 +1810,7 @@ section('FoamIndex — a class that cannot build is still listed under its paren
     return idx.getSubclasses(P + parent).map(function(id) { return id.slice(P.length); }).join();
   };
   var save   = function(name, content) {
-    idx.reregisterModels(cache.parseFileModels(content), at(name));
+    idx.reregisterModels(idx.runModels_(content), at(name));
   };
   var load   = function(name, content) {
     write(name, content);
@@ -1850,7 +1871,7 @@ section('FoamIndex — a class that cannot build is still listed under its paren
     test(subs('Base') === 'Kid', 'deleted: a broken class goes, got ' + subs('Base'));
 
     write('Vanish', '');
-    idx.reregisterModels(cache.parseFileModels(text('Vanish', ext('Base') + broken)), at('Vanish'));
+    idx.reregisterModels(idx.runModels_(text('Vanish', ext('Base') + broken)), at('Vanish'));
     subs('Base');
     fsx.unlinkSync(at('Vanish'));
     idx.invalidateAll();
@@ -1877,3 +1898,23 @@ section('FoamIndex — a class that cannot build is still listed under its paren
     fsx.rmSync(tmpDir, { recursive: true, force: true });
   }
 })();
+var codedPkg = index.modelRows_("foam.CLASS({ package: PKG, name: 'Coded', refines: 'foam.u2.View' });")[0];
+test(codedPkg.refines === 'foam.u2.View' && ! codedPkg.name, 'a refinement with a package given by a variable still refines its class: ' + codedPkg.refines);
+
+// === Class-typed slot names ===
+section('FoamIndex: class-typed slot names');
+
+var classTypedNames = index.getClassTypedPropertyNames();
+test(classTypedNames.indexOf('of') >= 0, 'getClassTypedPropertyNames includes "of"');
+test(classTypedNames.indexOf('extends') >= 0, 'getClassTypedPropertyNames includes "extends"');
+test(classTypedNames.indexOf('view') >= 0, 'getClassTypedPropertyNames includes "view"');
+test(classTypedNames.indexOf('refines') >= 0, 'getClassTypedPropertyNames includes "refines"');
+test(classTypedNames.indexOf('sourceModel') >= 0, 'getClassTypedPropertyNames includes "sourceModel"');
+test(classTypedNames.indexOf('targetModel') >= 0, 'getClassTypedPropertyNames includes "targetModel"');
+test(classTypedNames.length === 8,
+  'getClassTypedPropertyNames returns the canonical 8 (no over-broad registry walk that would false-positive on `label`/`name`/etc.)');
+['label', 'name', 'documentation'].forEach(function(n) {
+  test(classTypedNames.indexOf(n) === -1,
+    'getClassTypedPropertyNames does NOT include "' + n + '" (would mis-flag plain-string slots)');
+});
+

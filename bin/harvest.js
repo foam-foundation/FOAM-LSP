@@ -73,7 +73,7 @@ function coordinator(paramsFile) {
   });
   process.on('uncaughtException', function(e) { failed.push('coordinator: ' + e.message); process.exit(1); });
 
-  // A worker that stops answering (a file whose eval never returns) is killed,
+  // A worker that stops answering (a file that never finishes parsing) is killed,
   // and the files in its hands are left for the LSP to parse itself.
   var arm = function(c, ms) {
     clearTimeout(c.timer);
@@ -139,14 +139,7 @@ function worker(paramsFile) {
     var index = foam.parse.lsp.FoamIndex.create();
     var handlers = {
       // FoamIndex.fileModelSummary_'s rows.
-      // The eval needs the classes a file builds on, which a worker does not
-      // load (those 6000 models are the LSP's own boot); a file whose eval
-      // stopped early returns fewer models than it has calls, and is left to
-      // the LSP to eval itself.
-      models: function(file, text) {
-        var rows = index.modelRows_(text);
-        return index.isWhole_(text, rows) ? rows : null;
-      }
+      models: function(file, text) { return index.modelRows_(text); }
     };
     var handle = handlers[params.mode];
 
