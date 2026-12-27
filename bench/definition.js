@@ -95,16 +95,9 @@ function record(records) {
   Module._extensions['.js'] = function(m, f) { wrap(); return load.apply(this, arguments); };
 }
 
-function positions(root, truthDir, per, out) {
-  const records = [];
-  const maker = fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-judge-'));
-  fs.writeFileSync(path.join(maker, 'JudgeMaker.js'),
-    "exports.init = function() { [ 'loadFiles', 'java', 'js', 'web', 'genjava', 'test' ].forEach(function(f) { flags[f] = true; }); };\n");
-  process.chdir(root);
-  record(records);
-  boot(maker, 'Judge');
-  for ( let i = 0 ; i < 2 ; i++ ) for ( const k in foam.UNUSED ) { try { foam.maybeLookup(k); } catch ( e ) {} }
-
+// What the running FOAM says, from the foam.CLASS calls record() saw while it loaded:
+// truthOf(class, name, onClass) is the declaration of `name` that runs for that class.
+function liveTruth(records, truthDir) {
   const full = function(id) { const c = foam.maybeLookup(id); return c ? c.id : id; };
   const declaring = new Map(), byFile = new Map();
   // A class built lazily while a file loads is charged to the line that needed it: only
@@ -133,6 +126,20 @@ function positions(root, truthDir, per, out) {
   // hasOwnProperty breaks.
   const constantize = function(n) { return n in {} ? n.toUpperCase() : foam.String.constantize(n); };
   const ancestors = JSON.parse(fs.readFileSync(path.join(truthDir, 'truth.classes.json')));
+  // As bench/record.js writes them, for a class the run did not use.
+  const takesFrom = function(cls) {
+    const list = new Set();
+    const up = function(c) {
+      if ( ! c || list.has(c.id) ) return;
+      list.add(c.id);
+      try { c.getAxiomsByClass(foam.lang.Implements).forEach(function(i) { up(foam.maybeLookup(i.path)); }); } catch ( e ) {}
+      try { ( c.model_.mixins || [] ).forEach(function(m) { up(foam.maybeLookup(typeof m === 'string' ? m : m.path)); }); } catch ( e ) {}
+      const parent = c.model_ && c.model_.extends;
+      if ( c.id !== 'foam.lang.FObject' ) up(foam.maybeLookup(parent || 'foam.lang.FObject') || foam.maybeLookup('foam.lang.' + parent));
+    };
+    up(cls);
+    return Array.from(list);
+  };
   const texts = new Map();
   const read = function(f) {
     if ( ! texts.has(f) ) texts.set(f, fs.readFileSync(f, 'utf8'));
@@ -153,7 +160,7 @@ function positions(root, truthDir, per, out) {
     const axiom = cls.getAxiomByName(name);
     if ( ! axiom && ! upper ) return null;
     if ( axiom && foam.lang.Requires.isInstance(axiom) ) return { what: 'short name', places: classTruth(full(axiom.path)) };
-    for ( const id of ancestors[k] || [ k ] ) {
+    for ( const id of ancestors[k] || ( ancestors[k] = takesFrom(cls) ) ) {
       const hits = [];
       ( declaring.get(id) || [] ).forEach(function(r) {
         let written = r.members.has(name) ? name : null;
@@ -180,6 +187,21 @@ function positions(root, truthDir, per, out) {
     }
     return null;
   }
+
+  return { full: full, read: read, classTruth: classTruth, truthOf: truthOf };
+}
+
+function positions(root, truthDir, per, out) {
+  const records = [];
+  const maker = fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-judge-'));
+  fs.writeFileSync(path.join(maker, 'JudgeMaker.js'),
+    "exports.init = function() { [ 'loadFiles', 'java', 'js', 'web', 'genjava', 'test' ].forEach(function(f) { flags[f] = true; }); };\n");
+  process.chdir(root);
+  record(records);
+  boot(maker, 'Judge');
+  for ( let i = 0 ; i < 2 ; i++ ) for ( const k in foam.UNUSED ) { try { foam.maybeLookup(k); } catch ( e ) {} }
+
+  const { full, read, classTruth, truthOf } = liveTruth(records, truthDir);
 
   const sites = new Map();   // file \0 offset -> receivers
   fs.readdirSync(truthDir).filter(function(f) { return /^truth\.(?!classes).*\.json$/.test(f); }).forEach(function(f) {
@@ -366,7 +388,7 @@ function score(rows, old, now, outDir) {
 
 // ----
 
-if ( require.main !== module ) module.exports = { boot: boot, hash: hash, inputsKey: inputsKey, judge: judge };
+if ( require.main !== module ) module.exports = { boot: boot, hash: hash, inputsKey: inputsKey, record: record, liveTruth: liveTruth, judge: judge };
 else {
   const argv = process.argv.slice(2);
   if ( argv[0] === '--positions' ) positions(argv[1], argv[2], +argv[3], argv[4]);
