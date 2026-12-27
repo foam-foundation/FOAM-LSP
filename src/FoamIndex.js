@@ -2176,7 +2176,10 @@ foam.CLASS({
           var cls     = this.getClass(classId);
           var definer = cls && ( kind === 6 || kind === 7 ) &&
             this.findDefiner(cls, memberName, kind === 6 ? 'methods' : 'properties');
-          if ( kind === 6 && ! ( rec && ( rec.id || rec.refines ) === definer ) ) {
+          // `rec` is the first of the file with the name, which another class can declare.
+          var here = kind === 6 && definer && this.memberSightings_(filePath, memberName, kind)
+            .some(function(r) { return ( r.id || r.refines ) === definer; });
+          if ( kind === 6 && ! here ) {
             // Method absent from the .js model — resolve to its Java impl.
             var jp = this.getJavaMemberPosition_(classId, memberName);
             if ( jp ) return jp;

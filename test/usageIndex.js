@@ -187,7 +187,10 @@ module.exports.done = (async function() {
       fsR.symlinkSync('loop.js', pathR.join(noGit, 'loop.js'));
       var many = foam.parse.lsp.References.create({ index: index });
       many.roots = [ noGit ];
-      many.listed_ = function() { return Array.from({ length: 4000 }, function(_, i) { return pathR.join(noGit, 'a_file_with_a_long_name_that_a_pom_lists_' + i + '.js'); }); };
+      many.listed_ = function() {
+        return Array.from({ length: 4000 }, function(_, i) { return pathR.join(noGit, 'a_file_with_a_long_name_that_a_pom_lists_' + i + '.js'); })
+          .concat(pathR.join(noGit, 'locked/in/b.js'));
+      };
       var outside = await within(many.find({ id: 'test.refs.Base', member: 'walrus' }));
       await new Promise(function(r) { setTimeout(r, 100); });
       test(! broken.length && outside.unsure.length === 1, 'references: a project outside git with a folder that cannot be read is searched, and nothing breaks (got ' + outside.unsure.length + ' ' + broken.join() + ')');
