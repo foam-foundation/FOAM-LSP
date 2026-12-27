@@ -30,7 +30,7 @@ refsFile('Over.js', model('Over', "  extends: 'test.refs.Base',\n  methods: [\n 
 refsFile('Unrelated.js', model('Unrelated', "  properties: [ 'title' ],\n  methods: [ function doIt() { this.title; this.doIt(); } ]"));
 refsFile('User.js', model('User', "  requires: [ 'test.refs.Base as Root' ],\n  tableColumns: [ 'title' ],\n  methods: [\n    function make(x) {\n      var r = this.Root.create({ title: 'a' });\n      r.doIt();\n      x.title;\n      foam.core.title.Name;\n    }\n  ]"));
 refsFile('Server.js', model('Server', "  javaImports: [ 'test.refs.Base' ],\n  methods: [\n    { name: 'run', args: 'Base b', javaCode: `b.setTitle(b.getTitle()); b.doIt(); String n = b.getFirstName(); Object k = Base.FIRST_NAME;` }\n  ]"));
-refsFile('Hand.java', 'package test.refs;\npublic class Hand {\n  void go(Base b) { b.doIt(); }\n}\n');
+refsFile('Hand.java', 'package test.refs;\npublic class Hand {\n  void go(Base b) {\n    b.doIt();\n  }\n}\n');
 
 refsFile('Short.js', model('Short', "  extends: 'Base',\n  properties: [\n    { class: 'FObjectProperty',\n      of: 'Base', name: 'held' },\n    { name: 'many',\n      type: 'Base[]' }\n  ],\n  methods: [\n    { name: 'take', args: 'Base b, Int n' }\n  ]"));
 refsFile('Number.js', model('Number', "  extends: 'Int',\n  properties: [ { name: 'text',\n    javaType: 'String' } ]"));
@@ -43,6 +43,7 @@ refsFile('LangType.js', "foam.CLASS({\n  package: 'foam.lang',\n  name: 'LangTyp
 refsFile('Exports.js', model('Exports', "  extends: 'test.refs.Base',\n  exports: [ 'doIt as go' ]"));
 refsFile('Lone.js', model('Lone', "  properties: [ 'lonely' ],\n  methods: [ function go(x) { x.lonely; } ]"));
 refsFile('Gen.js', model('Gen', "  javaImports: [ 'test.refs.Base' ],\n  methods: [\n    function build(cls) {\n      cls.methods.push(foam.java.Method.create({ name: 'x', args: 'Base b',\n        body: `b.doIt();` }));\n      cls.extras.push(foam.java.Code.create({\n        data: `void y(Base z) { z.doIt(); }` }));\n    }\n  ]"));
+refsFile('Axiom.js', model('Axiom', "  javaImports: [ 'test.refs.Base' ],\n  axioms: [ { name: 'javaExtras', buildJavaClass: function(cls) {\n    cls.extras.push(foam.java.Code.create({\n      data: `void y(Base z) {\n        z.doIt();\n      }` }));\n  } } ]"));
 refsFile('Outer.js', model('Outer', "  classes: [\n    { name: 'Inner', methods: [ function run() { test.refs.Base.create().doIt(); } ] }\n  ]"));
 
 fsR.mkdirSync(pathR.join(refsDir, 'test', 'refs'), { recursive: true });
@@ -50,7 +51,7 @@ refsFile('test/refs/Maker.java', 'package test.refs;\npublic class Maker {\n  vo
 refsFile('test/refs/Made.js', model('Made', "  javaImports: [ 'test.refs.Maker' ],\n  methods: [\n    { name: 'go', javaCode: `new Maker().make().doIt();` },\n    { name: 'mix', javaCode: `new Maker().stir();` }\n  ]"));
 
 var refsPom = refsFile('pom.js', "foam.POM({\n  name: 'refs',\n  files: [ " +
-  [ 'Base', 'Sub', 'Over', 'Unrelated', 'User', 'Server', 'Short', 'Number', 'Elsewhere', 'Imports', 'Exports', 'Lone', 'Gen', 'Outer', 'Forms', 'Whole', 'Nest', 'LangType', 'test/refs/Made' ].map(function(n) { return "{ name: '" + n + "', flags: 'js|java' }"; }).join(', ') + " ],\n  javaFiles: [ { name: 'test/refs/Maker' } ]\n});\n");
+  [ 'Base', 'Sub', 'Over', 'Unrelated', 'User', 'Server', 'Short', 'Number', 'Elsewhere', 'Imports', 'Exports', 'Lone', 'Gen', 'Axiom', 'Outer', 'Forms', 'Whole', 'Nest', 'LangType', 'test/refs/Made' ].map(function(n) { return "{ name: '" + n + "', flags: 'js|java' }"; }).join(', ') + " ],\n  javaFiles: [ { name: 'test/refs/Maker' } ]\n});\n");
 
 var refsOf = function(symbol, context) {
   var handler = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: cache });
@@ -164,6 +165,9 @@ module.exports.done = (async function() {
     test(from('test.refs.Outer.Inner') === lineOf('Outer.js', 'function run'),
       'call hierarchy: a caller in an inner class is where the call is (got ' + from('test.refs.Outer.Inner') + ')');
 
+    test(from('test.refs.Axiom') === lineOf('Axiom.js', 'z.doIt()'),
+      'call hierarchy: a caller that is no member of its class is where the call is (got ' + from('test.refs.Axiom') + ')');
+
     var stirs = await calls.incomingCalls({ data: { classId: 'test.refs.Maker', memberName: 'stir' } });
     test(stirs.length === 1 && stirs[0].from.name === 'mix', 'call hierarchy: the callers of a method only a .java file has (got ' + stirs.map(function(c) { return c.from.name; }).join() + ')');
     var made = fsR.readFileSync(pathR.join(refsDir, 'test/refs/Made.js'), 'utf8').split('\n'), stirLine = made.findIndex(function(l) { return l.indexOf('stir') !== -1; });
@@ -179,14 +183,16 @@ module.exports.done = (async function() {
     process.prependListener('uncaughtException', onError);
     try {
       fsR.writeFileSync(pathR.join(noGit, 'a.js'), 'x.walrus();\n');
+      fsR.mkdirSync(pathR.join(noGit, 'locked'), 0);
       var many = foam.parse.lsp.References.create({ index: index });
       many.roots = [ noGit ];
       many.listed_ = function() { return Array.from({ length: 4000 }, function(_, i) { return pathR.join(noGit, 'a_file_with_a_long_name_that_a_pom_lists_' + i + '.js'); }); };
-      var outside = await many.find({ id: 'test.refs.Base', member: 'walrus' });
+      var outside = await within(many.find({ id: 'test.refs.Base', member: 'walrus' }));
       await new Promise(function(r) { setTimeout(r, 100); });
-      test(! broken.length && outside.unsure.length === 1, 'references: a project outside git is searched, and nothing breaks (got ' + outside.unsure.length + ' ' + broken.join() + ')');
+      test(! broken.length && outside.unsure.length === 1, 'references: a project outside git with a folder that cannot be read is searched, and nothing breaks (got ' + outside.unsure.length + ' ' + broken.join() + ')');
     } finally {
       process.removeListener('uncaughtException', onError);
+      fsR.chmodSync(pathR.join(noGit, 'locked'), 0o700);
       fsR.rmSync(noGit, { recursive: true, force: true });
     }
 

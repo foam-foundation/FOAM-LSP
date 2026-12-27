@@ -66,9 +66,11 @@ foam.CLASS({
         var key = r.inside.id + ' ' + r.inside.member;
         if ( ! callers.has(key) ) {
           // A hand-written .java caller is where the call was read, at the line of its method.
-          // A class with no file of its own (an inner class) is where the call is.
+          // A class with no file of its own (an inner class) is where the call is, and so is a
+          // caller that is no member of its class (the axiom that writes Java code).
           var at = r.inside.line !== undefined ? { uri: 'file://' + r.path, line: r.inside.line, character: r.inside.character } :
-            ! self.index.getDeclaringFile(r.inside.id) && { uri: 'file://' + r.path, line: r.line, character: r.character };
+            ( ! self.index.getDeclaringFile(r.inside.id) || self.noMember_(r.inside.id, r.inside.member, open) ) &&
+            { uri: 'file://' + r.path, line: r.line, character: r.character };
           callers.set(key, { from: self.itemFor_(r.inside.id, r.inside.member, at, open), fromRanges: [] });
         }
         callers.get(key).fromRanges.push(self.range_(r));
@@ -102,6 +104,13 @@ foam.CLASS({
         callees.get(id).fromRanges.push(self.range_(refs.place_(text, path, row, true)));
       });
       return Array.from(callees.values());
+    },
+
+    function noMember_(classId, memberName, open) {
+      var refs = this.references, world = refs.binder.world;
+      world.opened = null;
+      return refs.withOpen_(open, function() { return world.member(classId, memberName); }).state === 'no' &&
+        ! this.index.symbolInfo_(classId, memberName);
     },
 
     function range_(r) {
