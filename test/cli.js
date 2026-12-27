@@ -884,5 +884,31 @@ var done = manifestLib.manifest(roots).then(function(files) {
   test(/ status, then .* stash -u and .*checkout main/.test(dirty), 'a clone with a new file is told to look, then stash it too: ' + dirty);
 })();
 
+// Which project a config answers for, in each form an agent accepts, and what a broken pom.js prints.
+(function() {
+  section('doctor - the project a config names');
+  var app = tmp(), other = tmp(), server = path.join(__dirname, '..', 'editors', 'mcp', 'server.js');
+  write(app, 'pom.js', "foam.POM({ name: 'app' });\n");
+  var doctor = function(more) {
+    var r = cp.spawnSync(process.execPath, [ path.join(__dirname, '..', 'bin', 'doctor.js'), '--root', app ].concat(more), {
+      cwd: other, encoding: 'utf8', timeout: 60000, env: Object.assign({}, process.env, { FOAM3_ROOT: require('../lib/resolveFoam')(process.cwd()).foam3 }) });
+    return r.stdout + r.stderr;
+  };
+  [ [ app, true ], [ '.', true ], [ '${PWD}', true ], [ other, false ], [ path.join(app, 'gone'), false ] ].forEach(function(c) {
+    write(app, '.mcp.json', JSON.stringify({ mcpServers: { 'foam-lsp': { command: 'node', args: [ server ], env: { FOAM_PROJECT_ROOT: c[0] } } } }));
+    var out = doctor([ '--no-server' ]);
+    test(/answers for another project/.test(out) !== c[1] && /MCP registered in/.test(out) === c[1],
+      'FOAM_PROJECT_ROOT ' + c[0] + ( c[1] ? ' is this project' : ' is another project' ) + ', got: ' + ( /.*\.mcp\.json.*/.exec(out) || [ out ] )[0].slice(6));
+  });
+  fs.unlinkSync(path.join(app, '.mcp.json'));
+  [ 'env = { FOAM_PROJECT_ROOT = "' + other + '" }', '[mcp_servers.foam-lsp.env]\nFOAM_PROJECT_ROOT = "' + other + '"' ].forEach(function(env) {
+    write(app, '.codex/config.toml', '[mcp_servers.foam-lsp]\ncommand = "node"\nargs = ["' + server + '"]\n' + env + '\n');
+    test(/config\.toml answers for another project/.test(doctor([ '--no-server' ])), 'config.toml for another project is told: ' + env);
+  });
+  write(app, 'pom.js', "foam.POM({ name: 'app', files: [ });\n");
+  var broken = doctor([]);
+  test(/Error Loading: .*pom\.js/.test(broken) && /SyntaxError/.test(broken), 'a broken pom.js is named with its error, got: ' + broken.slice(broken.indexOf('server:')));
+})();
+
 module.exports = { done: Promise.all([ done, Promise.all([ took, mixed ]).catch(function(e) { test(false, 'cli tests threw - ' + ( e && e.stack ? e.stack : e )); }) ]) };
 

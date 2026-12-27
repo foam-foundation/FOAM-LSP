@@ -97,7 +97,8 @@ fs.writeFileSync(fixture, [
   "    function methodB() { return 1; },",
   "    function methodC() { return this.methodB() + this.methodD(); },",
   "    function methodD() { return 1; },",
-  "    function isolated() { var f = this.methodB; }",
+  "    function isolated() { var f = this.methodB; },",
+  "    function callsInner() { return this.Inner.create().inner(); }",
   "  ],",
   "  classes: [",
   "    { name: 'Inner', extends: 'test.calls.Calls', methods: [",
@@ -152,8 +153,10 @@ module.exports.done = (async function() {
     test(placeOf('go') === 'Hand.java:3', 'incomingCalls: a .java caller is its file, at its method (got ' + placeOf('go') + ')');
     test(placeOf('made') === 'Calls.js:4', 'incomingCalls: a call in a factory is at the property (got ' + placeOf('made') + ')');
     test(placeOf('cased') === 'CallsCase.js:5', 'incomingCalls: a caller in a class not loaded is at its method (got ' + placeOf('cased') + ')');
-    test(placeOf('inner') === 'Calls.js:16', 'incomingCalls: a caller in an inner class is at its call (got ' + placeOf('inner') + ')');
+    test(placeOf('inner') === 'Calls.js:17', 'incomingCalls: a caller in an inner class is at its call (got ' + placeOf('inner') + ')');
     test(incoming.every(function(c) { return c.fromRanges.length === 1 && c.fromRanges[0].start.line > 0; }), 'incomingCalls: where each call is written');
+    var toInner = ( await calls.outgoingCalls(itemOf('callsInner')) ).find(function(c) { return c.to.name === 'inner'; });
+    test(toInner && toInner.to.uri === 'file://' + fixture && toInner.to.range.start.line === 16, 'outgoingCalls: a method of an inner class is at its line (got ' + JSON.stringify(toInner && toInner.to) + ')');
     var out = await calls.outgoingCalls(itemOf('methodA'));
     test(out.map(function(c) { return c.to.name; }).join() === 'methodB', 'outgoingCalls: methodA calls methodB');
   } catch (e) {

@@ -110,8 +110,8 @@ foam.CLASS({
 
     function memberPlace_(classId, memberName) {
       var info = this.index.symbolInfo_(classId, memberName);
-      if ( info ) return info;
-      // A class neither loaded nor declared here: its files still say where the member is.
+      if ( info && info.uri ) return info;
+      // An inner class, or one neither loaded nor declared here: its file still says where the member is.
       var m = this.index.getWorld().member(classId, memberName);
       if ( m.state === 'yes' ) return { uri: 'file://' + m.file.path, line: m.line, character: m.column };
       return this.index.getSymbolPosition(classId, memberName, this.SYMBOL_KIND_METHOD);
@@ -123,7 +123,7 @@ foam.CLASS({
       // line with the file it came from.
       var filePath = this.index.getDeclaringFile(classId);
       // A call can be in a property's factory, which symbolInfo_ finds and a method's place does not.
-      var pos      = opt_at || ( filePath ? this.memberPlace_(classId, memberName) : { line: 0, character: 0 } );
+      var pos      = opt_at || this.memberPlace_(classId, memberName);
       var uri      = pos.uri || ( filePath ? 'file://' + filePath
                                            : 'file:///' + classId.replace(/\./g, '/') );
       var range    = { start: { line: pos.line, character: pos.character }, end: { line: pos.line, character: pos.character } };

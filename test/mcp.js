@@ -916,6 +916,23 @@ foam.CLASS({
           function(e) { test(false, 'foam_diagnostics stopped at a failed check: ' + e.message); }) ]);
 }
 
+// A server that dies and does not come back: every open file is named, a deleted one is not.
+{
+  var diesDir = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'foam-diag-dies-'));
+  var inDir = function(n) { return require('path').join(diesDir, n); };
+  [ 'one.js', 'two.js' ].forEach(function(n) { require('fs').writeFileSync(inDir(n), 'x'); });
+  var dies = Object.create(mcp.FoamLSPClient.prototype), dead = false;
+  dies.openedUris = new Map([ 'gone.js', 'one.js', 'two.js' ].map(function(n) { return [ 'file://' + inDir(n), { mtimeMs: 0, version: 1 } ]; }));
+  dies._notify = function() {};
+  dies.whenReady = async function() { if ( dead ) throw new Error('LSP exited during init'); };
+  dies._rawRequest = async function() { dead = true; throw new Error('LSP exited'); };
+  lintSyncDone = Promise.all([ lintSyncDone, mcp.callTool(dies, ROOT, 'foam_diagnostics', {})
+    .then(function(out) { test(/one\.js: check failed/.test(out) && /two\.js: check failed: LSP exited during init/.test(out) && out.indexOf('gone.js') === -1,
+            'foam_diagnostics: a server that stays down is told for every file: ' + out); },
+          function(e) { test(false, 'foam_diagnostics threw for a dead server: ' + e.message); })
+    .then(function() { require('fs').rmSync(diesDir, { recursive: true, force: true }); }) ]);
+}
+
 // What the tool texts print for agents.
 {
   test(/a\/J\.java: not checked/.test(mcp.shapeDiagnostics(null, ROOT, 'file://' + ROOT + '/a/J.java')),

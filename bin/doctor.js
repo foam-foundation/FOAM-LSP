@@ -111,7 +111,9 @@ function checkRegistered() {
       } else {
         var m = text.match(/\[mcp_servers\.foam-lsp\][^\[]*args\s*=\s*\["([^"]*server\.js)"/);
         server = m && m[1];
-        m = text.match(/\[mcp_servers\.foam-lsp\.env\][^\[]*FOAM_PROJECT_ROOT\s*=\s*"([^"]*)"/);
+        // Its own table, or an inline `env = { ... }`.
+        m = text.split(/^(?=\[)/m).filter(function(s) { return /^\[mcp_servers\.foam-lsp(\.env)?\]/.test(s); }).join('')
+          .match(/^[^#\n]*\bFOAM_PROJECT_ROOT"?\s*=\s*"([^"]*)"/m);
         project = m && m[1];
       }
     } catch ( e ) {
@@ -120,10 +122,12 @@ function checkRegistered() {
     }
     if ( ! server ) return;
     found++;
+    // The agent fills in a ${VARIABLE}, and starts the server in the project.
+    project = project && project.indexOf('${') === -1 ? path.resolve(root, project) : null;
     if ( ! fs.existsSync(path.resolve(root, server)) ) fail(c[0] + ' points at a missing server: ' + server, install + ' ' + c[1]);
     // A config copied from another checkout: every answer would be about that one.
     else if ( project && ( ! fs.existsSync(project) || fs.realpathSync(project) !== fs.realpathSync(root) ) ) {
-      fail(c[0] + ' answers for another project: ' + project, install + ' ' + c[1] + ' from ' + root);
+      fail(c[0] + ' answers for another project: ' + project, 'cd ' + root + ' && ' + install + ' ' + c[1]);
     } else if ( fs.realpathSync(path.resolve(root, server)) !== fs.realpathSync(path.join(LSP, 'editors', 'mcp', 'server.js')) ) {
       warn(c[0] + ' runs another copy: ' + server, install + ' ' + c[1] + ' to run this one');
     } else ok('MCP registered in ' + c[0]);

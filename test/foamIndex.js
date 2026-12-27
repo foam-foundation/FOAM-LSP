@@ -620,6 +620,11 @@ section('FoamIndex — the place of a trait member');
     "  name: 'Uses',",
     "  mixins: [ 'lsptest.trait.Doer' ]",
     "});",
+    "foam.CLASS({",
+    "  package: 'lsptest.trait',",
+    "  name: 'UsesUses',",
+    "  mixins: [ 'lsptest.trait.Uses' ]",
+    "});",
     "" ].join('\n');
   fs.writeFileSync(file, text);
   var pom = path.join(dir, 'pom.js');
@@ -629,6 +634,8 @@ section('FoamIndex — the place of a trait member');
   try {
     var at = index.symbolInfo_('lsptest.trait.Uses', 'doIt');
     test(at && at.line === 4, 'a trait action is at its line in the trait, got ' + JSON.stringify(at));
+    at = index.symbolInfo_('lsptest.trait.UsesUses', 'doIt');
+    test(at && at.line === 4, '... also when a trait takes it from another trait, got ' + JSON.stringify(at));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

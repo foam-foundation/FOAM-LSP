@@ -222,7 +222,7 @@ function shapeDiagnostics(res, projectRoot, uri) {
     return res.map(function(d) { return fmt(rel, d); }).join('\n');
   }
   if ( res && typeof res === 'object' ) {
-    if ( Object.keys(res).length === 0 ) return 'No file checked: this session has opened none. Pass uri.';
+    if ( Object.keys(res).length === 0 ) return 'No file checked: none is open since the server started. Pass uri.';
     var lines = [];
     for ( var u in res ) {
       var r = relPath(u, projectRoot);
@@ -741,7 +741,11 @@ class FoamLSPClient {
     const out = {};
     for ( const u of Array.from(this.openedUris.keys()) ) {
       try { await this.ensureOpen(u); }
-      catch (e) { continue; }   // deleted from disk: ensureOpen already closed it
+      catch (e) {
+        // Deleted from disk: ensureOpen already closed it. Any other failure is told.
+        if ( fs.existsSync(uriToPath(u)) ) out[u] = { failed: e.message };
+        continue;
+      }
       try { out[u] = await check(u); }
       catch (e) { out[u] = { failed: e.message }; }   // the other files are still checked
     }

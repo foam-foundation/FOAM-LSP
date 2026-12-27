@@ -2057,13 +2057,16 @@ foam.CLASS({
       return { uri: uri, line: line, character: character };
     },
 
-    function isSelfOrAbove_(classId, other) {
-      /** Whether `other` is classId, a class above it, or a trait one of those takes in. */
-      var self = this, full = other && this.fullIdOf(other);
+    function isSelfOrAbove_(classId, other, opt_seen) {
+      /** Whether `other` is classId, a class above it, or a trait one of those takes in, itself or through another. */
+      var self = this, full = other && this.fullIdOf(other), seen = opt_seen || new Set();
+      if ( classId === full ) return true;
+      if ( seen.has(classId) ) return false;
+      seen.add(classId);
       return this.getInheritanceChain(classId).some(function(id) {
         var model = self.getClass(id).model_;
         return id === full || [].concat(model.mixins || [], model.implements || []).some(function(t) {
-          return self.fullIdOf(t.path || t) === full;
+          return self.isSelfOrAbove_(self.fullIdOf(t.path || t), full, seen);
         });
       });
     },
