@@ -67,8 +67,8 @@ claude_skill() {
   elif [ "$DRY" = 1 ]; then
     echo "--- Dry run — would copy $SKILL_SRC to $dest ---"
   else
-    mkdir -p "$(dirname "$dest")" && cp "$SKILL_SRC" "$dest" || return 1
-    echo "OK — wrote $dest"
+    local text
+    text="$(cat "$SKILL_SRC")" && write_whole "$dest" "$text"
   fi
 }
 
@@ -175,8 +175,8 @@ merge_codex_toml() {
       text = text.replace(re, old => old.split("\n").filter(line => {
         if ( /^\s*#/.test(line) ) return true;
         if ( ( line.match(/"(?:\\.|[^"\\])*"|\x27[^\x27]*\x27|#/g) || [] ).includes("#") ) lost = true;
-        const key = /^\s*([\w"\x27.\s-]+?)\s*=/.exec(line);
-        if ( key && ! [ "command", "args", "FOAM_PROJECT_ROOT" ].includes(key[1]) ) dropped.push(line.trim());
+        const key = /^\s*((?:[\w-]+|"[^"]*"|\x27[^\x27]*\x27)(?:\s*\.\s*(?:[\w-]+|"[^"]*"|\x27[^\x27]*\x27))*)\s*=/.exec(line);
+        if ( key && ! [ "command", "args", "FOAM_PROJECT_ROOT", "env.FOAM_PROJECT_ROOT" ].includes(key[1].replace(/["\x27\s]/g, "")) ) dropped.push(line.trim());
         return false;
       }).map(line => line + "\n").join(""));
       // Appending beside another spelling of the same entry would define it twice.

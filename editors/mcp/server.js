@@ -579,7 +579,7 @@ class FoamLSPClient {
     this.isReady = false;
     this.buffer  = Buffer.alloc(0);
     this.openedUris.clear();
-    this.pushedUris.clear();
+    this.pushedUris = new Set();
     for ( const p of this.pending.values() ) {
       p.reject(new Error('LSP exited (code=' + code + ', signal=' + signal + ')'));
     }
@@ -779,11 +779,13 @@ class FoamLSPClient {
     }
     const out = {}, opened = Array.from(this.openedUris.keys());
     // Every edit is sent first: a check reads the classes of the other files.
-    const known = Array.from(this.pushedUris);   // a server that dies takes the names along
+    const known = this.pushedUris;   // a server that dies starts a new set
     for ( const u of opened ) await this.ensureOpen(u).catch(function() {});
-    // A save also checks files that are not open, a while after it. A failure here shows in the checks below.
-    await this.request('foam/affectedChecked', {}).catch(function() {});
-    const pushed = Array.from(new Set(known.concat(Array.from(this.pushedUris))));
+    // A save also checks files that are not open, a while after it. A server that dies meanwhile
+    // comes back for the checks below and no longer knows which those were.
+    await this.request('foam/affectedChecked', {})
+      .catch(function(e) { out['other files that the last edits reach'] = { failed: e.message }; });
+    const pushed = new Set([ ...known, ...this.pushedUris ]);
     for ( const u of opened ) {
       try { await this.ensureOpen(u); }
       catch (e) {

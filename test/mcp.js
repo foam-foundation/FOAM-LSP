@@ -986,7 +986,7 @@ foam.CLASS({
   var lateDir = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'foam-diag-late-'));
   var late_ = function(n) { return 'file://' + require('path').join(lateDir, n); };
   [ 'open.js', 'child.js', 'clean.js' ].forEach(function(n) { require('fs').writeFileSync(require('path').join(lateDir, n), 'x'); });
-  var late = new mcp.FoamLSPClient(ROOT), asks = [];
+  var late = new mcp.FoamLSPClient(ROOT), asks = [], race = false, exits = false;
   late.child = { stdin: { write: function() {} } };
   late.openedUris = new Map([ [ late_('open.js'), { mtimeMs: 0, version: 1 } ] ]);
   late.whenReady = async function() {};
@@ -1001,9 +1001,19 @@ foam.CLASS({
     });
   };
   late._rawRequest = async function(method, params) {
-    if ( method === 'foam/affectedChecked' ) return pushes;
+    if ( method === 'foam/affectedChecked' ) {
+      if ( ! exits ) return pushes;
+      late._onMessage({ method: 'textDocument/publishDiagnostics', params: { uri: late_('clean.js'), diagnostics: [] } });
+      late._onExit(late.child, 0, null);
+      late.child = { stdin: { write: function() {} } };
+      throw new Error('LSP exited');
+    }
     var n = params.textDocument.uri.split('/').pop();
     asks.push(n);
+    if ( n === 'child.js' && race ) {
+      late._onMessage({ method: 'textDocument/publishDiagnostics', params: { uri: late_(n), diagnostics: [] } });
+      return { kind: 'full', items: [] };
+    }
     return { kind: 'full', items: n === 'child.js' ? [ { range: { start: { line: 0, character: 0 } }, severity: 1, message: 'broken by the edit' } ] : [] };
   };
   lintSyncDone = Promise.all([ lintSyncDone, mcp.callTool(late, ROOT, 'foam_diagnostics', {})
@@ -1012,7 +1022,24 @@ foam.CLASS({
       asks = [];
       return mcp.callTool(late, ROOT, 'foam_diagnostics', {});
     })
-    .then(function(out) { test(asks.join() === 'open.js,child.js' && /broken by the edit/.test(out), 'foam_diagnostics: a pushed file that is clean is not asked again: ' + asks); })
+    .then(function(out) {
+      test(asks.join() === 'open.js,child.js' && /broken by the edit/.test(out), 'foam_diagnostics: a pushed file that is clean is not asked again: ' + asks);
+      race = true;
+      return mcp.callTool(late, ROOT, 'foam_diagnostics', {});
+    })
+    .then(function() {
+      asks = []; race = false;
+      return mcp.callTool(late, ROOT, 'foam_diagnostics', {});
+    })
+    .then(function() {
+      test(asks.indexOf('child.js') !== -1, 'foam_diagnostics: a file pushed again during its own check is asked next time: ' + asks);
+      asks = []; exits = true;
+      return mcp.callTool(late, ROOT, 'foam_diagnostics', {});
+    })
+    .then(function(out) {
+      test(/other files that the last edits reach: check failed: LSP exited/.test(out) && asks.join() === 'open.js,child.js,clean.js',
+        'foam_diagnostics: a server that dies during the wait is told, and the names it pushed are still checked: ' + out + ' ' + asks);
+    })
     .catch(function(e) { test(false, 'foam_diagnostics after an edit threw: ' + e.message); })
     .then(function() { require('fs').rmSync(lateDir, { recursive: true, force: true }); }) ]);
 }
@@ -1095,7 +1122,7 @@ foam.CLASS({
   dies.whenReady = async function() { if ( dead ) throw new Error('LSP exited during init'); };
   require('fs').writeFileSync(inDir('pushed.js'), 'x');
   dies._onMessage({ method: 'textDocument/publishDiagnostics', params: { uri: 'file://' + inDir('pushed.js'), diagnostics: [] } });
-  dies._rawRequest = async function() { dead = true; dies.pushedUris.clear(); throw new Error('LSP exited'); };
+  dies._rawRequest = async function() { dead = true; dies.pushedUris = new Set(); throw new Error('LSP exited'); };
   lintSyncDone = Promise.all([ lintSyncDone, mcp.callTool(dies, ROOT, 'foam_diagnostics', {})
     .then(function(out) { test(/one\.js: check failed/.test(out) && /two\.js: check failed: LSP exited during init/.test(out) && /pushed\.js: check failed/.test(out) && out.indexOf('gone.js') === -1,
             'foam_diagnostics: a server that stays down is told for every file: ' + out); },
