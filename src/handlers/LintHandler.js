@@ -22,7 +22,6 @@ foam.CLASS({
   requires: [
     'foam.parse.lsp.FoamIndex',
     'foam.parse.lsp.JrlLoader',
-    'foam.parse.lsp.FileModelCache',
     'foam.parse.lsp.FileClassifier',
     'foam.parse.lsp.handlers.JrlHandler',
     'foam.parse.lsp.handlers.TypingChecker'
@@ -115,15 +114,15 @@ foam.CLASS({
       /** TypingChecker's rules over the project's model files, as warnings. */
       var fs = require('fs');
       var self = this, findings = [];
-      var cache      = this.FileModelCache.create();
       var classifier = this.FileClassifier.create();
-      var checker    = this.TypingChecker.create({ index: this.index, grammar: this.index && this.index.getGrammar() });
+      var checker    = this.TypingChecker.create({ index: this.index });
+      var read       = require('../../lib/read/models').read;
       this.projectFiles_('.js', opt_paths).forEach(function(file) {
         var text;
         try { text = fs.readFileSync(file, 'utf8'); }
         catch (e) { require('../logError').logLspError('lint: read ' + file, e); return; }
         if ( classifier.classify('file://' + file, text) !== 'class' ) return;
-        cache.parseFileModels(text).forEach(function(m) {
+        read(text).models.forEach(function(m) {
           checker.check(m, text).forEach(function(f) {
             var r = checker.RULES[f.code];
             findings.push(self.finding_('typing', 'warn', file, text.slice(0, f.start).split('\n').length,

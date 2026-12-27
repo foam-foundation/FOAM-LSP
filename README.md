@@ -97,7 +97,7 @@ The query layer over the FOAM runtime. All handlers go through FoamIndex, never 
 - **Documentation**: `getClassDoc()`, `getPropertyDoc()`
 
 #### FoamClassGrammar (`src/FoamClassGrammar.js`)
-FOAM grammar that parses entire `.js` files using a skip-and-match pattern. Used only for cursor-position-aware completion suggestions (`sug()`).
+FOAM grammar that parses entire `.js` files using a skip-and-match pattern, for the positions of names, values and spans. Its `sug()` suggestions are for `pom.js` only.
 
 ```
 START = repeat(alt(foamCall, ignoredContent))
@@ -105,9 +105,7 @@ foamCall = foam.CLASS/ENUM/INTERFACE + classBody
 ignoredContent = anyChar()  // skip one character, try again
 ```
 
-Dynamic suggestions built from FOAM registry:
-- Property types: all subclasses of `foam.lang.Property` → `sug()` entries
-- Class names: all known class IDs → `sug()` entries
+Dynamic parsers built from FOAM registry: property type names (subclasses of `foam.lang.Property`) and class ids.
 
 #### CursorAnalyzer (`src/CursorAnalyzer.js`)
 Shared text/position utilities used by handlers. Provides fallback regex parsing for incomplete files where eval fails.
@@ -128,8 +126,6 @@ File text ──► FileModelCache.parseFileModels()
                   ▼
               model objects ──► handlers read fields directly
                   │
-                  ├── DiagnosticsHandler: model.extends, model.requires, model.properties[].class
-                  ├── JavaBlockValidator: model.javaImports, model.javaCode, model.properties[].javaPostSet
                   ├── HoverHandler: model.package + model.name → classId → FoamIndex
                   ├── MemberCompletionHandler: model.requires, model.imports
                   ├── SymbolHandler: model.properties, model.methods → document outline
@@ -147,6 +143,9 @@ File text ──► FileModelCache.parseFileModels()
 | `of: '▊'` | Class IDs |
 | `requires: ['▊']` | Class IDs |
 | `javaImports: ['▊']` | Java package names |
+| `view: { class: 'foam.u2.tag.Select', ▊ }` | That class's properties |
+| `value:` of an enum or boolean, a boolean key | The enum's values, `true`/`false` |
+| `tableColumns:`, `searchColumns:`, `ids:`, `exports:`, `imports: ['▊']` | Property (and action) names, the model's names, names the loaded classes export |
 | `this.▊` | Properties + methods + constants + messages + requires + imports |
 | `x.▊`, a variable or parameter of a written class | That class's members |
 | `this.X.create({▊})` | Target class properties |
@@ -175,7 +174,7 @@ File text ──► FileModelCache.parseFileModels()
 - 4310 files indexed from POM tree
 
 ### Diagnostics
-- Unknown class in `extends:` / `requires:` (checks runtime, file index and every `.js` / `.java` under `src/`)
+- Unknown class in `extends:` / `requires:` / `implements:` / `of:` / `class:` (checks runtime, file index and every `.js` / `.java` under `src/`)
 - Unknown property type (both short and full names)
 - Wrong Java imports (`foam.nanos.*` → suggests correct package)
 - Invalid getter/setter in `javaCode` (bare calls on `this`)
@@ -540,6 +539,7 @@ cd <foam3 or app root> && node <FOAM-LSP>/test/run.js
 - Java block hover (getter types, class name resolution)
 - `bench/hover.js`: hover and signature help judged against the classes a running app and a compiler saw
 - `bench/completion.js`: member completion and semantic tokens judged the same way
+- `bench/keys.js`: completion inside a model (keys and values), on places of real model files
 - ReferencesHandler and call hierarchy
 
 ### FOAM Test Framework

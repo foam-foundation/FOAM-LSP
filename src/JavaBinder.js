@@ -457,6 +457,11 @@ foam.CLASS({
       return !! ( this.req_.open.has(id) || this.world.classId(id) || this.javaFile_(id) );
     },
 
+    function knows(id) {
+      /** Whether a model or a .java file declares the class; asked right after at(). */
+      return this.known_(id);
+    },
+
     function javaFile_(id) {
       /** { ctx, type } of the hand-written .java file that declares `id`, or a class around it, else null. */
       var open = this.req_.open.get(id);
@@ -1190,9 +1195,15 @@ foam.CLASS({
         var method = this.ownMethod_(ctx, i, name, this.argCount_(ctx, i + 1));
         if ( method ) return this.answer_(ctx, i, method, name);
         // A constructor has no return type, so no declaration was read for it.
-        var self = this.thisId_(ctx, i);
-        if ( self && self.slice(self.lastIndexOf('.') + 1) === name ) return this.classRow_(ctx, i, self);
-        return this.row_(ctx, i, { id: self, member: name }, null, 'no such member');
+        var thisId = this.thisId_(ctx, i);
+        if ( thisId && thisId.slice(thisId.lastIndexOf('.') + 1) === name ) return this.classRow_(ctx, i, thisId);
+        // A type written around the call may take the method from a class nothing here declares.
+        var self = this, unread = this.enclosing_(ctx, i).some(function(t) {
+          return t.supers.some(function(r) { var up = self.typeFromTokens_(ctx, r[0], r[1]); return ! up || ! up.id; });
+        });
+        var none = this.row_(ctx, i, { id: thisId, member: name }, null, 'no such member');
+        none.unread = unread;
+        return none;
       }
       var variable = this.variable_(ctx, i, name);
       if ( variable ) return this.answer_(ctx, i, variable, name);
