@@ -165,13 +165,13 @@ r = run({ 'b.js': B, 'a.js': `foam.CLASS({ package: 't', name: 'P', extends: 'fo
     { name: 'adapt', value: function(o, n, prop) { this.label; prop.held; } },
     { name: 'tableCellFormatter', value: function() { this.start(); } } ],
   methods: [ function normalize() {} ] });
-foam.CLASS({ package: 't', name: 'Q', properties: [ { name: 'adapt', value: function(o, n, third) { this.mine; third.name; } }, 'mine' ] });` });
+foam.CLASS({ package: 't', name: 'Q', properties: [ { name: 'adapt', value: function(o, n, third) { this.mine; third.mine; } }, 'mine' ] });` });
 is(r, 'a.js', 'this.normalize', 't.P', 'a function held as a value is called on what holds it');
 test(( r.at('a.js', 'this.label') || [ 0 ] )[0] === 0, 'an adapt that a Property class holds as a value is not called on the property');
 is(r, 'a.js', 'prop.held', 't.P', 'and gets the property as its last argument');
 is(r, 'a.js', 'this.start', 'foam.u2.Element', 'and a cell formatter so held runs on an element');
 is(r, 'a.js', 'this.mine', 't.Q', 'the same name in a class that is no Property is a plain function');
-is(r, 'a.js', 'third.name', '', 'and its arguments are not known');
+is(r, 'a.js', 'third.mine', 'guess t.Q', 'and its third argument is not the property, only a guess by the name');
 
 r = run({ 'b.js': B, 'a.js': a(`properties: [ { class: 'FObjectProperty', of: 't.B', name: 'b',
     postSet: function(o, n) { n.go(); },
@@ -856,6 +856,7 @@ async function childCases() {
     }
     test(saved['foam3/src/x.js'] === 1 && saved['foam3/tools/x.js'] === 0, 'a save in src/ of its foam3 starts a run, one beside it does not (got ' + JSON.stringify(saved) + ')');
     fs.rmSync(path.join(app, 'foam3'), { recursive: true });
+    fs.rmSync(path.join(app, 'src/foam.js'));
     var kept = '';
     try { await nested.changed(path.join(app, 'src/caller.js')); } catch ( e ) { kept = e.message; }
     test(kept === '', 'a save while foam3 is gone does not throw (got ' + kept + ')');
