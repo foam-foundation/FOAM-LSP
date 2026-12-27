@@ -1574,7 +1574,7 @@ foam.CLASS({
           row.package = row.package || id.slice(0, Math.max(0, id.lastIndexOf('.')));
         }
         // A package or a refines that is no string leaves the class without an id, not with a wrong one.
-        if ( [ 'package', 'refines' ].some(function(k) { return keys.has(k) && str(k) === undefined; }) ) row.name = row.refines = undefined;
+        if ( [ 'package', 'refines' ].some(function(k) { return keys.has(k) && str(k) === undefined; }) ) row.name = undefined;
         if ( c.type === 'LIB' ) {
           row.methods   = names('methods', false);
           row.constants = names('constants', true);

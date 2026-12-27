@@ -486,7 +486,9 @@ function acceptPom(src, label) {
   [ "foam.POM({ name|: 'x' })", 'name: ', "foam.POM({ name: 'x' })", 'a key keeps the colon it has' ],
   [ "foam.POM({ 'na|': 'x' })", 'name: ', "foam.POM({ 'name': 'x' })", 'a quoted key gets no colon inside' ],
   [ "foam.POM({ javaDependencies: | })", '', null, 'a dependency goes in the list' ],
-  [ "foam.POM({ javaDependencies: [ | 'z:z:1' ] })", 'org.json:json:20231013', "foam.POM({ javaDependencies: [ 'org.json:json:20231013', 'z:z:1' ] })", 'a dependency above another gets its comma' ]
+  [ "foam.POM({ javaDependencies: [ | 'z:z:1' ] })", 'org.json:json:20231013', "foam.POM({ javaDependencies: [ 'org.json:json:20231013', 'z:z:1' ] })", 'a dependency above another gets its comma' ],
+  [ "foam.POM({ javaDependencies: [ or| 'z:z:1' ] })", 'org.json:json:20231013', "foam.POM({ javaDependencies: [ 'org.json:json:20231013', 'z:z:1' ] })", 'and so does a half-typed one' ],
+  [ "foam.POM({ files: [ | // x\r\n { name: 'a' } ] })", '', "foam.POM({ files: [ { name: '', flags: 'js' }, // x\r\n { name: 'a' } ] })", 'an entry above a comment with a CRLF end gets its comma' ]
 ].forEach(function(c) {
   var got = acceptPom(c[0], c[1]);
   test(got === c[2], 'POM accept: ' + c[3] + ': ' + got);

@@ -277,8 +277,7 @@ cd <your-project>
 node <FOAM-LSP>/test/run.js
 ```
 
-This runs 200+ tests covering all handlers, the grammar, file model cache, and
-type tracker.
+This runs 200+ tests covering all handlers, the binders and the file index.
 
 ## Further Reading
 

@@ -160,8 +160,8 @@ foam.CLASS({
       /** Keys where a key of the pom.js goes; names, flags and dependencies where their value does. */
       var offset = this.analyzer.positionToOffset(text, position);
       // Without the comma, a new entry typed above another reads as part of it.
-      var whole = ! /[\[,]\s*$/.test(text.slice(0, offset)) ? text :
-        text.slice(0, offset) + text.slice(offset).replace(/^(?=(\s|\/\/.*\n)*[{'"])/, ',');
+      var whole = ! /[\[,]\s*[\w$]*$/.test(text.slice(0, offset)) ? text :
+        text.slice(0, offset) + text.slice(offset).replace(/^(?=(\s|\/\/[^\n]*\n)*[{'"])/, ',');
       var place = require('../../lib/read/place').at(whole, offset);
       // Right after a value, with no comma, anything offered would break the file.
       if ( ! place || ! place.quote && ! this.startsItem_(text, place.from) ) return [];

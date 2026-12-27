@@ -20,10 +20,7 @@
 // via the Promise.all extension. Anything beyond this is a real bug.
 //
 // IMPORTANT: guard with `require.main === module` so the timer only arms when
-// this file is run as the test entrypoint. The LSP server's FileModelCache
-// evaluates arbitrary .js files to capture foam.CLASS calls — an unguarded
-// top-level setTimeout here would kill the LSP process after any user
-// opens this test file in their editor.
+// this file is run as the test entrypoint, not when something requires it.
 if ( require.main === module ) {
   setTimeout(function() {
     console.error('\n\x1b[31m✘ WATCHDOG: tests exceeded 240s — possible infinite loop. Aborting.\x1b[0m');
