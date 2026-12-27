@@ -25,6 +25,8 @@ globalThis.DRY_RUN = false; globalThis.HELP = false; globalThis.NOP = '';
 // TypeError of its own, which node treats as fatal (exit 7) and which replaces
 // the real error in the output.
 var counters = { passes: 0, failures: 0 };
+// Groups share a process, and some silence console.error for a while: a failure must show even then.
+var say = console.error;
 var watchdog = require('./_watchdog');
 
 // Flipped once the boot below has been stripped. The detach in the handler is
@@ -119,15 +121,15 @@ function test(condition, message) {
   watchdog.testFinished();
   if ( condition ) {
     counters.passes++;
-    console.error('  \x1b[32m✓\x1b[0m ' + message);
+    say('  \x1b[32m✓\x1b[0m ' + message);
   } else {
     counters.failures++;
-    console.error('  \x1b[31m✘ FAIL:\x1b[0m ' + message);
+    say('  \x1b[31m✘ FAIL:\x1b[0m ' + message);
   }
 }
 
 function section(name) {
-  console.error('\n\x1b[1m=== ' + name + ' ===\x1b[0m');
+  say('\n\x1b[1m=== ' + name + ' ===\x1b[0m');
 }
 
 // Serializes the "server lane" test blocks — the ones that boot server.js
