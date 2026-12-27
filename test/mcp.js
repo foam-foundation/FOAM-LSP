@@ -981,6 +981,37 @@ foam.CLASS({
   lintSyncDone = Promise.all([ lintSyncDone, deadDone ]);
 }
 
+// Right after an edit: the names a save reaches come one by one, and a clean one is asked once.
+{
+  var lateDir = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'foam-diag-late-'));
+  var late_ = function(n) { return 'file://' + require('path').join(lateDir, n); };
+  [ 'open.js', 'child.js', 'clean.js' ].forEach(function(n) { require('fs').writeFileSync(require('path').join(lateDir, n), 'x'); });
+  var late = new mcp.FoamLSPClient(ROOT), asks = [];
+  late.child = { stdin: { write: function() {} } };
+  late.openedUris = new Map([ [ late_('open.js'), { mtimeMs: 0, version: 1 } ] ]);
+  late.whenReady = async function() {};
+  late._notify = function(method) {
+    if ( method !== 'textDocument/didSave' ) return;
+    [ 'child.js', 'clean.js' ].forEach(function(n, i) {
+      setTimeout(function() { late._onMessage({ method: 'textDocument/publishDiagnostics', params: { uri: late_(n), diagnostics: [] } }); }, 500 + 300 * i);
+    });
+  };
+  late._rawRequest = async function(method, params) {
+    var n = params.textDocument.uri.split('/').pop();
+    asks.push(n);
+    return { kind: 'full', items: n === 'child.js' ? [ { range: { start: { line: 0, character: 0 } }, severity: 1, message: 'broken by the edit' } ] : [] };
+  };
+  lintSyncDone = Promise.all([ lintSyncDone, mcp.callTool(late, ROOT, 'foam_diagnostics', {})
+    .then(function(out) {
+      test(/child\.js:.*broken by the edit/.test(out) && asks.indexOf('clean.js') !== -1, 'foam_diagnostics: a file that an edit broke is in the first answer: ' + out + ' ' + asks);
+      asks = [];
+      return mcp.callTool(late, ROOT, 'foam_diagnostics', {});
+    })
+    .then(function(out) { test(asks.join() === 'open.js,child.js' && /broken by the edit/.test(out), 'foam_diagnostics: a pushed file that is clean is not asked again: ' + asks); })
+    .catch(function(e) { test(false, 'foam_diagnostics after an edit threw: ' + e.message); })
+    .then(function() { require('fs').rmSync(lateDir, { recursive: true, force: true }); }) ]);
+}
+
 // foam_diagnostics answers only what the server checked: it asks and waits for
 // the reply, so a slow first check never reads as a clean file.
 {

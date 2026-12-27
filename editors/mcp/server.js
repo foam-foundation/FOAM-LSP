@@ -356,7 +356,7 @@ function toolSchemas() {
     },
     {
       name:        'foam_diagnostics',
-      description: 'FOAM-aware diagnostics for a file: unknown class references, wrong foam.nanos.* imports, CSS-token violations, invalid getters/setters in javaCode blocks. Without uri: the files this session has opened and those a save of one of them checked again, not the whole workspace. Answers after the check is done; the first one of a session can take some 20 s.',
+      description: 'FOAM-aware diagnostics for a file: unknown class references, wrong foam.nanos.* imports, CSS-token violations, invalid getters/setters in javaCode blocks. Without uri: the files this session has opened and those a save of one of them checked again, not the whole workspace; right after an edit many files depend on, call it again after a few seconds. Answers after the check is done; the first one of a session can take some 20 s.',
       inputSchema: {
         type: 'object', properties: { uri: target.uri }
       }
@@ -779,7 +779,17 @@ class FoamLSPClient {
     }
     const out = {}, opened = Array.from(this.openedUris.keys());
     // Every edit is sent first: a check reads the classes of the other files.
+    const versions = () => opened.map(u => ( this.openedUris.get(u) || {} ).version).join();
+    const before = versions();
     for ( const u of opened ) await this.ensureOpen(u).catch(function() {});
+    // The server starts on the files a save reaches half a second after it and pushes them
+    // one by one: wait until no new name comes, 8 s at most.
+    if ( versions() !== before ) {
+      for ( let was = -1, n = 0 ; n < 20 && ( n < 2 || was !== this.pushedUris.size ) ; n++ ) {
+        was = this.pushedUris.size;
+        await new Promise(function(r) { setTimeout(r, 400); });
+      }
+    }
     // A save also checks files that are not open. A server that dies takes the names along.
     const pushed = Array.from(this.pushedUris);
     for ( const u of opened ) {
@@ -795,7 +805,11 @@ class FoamLSPClient {
     // What was pushed may no longer be true, so only its file names are used.
     for ( const u of pushed ) {
       if ( u in out || ! fs.existsSync(uriToPath(u)) ) continue;
-      try { out[u] = await check(u); }
+      try {
+        out[u] = await check(u);
+        // Clean: the next save that reaches it pushes it again.
+        if ( out[u] && ! out[u].length ) this.pushedUris.delete(u);
+      }
       catch (e) { out[u] = { failed: e.message }; }
     }
     return out;

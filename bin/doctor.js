@@ -98,7 +98,10 @@ var CONFIGS = [
 
 // The agents fill in ${VAR} and ${VAR:-default} in a JSON config (Gemini CLI $VAR too), in the project they start in.
 function fill(text, agent) {
-  var vars = Object.assign({}, process.env, { PWD: root, CLAUDE_PROJECT_DIR: root, workspaceFolder: root });
+  var vars = Object.assign({}, process.env, { PWD: root });
+  // Claude Code sets it for the server it starts, not for the config it reads.
+  delete vars.CLAUDE_PROJECT_DIR;
+  if ( agent === 'cursor' ) Object.assign(vars, { workspaceFolder: root, userHome: require('os').homedir() });
   return String(text).replace(/\$(?:\{(?:env:)?(\w+)(?::-([^}]*))?\}|(\w+))/g, function(all, name, fallback, bare) {
     if ( bare && agent !== 'gemini' ) return all;
     var value = vars[name || bare];
@@ -106,10 +109,13 @@ function fill(text, agent) {
   });
 }
 
+// A path to paste into a shell.
+function quoted(p) { return /[^\w@%+=:,.\/-]/.test(p) ? "'" + p.replace(/'/g, "'\\''") + "'" : p; }
+
 function isServer(arg) { return /server\.js$/.test(arg); }
 
 function checkRegistered() {
-  var install = path.join(LSP, 'editors', 'mcp', 'install.sh');
+  var install = quoted(path.join(LSP, 'editors', 'mcp', 'install.sh'));
   var found = 0;
   CONFIGS.forEach(function(c) {
     var file = path.join(root, c[0]);
@@ -132,6 +138,11 @@ function checkRegistered() {
         server = m && ( m[1].match(/"[^"]*"|'[^']*'/g) || [] ).map(function(s) { return s.slice(1, -1); }).filter(isServer)[0];
         m = tables.match(/\bFOAM_PROJECT_ROOT["']?\s*=\s*(?:"([^"]*)"|'([^']*)')/);
         project = m && ( m[1] || m[2] );
+        if ( ! server && /foam-lsp/.test(toml) ) {
+          found++;
+          warn(c[0] + ' names foam-lsp in a form this check does not read', 'write it as [mcp_servers.foam-lsp] with command and args');
+          return;
+        }
       }
     } catch ( e ) {
       // The file may well hold the entry, so "no foam-lsp entry" is not said too.
@@ -146,7 +157,7 @@ function checkRegistered() {
     if ( ! fs.existsSync(path.resolve(root, server)) ) fail(c[0] + ' points at a missing server: ' + server, install + ' ' + c[1]);
     // A config copied from another checkout: every answer would be about that one.
     else if ( project && ( ! fs.existsSync(project) || fs.realpathSync(project) !== fs.realpathSync(root) ) ) {
-      fail(c[0] + ' answers for another project: ' + project, 'cd ' + root + ' && ' + install + ' ' + c[1]);
+      fail(c[0] + ' answers for another project: ' + project, 'cd ' + quoted(root) + ' && ' + install + ' ' + c[1]);
     } else if ( fs.realpathSync(path.resolve(root, server)) !== fs.realpathSync(path.join(LSP, 'editors', 'mcp', 'server.js')) ) {
       warn(c[0] + ' runs another copy: ' + server, install + ' ' + c[1] + ' to run this one');
     } else ok('MCP registered in ' + c[0]);

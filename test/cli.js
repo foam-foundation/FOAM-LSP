@@ -937,8 +937,8 @@ var done = manifestLib.manifest(roots).then(function(files) {
   write(app, 'pom.js', "foam.POM({ name: 'app' });\n");
   var server = path.join(repo, 'editors', 'mcp', 'server.js');
   var env = Object.assign({}, process.env, { HOME: home, FOAM_PROJECT_ROOT: app, FOAM3_ROOT: require('../lib/resolveFoam')(process.cwd()).foam3 });
-  var install = function(agent) {
-    return cp.spawnSync('bash', [ path.join(repo, 'editors', 'mcp', 'install.sh'), agent ], { encoding: 'utf8', timeout: 60000, env: env });
+  var install = function() {
+    return cp.spawnSync('bash', [ path.join(repo, 'editors', 'mcp', 'install.sh') ].concat(Array.from(arguments)), { encoding: 'utf8', timeout: 60000, env: env });
   };
   var doctor = function() {
     return cp.spawnSync(process.execPath, [ path.join(repo, 'bin', 'doctor.js'), '--root', app, '--no-server' ], { encoding: 'utf8', timeout: 60000, env: env }).stdout;
@@ -972,7 +972,29 @@ var done = manifestLib.manifest(roots).then(function(files) {
   var r = install('codex'), got = read(toml);
   test(r.status === 0 && /# about foam/.test(got) && /# about other\n\[mcp_servers\.other\]/.test(got) && got.split('foam-lsp]').length === 2 && got.indexOf('"old"') === -1,
     'the old Codex table is replaced and comment lines are kept: ' + got + r.stderr);
+  write(app, toml, '[mcp_servers.foam-lsp]\ncommand = "old"\nstartup_timeout_sec = 60\n\n  [mcp_servers.other]\n  command = "o"\n');
+  r = install('codex');
+  test(r.status === 0 && /\[mcp_servers\.other\]\n  command = "o"/.test(read(toml)), 'a table with an indented header after it is kept: ' + read(toml));
+  test(/startup_timeout_sec = 60/.test(r.stderr) && ! /command = "old"/.test(r.stderr), 'a setting the new table does not have is named: ' + r.stderr);
   fs.unlinkSync(path.join(app, toml));
+  write(app, '.mcp.json', JSON.stringify({ mcpServers: { 'foam-lsp': { command: 'old', args: [ 'old.js' ], timeout: 9, env: { FOAM3_ROOT: '/f', FOAM_PROJECT_ROOT: '/old' } } } }));
+  r = install('claude');
+  got = JSON.parse(read('.mcp.json')).mcpServers['foam-lsp'];
+  test(got.command === 'node' && got.args.join() === server && got.timeout === 9 && got.env.FOAM3_ROOT === '/f' && fs.realpathSync(got.env.FOAM_PROJECT_ROOT) === fs.realpathSync(app),
+    'an old entry points here and keeps its own settings: ' + JSON.stringify(got));
+  fs.renameSync(path.join(app, '.mcp.json'), path.join(app, 'real.json'));
+  fs.chmodSync(path.join(app, 'real.json'), 0o640);
+  fs.symlinkSync('real.json', path.join(app, '.mcp.json'));
+  r = install('claude');
+  test(r.status === 0 && fs.lstatSync(path.join(app, '.mcp.json')).isSymbolicLink() && ( fs.statSync(path.join(app, 'real.json')).mode & 0o777 ) === 0o640 &&
+    ! fs.readdirSync(app).some(function(f) { return /\.foam-lsp\./.test(f); }), 'a linked config stays a link with its mode, and no copy is left: ' + fs.readdirSync(app) + r.stderr);
+  fs.unlinkSync(path.join(app, 'real.json'));
+  fs.unlinkSync(path.join(app, '.mcp.json'));
+  write(app, '.mcp.json', '{ // mine\n}');
+  r = install('claude', 'cursor');
+  test(r.status === 1 && /not installed for: claude\n/.test(r.stderr) && /foam-lsp/.test(read('.cursor/mcp.json')), 'an agent whose config is refused does not stop the next: ' + r.stderr);
+  fs.unlinkSync(path.join(app, '.mcp.json'));
+  fs.unlinkSync(path.join(app, '.cursor/mcp.json'));
 
   section('doctor - configs read as their agent reads them');
   var entry = function(arg) { return JSON.stringify({ mcpServers: { 'foam-lsp': { command: 'node', args: [ arg ] } } }); };
@@ -987,6 +1009,9 @@ var done = manifestLib.manifest(roots).then(function(files) {
   fs.symlinkSync(path.join(repo, 'editors'), path.join(home, 'editors'));
   one('.mcp.json', entry('${HOME}/editors/mcp/server.js'), /MCP registered in \.mcp/, 'a variable in args is filled in');
   one('.mcp.json', entry('${FOAM_NO_SUCH:-' + repo + '}/editors/mcp/server.js'), /MCP registered in \.mcp/, 'a default is filled in');
+  one('.mcp.json', entry('${CLAUDE_PROJECT_DIR}/pom.js/server.js'), /FAIL  \.mcp\.json points at a missing server: \$\{CLAUDE_PROJECT_DIR\}/, 'Claude Code does not fill in CLAUDE_PROJECT_DIR when it reads the config');
+  one('.cursor/mcp.json', entry('${userHome}/editors/mcp/server.js'), /MCP registered in \.cursor/, 'Cursor has the home folder by another name');
+  one(toml, '[mcp_servers]\nfoam-lsp = { command = "node", args = [ "' + server + '" ] }\n', /names foam-lsp in a form this check does not read/, 'a form of config.toml the check does not read is told');
   one(toml, "[mcp_servers.foam-lsp]\nenabled_tools = [ 'a' ]\nargs = [\n  # the server\n  '" + server + "',\n]\n", /MCP registered in \.codex/,
     'config.toml with args over several lines in single quotes');
   write(app, '.mcp.json', entry(server));

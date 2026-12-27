@@ -124,8 +124,9 @@ MCP agent ──NDJSON──► server.js ──Content-Length JSON-RPC──►
   chosen agent's project-scoped MCP config. JSON-config agents (Claude
   Code, Gemini, Cursor, Pi) share one merge path; Codex gets a
   `[mcp_servers.foam-lsp]` block in `.codex/config.toml`. A file it cannot
-  rewrite whole (it does not parse, or comments would be lost) is left as it
-  is, and the entry to add by hand is printed.
+  rewrite whole (JSON that does not parse, or comments that would be lost) is
+  left as it is, and the entry to add by hand is printed. The other settings of
+  an old JSON entry stay; those of an old Codex table are listed, to add back.
 
 ## Troubleshooting
 
