@@ -216,6 +216,7 @@ File text ──► FileModelCache.parseFileModels()
 
 ### Document Links
 - Class ids in `extends:` / `requires:` / `implements:` / `refines:` / `of:` / `class:` / `view:` strings are clickable and open the class's file at its declaration
+- In `javaCode` blocks and `.java` files a name opens what it means: a local, a member of its receiver's class, an imported class. A JDK name, or a receiver whose class is unknown, gives no answer. `.java` files need a client that sends them (the VS Code extension does not yet)
 - In `.jrl` journals, `"class"` values, other string values naming a class (`"of"`), and class ids inside `serviceScript`/`javaCode`/client JSON are clickable too
 - Unknown ids and classes with no file on record get no link (`documentLink`, on by default)
 
