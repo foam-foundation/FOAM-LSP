@@ -1204,6 +1204,23 @@ section('FoamIndex — a save rebuilds what was built from the saved classes');
     test(boot.every(function(n, i) { return foam.lookup('foam.lang.' + n) === was[i] && foam.lang[n] === was[i]; }), 'a save of their files leaves them as they are');
     save('AfterBoot', model('AfterBoot', "properties: [ { class: 'String', name: 'x', value: 'v' } ], methods: [ function m() { return this.x; } ]"));
     test(foam.lookup('lsp.rebuild.AfterBoot').create().m() === 'v', 'and a class saved after it still works');
+
+    // FOAM needs foam.lang.Import to build any class, that one too.
+    var saveLang = function(n, edit) {
+      var p = path.join(h.roots.foam3, 'src/foam/lang', n + '.js'), text = fs.readFileSync(p, 'utf8');
+      index.reregisterModels(index.runModels_(edit ? edit(text) : text), p);
+    };
+    var imp = foam.lang.Import, currency = foam.lookup('foam.lang.Currency');
+    saveLang('ImportsExports');
+    test(foam.lang.Import === imp && foam.lookup('foam.lang.Import') === imp && foam.lookup('Import') === imp, 'a class the LSP runs on that does not build again stays as it was');
+    saveLang('Currency', function(t) { return t.replace("extends: 'foam.lang.Unit'", "extends: 'lsp.rebuild.Typo'"); });
+    test(foam.lookup('foam.lang.Currency') === currency && foam.lang.Currency === currency && !! foam.USED['foam.lang.Currency'], 'so does one saved with a typo');
+    saveLang('Currency', function(t) { return t.replace('constants: {', 'constants: { LSP_NEW: 1,'); });
+    test(foam.lookup('foam.lang.Currency').getAxiomByName('LSP_NEW') && foam.lang.Currency === foam.lookup('foam.lang.Currency') && foam.lookup('foam.lang.Currency') !== currency,
+      'and once it builds the new one answers');
+    saveLang('Currency');
+    save('AfterImport', model('AfterImport', "imports: [ 'user?' ], properties: [ { class: 'String', name: 'x', value: 'v' } ]"));
+    test(foam.lookup('lsp.rebuild.AfterImport').create().x === 'v', 'a class with imports saved after them still works');
   } finally {
     foam.sourceFile = undefined;
     fs.rmSync(tmpDir, { recursive: true, force: true });

@@ -79,9 +79,10 @@ build: FOAM keeps none. Such a class stays listed under its parent
 refinement no table holds (two share one id) and for a class refused before the
 index looked. `foam.lang`, the LSP's own classes and what they extend are never
 rebuilt (`lspRuns_`), since the server runs on them. A saved one is registered
-again by itself, except the classes `foam.boot` makes (`isBootClass_`:
-`FObject`, `Property`, `Model` ...): that breaks every class made after it, so
-their edit shows after a restart. A save of `foam.u2.View`
+again by itself, and the old one stays when the new one does not build
+(`replaceRunning_`). The classes `foam.boot` makes (`isBootClass_`: `FObject`,
+`Property`, `Model` ...) are left alone, since a second one breaks every class
+made after it: their edit shows after a restart. A save of `foam.u2.View`
 (294 subclasses) takes about 55 ms (5 ms before) on an idle machine, and the
 next reverse lookup, which builds them all, about 155 ms (10 ms before).
 

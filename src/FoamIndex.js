@@ -3102,9 +3102,7 @@ foam.CLASS({
         });
         saved.forEach(function(m) {
           if ( m.refines ) refined.push(m.refines);
-          if ( ! keeps(m.refines || m.id) ) return;
-          self.registerAgain_(m);
-          self.build_(m.id);
+          if ( keeps(m.refines || m.id) ) self.replaceRunning_(m);
         });
       };
       saves.forEach(function(save) {
@@ -3292,6 +3290,33 @@ foam.CLASS({
         if ( id.indexOf('foam.parse.lsp.') === 0 ) keep(id);
       });
       return function(id) { return !! kept[id] || String(id).indexOf('foam.lang.') === 0; };
+    },
+
+    function replaceRunning_(m) {
+      /**
+       * registerAgain_ for a class the LSP runs on, or a refinement of one. When the new one
+       * does not build (a typo, or foam.lang.Import, which FOAM needs to build it), the old one
+       * stays: without it nothing else builds.
+       */
+      var cache = foam.__context__.__cache__, old = m.refines ? null : cache[m.id];
+      if ( ! old || foam.Function.isInstance(old) ) {
+        this.registerAgain_(m);
+        this.build_(m.id);
+        return;
+      }
+      var pkg = foam.package.ensurePackage(globalThis, m.package), held = {}, used = foam.USED[m.id];
+      var slot = Object.getOwnPropertyDescriptor(pkg, m.name);
+      // foam.lang classes are registered by their short name too.
+      [ m.id ].concat(m.package === 'foam.lang' ? m.name : [], this.ownAxioms_(m.id).
+        filter(function(a) { return a.cls_ && a.cls_.id === 'foam.lang.InnerClass'; }).
+        map(function(a) { return m.id + '.' + a.name; })).
+        forEach(function(k) { if ( k in cache ) held[k] = cache[k]; delete cache[k]; });
+      this.registerAgain_(m);
+      if ( this.build_(m.id) ) { this.unrelay_(old); return; }
+      Object.assign(cache, held);
+      Object.defineProperty(pkg, m.name, slot);
+      foam.USED[m.id] = used;
+      delete foam.UNUSED[m.id];
     },
 
     function isBootClass_(id) {
