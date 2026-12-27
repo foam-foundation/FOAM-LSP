@@ -1191,6 +1191,19 @@ section('FoamIndex — a save rebuilds what was built from the saved classes');
       'the classes the LSP runs on are never rebuilt');
     index.rebuildDependents_({ 'foam.parse.Grammar': true, 'foam.lang.FObject': true }, {});
     test(foam.lookup('foam.parse.Grammar') === grammarBase && foam.lookup('foam.u2.Element') === element, 'asking for one of them rebuilds nothing');
+
+    // The classes foam.boot makes, and one of foam.lang that foam.CLASS does.
+    var boot = [ 'FObject', 'Model', 'Property', 'Simple', 'AbstractMethod', 'Method', 'Boolean', 'AxiomArray' ];
+    test(boot.every(function(n) { return index.isBootClass_('foam.lang.' + n); }) && ! index.isBootClass_('foam.lang.String') && ! index.isBootClass_('foam.u2.View'),
+      'the classes foam.boot makes are told from the others: ' + boot.filter(function(n) { return ! index.isBootClass_('foam.lang.' + n); }));
+    var was = boot.map(function(n) { return foam.lang[n]; });
+    boot.forEach(function(n) {
+      var p = path.join(h.roots.foam3, 'src/foam/lang', n + '.js');
+      if ( fs.existsSync(p) ) index.reregisterModels(index.runModels_(fs.readFileSync(p, 'utf8')), p);
+    });
+    test(boot.every(function(n, i) { return foam.lookup('foam.lang.' + n) === was[i] && foam.lang[n] === was[i]; }), 'a save of their files leaves them as they are');
+    save('AfterBoot', model('AfterBoot', "properties: [ { class: 'String', name: 'x', value: 'v' } ], methods: [ function m() { return this.x; } ]"));
+    test(foam.lookup('lsp.rebuild.AfterBoot').create().m() === 'v', 'and a class saved after it still works');
   } finally {
     foam.sourceFile = undefined;
     fs.rmSync(tmpDir, { recursive: true, force: true });

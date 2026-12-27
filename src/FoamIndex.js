@@ -3032,7 +3032,9 @@ foam.CLASS({
       }
       var note = function(save) {
         var models = save.models, filePath = save.filePath, own = {};
-        var saved = models.filter(function(m) { return m.name && ! /^(LIB|RELATIONSHIP)$/.test(m.type_); });
+        var saved = models.filter(function(m) {
+          return m.name && ! /^(LIB|RELATIONSHIP)$/.test(m.type_) && ( m.refines || ! self.isBootClass_(idOf(m)) );
+        });
         saved.forEach(function(m) {
           m.id     = idOf(m);
           m.source = filePath;
@@ -3290,6 +3292,16 @@ foam.CLASS({
         if ( id.indexOf('foam.parse.lsp.') === 0 ) keep(id);
       });
       return function(id) { return !! kept[id] || String(id).indexOf('foam.lang.') === 0; };
+    },
+
+    function isBootClass_(id) {
+      /**
+       * True for the classes FOAM is built from (foam.lang.FObject, Property, Model, Method ...).
+       * foam.boot makes them before foam.CLASS works, so FOAM holds no model of them, and
+       * registering one again breaks every class made after it. An edit shows in a new process.
+       */
+      var cls = foam.__context__.__cache__[id];
+      return !! cls && ! foam.Function.isInstance(cls) && ! this.latestModel_(id);
     },
 
     function rebuildDependents_(touched, gone) {
