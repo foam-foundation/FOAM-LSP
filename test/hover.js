@@ -642,6 +642,17 @@ var byNameHoverDone = h.withServerLane(async function() {
       permCls.actions.some(function(a) { return a.name === 'deleteUser'; }),
       'byName permissions on the bare class lists every flagged property and action');
 
+    // A relationship's id is registered and stands for no class: it is not "not loaded".
+    var relId = 'foam.core.menu.MenuMenuChildrenRelationship';
+    var relHover = await request('foam/byName', { name: relId, op: 'hover' }, 'byName relationship hover');
+    var relText = JSON.stringify(relHover && relHover.result);
+    test(relText.indexOf(relId) !== -1 && relText.indexOf('Not loaded') === -1,
+      'byName hover on a relationship does not call it unloaded: ' + relText.slice(0, 200));
+    var relPerm = await request('foam/byName', { name: relId, op: 'permissions' }, 'byName relationship permissions');
+    var relWhy = relPerm && relPerm.result && relPerm.result.unresolved || '';
+    test(relWhy.indexOf('is no class that FOAM built') !== -1,
+      'byName permissions on a relationship says it is no class: ' + relWhy);
+
     // Non-regression: a class with no member still gets the class hover.
     var clsRes = await request('foam/byName',
       { name: 'foam.core.auth.User', op: 'hover' }, 'byName class hover');

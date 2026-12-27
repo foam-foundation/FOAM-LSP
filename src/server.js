@@ -306,7 +306,7 @@ function start(opts) {
     }
     // Permissions and calls are read off the live class.
     if ( ( op === 'permissions' || op === 'callHierarchy' ) && ! info.javaOnly && ! index.getClass(classId) ) {
-      return { unresolved: classId + ' is not loaded in this server, so it has no ' + op };
+      return { unresolved: classId + ( index.classExists(classId) ? ' is no class that FOAM built' : ' is not loaded in this server' ) + ', so it has no ' + op };
     }
     if ( info.javaOnly ) {
       if ( op === 'definition' || op === 'typeDefinition' ) return ( info.all || info.javaOnly ).map(locationOf);

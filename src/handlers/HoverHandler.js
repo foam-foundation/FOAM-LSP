@@ -522,15 +522,14 @@ foam.CLASS({
           if ( row[k[0]] ) md += '\n**' + k[1] + '**: ' + row[k[0]].map(function(e) { return '`' + e[0] + '`'; }).join(', ') + '\n';
         });
       }
-      md += '\n*Not loaded in this server: read from its file.*';
+      // A relationship's id is registered, and stands for no class.
+      if ( ! this.index.classExists(classId) ) md += '\n*Not loaded in this server: read from its file.*';
       return { contents: { kind: 'markdown', value: md } };
     },
 
     function buildClassHover(classId) {
       var cls = this.index.getClass(classId);
-      // Some ids, such as a relationship, stand for an object and not a class.
       if ( ! cls ) return this.buildDeclaredHover(classId);
-      if ( ! cls.getOwnAxiomsByClass ) return null;
       var m = cls.model_;
 
       var md = '';

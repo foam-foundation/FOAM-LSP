@@ -1405,6 +1405,9 @@ section('Completion — the place in the model');
   catch ( e ) { asked = e.message; }
   test(asked === 'nullfalse', 'and find references asks it for a member without a throw (got ' + asked + ')');
 
+  var bare = index.resolveSymbol('CurrencyCountryCountriesRelationship');
+  test(bare && bare.uri && ! bare.all, 'a foam.lang relationship\'s short name has one place (got ' + JSON.stringify(bare) + ')');
+
   // Own members first, private names last.
   var names = labels("foam.CLASS({\n  extends: 'foam.u2.Element',\n  name: 'NotLoaded2',\n  properties: [ 'zzOwn' ],\n  exports: [ '^' ]\n});");
   test(names[0] === 'zzOwn' && /_$/.test(names[names.length - 1]) && ! /_$/.test(names[1]), 'exports: the model\'s own first, names ending in _ last (' + names.slice(0, 2) + ')');

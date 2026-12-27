@@ -142,7 +142,7 @@ foam.CLASS({
           d.model.members.forEach(function(m) {
             if ( filtered && ! self.written_(m) ) return;
             // The loaded member says it: a method or constant for JavaScript only, a property with no Java.
-            var axiom = cls && cls.getAxiomByName && cls.getAxiomByName(m.name);
+            var axiom = cls && cls.getAxiomByName(m.name);
             if ( axiom && ! m.java && m.kind !== 'values' && ! self.generated_(axiom) ) return;
             if ( m.kind === 'properties' ) add(m.name, id, 'method', { name: m.name });
             else if ( /^(methods|actions|listeners)$/.test(m.kind) ) add(m.name, id, 'method');

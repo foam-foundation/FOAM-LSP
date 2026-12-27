@@ -658,7 +658,8 @@ foam.CLASS({
       /** The full id of a class, also for the short name FOAM registers a foam.lang class under. */
       if ( name.indexOf('.') !== -1 ) return name;
       var cls = this.getClass(name);   // null for a class that does not build
-      return cls && cls.id || name;
+      // A relationship's short name gives no class, and its id still says where it is.
+      return cls ? cls.id : this.classExists('foam.lang.' + name) ? 'foam.lang.' + name : name;
     },
 
     function registeredNamesOf(classId) {
@@ -1087,7 +1088,7 @@ foam.CLASS({
       var info = { found: false, propClassName: null, isEnum: false,
                    enumId: null, enumValues: [], primitiveKind: null };
       var cls = this.getClass(classId);
-      if ( ! cls || ! cls.getAxiomByName ) return info;
+      if ( ! cls ) return info;
       var prop = cls.getAxiomByName(propName);
       if ( ! prop || ! foam.lang.Property.isInstance(prop) ) return info;
       info.found = true;
@@ -1250,9 +1251,7 @@ foam.CLASS({
        * relationship, or a flag that arrives another way).
        */
       var cls = this.getClass(classId);
-      // 32 registry ids are foam.dao.Relationship objects, not classes:
-      // foam.core.auth.GroupUserUsersRelationship has no axioms to ask.
-      if ( ! cls || ! cls.getAxiomByName ) return null;
+      if ( ! cls ) return null;
       var prop = cls.getAxiomByName(propName);
       if ( ! prop || ! foam.lang.Property.isInstance(prop) ) return null;
 
@@ -1302,7 +1301,7 @@ foam.CLASS({
        * the class is not registered.
        */
       var cls = this.getClass(classId);
-      if ( ! cls || ! cls.getAxiomsByClass ) return null;
+      if ( ! cls ) return null;
       var self = this;
       var stem = this.permissionStem_(classId, cls);
 

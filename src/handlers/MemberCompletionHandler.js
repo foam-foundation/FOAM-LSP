@@ -367,7 +367,7 @@ foam.CLASS({
       var owners = [];
       var add    = function(id) {
         var cls = id && self.index.getClass(id);
-        if ( cls && cls.getAxiomByName ) owners.push(cls);
+        if ( cls ) owners.push(cls);
       };
       add(ownClassId);
       add(layout.value('extends') && decl.str(layout.value('extends')) || 'foam.lang.AbstractFObject');
