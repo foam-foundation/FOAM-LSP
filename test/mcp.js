@@ -902,6 +902,20 @@ foam.CLASS({
   lintSyncDone = Promise.all([ lintSyncDone, slowDone ]);
 }
 
+// One file whose check fails does not hide the others.
+{
+  var half = Object.create(mcp.FoamLSPClient.prototype);
+  half.openedUris = new Map([ [ 'file://' + ROOT + '/bad.js', 1 ], [ 'file://' + ROOT + '/good.js', 1 ] ]);
+  half.whenReady = half.ensureOpen = async function() {};
+  half._rawRequest = async function(method, params) {
+    if ( /bad\.js$/.test(params.textDocument.uri) ) throw new Error('diagnostics failed: boom');
+    return { kind: 'full', items: [ { range: { start: { line: 0, character: 0 } }, severity: 1, message: 'found it' } ] };
+  };
+  lintSyncDone = Promise.all([ lintSyncDone, mcp.callTool(half, ROOT, 'foam_diagnostics', {})
+    .then(function(out) { test(/bad\.js: check failed: diagnostics failed: boom/.test(out) && /good\.js:.*found it/.test(out), 'foam_diagnostics: a failed check names its file and the rest are checked: ' + out); },
+          function(e) { test(false, 'foam_diagnostics stopped at a failed check: ' + e.message); }) ]);
+}
+
 // What the tool texts print for agents.
 {
   test(/a\/J\.java: not checked/.test(mcp.shapeDiagnostics(null, ROOT, 'file://' + ROOT + '/a/J.java')),

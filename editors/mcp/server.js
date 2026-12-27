@@ -227,6 +227,7 @@ function shapeDiagnostics(res, projectRoot, uri) {
     for ( var u in res ) {
       var r = relPath(u, projectRoot);
       if ( res[u] === null ) { lines.push(r + unchecked); continue; }
+      if ( res[u] && res[u].failed ) { lines.push(r + ': check failed: ' + res[u].failed); continue; }
       var ds = res[u] || [];
       for ( var i = 0 ; i < ds.length ; i++ ) lines.push(fmt(r, ds[i]));
     }
@@ -741,7 +742,8 @@ class FoamLSPClient {
     for ( const u of Array.from(this.openedUris.keys()) ) {
       try { await this.ensureOpen(u); }
       catch (e) { continue; }   // deleted from disk: ensureOpen already closed it
-      out[u] = await check(u);
+      try { out[u] = await check(u); }
+      catch (e) { out[u] = { failed: e.message }; }   // the other files are still checked
     }
     return out;
   }
