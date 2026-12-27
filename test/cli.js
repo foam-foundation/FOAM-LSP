@@ -865,5 +865,24 @@ var done = manifestLib.manifest(roots).then(function(files) {
   if ( cacheWas === undefined ) delete process.env.FOAM_LSP_CACHE_DIR; else process.env.FOAM_LSP_CACHE_DIR = cacheWas;
 });
 
+// The install check's advice for a clone that is not auto-updated, run on a copy of it.
+(function() {
+  section('doctor - fixing a clone that is never auto-updated');
+  var clone = tmp(), repo = path.join(__dirname, '..');
+  [ 'bin', 'lib' ].forEach(function(d) { fs.cpSync(path.join(repo, d), path.join(clone, d), { recursive: true }); });
+  git(clone, [ 'init', '-q' ]); git(clone, [ 'config', 'user.email', 't@t' ]); git(clone, [ 'config', 'user.name', 't' ]);
+  git(clone, [ 'checkout', '-q', '-b', 'other' ]);
+  git(clone, [ 'add', '-A' ]); git(clone, [ 'commit', '-qm', 'init' ]);
+  var advice = function() {
+    var r = cp.spawnSync(process.execPath, [ path.join(clone, 'bin', 'doctor.js'), '--root', clone, '--no-server' ], { encoding: 'utf8' });
+    return ( /never auto-updated\n +fix: (.*)/.exec(r.stdout) || [ '', r.stdout + r.stderr ] )[1];
+  };
+  var clean = advice();
+  test(/checkout main/.test(clean) && clean.indexOf('stash') === -1, 'a clone with no changes is not told to stash: ' + clean);
+  write(clone, 'new.txt', 'x');
+  var dirty = advice();
+  test(/ status, then .* stash -u and .*checkout main/.test(dirty), 'a clone with a new file is told to look, then stash it too: ' + dirty);
+})();
+
 module.exports = { done: Promise.all([ done, Promise.all([ took, mixed ]).catch(function(e) { test(false, 'cli tests threw - ' + ( e && e.stack ? e.stack : e )); }) ]) };
 

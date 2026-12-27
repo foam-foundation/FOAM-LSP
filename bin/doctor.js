@@ -83,7 +83,8 @@ function checkClone() {
     var head   = git(LSP, [ 'rev-parse', '--short', 'HEAD' ]);
     if ( branch !== 'main' || dirty ) {
       warn('LSP at ' + LSP + ' is on ' + branch + ' ' + head + ( dirty ? ' with local changes' : '' ) + ', so it is never auto-updated',
-        'git -C ' + LSP + ' stash, then git -C ' + LSP + ' checkout main (fine to ignore in a development checkout)');
+        ( dirty ? 'git -C ' + LSP + ' status, then git -C ' + LSP + ' stash -u and ' : '' ) +
+        'git -C ' + LSP + ' checkout main (fine to ignore in a development checkout)');
     } else ok('LSP ' + head + ' on main');
   } catch ( e ) {
     warn('cannot read the git state of ' + LSP + ': ' + e.message.split('\n')[0], 'reinstall with ./build.sh lsp-install');
