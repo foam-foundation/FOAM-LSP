@@ -196,7 +196,14 @@ foam.CLASS({
       Array.prototype.push.apply(items, this.restItems_(classId));
 
       // Required classes (model-first, text fallback) — this.ShortName is available
-      var requiresMap = this.cache.resolveRequiresMap(opt_uri, text, position.line);
+      var layout = this.requiresLayout_(text, this.analyzer.positionToOffset(text, position));
+      // The cache knows top-level models only; an inner class has lists of its own.
+      var innerList = layout && layout.inner && function(key) {
+        return require('../../lib/read/declarations').aliases(layout.value(key), key === 'requires');
+      };
+      var requiresMap = innerList ?
+        innerList('requires').reduce(function(map, a) { map[a.name] = a.target; return map; }, Object.create(null)) :
+        this.cache.resolveRequiresMap(opt_uri, text, position.line);
       for ( var alias in requiresMap ) {
         var fullId = requiresMap[alias];
         var cls = this.index.getClass(fullId);
@@ -218,13 +225,14 @@ foam.CLASS({
       if ( autoRequire ) {
         var line    = text.split('\n')[position.line] || '';
         var partial = /\w*$/.exec(line.substring(0, position.character))[0];
-        var extra   = this.autoRequireItems_(text, position, partial, requiresMap, classId, model, opt_uri);
+        var extra   = this.autoRequireItems_(text, layout, partial, requiresMap, classId);
         for ( var i = 0 ; i < extra.length ; i++ ) items.push(extra[i]);
       }
 
       // Imports — model-first (preserves shape), text fallback
       // Imports list (model.imports when available, mid-edit regex fallback otherwise).
-      var importNames = this.cache.resolveImports(opt_uri, text, position.line);
+      var importNames = innerList ? innerList('imports').map(function(a) { return a.name; }) :
+        this.cache.resolveImports(opt_uri, text, position.line);
       for ( var i = 0 ; i < importNames.length ; i++ ) {
         items.push({
           label: importNames[i],
@@ -258,7 +266,7 @@ foam.CLASS({
       return dot === -1 ? '' : classId.substring(0, dot);
     },
 
-    function autoRequireItems_(text, position, partial, requiresMap, ownClassId, model, opt_uri) {
+    function autoRequireItems_(text, layout, partial, requiresMap, ownClassId) {
       /**
        * Classes this model does not require yet, offered under
        * `this.<Partial>`.
@@ -288,15 +296,12 @@ foam.CLASS({
        * model being edited is Java-only as well.
        */
       if ( ! partial || ! /^[A-Z]/.test(partial) ) return [];
-      var layout = this.requiresLayout_(text, this.analyzer.positionToOffset(text, position));
       if ( ! layout ) return [];
       var decl = require('../../lib/read/declarations'), flags = layout.value('flags');
       var ownJavaOnly = this.isJavaOnly_(flags && ( decl.str(flags) || decl.items(flags).map(decl.str) ));
 
       var taken = Object.create(null);
-      // The map is the outer model's.
-      if ( layout.inner ) decl.aliases(layout.value('requires'), true).forEach(function(a) { taken[a.name] = taken[a.target] = true; });
-      else for ( var alias in requiresMap ) {
+      for ( var alias in requiresMap ) {
         taken[alias] = true;
         taken[requiresMap[alias]] = true;
       }

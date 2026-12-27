@@ -1369,6 +1369,14 @@ section('Completion — the place in the model');
   test(req && req.additionalTextEdits[0].newText === "'foam.u2.SegmentedTabs', ", 'auto-require in an inner class adds to its own requires: (' + ( req && req.additionalTextEdits[0].newText ) + ')');
   test(! ask(mh, innerReq.replace('foam.u2.View', 'foam.u2.SegmentedTabs')).some(function(i) { return i.additionalTextEdits; }), 'and offers nothing the inner class requires already');
 
+  // `this.` in an inner class lists what that class requires and imports, not what the outer one does.
+  var both = head + "  requires: [ 'foam.u2.SegmentedTabs' ], imports: [ 'outerImport' ],\n  classes: [ { name: 'In', requires: [ 'foam.u2.View as Seen' ], imports: [ 'innerImport as mine' ], methods: [ function f() { this.^; } ] } ]\n});";
+  var own = ask(mh, both), listed = own.map(function(i) { return i.label; });
+  test(own.some(function(i) { return i.label === 'Seen' && i.detail === 'foam.u2.View'; }) && listed.indexOf('mine') !== -1, 'this. in an inner class lists its own requires: and imports:');
+  test(listed.indexOf('SegmentedTabs') === -1 && listed.indexOf('outerImport') === -1, 'and not those of the outer class');
+  var tabs = ask(mh, both.replace('this.^', 'this.SegmentedTa^')).filter(function(i) { return i.label === 'SegmentedTabs'; });
+  test(tabs.length === 1 && !! tabs[0].additionalTextEdits, 'a class only the outer one requires is offered once, with its require (' + tabs.length + ')');
+
   // A relationship's id is no class.
   var rel = "foam.RELATIONSHIP({\n  package: 'foam.core.auth', sourceModel: 'foam.core.auth.User', targetModel: 'foam.core.auth.User',\n  forwardName: 'friends', inverseName: 'friendOf', cardinality: '*:*',\n  ";
   var relId = require('../lib/read/declarations').declarations(require('../lib/read/tree').parse(rel + "});").tree, rel + "});")[0].id;
