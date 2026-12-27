@@ -881,6 +881,10 @@ async function childCases() {
       await early.idle();
       had = early.runs();
       write(app, 'foam3/src/foam.js', '// a repository of its own');
+      await new Promise(function(done) { setTimeout(done, 300); });
+      await early.idle();
+      had = early.runs();
+      write(app, 'foam3/src/more.js', '');
       cp.execFileSync('git', [ '-C', path.join(app, 'foam3'), 'init', '-q' ]);
       cp.execFileSync('git', [ '-C', path.join(app, 'foam3'), 'add', '-A' ]);
       for ( tries = 0 ; tries < 50 && early.runs() === had ; tries++ ) await new Promise(function(done) { setTimeout(done, 100); });
@@ -894,6 +898,10 @@ async function childCases() {
     await second.changed(path.join(root, 'src/more.js'));
     await second.idle();
     is_(ask(second, root), 'a guess: t.B', 'and a deleted one is forgotten');
+    var brief = start(root), listed = brief.start();
+    brief.leave();
+    await listed;
+    test(brief.stopped() && ! brief.result(), 'a session that leaves while its files are listed holds no rows');
 
     // A child that stores its result and only then exits: the save comes in between.
     var slow = path.join(tmp(), 'child.js');
