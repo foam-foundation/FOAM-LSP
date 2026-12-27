@@ -79,6 +79,7 @@ foam.CLASS({
       var name = str('name'), pkg = str('package');
       var id   = outer ? outer + '.' + name : ( pkg && type !== 'LIB' ? pkg + '.' + name : name );
       var m    = { id: refines ? '' : id, refines: refines, type: type, node: node, line: placeOf(at).line, members: new Map() };
+      if ( outer ) m.outer = outer;
       out.push(m);
 
       if ( str('extends') ) m.extends = str('extends');
@@ -92,39 +93,59 @@ foam.CLASS({
       m.mixins     = listed('mixins');
       m.earlyMixins = decl.earlyMixins(keys.get('mixins') && keys.get('mixins').value);
       m.implements = listed('implements');
+      m.javaImports = listed('javaImports');
+      m.javaSupers  = [ str('javaExtends') ].filter(Boolean).concat(listed('javaExtends'), listed('javaImplements'));
+      var code = keys.get('javaCode');
+      if ( code ) m.javaCode = code.value.start;
 
       var add = function(name, kind, at, extra) {
         if ( ! m.members.has(name) ) m.members.set(name, Object.assign({ name: name, kind: kind, at: at }, placeOf(at, name), extra));
       };
+      var world = this;
       this.MEMBER_LISTS.forEach(function(list) {
         var p = keys.get(list);
         if ( ! p ) return;
         if ( list === 'imports' || list === 'requires' ) {
           decl.items(p.value).forEach(function(el) {
-            var parts = ( decl.str(el) || '' ).trim().replace('?', '').split(/\s+as\s+/);
+            var written = decl.str(el) || '', parts = written.trim().split(/\s+as\s+/), type;
             // { path: 'a.B', name: 'C' } or, of imports:, { key: 'a', name: 'b' }
             if ( el.type === 'ObjectExpression' ) {
               var of = function(k) { var v = decl.keys(el).get(k); return v && decl.str(v.value); };
               parts = [ list === 'requires' ? of('path') : of('key') || of('name'), of('name') ];
+              type = of('javaType') || of('type');
+            } else if ( list === 'imports' ) {
+              var imp = require('../lib/importEntry')(written);
+              parts = imp ? [ imp.key, imp.name ] : [];
+              type = imp && imp.type;
             }
             if ( ! parts[0] ) return;
             var alias = parts[1] || ( list === 'requires' ? parts[0].split('.').pop() : parts[0] );
-            add(alias, list, el.start, { target: parts[0] });
+            add(alias, list, el.start, type ? { target: parts[0], typeName: type } : { target: parts[0] });
           });
           return;
         }
         decl.elements(p.value, list !== 'methods', list === 'constants').forEach(function(e) {
-          add(list === 'messages' ? decl.constantize(e.name) : e.name, list, e.at);
+          add(list === 'messages' ? decl.constantize(e.name) : e.name, list, e.at, e.type && { typeName: e.type, args: world.readArgs(e.args) });
         });
       });
+      // ids: makes the property id, but [ 'id' ] keeps the one the class has.
+      if ( keys.get('ids') && listed('ids').join() !== 'id' ) add('id', 'properties', keys.get('ids').start);
 
-      var props = keys.get('properties');
-      if ( props ) decl.items(props.value).forEach(function(el) {
-        var k = el.type === 'ObjectExpression' && decl.keys(el);
-        if ( ! k || ! k.get('of') || ! k.get('name') ) return;
-        var member = m.members.get(decl.str(k.get('name').value));
-        if ( member ) member.of = decl.str(k.get('of').value);
-        if ( member && k.get('class') ) member.type = decl.str(k.get('class').value);
+      // What a member writes about its type, which Java needs for a class FOAM did not load.
+      [ 'properties', 'methods', 'actions', 'listeners', 'constants' ].forEach(function(list) {
+        var p = keys.get(list);
+        if ( p ) decl.items(p.value).forEach(function(el) {
+          var k = el.type === 'ObjectExpression' && decl.keys(el);
+          if ( ! k || ! k.get('name') ) return;
+          var member = m.members.get(decl.str(k.get('name').value));
+          if ( ! member ) return;
+          if ( k.get('args') ) member.args = world.readArgs(k.get('args').value);
+          if ( k.get('javaCode') || k.get('abstract') ) member.java = true;
+          [ 'of', 'class', 'type', 'javaType' ].forEach(function(key) {
+            var v = k.get(key) && decl.str(k.get(key).value);
+            if ( v ) member[key === 'class' ? 'propClass' : key === 'type' ? 'typeName' : key] = v;
+          });
+        });
       });
 
       var inner = keys.get('classes');
@@ -134,6 +155,23 @@ foam.CLASS({
           if ( el.type === 'ObjectExpression' ) self.readModel_('CLASS', el, el.start, id, out, placeOf);
         });
       }
+    },
+
+    function readArgs(node) {
+      /** [ { name, type } ] of a written args: value, a list of objects or one 'Type name, ...' string. */
+      var decl = require('../lib/read/declarations'), out = [];
+      var written = typeof node === 'string' ? node : decl.str(node);
+      if ( written !== undefined ) written.split(',').forEach(function(a) {
+        var p = a.trim().split(/\s+/);
+        if ( p.length > 1 ) out.push({ type: p.slice(0, -1).join(' '), name: p[p.length - 1] });
+      });
+      else if ( node && node.type === 'ArrayExpression' ) node.elements.forEach(function(el) {
+        var k = el && el.type === 'ObjectExpression' && decl.keys(el);
+        var name = k && k.get('name') && decl.str(k.get('name').value);
+        var type = k && ( k.get('javaType') || k.get('type') );
+        if ( name ) out.push({ name: name, type: type && decl.str(type.value) || '' });
+      });
+      return out;
     },
 
     function modelsOf(id) {
@@ -279,7 +317,7 @@ foam.CLASS({
         of = prop.of && ( typeof prop.of === 'string' ? prop.of : prop.of.id );
       } else if ( m.state === 'yes' ) {
         // A class FOAM did not load: what its file writes.
-        var type = m.type && ( this.classId(m.type) || this.classId('foam.lang.' + m.type) );
+        var type = m.propClass && ( this.classId(m.propClass) || this.classId('foam.lang.' + m.propClass) );
         if ( type && holdsOther(this.index.getClass(type)) ) return null;
         of = m.of;
       }

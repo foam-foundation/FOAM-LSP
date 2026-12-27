@@ -1155,10 +1155,10 @@ function start(opts) {
           break;
         }
         // The DefinitionHandler has a dedicated pom->class branch, so pom
-        // docs are allowed through alongside class docs; everything else
-        // still bails.
+        // docs are allowed through alongside class docs and .java files;
+        // everything else still bails.
         var defKind = fileClassifier.classify(params.textDocument.uri, doc.text);
-        if ( defKind !== 'class' && defKind !== 'pom' ) {
+        if ( defKind !== 'class' && defKind !== 'pom' && ! /\.java$/.test(params.textDocument.uri) ) {
           respond(id, null); break;
         }
         try {

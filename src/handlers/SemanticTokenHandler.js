@@ -179,11 +179,8 @@ foam.CLASS({
       for ( var i = 0 ; i < rawImports.length ; i++ ) {
         var rawImp = rawImports[i];
         if ( typeof rawImp === 'string' ) {
-          // Strip trailing '?' for optional imports
-          var cleaned = rawImp.replace(/\?$/, '');
-          var parts = cleaned.split(/\s+as\s+/);
-          var localName = parts.length > 1 ? parts[1].trim() : parts[0].trim().split('.').pop();
-          if ( localName ) importSet[localName] = true;
+          var parsed = require('../../lib/importEntry')(rawImp);
+          if ( parsed ) importSet[parsed.name] = true;
         }
       }
 
