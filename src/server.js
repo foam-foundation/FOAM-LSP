@@ -16,7 +16,7 @@ var infer = null, inferUsers = 0;
 function joinInfer_() {
   if ( infer && ! infer.stopped() ) infer.join();
   else {
-    infer = require('../lib/infer/client')({ root: globalThis.__foamLSPRoots__.project });
+    infer = require('../lib/infer/client')({ root: globalThis.__foamLSPRoots__.project, roots: globalThis.__foamLSPRoots__ });
     setImmediate(infer.start);
   }
   inferUsers++;

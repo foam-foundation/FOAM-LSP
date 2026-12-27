@@ -766,6 +766,7 @@ async function childCases() {
     if ( loaded && loaded.exports.done ) await loaded.exports.done;
   }
   var before = process.env.FOAM_LSP_CACHE_DIR, noCache = process.env.FOAM_LSP_NO_CACHE;
+  var foamWas = process.env.FOAM3_ROOT;
   delete process.env.FOAM_LSP_NO_CACHE;
   var clients = [], logs = [], roots = [];
   var start = function(root, opt) {
@@ -840,7 +841,7 @@ async function childCases() {
     test(second.runs() === runs, 'a save outside src/, which no run reads, starts none');
 
     // An app with its foam3 in a folder of its own.
-    var cacheWas = process.env.FOAM_LSP_CACHE_DIR, foamWas = process.env.FOAM3_ROOT;
+    var cacheWas = process.env.FOAM_LSP_CACHE_DIR;
     delete process.env.FOAM3_ROOT;
     var app = project_(), saved = {};
     write(app, 'foam3/src/foam.js', '');
@@ -860,6 +861,9 @@ async function childCases() {
     var kept = '';
     try { await nested.changed(path.join(app, 'src/caller.js')); } catch ( e ) { kept = e.message; }
     test(kept === '', 'a save while foam3 is gone does not throw (got ' + kept + ')');
+    kept = '';
+    try { start(app, { roots: { project: app, foam3: path.join(app, 'foam3') } }); } catch ( e ) { kept = e.message; }
+    test(kept === '', 'nor does a client made then, which is told the folders (got ' + kept + ')');
     process.env.FOAM_LSP_CACHE_DIR = cacheWas;
     if ( foamWas !== undefined ) process.env.FOAM3_ROOT = foamWas;
     fs.rmSync(path.join(root, 'src/more.js'));
@@ -1490,6 +1494,7 @@ async function childCases() {
     roots.forEach(function(r) { fs.rmSync(r, { recursive: true, force: true }); });
     if ( before === undefined ) delete process.env.FOAM_LSP_CACHE_DIR; else process.env.FOAM_LSP_CACHE_DIR = before;
     if ( noCache !== undefined ) process.env.FOAM_LSP_NO_CACHE = noCache;
+    if ( foamWas !== undefined ) process.env.FOAM3_ROOT = foamWas;
   }
 }
 
