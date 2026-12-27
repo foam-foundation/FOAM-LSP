@@ -56,6 +56,8 @@ exports.end = function() {
 
   console.error('[LSP] ' + Object.keys(foam.USED).length + ' models loaded. Starting server...');
   if ( process.env.FOAM_LSP_DAEMON ) {
+    // The daemon ends itself on a file written during its start (registryStaleReason).
+    globalThis.__foamLSPBootFiles__ = null;
     require('./src/daemon').listen(process.env.FOAM_LSP_DAEMON);
     // The MCP server starts the daemon ahead of its first client, which sends 'initialized' only at connect.
     index.prewarmUsageIndexes();

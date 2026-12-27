@@ -107,7 +107,7 @@ foam.CLASS({
     {
       name: 'validTypes_',
       factory: function() {
-        var types = {};
+        var types = Object.create(null);
         var propTypes = this.index.getPropertyTypes();
         for ( var i = 0 ; i < propTypes.length ; i++ ) {
           types[propTypes[i].name.toLowerCase()] = true;
@@ -363,7 +363,7 @@ foam.CLASS({
 
     function collectPropNames_(model, opt_classId) {
       /** Property-name set for a model: registry props + own raw props. */
-      var propNames = {};
+      var propNames = Object.create(null);
       var classId = opt_classId || this.cache.getClassId(model);
       this.index.memberSources(classId, model).forEach(function(id) {
         this.index.getProperties(id).forEach(function(p) { propNames[p.name] = true; });
@@ -381,7 +381,7 @@ foam.CLASS({
       /** Action-name set for a model: registry actions + own raw actions.
        *  Mirrors collectPropNames_ — parent fallback covers mid-edit models
        *  not yet in the registry. */
-      var actionNames = {};
+      var actionNames = Object.create(null);
       var classId = this.cache.getClassId(model);
       this.index.memberSources(classId, model).forEach(function(id) {
         this.index.getActions(id).forEach(function(a) { actionNames[a.name] = true; });
@@ -748,7 +748,7 @@ foam.CLASS({
        * Only string-valued tokens are included — function/$-reference values
        * can't be resolved without the runtime.
        */
-      var map = {};
+      var map = Object.create(null);
       var normalize = function(v) {
         if ( ! v || typeof v !== 'string' ) return null;
         var s = v.trim().toLowerCase();
@@ -816,7 +816,7 @@ foam.CLASS({
       // Keep EVERY occurrence per name: an unused class is flagged at each
       // selector it appears in — ^foo, ^foo:hover, ^foo p — not just the
       // first (issue #5092: pseudo-selector occurrences escaped the warning).
-      var defs  = {};
+      var defs  = Object.create(null);
       var order = [];
       var src   = css.tree.raw;
       css.parser.walk(css.tree, function(n) {
@@ -1091,10 +1091,8 @@ foam.CLASS({
        */
       var propNames = this.collectPropNames_(Object.assign({}, modelObj, { classId_: classId }), classId);
       ( modelObj.imports || [] ).forEach(function(imp) {
-        var name = typeof imp === 'string' ? imp : imp && imp.name;
-        if ( ! name ) return;
-        // 'a as b' and the optional 'x?'
-        name = name.split(/\s+as\s+/).pop().replace(/\?$/, '').trim();
+        var entry = typeof imp === 'string' ? require('../../lib/importEntry')(imp) : imp;
+        var name  = entry && entry.name && entry.name.replace(/\?$/, '');
         if ( name ) propNames[name] = true;
       });
       var consts = modelObj.constants;

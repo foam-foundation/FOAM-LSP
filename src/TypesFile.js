@@ -418,7 +418,8 @@ function generate_(opts, log) {
   for ( const id of known ) {
     let list = [];
     try { list = foam.lookup(id).model_.mixins || []; } catch (e) {}
-    for ( const m of list ) {
+    // A saved file can hold a list that is none.
+    for ( const m of Array.isArray(list) ? list : [] ) {
       const mid = typeof m === 'string' ? m : (m && (m.path || m.name));
       if ( ! mid ) continue;
       if ( ! MIXINS.has(mid) ) MIXINS.set(mid, []);

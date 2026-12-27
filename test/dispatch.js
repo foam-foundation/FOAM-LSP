@@ -83,11 +83,8 @@ function send(method, params, isRequest) {
 // exactly what a reverted server.js produces. Each timer is ref'd, so a
 // pending wait also holds the event loop open — without that, node's loop
 // empties once the child is idle and the runner exits 0 with no SUMMARY.
-var WAIT_MS = 30000;
-var BOOT_WAIT_MS = 150000;   // the first wait has the server's boot inside it
-var backlog = [], waiters = [], buf = Buffer.alloc(0), booted = false;
+var backlog = [], waiters = [], buf = Buffer.alloc(0);
 function deliver(m) {
-  booted = true;
   for ( var i = 0 ; i < waiters.length ; i++ ) {
     if ( waiters[i].pred(m) ) {
       var w = waiters.splice(i, 1)[0];
@@ -102,14 +99,14 @@ function waitFor(pred, what) {
     if ( pred(backlog[i]) ) return Promise.resolve(backlog.splice(i, 1)[0]);
   }
   return new Promise(function(resolve, reject) {
-    var w = { pred: pred, resolve: resolve }, limit = booted ? WAIT_MS : BOOT_WAIT_MS;
+    var w = { pred: pred, resolve: resolve };
     w.timer = setTimeout(function() {
       var i = waiters.indexOf(w);
       if ( i !== -1 ) waiters.splice(i, 1);
-      reject(new Error('timed out after ' + limit + 'ms waiting for ' + what +
+      reject(new Error('timed out after ' + h.WAIT_MS + 'ms waiting for ' + what +
         ( spawnError ? '\n    spawn failed: ' + spawnError.message : '' ) +
         ( childErr ? '\n    child stderr tail: ' + childErr.slice(-600) : '' )));
-    }, limit);
+    }, h.WAIT_MS);
     waiters.push(w);
   });
 }
@@ -216,6 +213,19 @@ module.exports.done = (async function() {
     textDocument: { uri: JAVA_URI }, position: { line: 2, character: 4 } });
   test(!! defJava.result && /SafetyUtil\.java$/.test(defJava.result.uri),
     'definition answers in a .java file (got ' + JSON.stringify(defJava.result) + ')');
+
+  var CALL_URI = JAVA_URI.replace('Hand', 'Call');
+  send('textDocument/didOpen', { textDocument: { uri: CALL_URI, languageId: 'java', version: 1,
+    text: 'class Call {\n  void go(foam.core.logger.LogMessageDAO d) {\n    d.put_(x, obj);\n  }\n}\n' } });
+  var hovJava = await request('textDocument/hover', { textDocument: { uri: CALL_URI }, position: { line: 2, character: 7 } });
+  test(!! hovJava.result && /put_/.test(hovJava.result.contents.value),
+    'hover answers in a .java file (got ' + JSON.stringify(hovJava.result) + ')');
+  var typeJava = await request('textDocument/typeDefinition', { textDocument: { uri: CALL_URI }, position: { line: 2, character: 4 } });
+  test(!! typeJava.result && /LogMessageDAO\.js$/.test(typeJava.result.uri),
+    'typeDefinition answers in a .java file (got ' + JSON.stringify(typeJava.result) + ')');
+  var sigJava = await request('textDocument/signatureHelp', { textDocument: { uri: CALL_URI }, position: { line: 2, character: 14 } });
+  test(!! sigJava.result && sigJava.result.signatures[0].label === 'put_(x, obj)',
+    'signatureHelp answers in a .java file (got ' + JSON.stringify(sigJava.result) + ')');
 
   // Unknown method: -32601, the JSON-RPC method-not-found contract.
   var unknown = await request('foam/noSuchMethod', {});
@@ -472,6 +482,9 @@ module.exports.done = (async function() {
     'and a hover of its member, got: ' + JSON.stringify(unloadedHover.result));
   var unloadedCalls = await request('foam/byName', { name: 'foam.core.test.Test.passed', op: 'callHierarchy' });
   test(!! unloadedCalls.result && /not loaded/.test(unloadedCalls.result.unresolved), 'call hierarchy says it is not loaded, got: ' + JSON.stringify(unloadedCalls.result));
+  var unloadedRefs = await request('foam/byName', { name: 'foam.core.test.Test.passed', op: 'references' });
+  test(!! unloadedRefs.result && /is not loaded in this server, so uses of passed are not searched/.test(unloadedRefs.result.note),
+    'references of its member say the uses are not searched, got: ' + JSON.stringify(unloadedRefs.result && unloadedRefs.result.note));
   var refinement = 'foam.layout.PropertySectionRefine';
   var refDef = await request('foam/byName', { name: refinement, op: 'definition' });
   test(!! refDef.result && refDef.result.length === 1, 'a refinement has its definition, got: ' + JSON.stringify(refDef.result));

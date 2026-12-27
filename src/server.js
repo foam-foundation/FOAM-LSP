@@ -10,6 +10,24 @@
 // Per process, not per server: a daemon starts one server per client.
 var headWatched = false;
 
+// One inference client per process, shared by the servers that use it. When the last
+// leaves, a run going on keeps the client until it ends.
+var infer = null, inferUsers = 0;
+function joinInfer_() {
+  if ( infer && ! infer.stopped() ) infer.join();
+  else {
+    infer = require('../lib/infer/client')({ root: globalThis.__foamLSPRoots__.project });
+    setImmediate(infer.start);
+  }
+  inferUsers++;
+  return infer;
+}
+function leaveInfer_(binder) {
+  if ( ! binder.infer ) return;
+  binder.infer = null;
+  if ( ! --inferUsers ) infer.leave();
+}
+
 // One FTypechecks watcher per process: the first server that wants one owns it,
 // and when that server stops the next one in line takes it over.
 var ftcLine = [];
@@ -131,54 +149,29 @@ function start(opts) {
     quit();
   });
 
-  // --- git HEAD watch (opt-in) ---------------------------------------------
+  // --- git watch (opt-in) ---------------------------------------------------
   // The registry reflects the boot-time checkout. A branch switch rewrites
   // files wholesale with no didSave, so answers silently go stale. When the
   // client sets FOAM_LSP_EXIT_ON_HEAD_CHANGE (the MCP wrapper does — it
-  // reboots us lazily on the next tool call), exit as soon as a watched
-  // repo's HEAD changes. Editors don't set it: a didSave-driven refresh plus
-  // a visible restart is better UX than a surprise server exit.
-  // HEAD content only changes on checkout/switch/rebase — not on commit —
-  // so normal work never triggers this.
+  // reboots us lazily on the next tool call), exit as soon as git moves files
+  // in a watched repo (src/gitWatch.js; a plain commit does not). Editors don't
+  // set it: a didSave-driven refresh plus a visible restart is better UX than a
+  // surprise server exit.
   var fs_   = require('fs');
   var path_ = require('path');
-
-  function resolveHeadPath(root) {
-    // .git is a directory in a normal checkout, but a "gitdir: <path>" file
-    // in worktrees and submodules.
-    var dotGit = path_.join(root, '.git');
-    try {
-      var gitdir = dotGit;
-      if ( fs_.statSync(dotGit).isFile() ) {
-        var m = fs_.readFileSync(dotGit, 'utf8').match(/^gitdir:\s*(.+)\s*$/m);
-        if ( ! m ) return null;
-        gitdir = path_.resolve(root, m[1].trim());
-      }
-      var head = path_.join(gitdir, 'HEAD');
-      fs_.accessSync(head);
-      return head;
-    } catch (e) { return null; }
-  }
-
-  function readHead(p) {
-    try { return fs_.readFileSync(p, 'utf8'); } catch (e) { return ''; }
-  }
 
   if ( process.env.FOAM_LSP_EXIT_ON_HEAD_CHANGE && ! headWatched ) {
     headWatched = true;
     // Watch the project repo and its foam3; they are one directory when the
     // project is foam3 itself.
     var roots = globalThis.__foamLSPRoots__;
-    var headPaths = [ roots.project, roots.foam3 ].
-      filter(function(p, i, a) { return a.indexOf(p) === i; }).
-      map(resolveHeadPath).filter(function(p) { return p; });
-    var headBaseline = headPaths.map(readHead);
+    var movedSince = require('./gitWatch')([ roots.project, roots.foam3 ].
+      filter(function(p, i, a) { return a.indexOf(p) === i; }));
     setInterval(function() {
-      for ( var i = 0 ; i < headPaths.length ; i++ ) {
-        if ( readHead(headPaths[i]) !== headBaseline[i] ) {
-          console.error('[LSP] git HEAD changed (' + headPaths[i] + ') — exiting so the client boots a fresh index');
-          process.exit(0);
-        }
+      var moved = movedSince();
+      if ( moved ) {
+        console.error('[LSP] git moved files (' + moved + ') — exiting so the client boots a fresh index');
+        process.exit(0);
       }
     }, Math.max(1000, Number(process.env.FOAM_LSP_HEAD_POLL_MS) || 10000)).unref();
   }
@@ -239,6 +232,16 @@ function start(opts) {
     send({ jsonrpc: '2.0', id: id, error: { code: code, message: message } });
   }
 
+  // A request whose handler threw. An editor gets the empty answer; a client
+  // that set initializationOptions.errorsAsErrors (the MCP bridge) gets the
+  // error, since it would print an empty answer as "No results".
+  var errorsAsErrors = false;
+  function failed(id, what, e, empty) {
+    console.error('[LSP] ' + what + ' error:', e.message);
+    if ( errorsAsErrors ) respondError(id, -32603, what + ' failed: ' + e.message);
+    else respond(id, empty);
+  }
+
   function notify(method, params) {
     send({ jsonrpc: '2.0', method: method, params: params });
   }
@@ -292,7 +295,7 @@ function start(opts) {
     }
     // Permissions and calls are read off the live class.
     if ( ( op === 'permissions' || op === 'callHierarchy' ) && ! info.javaOnly && ! index.getClass(classId) ) {
-      return { unresolved: classId + ' is not loaded (a test, node or swift build file), so it has no ' + op };
+      return { unresolved: classId + ' is not loaded in this server, so it has no ' + op };
     }
     if ( info.javaOnly ) {
       if ( op === 'definition' || op === 'typeDefinition' ) return ( info.all || info.javaOnly ).map(locationOf);
@@ -351,8 +354,11 @@ function start(opts) {
         // class's references, with a note saying so.
         if ( ! info.memberName ) return referencesHandler.referencesForClassId(classId);
         return referencesHandler.memberReferencesForClassId(classId, info.memberName) || {
-          note: info.memberName + ' is not a property, message or constant declared by ' + classId +
-            ', so these are the references of the class (for a method, use call hierarchy).',
+          note: ( index.getClass(classId) ?
+            info.memberName + ' is not a property, message or constant declared by ' + classId +
+              ', so these are the references of the class (for a method, use call hierarchy).' :
+            classId + ' is not loaded in this server, so uses of ' + info.memberName +
+              ' are not searched; these are the references of the class.' ),
           locations: referencesHandler.referencesForClassId(classId)
         };
       }
@@ -412,6 +418,10 @@ function start(opts) {
     return !! doc && fileClassifier.classify(uri, doc.text) === 'class';
   }
 
+  function isJavaDoc(uri, doc) {
+    return !! doc && /\.java$/.test(uri);
+  }
+
   function isJrlFile(uri) {
     return uri && uri.endsWith('.jrl');
   }
@@ -464,6 +474,8 @@ function start(opts) {
     // pom.js whose foam.POM( was broken mid-edit, invalidating the cache but
     // never re-pushing the diagnostics.
     var savedKind = fileClassifier.classify(uri, doc.text);
+    // Its last class is gone (deleted, commented out): that is a class save too.
+    if ( savedKind === 'other' && index.hasClassesFrom(uriToPath_(uri)) ) savedKind = 'class';
     if ( savedKind === 'pom' && typeof index.invalidatePomCache === 'function' ) {
       var pomPath = uriToPath_(uri);
       if ( pomPath ) index.invalidatePomCache(pomPath);
@@ -492,9 +504,9 @@ function start(opts) {
       var sourcePath;
       try { sourcePath = uriToPath_(uri); }
       catch ( e ) { require('./logError').logLspError('reindex: source path of ' + uri, e); }
-      index.reregisterModels(models, sourcePath);
-
-      // The classes defined in this file feed the targeted re-analyze pass below.
+      // The classes this file defines, or did, feed the targeted re-analyze pass below.
+      changedClassIds = index.reregisterModels(models, sourcePath);
+      refreshGrammar_();
       for ( var i = 0 ; i < models.length ; i++ ) {
         var classId = fileModelCache.getClassId(models[i]);
         if ( classId ) changedClassIds.push(classId);
@@ -553,12 +565,19 @@ function start(opts) {
     // Re-analyze closed-but-affected files so the Problems panel stays
     // coherent. Debounced so burst-saves coalesce.
     if ( affectedPaths.length > 0 ) {
-      scheduleAffectedReanalyze(affectedPaths, uri);
+      scheduleAffectedReanalyze(affectedPaths);
     }
   }
 
   function uriToPath_(uri) {
     return require('./uri').uriToPath(uri);
+  }
+
+  function isOpen_(path) {
+    /** By path: an editor may percent-encode its uri. */
+    return Object.keys(documents).some(function(u) {
+      try { return uriToPath_(u) === path; } catch ( e ) { return false; }
+    });
   }
 
   // EXPERIMENT: a FOAM file changed on disk (Claude Code's Edit tool, git, ...).
@@ -587,39 +606,67 @@ function start(opts) {
     }
   }
 
-  var affectedReanalyzeTimer_ = null;
-  var pendingAffectedPaths_ = {};
-  function scheduleAffectedReanalyze(paths, skipUri) {
-    /**
-     * Debounced, targeted re-analysis: scans ONLY the file paths supplied
-     * by getAffectedFiles. Burst-saves merge their path sets rather than
-     * each triggering a full workspace scan.
-     */
-    paths.forEach(function(p) { pendingAffectedPaths_[p] = true; });
-    if ( affectedReanalyzeTimer_ ) clearTimeout(affectedReanalyzeTimer_);
-    affectedReanalyzeTimer_ = setTimeout(function() {
-      affectedReanalyzeTimer_ = null;
-      var batch = Object.keys(pendingAffectedPaths_);
-      pendingAffectedPaths_ = {};
-      try {
-        var results = workspaceAnalyzer.analyzeFiles(batch);
-        for ( var uri in results.fileResults ) {
-          // Skip the saved file and any open file — they've already been
-          // pushed from the open-doc loop with live buffer contents.
-          if ( uri === skipUri ) continue;
-          if ( documents[uri] ) continue;
-          notify('textDocument/publishDiagnostics', {
-            uri: uri,
-            diagnostics: results.fileResults[uri]
-          });
-        }
-        console.error('[LSP] affected reanalyze: ' +
-          results.filesScanned + ' scanned, ' +
-          results.filesWithIssues + ' with issues');
-      } catch ( e ) {
-        console.error('[LSP] affected reanalyze error: ' + e.message);
+  // A file edited after the boot read it and before this server listens kept its
+  // old text until its next save: list the files again and register what differs.
+  // After 'initialized', so the start is not slower for it.
+  function catchUpWithBoot_() {
+    var before = globalThis.__foamLSPBootFiles__;
+    if ( ! before ) return;
+    globalThis.__foamLSPBootFiles__ = null;
+    var manifest = require('../lib/manifest');
+    manifest.manifest(globalThis.__foamLSPRoots__).then(function(now) {
+      var changes = manifest.changes(before, now);
+      if ( ! changes.length ) return;
+      console.error('[LSP] ' + changes.length + ' files changed during the start');
+      var registered = index.catchUp(changes);
+      journalEntryIndex.invalidate();
+      refreshGrammar_();
+      var checked = ftc ? registered.filter(ftc.inSources) : [];
+      if ( checked.length ) ftc.write(checked);
+      for ( var uri in documents ) {
+        var text = documents[uri].text;
+        fileModelCache.invalidate(uri);
+        var kind = fileClassifier.classify(uri, text);
+        if ( kind === 'jrl' ) pushJrlDiagnostics(uri, text);
+        else if ( kind === 'class' || kind === 'pom' ) pushDiagnostics(uri, text);
       }
-    }, 500);
+    }).catch(function(e) { require('./logError').logLspError('catch up with the start', e); });
+  }
+
+  var affectedReanalyzeTimer_ = null, affectedReanalyzeTurn_ = null;
+  var pendingAffectedPaths_ = new Set();
+  var affectedScanned_ = 0, affectedWithIssues_ = 0;
+  function scheduleAffectedReanalyze(paths) {
+    /**
+     * Re-diagnoses the closed files in `paths`, one per event-loop turn, so that
+     * requests are answered in between: a widely used class has about a thousand.
+     * A save during the run waits its 500 ms and joins what is left.
+     */
+    paths.forEach(function(p) { pendingAffectedPaths_.add(p); });
+    clearTimeout(affectedReanalyzeTimer_);
+    clearImmediate(affectedReanalyzeTurn_);
+    function next() {
+      var p = pendingAffectedPaths_.values().next().value, uri = 'file://' + p;
+      if ( ! p ) {
+        console.error('[LSP] affected reanalyze: ' + affectedScanned_ + ' scanned, ' + affectedWithIssues_ + ' with issues');
+        affectedScanned_ = affectedWithIssues_ = 0;
+        return;
+      }
+      pendingAffectedPaths_.delete(p);
+      // An open file got its diagnostics at the save, from the editor's text.
+      if ( ! isOpen_(p) ) {
+        try {
+          var results = workspaceAnalyzer.analyzeFiles([ p ]);
+          affectedScanned_    += results.filesScanned;
+          affectedWithIssues_ += results.filesWithIssues;
+          if ( results.fileResults[uri] ) notify('textDocument/publishDiagnostics', { uri: uri, diagnostics: results.fileResults[uri] });
+        } catch ( e ) {
+          require('./logError').logLspError('affected reanalyze of ' + p, e);
+        }
+      }
+      affectedReanalyzeTurn_ = setImmediate(next);
+    }
+    affectedReanalyzeTimer_ = setTimeout(next, 500);
   }
 
   // === Message Dispatch ===
@@ -634,14 +681,15 @@ function start(opts) {
   // cases. Each one is answered the same way: look up the open document,
   // answer the empty value if it is not a document this request applies to,
   // call one handler inside a try, and answer the empty value again on a
-  // throw. Only three things actually differ between them — which handler to
+  // throw. Only four things actually differ between them — which handler to
   // call, whether the empty answer is [] or null, and whether the request
-  // needs a FOAM class file or merely any open document — so only those three
-  // are written per request. The shape itself is written once, in
+  // needs a FOAM class file or merely any open document, and whether a .java
+  // file is answered too — so only those four are written per request. The shape itself is written once, in
   // answerDocRequest_. Adding a request of this kind is one row.
   //
   //   list:   true  -> the empty answer is a fresh [], otherwise null
   //   anyDoc: true  -> any open document will do; the default demands a class
+  //   java: true    -> a .java file is answered too
   var DOC_REQUESTS = {
     'textDocument/documentSymbol':       { list: true,
       run: function(doc, p) { return symbolHandler.handle(doc.text, p.textDocument.uri); } },
@@ -659,7 +707,7 @@ function start(opts) {
       run: function(doc, p) { return codeActionHandler.handle(doc.text, p.range, p.context, p.textDocument.uri); } },
     'textDocument/documentHighlight':    { list: true, anyDoc: true,
       run: function(doc, p) { return documentHighlightHandler.handle(doc.text, p.position); } },
-    'textDocument/signatureHelp':        {
+    'textDocument/signatureHelp':        { java: true,
       run: function(doc, p) { return signatureHelpHandler.handle(doc.text, p.position, p.textDocument.uri); } },
     'textDocument/prepareRename':        {
       run: function(doc, p) { return renameHandler.prepare(doc.text, p.position); } },
@@ -667,7 +715,7 @@ function start(opts) {
       run: function(doc, p) { return renameHandler.handle(doc.text, p.position, p.newName, documents); } },
     'textDocument/prepareTypeHierarchy': {
       run: function(doc, p) { return typeHierarchyHandler.prepare(doc.text, p.position, p.textDocument.uri); } },
-    'textDocument/typeDefinition':       {
+    'textDocument/typeDefinition':       { java: true,
       run: function(doc, p) { return typeDefinitionHandler.handle(doc.text, p.position, p.textDocument.uri); } },
     'textDocument/prepareCallHierarchy': {
       run: function(doc, p) { return callHierarchyHandler.prepare(doc.text, p.position, p.textDocument.uri); } },
@@ -690,16 +738,25 @@ function start(opts) {
     // to happen.
     var empty = route.list ? [] : null;
 
-    if ( ! ( route.anyDoc ? !! doc : isClassDoc(uri, doc) ) ) { respond(id, empty); return; }
+    if ( ! ( route.anyDoc ? !! doc : isClassDoc(uri, doc) || route.java && isJavaDoc(uri, doc) ) ) { respond(id, empty); return; }
     try {
       respond(id, route.run(doc, params));
     } catch (e) {
-      console.error('[LSP] ' + method.split('/').pop() + ' error:', e.message);
-      respond(id, empty);
+      failed(id, method.split('/').pop(), e, empty);
     }
   }
 
+  // The grammar holds the list of class ids (completion, unknown-class
+  // findings), so the index drops it at each save, of any client.
+  function refreshGrammar_() {
+    if ( grammar === index.getGrammar() ) return;
+    grammar = index.getGrammar();
+    [ completionHandler, diagnosticsHandler, diagnosticsHandler.typingChecker, symbolHandler, inlayHintHandler ].
+      forEach(function(h) { h.grammar = grammar; });
+  }
+
   function handleMessage(msg) {
+    refreshGrammar_();
     var method = msg.method;
     var params = msg.params;
     var id     = msg.id;
@@ -727,6 +784,7 @@ function start(opts) {
     switch ( method ) {
       case 'initialize':
         watchClientProcess(params && params.processId);
+        errorsAsErrors = !! ( params && params.initializationOptions && params.initializationOptions.errorsAsErrors );
         // Feature toggles: defaults < foam-lsp.json at the workspace root <
         // this client's initializationOptions.foam. Handlers were created at
         // start()-scope with the all-defaults config; hand them the merged one
@@ -778,8 +836,7 @@ function start(opts) {
         // leaves nowhere for it to put its result.
         if ( ! process.env.FOAM_LSP_NO_INFER && ! process.env.FOAM_LSP_NO_CACHE && ! definitionHandler.binder.infer ) {
           try {
-            definitionHandler.binder.infer = require('../lib/infer/client')({ root: globalThis.__foamLSPRoots__.project });
-            setImmediate(definitionHandler.binder.infer.start);
+            definitionHandler.binder.infer = joinInfer_();
           } catch ( e ) {
             require('./logError').logLspError('infer: not started', e);
           }
@@ -1012,10 +1069,11 @@ function start(opts) {
             message: 'FOAM LSP config: ' + featureConfig.warnings.join('; ') });
         }
         index.prewarmUsageIndexes();
+        catchUpWithBoot_();
         break;
 
       case 'shutdown':
-        if ( definitionHandler.binder.infer ) definitionHandler.binder.infer.stop();
+        leaveInfer_(definitionHandler.binder);
         respond(id, null);
         break;
 
@@ -1114,19 +1172,17 @@ function start(opts) {
             var result = jrlHandler.handleHover(doc.text, params.position, params.textDocument.uri);
             respond(id, result);
           } catch (e) {
-            console.error('[LSP] JRL hover error:', e.message);
-            respond(id, null);
+            failed(id, 'JRL hover', e, null);
           }
           break;
         }
-        if ( ! isClassDoc(params.textDocument.uri, doc) ) { respond(id, null); break; }
+        if ( ! isClassDoc(params.textDocument.uri, doc) && ! isJavaDoc(params.textDocument.uri, doc) ) { respond(id, null); break; }
         try {
           var result = hoverHandler.handle(doc.text, params.position, params.textDocument.uri);
           console.error('[LSP] hover: success');
           respond(id, result);
         } catch (e) {
-          console.error('[LSP] hover error:', e.message);
-          respond(id, null);
+          failed(id, 'hover', e, null);
         }
         break;
 
@@ -1139,8 +1195,7 @@ function start(opts) {
             var result = jrlHandler.handleDefinition(doc.text, params.position, params.textDocument.uri);
             respond(id, result);
           } catch (e) {
-            console.error('[LSP] JRL definition error:', e.message);
-            respond(id, null);
+            failed(id, 'JRL definition', e, null);
           }
           break;
         }
@@ -1148,7 +1203,7 @@ function start(opts) {
         // docs are allowed through alongside class docs and .java files;
         // everything else still bails.
         var defKind = fileClassifier.classify(params.textDocument.uri, doc.text);
-        if ( defKind !== 'class' && defKind !== 'pom' && ! /\.java$/.test(params.textDocument.uri) ) {
+        if ( defKind !== 'class' && defKind !== 'pom' && ! isJavaDoc(params.textDocument.uri, doc) ) {
           respond(id, null); break;
         }
         try {
@@ -1156,8 +1211,7 @@ function start(opts) {
           console.error('[LSP] definition: success');
           respond(id, result);
         } catch (e) {
-          console.error('[LSP] definition error:', e.message);
-          respond(id, null);
+          failed(id, 'definition', e, null);
         }
         break;
 
@@ -1238,8 +1292,7 @@ function start(opts) {
           var bnInfo = index.resolveSymbol(params && params.name);
           respond(id, bnInfo ? byNameResult(bnInfo, params && params.op) : null);
         } catch (e) {
-          console.error('[LSP] foam/byName error:', e.message);
-          respond(id, null);
+          failed(id, 'foam/byName', e, null);
         }
         break;
 
@@ -1314,8 +1367,7 @@ function start(opts) {
         try {
           respond(id, workspaceSymbolHandler.handle(params.query));
         } catch (e) {
-          console.error('[LSP] workspace/symbol error:', e.message);
-          respond(id, []);
+          failed(id, 'workspace/symbol', e, []);
         }
         break;
 
@@ -1436,8 +1488,7 @@ function start(opts) {
         try {
           respond(id, typeHierarchyHandler.supertypes(params.item));
         } catch (e) {
-          console.error('[LSP] typeHierarchy/supertypes error:', e.message);
-          respond(id, []);
+          failed(id, 'typeHierarchy/supertypes', e, []);
         }
         break;
 
@@ -1445,8 +1496,7 @@ function start(opts) {
         try {
           respond(id, typeHierarchyHandler.subtypes(params.item));
         } catch (e) {
-          console.error('[LSP] typeHierarchy/subtypes error:', e.message);
-          respond(id, []);
+          failed(id, 'typeHierarchy/subtypes', e, []);
         }
         break;
 
@@ -1480,8 +1530,7 @@ function start(opts) {
           }
           respond(id, { kind: 'full', items: items });
         } catch (e) {
-          console.error('[LSP] textDocument/diagnostic error:', e.message);
-          respond(id, { kind: 'full', items: [] });
+          failed(id, 'textDocument/diagnostic', e, { kind: 'full', items: [] });
         }
         break;
 
@@ -1489,8 +1538,7 @@ function start(opts) {
         try {
           respond(id, callHierarchyHandler.incomingCalls(params.item));
         } catch (e) {
-          console.error('[LSP] callHierarchy/incomingCalls error:', e.message);
-          respond(id, []);
+          failed(id, 'callHierarchy/incomingCalls', e, []);
         }
         break;
 
@@ -1498,8 +1546,7 @@ function start(opts) {
         try {
           respond(id, callHierarchyHandler.outgoingCalls(params.item));
         } catch (e) {
-          console.error('[LSP] callHierarchy/outgoingCalls error:', e.message);
-          respond(id, []);
+          failed(id, 'callHierarchy/outgoingCalls', e, []);
         }
         break;
 
@@ -1527,8 +1574,10 @@ function start(opts) {
 
   // Stops what this server keeps running, so a client that left holds nothing.
   function stop() {
+    leaveInfer_(definitionHandler.binder);
     clearInterval(clientWatchTimer);
     clearTimeout(affectedReanalyzeTimer_);
+    clearImmediate(affectedReanalyzeTurn_);
     var i = ftcLine.indexOf(ftcTurn);
     if ( i === -1 ) return;
     ftcLine.splice(i, 1);
