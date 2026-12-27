@@ -862,8 +862,20 @@ async function childCases() {
     try { await nested.changed(path.join(app, 'src/caller.js')); } catch ( e ) { kept = e.message; }
     test(kept === '', 'a save while foam3 is gone does not throw (got ' + kept + ')');
     kept = '';
-    try { start(app, { roots: { project: app, foam3: path.join(app, 'foam3') } }); } catch ( e ) { kept = e.message; }
-    test(kept === '', 'nor does a client made then, which is told the folders (got ' + kept + ')');
+    logs.length = 0;
+    try {
+      var early = start(app, { gitMs: 100, roots: { project: app, foam3: path.join(app, 'foam3') } });
+      await early.start();
+      await early.idle();
+      had = early.runs();
+      write(app, 'foam3/src/foam.js', '');
+      write(app, 'src/caller.js', '// back\n' + caller(''));
+      cp.execFileSync('git', [ '-C', app, 'add', '-A' ]);
+      for ( var tries = 0 ; tries < 50 && early.runs() === had ; tries++ ) await new Promise(function(done) { setTimeout(done, 100); });
+      await early.idle();
+      kept = early.runs() > had ? '' : 'no run';
+    } catch ( e ) { kept = e.message; }
+    test(kept === '', 'a client made while it is gone, told the folders, runs once git brings it back (got ' + kept + ' ' + logs.join().slice(0, 200) + ')');
     process.env.FOAM_LSP_CACHE_DIR = cacheWas;
     if ( foamWas !== undefined ) process.env.FOAM3_ROOT = foamWas;
     fs.rmSync(path.join(root, 'src/more.js'));
