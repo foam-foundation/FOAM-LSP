@@ -615,7 +615,6 @@ function start(opts) {
       if ( checked.length ) ftc.write(checked);
       for ( var uri in documents ) {
         var text = documents[uri].text;
-        fileModelCache.invalidate(uri);
         var kind = fileClassifier.classify(uri, text);
         if ( kind === 'jrl' ) pushJrlDiagnostics(uri, text);
         else if ( kind === 'class' || kind === 'pom' ) pushDiagnostics(uri, text);
