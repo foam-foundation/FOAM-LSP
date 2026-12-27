@@ -1,9 +1,16 @@
 name: test
 on:
   push:
-  pull_request:
+    branches: [main]
+  pull_request:       # every base branch: pull requests are stacked
+  workflow_dispatch:  # a branch with no pull request
   schedule:
     - cron: '0 6 * * *'   # nightly: a foam3 change that breaks the LSP shows up within a day
+# A newer commit of a pull request or branch stops the older run. A run of main has
+# a group of its own, so none is stopped or dropped from the queue.
+concurrency:
+  group: test-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -27,7 +34,5 @@ jobs:
       - run: rm -rf tools/lsp tools/tests/lsp
         working-directory: foam3
       - run: node FOAM-LSP/test/resolveFoam.js
-      - run: node ../FOAM-LSP/test/run.js
-        working-directory: foam3
-      - run: node ../FOAM-LSP/test/run.js foamTests
+      - run: node ../FOAM-LSP/test/run.js --jobs=4
         working-directory: foam3
