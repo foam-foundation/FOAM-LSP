@@ -1355,6 +1355,11 @@ section('Completion — the place in the model');
   var types = labels(head + "  methods: [ { name: 'm', args: [ { class: '^' } ] } ]\n});");
   test(types[0] === 'String' && types.indexOf('Boolean') !== -1, 'class: of an argument lists property types first (' + types.slice(0, 3) + ')');
 
+  var innerBtn = "  classes: [ { name: 'Inner', requires: [ 'foam.u2.tag.Button as Btn' ],\n" +
+    "    methods: [ function f() { this.Btn.create({ buttonStyle: '^' }); } ] } ]\n});";
+  var created = ask(mh, head + innerBtn).map(function(i) { return i.label; });
+  test(created.indexOf('PRIMARY') !== -1, 'an inner class\'s own requires: says what is created (got ' + created.length + ')');
+
   // A written class answers in a function.
   has(head + "  methods: [ function f() { this.tag({ class: 'foam.u2.ActionView', buttonStyle: '^' }); } ]\n});", 'PRIMARY', 'a view spec in a method has enum values');
   has(head + "  methods: [ function f() { this.tag({ class: 'foam.u2.ActionView', isDestructive: ^ }); } ]\n});", 'true', 'and booleans');

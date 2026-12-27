@@ -165,10 +165,7 @@ foam.CLASS({
 
     function resolveFromModel_(text, position, shortName, opt_uri) {
       /** Resolve a short name from model.requires using FileModelCache. */
-      var model = this.cache.getModelAt(opt_uri || '', text, position.line);
-      if ( ! model ) return null;
-      var requiresMap = this.cache.buildRequiresMap(model);
-      return requiresMap[shortName] || null;
+      return this.cache.resolveShortName(opt_uri, text, shortName, position);
     },
 
     function offsetInRanges_(off, ranges) {

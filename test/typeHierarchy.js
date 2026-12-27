@@ -456,3 +456,11 @@ test(index.searchSymbols('MenuMenuChildrenRelationship').length > 0, 'and symbol
 
 var capable = index.getDirectSubtypes('foam.core.crunch.lite.CapableCompatibleCapability').map(function(s) { return s.id; });
 test(capable.indexOf('foam.core.crunch.MinMaxCapability') !== -1, 'implements: that the live class does not keep is read from the file (got ' + capable + ')');
+
+var innerSrc = "foam.CLASS({\n  package: 'test.th',\n  name: 'InnerRequires',\n  classes: [ { name: 'Inner', requires: [ 'foam.u2.tag.Button as Btn' ],\n" +
+  "    methods: [ function f() { this.Btn.create(); } ] } ]\n});";
+var onBtn = { line: 4, character: innerSrc.split('\n')[4].indexOf('Btn') + 1 };
+[ tyHandler, implHandler ].forEach(function(handler) {
+  test(handler.resolveClassId_(innerSrc, onBtn, 'Btn', 'file:///nowhere/InnerRequires.js') === 'foam.u2.tag.Button',
+    handler.cls_.name + ': a short name of an inner class\'s own requires:');
+});

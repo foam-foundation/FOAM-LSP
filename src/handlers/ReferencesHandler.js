@@ -133,7 +133,7 @@ foam.CLASS({
       if ( model ) {
         var selfId = this.cache.getClassId(model);
         if ( selfId && ( model.name === word || selfId === word || model.name === bare ) ) return selfId;
-        var map = this.cache.buildRequiresMap(model);
+        var map = this.cache.resolveRequiresMap(opt_uri, text, position);
         if ( map[word] && this.index.classExists(map[word]) ) return map[word];
         if ( map[bare] && this.index.classExists(map[bare]) ) return map[bare];
       }

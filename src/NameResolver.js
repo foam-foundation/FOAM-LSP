@@ -97,7 +97,7 @@ foam.CLASS({
     function receiver_(found, text, start, position, uri) {
       var t = found.type;
       if ( t ) return { id: t.inst || t.cls, cls: ! t.inst, key: found.key, own: found.own, model: found.model };
-      var required = found.short && this.cache.resolveRequiresMap(uri, text, position.line)[found.short];
+      var required = found.short && this.cache.resolveRequiresMap(uri, text, position)[found.short];
       if ( required ) return { id: required, cls: true, key: found.key, model: found.model, guess: 'this is what requires: names' };
       if ( found.key ) return null;
       // As definition: only here is the current class right more often than wrong.
@@ -135,7 +135,7 @@ foam.CLASS({
       if ( ( row.why === 'no such member' || row.why === 'class not loaded' ) && s.member && this.binder.hasMember(s.id, s.member) )
         return { id: s.id, member: s.member };
       var model = this.cache.getModelAt(uri, text, position.line);
-      var required = model && ( row.why === 'this unknown' || row.why === 'class name' ) && this.cache.buildRequiresMap(model)[s.member];
+      var required = model && ( row.why === 'this unknown' || row.why === 'class name' ) && this.cache.resolveRequiresMap(uri, text, position)[s.member];
       if ( required ) return { id: required, guess: 'the receiver is not known; this is what requires: names' };
       // As definition: only here is the current class right more often than wrong.
       if ( row.why === 'this unknown' ) return this.current_(text, position, uri, '`this` is not fixed here');

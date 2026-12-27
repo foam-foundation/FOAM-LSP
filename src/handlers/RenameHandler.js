@@ -179,14 +179,17 @@ foam.CLASS({
       var oldPkg   = oldId.substring(0, dot);
       var newShort = newName.substring(newName.lastIndexOf('.') + 1);
       var models   = this.cache.parseFileModels(content);
+      var nested   = require('../../lib/read/models').read(content).models
+        .flatMap(m => this.cache.modelsWithin(m).slice(1));
       var strings  = null;
       // A property class is no Java type: Java's String is not foam.lang.String.
       var cls      = this.index.getClass(oldId);
       var isJava   = ! cls || ! foam.lang.Property.isSubClass(cls);
       var importOf = ( paths, name ) => paths.find(p => p.endsWith('.' + name));
-      var edits    = ( from, code, re, text ) => {
+      var edits    = ( from, code, re, text, opt_skip ) => {
         for ( var m ; ( m = re.exec(code) ) !== null ; ) {
           var end = from + m.index + m[0].length;
+          if ( opt_skip && opt_skip.some(c => c.node_.start < end && end <= c.node_.end) ) continue;
           this.addEdit_(filePath, content, end - oldShort.length, end, text, changes);
         }
       };
@@ -198,12 +201,26 @@ foam.CLASS({
         var to    = models[i + 1] && models[i + 1].sourceOffset_ || content.length;
         var code  = content.substring(from, to);
         var inJs  = new RegExp('\\b(?:this|self)\\.' + oldShort + '(?![\\w$])', 'g');
+        // `this` in an inner class that requires either name is its own.
+        var inner = nested.filter(c => {
+          if ( c.node_.start < from || c.node_.start >= to ) return false;
+          var map = this.cache.buildRequiresMap(c);
+          return map[oldShort] || map[newShort];
+        });
+        for ( var c of inner ) {
+          var own = this.cache.buildRequiresMap(c);
+          if ( ! own[oldShort] || ! this.requiresAs_(c, oldId, oldShort, read) ) continue;
+          if ( own[newShort] ) return false;
+          inJs.lastIndex = 0;
+          edits(c.node_.start, content.substring(c.node_.start, c.node_.end), inJs, newShort);
+        }
+        inJs.lastIndex = 0;
         var uses  = inJs.test(code);
         var map   = this.cache.buildRequiresMap(model);
         if ( ( uses || map[newShort] ) && this.requiresAs_(model, oldId, oldShort, read) ) {
           if ( map[newShort] ) return false;
           inJs.lastIndex = 0;
-          edits(from, code, inJs, newShort);
+          edits(from, code, inJs, newShort, inner);
         }
         if ( ! isJava ) continue;
         // A refinement's Java is generated into the class it refines.

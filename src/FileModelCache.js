@@ -88,6 +88,28 @@ foam.CLASS({
       this.cache_ = {};
     },
 
+    function modelsWithin(model) {
+      /** The model and the inner classes written in it, each before its own inner classes. */
+      var out = [ model ];
+      for ( var i = 0 ; i < out.length ; i++ ) {
+        var inner = Array.isArray(out[i].classes) ? out[i].classes : [];
+        for ( var j = 0 ; j < inner.length ; j++ ) if ( inner[j] && inner[j].node_ ) out.push(inner[j]);
+      }
+      return out;
+    },
+
+    function innermostModel(models, start, end) {
+      /**
+       * Of these models of lib/read/models and their inner classes, the deepest whose
+       * object holds start..end. The models getModels answers with have no places.
+       */
+      var hit = null, self = this;
+      models.forEach(function(m) {
+        self.modelsWithin(m).forEach(function(c) { if ( c.node_ && c.node_.start <= start && end <= c.node_.end ) hit = c; });
+      });
+      return hit;
+    },
+
     function parseRequiresEntry(entry) {
       /**
        * Parse a requires entry into { classId, alias }.
@@ -135,7 +157,7 @@ foam.CLASS({
       return this.getClassId(this.getModelAt(uri || '', text, line));
     },
 
-    function resolveRequiresMap(uri, text, opt_line) {
+    function resolveRequiresMap(uri, text, opt_position) {
       /**
        * Single source of truth for requires → { alias: classId } resolution.
        * Prefers the eval-captured model. When the file fails to eval
@@ -145,19 +167,25 @@ foam.CLASS({
        * fallback in a future pass; until then, this is the single
        * fallback site.
        */
-      var model = this.getModelAt(uri || '', text, opt_line == null ? 0 : opt_line);
+      var position = opt_position || { line: 0, character: 0 };
+      // An inner class has a requires: of its own.
+      var models = require('../lib/read/models').read(text).models;
+      var offset = this.analyzer_.positionToOffset(text, position);
+      var hit    = this.innermostModel(models, offset, offset);
+      if ( hit && models.indexOf(hit) === -1 ) return this.buildRequiresMap(hit);
+      var model = this.getModelAt(uri || '', text, position.line);
       if ( model ) return this.buildRequiresMap(model);
       return this.analyzer_.parseRequires(text);
     },
 
-    function resolveShortName(uri, text, name, opt_line) {
+    function resolveShortName(uri, text, name, opt_position) {
       /**
        * Resolve a short class name (`DetailView`) to a full class id
        * (`foam.u2.DetailView`). Reads the eval-captured model's requires axiom
        * when available; otherwise falls back to text-regex via analyzer_
        * (mid-edit safety net — see resolveRequiresMap comment).
        */
-      var map = this.resolveRequiresMap(uri, text, opt_line);
+      var map = this.resolveRequiresMap(uri, text, opt_position);
       return map[name] || null;
     },
 

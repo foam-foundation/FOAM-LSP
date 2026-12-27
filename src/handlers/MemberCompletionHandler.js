@@ -201,9 +201,7 @@ foam.CLASS({
       var innerList = layout && layout.inner && function(key) {
         return require('../../lib/read/declarations').aliases(layout.value(key), key === 'requires');
       };
-      var requiresMap = innerList ?
-        innerList('requires').reduce(function(map, a) { map[a.name] = a.target; return map; }, Object.create(null)) :
-        this.cache.resolveRequiresMap(opt_uri, text, position.line);
+      var requiresMap = this.cache.resolveRequiresMap(opt_uri, text, position);
       for ( var alias in requiresMap ) {
         var fullId = requiresMap[alias];
         var cls = this.index.getClass(fullId);
@@ -563,7 +561,7 @@ foam.CLASS({
       var place = require('../../lib/read/place').at(text, this.analyzer.positionToOffset(text, position));
       if ( ! place || place.role !== 'value' || ! place.call ) return null;
       var written = place.call.indexOf('this.') === 0 ? place.call.slice(5) : place.call;
-      var classId = this.cache.resolveShortName(opt_uri, text, written, position.line) || written;
+      var classId = this.cache.resolveShortName(opt_uri, text, written, position) || written;
       if ( ! this.index.classExists(classId) ) return null;
       var info = this.index.getPropertyInfo(classId, place.path[place.path.length - 1]);
       var values = info.isEnum ? info.enumValues :

@@ -99,7 +99,7 @@ foam.CLASS({
       if ( word.indexOf('.') !== -1 && ( this.index.classExists(word) || this.index.declaredClass(word) ) ) return word;
       // Short-name resolution via the cached model
       if ( this.cache ) {
-        var resolved = this.cache.resolveShortName(opt_uri, text, word.split('.').pop(), position.line);
+        var resolved = this.cache.resolveShortName(opt_uri, text, word.split('.').pop(), position);
         if ( resolved ) return resolved;
         // Current file's own class
         var selfId = this.cache.getClassIdAt(opt_uri || '', text, position.line);
