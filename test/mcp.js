@@ -265,6 +265,7 @@ var lintSyncDone = Promise.resolve();
   var sent = [];
   var client = Object.create(mcp.FoamLSPClient.prototype);
   client.openedUris = new Map();
+  client.diagnosticsByUri = new Map();
   client.whenReady = async function() {};
   client._notify = function(m) { sent.push(m); };
   var syncDone = client.syncFiles([ 'file://' + syncTmp ]).then(function() {

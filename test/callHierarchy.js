@@ -94,7 +94,7 @@ fs.writeFileSync(fixture, [
   "  ],",
   "  methods: [",
   "    function methodA() { return this.methodB(); },",
-  "    function methodB() { return 1; },",
+  "    { name: 'methodB', type: 'Integer', code: function() { return 1; }, javaCode: 'return 1;' },",
   "    function methodC() { return this.methodB() + this.methodD(); },",
   "    function methodD() { return 1; },",
   "    function isolated() { var f = this.methodB; },",
