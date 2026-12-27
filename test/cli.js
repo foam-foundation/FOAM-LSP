@@ -790,7 +790,7 @@ var done = manifestLib.manifest(roots).then(function(files) {
   return Promise.all([ manifestLib.manifest({ project: r, foam3: r }), manifestLib.owner(r) ]).then(function(got) {
     m0 = got[0]; S = factStore.storeFile(got[1].common);
     var dir = path.dirname(S), mine = S.slice(S.lastIndexOf('-')), month = new Date(Date.now() - 30 * 864e5);
-    var stores = { oldMine: 'facts-000000000000' + mine, mineNew: 'facts-111111111111' + mine, unnamed: 'facts-000000000000.jsonl', leftover: path.basename(S) + '.123.tmp', oldTmp: path.basename(S) + '.tmp', otherRepo: 'facts-000000000000-0123456789ab.jsonl', otherRepoNew: 'facts-111111111111-0123456789ab.jsonl' };
+    var stores = { oldMine: 'facts-000000000000' + mine, mineNew: 'facts-111111111111' + mine, unnamed: 'facts-000000000000.jsonl', leftover: path.basename(S) + '.123.tmp', oldTmp: path.basename(S) + '.tmp', otherRepo: 'facts-000000000000-0123456789ab.jsonl', otherRepoNew: 'facts-111111111111-0123456789ab.jsonl', oldRows: 'infer-000000000000-rows.json', oldFacts: 'infer-000000000000-facts.json', rowsNew: 'infer-111111111111-rows.json' };
     fs.mkdirSync(dir, { recursive: true });
     Object.keys(stores).forEach(function(k) {
       stores[k] = path.join(dir, stores[k]);
@@ -802,9 +802,9 @@ var done = manifestLib.manifest(roots).then(function(files) {
     }).then(function(keys) {
       var res = factStore.prune(S, keys);
       test(res.dropped === 1 && res.kept === 6 && res.bytesAfter < res.bytesBefore, 'prune drops the facts no live worktree holds (' + JSON.stringify(res) + ')');
-      test(res.oldStoresRemoved === 5 && ! fs.existsSync(stores.oldTmp) && ! fs.existsSync(stores.oldMine) && ! fs.existsSync(stores.unnamed) && ! fs.existsSync(stores.otherRepo) && ! fs.existsSync(stores.leftover),
-        'prune removes every other store unused for a week: another version, another repository, unnamed, a killed rewrite\'s .tmp');
-      test(fs.existsSync(stores.mineNew) && fs.existsSync(stores.otherRepoNew), '... and keeps the ones used this week');
+      test(res.oldStoresRemoved === 7 && ! fs.existsSync(stores.oldRows) && ! fs.existsSync(stores.oldFacts) && ! fs.existsSync(stores.oldTmp) && ! fs.existsSync(stores.oldMine) && ! fs.existsSync(stores.unnamed) && ! fs.existsSync(stores.otherRepo) && ! fs.existsSync(stores.leftover),
+        'prune removes every other store unused for a week: another version, another repository, unnamed, a killed rewrite\'s .tmp, an inference result');
+      test(fs.existsSync(stores.rowsNew) && fs.existsSync(stores.mineNew) && fs.existsSync(stores.otherRepoNew), '... and keeps the ones used this week');
       return WorktreeIndex.open(r);
     });
   }).then(function(idx) {

@@ -171,6 +171,7 @@ File text ──► FileModelCache.parseFileModels()
 ### Go-to-Definition
 - Classes in `extends:`, `requires:`, `of:` → navigates to source file
 - Property types → navigates to type definition
+- `obj.name` with no written class for `obj` → the classes it can be are inferred over the whole project, in a child process started after the server is ready (about a minute and 1 GB on a large app; it exits when done). Until it ends, and for files a later save puts in doubt, such a name has no answer. The result is kept in the cache folder and shared by the sessions of a worktree. `FOAM_LSP_NO_INFER=1` (or `FOAM_LSP_NO_CACHE=1`) turns it off
 - 4310 files indexed from POM tree
 
 ### Diagnostics
