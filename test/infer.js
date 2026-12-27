@@ -460,6 +460,7 @@ rules([
   [ 'getAxiomsByClass()', view('this.cls_.getAxiomsByClass(this.B)[0].both;'), 't.B' ],
   [ 'also of a class nothing is known of', 'q.getAxiomsByClass(this.B)[0].both;', 't.B' ],
   [ 'and of a class known as some object', view('this.h.getAxiomsByClass(this.B)[0].both;'), 't.B' ],
+  [ 'or as a String', view('this.s.getAxiomsByClass(this.B)[0].both;'), 't.B' ],
   [ 'getAxioms()', view('this.cls_.getAxioms()[0].code;'), 'foam.lang.Method', '.code' ],
   [ 'clone()', 'this.B.create().clone().both;', 't.B' ],
   [ 'copyFrom()', view('var h = this.H.create(); h.copyFrom({ y: this.B.create() }).y.both;'), 't.B' ],
