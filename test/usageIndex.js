@@ -24,7 +24,7 @@ var refsFile = function(name, text) {
 };
 var model = function(name, body) { return "foam.CLASS({\n  package: 'test.refs',\n  name: '" + name + "',\n" + body + "\n});\n"; };
 
-refsFile('Base.js', model('Base', "  properties: [ 'title', 'firstName' ],\n  methods: [ function doIt() {} ]"));
+refsFile('Base.js', model('Base', "  properties: [ 'title', 'firstName' ],\n  methods: [ { name: 'doIt', code: function doIt() {}, javaCode: '/**/' } ]"));
 refsFile('Sub.js', model('Sub', "  extends: 'test.refs.Base',\n  properties: [\n    { class: 'String', name: 'other', expression: function(title) { return title; } }\n  ],\n  methods: [\n    function use() { this.title; this.doIt(); }\n  ]"));
 refsFile('Over.js', model('Over', "  extends: 'test.refs.Base',\n  methods: [\n    function doIt() { this.title = 'o'; },\n    function again() { this.doIt(); } ]"));
 refsFile('Unrelated.js', model('Unrelated', "  properties: [ 'title' ],\n  methods: [ function doIt() { this.title; this.doIt(); } ]"));
@@ -50,7 +50,7 @@ refsFile('test/refs/Maker.java', 'package test.refs;\npublic class Maker {\n  vo
 refsFile('test/refs/Made.js', model('Made', "  javaImports: [ 'test.refs.Maker' ],\n  methods: [\n    { name: 'go', javaCode: `new Maker().make().doIt();` },\n    { name: 'mix', javaCode: `new Maker().stir();` }\n  ]"));
 
 var refsPom = refsFile('pom.js', "foam.POM({\n  name: 'refs',\n  files: [ " +
-  [ 'Base', 'Sub', 'Over', 'Unrelated', 'User', 'Server', 'Short', 'Number', 'Elsewhere', 'Imports', 'Exports', 'Lone', 'Gen', 'Outer', 'Forms', 'Whole', 'Nest', 'LangType', 'test/refs/Made' ].map(function(n) { return "{ name: '" + n + "', flags: 'js' }"; }).join(', ') + " ],\n  javaFiles: [ { name: 'test/refs/Maker' } ]\n});\n");
+  [ 'Base', 'Sub', 'Over', 'Unrelated', 'User', 'Server', 'Short', 'Number', 'Elsewhere', 'Imports', 'Exports', 'Lone', 'Gen', 'Outer', 'Forms', 'Whole', 'Nest', 'LangType', 'test/refs/Made' ].map(function(n) { return "{ name: '" + n + "', flags: 'js|java' }"; }).join(', ') + " ],\n  javaFiles: [ { name: 'test/refs/Maker' } ]\n});\n");
 
 var refsOf = function(symbol, context) {
   var handler = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: cache });
