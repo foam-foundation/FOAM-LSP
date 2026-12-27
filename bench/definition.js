@@ -3,6 +3,7 @@
 // positions of an app and its foam3. The truth comes from neither: the classes each
 // receiver had while FOAM ran, and what the foam.CLASS calls declared while FOAM loaded.
 //
+//   node bench/record.js <root> <truth dir>
 //   node bench/definition.js <root> <truth dir> <ref> <out dir> [--per 1500]
 //
 // <truth dir> holds truth.<phase>.json, { file: { offset where a name ends: [ 'i:<class>'
@@ -22,6 +23,14 @@ function hash(s) {
   let h = 0;
   for ( let i = 0 ; i < s.length ; i++ ) h = ( h * 31 + s.charCodeAt(i) ) >>> 0;
   return h;
+}
+
+// A short name for these inputs: a file kept in the out folder under it is used again only for
+// the same commit (`ref`, or null), texts and files.
+function inputsKey(ref, texts, files) {
+  const sha = ref ? execFileSync('git', [ '-C', repo, 'rev-parse', ref + '^{commit}' ], { encoding: 'utf8' }).trim() : '';
+  const made = files.map(function(f) { const st = fs.statSync(f); return f + st.size + ':' + st.mtimeMs; });
+  return hash([ sha ].concat(texts, made).join('\n')).toString(16);
 }
 
 // Boots FOAM in the current folder with the maker <dir>/<name>Maker.js.
@@ -203,11 +212,11 @@ function positions(root, truthDir, per, out) {
     }
   });
 
-  const realRoot = fs.realpathSync(root);
+  const realRoot = fs.realpathSync(root), foam3 = globalThis.__foamLSPRoots__.foam3 + path.sep;
   const found = new Map();   // group -> rows
   const add = function(file, offset, what, name, places) {
     if ( ! places.length ) return;
-    const rel = path.relative(realRoot, file), corpus = rel.startsWith('foam3' + path.sep) ? 'foam3' : 'app';
+    const rel = path.relative(realRoot, file), corpus = file.startsWith(foam3) ? 'foam3' : 'app';
     const group = corpus + '|' + what;
     if ( ! found.has(group) ) found.set(group, []);
     found.get(group).push({ rel: rel, offset: offset, corpus: corpus, what: what, name: name, places: places,
@@ -379,37 +388,34 @@ function score(rows, old, now, outDir) {
 
 // ----
 
-module.exports = { hash: hash, boot: boot, record: record, liveTruth: liveTruth };
-
-const argv = require.main === module ? process.argv.slice(2) : null;
-if ( ! argv ) {}
-else if ( argv[0] === '--positions' ) positions(argv[1], argv[2], +argv[3], argv[4]);
-else if ( argv[0] === '--answers' ) answers(argv[1], argv[2], argv[3], argv[4]);
+if ( require.main !== module ) module.exports = { boot: boot, hash: hash, inputsKey: inputsKey, record: record, liveTruth: liveTruth };
 else {
-  const at = argv.indexOf('--per'), per = at === -1 ? 1500 : +argv.splice(at, 2)[1];
-  if ( argv.length !== 4 ) { console.error('usage: definition.js <root> <truth dir> <ref> <out dir> [--per N]'); process.exit(2); }
-  const [ root, truthDir, ref, outDir ] = [ path.resolve(argv[0]), path.resolve(argv[1]), argv[2], path.resolve(argv[3]) ];
-  fs.mkdirSync(outDir, { recursive: true });
-  const child = function(args) { execFileSync(process.execPath, [ __filename ].concat(args), { stdio: [ 'ignore', 'inherit', fs.openSync(path.join(outDir, 'boot.log'), 'a') ], maxBuffer: 1 << 28 }); };
-  const file = function(n) { return path.join(outDir, n); };
-  // Kept for the next run, under names that say what they were made from.
-  const sha  = execFileSync('git', [ '-C', repo, 'rev-parse', '--short', ref + '^{commit}' ], { encoding: 'utf8' }).trim();
-  const made = fs.readdirSync(truthDir).filter(function(n) { return /^truth\..*\.json$/.test(n); }).sort().map(function(n) {
-    const st = fs.statSync(path.join(truthDir, n));
-    return n + st.size + ':' + st.mtimeMs;
-  });
-  const asked = 'positions-' + hash([ root, truthDir, per ].concat(made).join('\n')).toString(16) + '.json';
-  const old   = 'old-' + sha + '-' + asked;
-  if ( ! fs.existsSync(file(asked)) ) child([ '--positions', root, truthDir, String(per), file(asked) ]);
-  // <ref>'s server, in a folder of its own.
-  if ( ! fs.existsSync(file(old)) ) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-ref-'));
-    const tar = execFileSync('git', [ '-C', repo, 'archive', ref ], { maxBuffer: 1 << 28 });
-    execFileSync('tar', [ '-x', '-C', dir ], { input: tar });
-    child([ '--answers', root, dir, file(asked), file(old) ]);
-    fs.rmSync(dir, { recursive: true, force: true });
+  const argv = process.argv.slice(2);
+  if ( argv[0] === '--positions' ) positions(argv[1], argv[2], +argv[3], argv[4]);
+  else if ( argv[0] === '--answers' ) answers(argv[1], argv[2], argv[3], argv[4]);
+  else {
+    const at = argv.indexOf('--per'), per = at === -1 ? 1500 : +argv.splice(at, 2)[1];
+    if ( argv.length !== 4 ) { console.error('usage: definition.js <root> <truth dir> <ref> <out dir> [--per N]'); process.exit(2); }
+    const [ root, truthDir, ref, outDir ] = [ path.resolve(argv[0]), path.resolve(argv[1]), argv[2], path.resolve(argv[3]) ];
+    fs.mkdirSync(outDir, { recursive: true });
+    const child = function(args) { execFileSync(process.execPath, [ __filename ].concat(args), { stdio: [ 'ignore', 'inherit', fs.openSync(path.join(outDir, 'boot.log'), 'a') ], maxBuffer: 1 << 28 }); };
+    const file = function(n) { return path.join(outDir, n); };
+    // Kept for the next run, under names that say what they were made from.
+    const truths = fs.readdirSync(truthDir).filter(function(n) { return /^truth\..*\.json$/.test(n); }).sort().map(function(n) { return path.join(truthDir, n); });
+    const asked = 'positions-' + inputsKey(null, [ root, per ], truths) + '.json';
+    const old   = 'old-' + inputsKey(ref, [ root, per ], truths) + '.json';
+    if ( ! fs.existsSync(file(asked)) ) child([ '--positions', root, truthDir, String(per), file(asked) ]);
+    console.log('positions: ' + file(asked));
+    // <ref>'s server, in a folder of its own.
+    if ( ! fs.existsSync(file(old)) ) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-ref-'));
+      const tar = execFileSync('git', [ '-C', repo, 'archive', ref ], { maxBuffer: 1 << 28 });
+      execFileSync('tar', [ '-x', '-C', dir ], { input: tar });
+      child([ '--answers', root, dir, file(asked), file(old) ]);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+    child([ '--answers', root, repo, file(asked), file('new.json') ]);
+    const load = function(n) { return JSON.parse(fs.readFileSync(file(n))); };
+    score(load(asked), load(old), load('new.json'), outDir);
   }
-  child([ '--answers', root, repo, file(asked), file('new.json') ]);
-  const load = function(n) { return JSON.parse(fs.readFileSync(file(n))); };
-  score(load(asked), load(old), load('new.json'), outDir);
 }

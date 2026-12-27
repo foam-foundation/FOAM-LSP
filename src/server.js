@@ -593,6 +593,33 @@ function start(opts) {
     }
   }
 
+  // A file edited after the boot read it and before this server listens kept its
+  // old text until its next save: list the files again and register what differs.
+  // After 'initialized', so the start is not slower for it.
+  function catchUpWithBoot_() {
+    var before = globalThis.__foamLSPBootFiles__;
+    if ( ! before ) return;
+    globalThis.__foamLSPBootFiles__ = null;
+    var manifest = require('../lib/manifest');
+    manifest.manifest(globalThis.__foamLSPRoots__).then(function(now) {
+      var changes = manifest.changes(before, now);
+      if ( ! changes.length ) return;
+      console.error('[LSP] ' + changes.length + ' files changed during the start');
+      var registered = index.catchUp(changes);
+      journalEntryIndex.invalidate();
+      refreshGrammar_();
+      var checked = ftc ? registered.filter(ftc.inSources) : [];
+      if ( checked.length ) ftc.write(checked);
+      for ( var uri in documents ) {
+        var text = documents[uri].text;
+        fileModelCache.invalidate(uri);
+        var kind = fileClassifier.classify(uri, text);
+        if ( kind === 'jrl' ) pushJrlDiagnostics(uri, text);
+        else if ( kind === 'class' || kind === 'pom' ) pushDiagnostics(uri, text);
+      }
+    }).catch(function(e) { require('./logError').logLspError('catch up with the start', e); });
+  }
+
   var affectedReanalyzeTimer_ = null, affectedReanalyzeTurn_ = null;
   var pendingAffectedPaths_ = new Set();
   var affectedScanned_ = 0, affectedWithIssues_ = 0;
@@ -1028,6 +1055,7 @@ function start(opts) {
             message: 'FOAM LSP config: ' + featureConfig.warnings.join('; ') });
         }
         index.prewarmUsageIndexes();
+        catchUpWithBoot_();
         break;
 
       case 'shutdown':
@@ -1158,10 +1186,10 @@ function start(opts) {
           break;
         }
         // The DefinitionHandler has a dedicated pom->class branch, so pom
-        // docs are allowed through alongside class docs; everything else
-        // still bails.
+        // docs are allowed through alongside class docs and .java files;
+        // everything else still bails.
         var defKind = fileClassifier.classify(params.textDocument.uri, doc.text);
-        if ( defKind !== 'class' && defKind !== 'pom' ) {
+        if ( defKind !== 'class' && defKind !== 'pom' && ! /\.java$/.test(params.textDocument.uri) ) {
           respond(id, null); break;
         }
         try {

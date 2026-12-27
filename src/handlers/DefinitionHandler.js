@@ -10,6 +10,7 @@ foam.CLASS({
 
   requires: [
     'foam.parse.lsp.Binder',
+    'foam.parse.lsp.JavaBinder',
     'foam.parse.lsp.FoamIndex',
     'foam.parse.lsp.FileModelCache',
     'foam.parse.lsp.CursorAnalyzer'
@@ -38,6 +39,12 @@ foam.CLASS({
     },
     {
       class: 'FObjectProperty',
+      of: 'foam.parse.lsp.JavaBinder',
+      name: 'javaBinder',
+      factory: function() { return this.JavaBinder.create({ index: this.index, world: this.binder.world }); }
+    },
+    {
+      class: 'FObjectProperty',
       of: 'foam.parse.lsp.FileModelCache',
       name: 'cache',
       factory: function() { return this.FileModelCache.create(); }
@@ -62,6 +69,8 @@ foam.CLASS({
     function handle(text, position, opt_uri) {
       var uri = opt_uri || '';
 
+      if ( /\.java$/.test(uri) ) return this.javaLocation_(text, position, uri) || null;
+
       // POM ↔ class jumps. In a pom.js file, go-to-def on a file-entry
       // name navigates to the class file. In a class file, go-to-def on
       // the class's own `name:` value navigates to its POM entry.
@@ -76,24 +85,14 @@ foam.CLASS({
 
       if ( this.fileClassifier.classify(uri || '', text) !== 'class' ) return null;
 
+      var java = this.javaLocation_(text, position, uri);
+      if ( java !== undefined ) return java;
+
       var bound = this.boundLocation_(text, position, uri);
       if ( bound !== undefined ) return bound;
 
       var word = this.analyzer.getDottedWordAtPosition(text, position);
       if ( ! word ) return null;
-
-      // Java block: resolve type names and methods via javaImports + registry
-      var blockCtx = this.analyzer.getBacktickBlockContext(text, position);
-      if ( blockCtx && blockCtx.blockKey !== 'css' ) {
-        var result = this.handleJavaDefinition_(text, position, word, uri);
-        if ( result ) return result;
-        // Another object's member is never looked up on this class below.
-        var receiver = this.analyzer.javaReceiver(text, position, blockCtx);
-        // Nor is a name left of a '.': `sub.getKey()` has a variable, not this class's `sub`.
-        if ( ( receiver && receiver !== 'this' ) || ( ! receiver && this.isReceiver_(text, position) ) ) {
-          return this.resolveLibReference_(text, position, word);
-        }
-      }
 
       // Try as full class ID
       var filePath = this.index.getFilePath(word);
@@ -191,6 +190,30 @@ foam.CLASS({
       return null;
     },
 
+    function javaLocation_(text, position, uri) {
+      /**
+       * Where the Java name under the cursor is written; null when there is no sure answer,
+       * undefined when the position is in no Java code.
+       */
+      var row;
+      try {
+        row = this.javaBinder.at(text, this.analyzer.positionToOffset(text, position), require('../uri').uriToPath(uri));
+      } catch ( e ) {
+        // A file nested too deep for the parser.
+        require('../logError').logLspError('definition: cannot bind the Java of ' + uri, e);
+        return undefined;
+      }
+      if ( ! row ) return undefined;
+      return row.sure ? this.locationOf_(row.place) : null;
+    },
+
+    function locationOf_(at) {
+      return {
+        uri: 'file://' + at.path,
+        range: { start: { line: at.line, character: at.character }, end: { line: at.line, character: at.character + at.length } }
+      };
+    },
+
     function boundLocation_(text, position, uri) {
       /**
        * Where the name under the cursor is written, as the Binder reads it; null when
@@ -210,10 +233,7 @@ foam.CLASS({
       // member of the same word right more often than wrong (bench/definition.js).
       if ( ! row.sure ) return row.why === 'this unknown' || row.why === 'class name' ? undefined : null;
       var at = this.binder.place(row.symbol);
-      return at ? {
-        uri: 'file://' + at.path,
-        range: { start: { line: at.line, character: at.character }, end: { line: at.line, character: at.character + at.length } }
-      } : undefined;
+      return at ? this.locationOf_(at) : undefined;
     },
 
     function serviceNameJump_(text, position, opt_uri) {
@@ -511,78 +531,6 @@ foam.CLASS({
         }
       }
       return this.buildLocation(filePath);
-    },
-
-    function handleJavaDefinition_(text, position, word, opt_uri) {
-      /**
-       * Go-to-definition inside Java code blocks.
-       * Resolves: type names (Country → foam.core.auth.Country),
-       * variable.method() chains, getters/setters, x.get().
-       */
-      var model = this.cache.getModelAt(opt_uri || '', text, position.line);
-      var segment = this.analyzer.getSegmentAtPosition(text, position);
-      if ( ! segment ) return null;
-
-      // 1. Try as a Java type name → resolve via javaImports + registry
-      var typeClassId = this.analyzer.javaTypeAt(text, position, model, this.index);
-      if ( typeClassId ) {
-        var filePath = this.index.getFilePath(typeClassId);
-        if ( filePath ) return this.buildLocation(filePath, typeClassId);
-      }
-
-      // 2. variable.method() — resolve the receiver's type, then find the
-      //    method. Any receiver but `this` settles it: searching the current
-      //    class instead would land on an unrelated symbol.
-      var blockCtx = this.analyzer.getBacktickBlockContext(text, position);
-      var receiver = blockCtx && this.analyzer.javaReceiver(text, position, blockCtx);
-      if ( receiver && receiver !== 'this' ) {
-        var methodName = segment;
-        var varClassId = this.analyzer.resolveJavaExpressionType(text, position, receiver, model, this.index);
-        if ( varClassId ) {
-          var gsMatch = methodName.match(/^(get|set)([A-Z]\w*)$/);
-          if ( gsMatch ) {
-            var propName = gsMatch[2].charAt(0).toLowerCase() + gsMatch[2].substring(1);
-            var cls = this.index.getClass(varClassId);
-            if ( cls ) {
-              var defClass = this.index.findDefiner(cls, propName, 'properties');
-              if ( defClass ) {
-                var filePath = this.index.getFilePath(defClass);
-                if ( filePath ) return this.buildLocationAtProperty(filePath, propName, defClass);
-              }
-            }
-          }
-
-          var cls2 = this.index.getClass(varClassId);
-          if ( cls2 ) {
-            var mDefClass = this.index.findDefiner(cls2, methodName, 'methods');
-            if ( mDefClass ) {
-              var mFilePath = this.index.getFilePath(mDefClass);
-              if ( mFilePath ) return this.buildLocationAtMethod(mFilePath, mDefClass, methodName);
-            }
-          }
-
-          var javaLoc = this.findJavaMethodLocation_(varClassId, methodName);
-          if ( javaLoc ) return javaLoc;
-        }
-        return null;
-      }
-
-      // 3. Standalone method name (e.g., getProperty on current model)
-      //    Only reached for non-chained clicks or `this.method` clicks.
-      if ( ! receiver && this.isReceiver_(text, position) ) return null;
-      var currentClassId = this.cache.getClassId(model);
-      if ( currentClassId ) {
-        var javaLoc = this.findJavaMethodLocation_(currentClassId, segment);
-        if ( javaLoc ) return javaLoc;
-      }
-
-      return null;
-    },
-
-    function isReceiver_(text, position) {
-      /** Whether the name under the cursor is followed by a '.'. */
-      var line = text.split('\n')[position.line] || '';
-      return /^[\w$]*\s*\./.test(line.substring(position.character));
     },
 
     function findJavaMethodLocation_(classId, methodName) {
