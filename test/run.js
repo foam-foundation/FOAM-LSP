@@ -20,6 +20,7 @@
 //   node <FOAM-LSP>/test/run.js                  # all
 //   node <FOAM-LSP>/test/run.js diagnostics      # just diagnostics
 //   node <FOAM-LSP>/test/run.js hover,completion # comma- or space-separated
+//   node <FOAM-LSP>/test/run.js --jobs=4         # all, foamTests too, in 4 processes
 var CATEGORIES = [
   'config', 'roots',
   'foamIndex', 'grammar', 'utilities', 'completion', 'hover', 'diagnostics',
@@ -30,7 +31,10 @@ var CATEGORIES = [
 
 // Resolve the category list BEFORE booting the harness so an unknown name fails
 // instantly instead of after the ~2s pmake boot.
-var requested = process.argv.slice(2).join(',').split(',').map(function(s){ return s.trim(); }).filter(Boolean);
+var args      = process.argv.slice(2);
+var jobs      = args.reduce(function(n, a) { var m = /^--jobs=([1-9]\d*)$/.exec(a); return m ? +m[1] : n; }, 0);
+var requested = args.filter(function(a){ return ! /^--jobs=[1-9]\d*$/.test(a); })
+  .join(',').split(',').map(function(s){ return s.trim(); }).filter(Boolean);
 var unknown   = requested.filter(function(c){ return CATEGORIES.indexOf(c) === -1; });
 if ( unknown.length ) {
   console.error('Unknown categor' + (unknown.length > 1 ? 'ies' : 'y') + ': ' + unknown.join(', '));
@@ -42,7 +46,13 @@ if ( unknown.length ) {
 var OPT_IN = [ 'foamTests' ];
 var toRun = requested.length ?
   CATEGORIES.filter(function(c){ return requested.indexOf(c) !== -1; }) :
-  CATEGORIES.filter(function(c){ return OPT_IN.indexOf(c) === -1; });
+  CATEGORIES.filter(function(c){ return jobs || OPT_IN.indexOf(c) === -1; });
+
+// The processes of a split run do everything below, each for its own groups.
+if ( jobs ) {
+  require('./parallel').run(toRun, jobs, OPT_IN);
+  return;
+}
 
 // This run's temp folder, for this process and every one it starts: two runs at once
 // no longer write the same fixed file names. The name is short because a unix socket
@@ -112,7 +122,8 @@ function runCategories() {
   function printSummaryAndExit() {
     h.section('SUMMARY');
     console.error(h.counters.passes + ' passed, ' + h.counters.failures + ' failed');
-    process.exit(h.counters.failures > 0 ? 1 : 0);
+    // Through a pipe the last lines are still queued; process.exit would drop them.
+    process.stderr.write('', function() { process.exit(h.counters.failures > 0 ? 1 : 0); });
   }
 
   // .catch guard: a category whose own async code forgets to catch its
@@ -129,6 +140,8 @@ function runCategories() {
 // Under require.main only: FileModelCache evaluates .js files an editor opens, and an
 // unguarded timer here once killed the LSP.
 if ( require.main === module ) {
+  // Nobody reads the output any more: the harness would report each EPIPE as a failure, for ever.
+  process.stderr.on('error', function() { process.exit(1); });
   require('./_watchdog').start(240000, function() {
     console.error('\n\x1b[31m✘ WATCHDOG: no test finished for 240s — possible infinite loop. Aborting.\x1b[0m');
     process.exit(2);
