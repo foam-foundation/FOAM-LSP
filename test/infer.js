@@ -874,6 +874,18 @@ async function childCases() {
       for ( var tries = 0 ; tries < 50 && early.runs() === had ; tries++ ) await new Promise(function(done) { setTimeout(done, 100); });
       await early.idle();
       kept = early.runs() > had ? '' : 'no run';
+      early.stop();
+      fs.rmSync(path.join(app, 'foam3'), { recursive: true });
+      early = start(app, { gitMs: 100, roots: { project: app, foam3: path.join(app, 'foam3') } });
+      await early.start();
+      await early.idle();
+      had = early.runs();
+      write(app, 'foam3/src/foam.js', '// a repository of its own');
+      cp.execFileSync('git', [ '-C', path.join(app, 'foam3'), 'init', '-q' ]);
+      cp.execFileSync('git', [ '-C', path.join(app, 'foam3'), 'add', '-A' ]);
+      for ( tries = 0 ; tries < 50 && early.runs() === had ; tries++ ) await new Promise(function(done) { setTimeout(done, 100); });
+      await early.idle();
+      if ( early.runs() === had ) kept += 'no run for its own index';
     } catch ( e ) { kept = e.message; }
     test(kept === '', 'a client made while it is gone, told the folders, runs once git brings it back (got ' + kept + ' ' + logs.join().slice(0, 200) + ')');
     process.env.FOAM_LSP_CACHE_DIR = cacheWas;
