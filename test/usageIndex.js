@@ -287,6 +287,11 @@ module.exports.done = (async function() {
     test(Object.keys(fresh.declarations_().classes).length > 1000 && !! fresh.declaredClass('foam.lang.FObject'),
       'declarations: read in turns they hold the classes of the project');
     test(!! fresh.declaredClass('test.refs.Late'), 'declarations: a file saved while the others are read is not missed');
+    refsFile('Script.js', "foam.SCRIPT({ package: 'test.refs', name: 'Script', code: function() {} });\n");
+    var withScript = foam.parse.lsp.FoamIndex.create();
+    withScript.sourceFiles_ = function() { return { js: [ pathR.join(refsDir, 'Script.js') ], java: new Set() }; };
+    await withScript.readDeclarationsInTurns();
+    test(withScript.scriptDeclared('test.refs.Script') && ! withScript.scriptDeclared('test.refs.Nowhere'), 'declarations: read in turns they hold the scripts too');
 
     // A pull or another client's edit, looked for while the files are read.
     for ( var unlisted of [ false, true ] ) {

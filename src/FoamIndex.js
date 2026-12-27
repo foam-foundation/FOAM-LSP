@@ -40,6 +40,11 @@ foam.CLASS({
       factory: function() { return Object.create(null); }
     },
     {
+      name: 'scripts_',
+      documentation: 'The ids that the foam.SCRIPT calls of each file read for declarations_ have or register.',
+      factory: function() { return Object.create(null); }
+    },
+    {
       name: 'declStamps_',
       documentation: 'Path → mtime:size of each file readDeclarations_ read, for refreshDeclarations.',
       factory: function() { return Object.create(null); }
@@ -184,7 +189,6 @@ foam.CLASS({
         var files = this.sourceFiles_();
         this.srcJava_   = files.java;
         this.declFiles_ = Object.create(null);
-        this.scripts_   = Object.create(null);
         files.js.forEach(function(f) { this.readDeclarations_(f); }, this);
       }
 
@@ -302,10 +306,10 @@ foam.CLASS({
         // Any X: an app declares classes with calls of its own (foam.FSM).
         var root = /foam\.[A-Z]/.test(text) ? tree.parse(text).tree : null;
         out[file] = root ? decl.declarations(root, text) : [];
-        if ( out === this.declFiles_ ) this.scripts_[file] = root && text.indexOf('foam.SCRIPT') !== -1 ? decl.scriptIds(root) : [];
+        this.scripts_[file] = root && text.indexOf('foam.SCRIPT') !== -1 ? decl.scriptIds(root) : [];
       } catch ( e ) {
         delete out[file];
-        if ( out === this.declFiles_ ) delete this.scripts_[file];
+        delete this.scripts_[file];
         if ( e.code !== 'ENOENT' ) require('./logError').logLspError('declarations of ' + file, e);
       }
     },
@@ -349,7 +353,7 @@ foam.CLASS({
         if ( live.has(file) ) continue;
         delete store[file];
         delete this.declStamps_[file];
-        if ( store === this.declFiles_ ) delete this.scripts_[file];
+        delete this.scripts_[file];
         changed++;
       }
       if ( changed ) {
