@@ -280,8 +280,21 @@ test(oneU2('5:11', 8, 'u2Styling') && oneU2('6:9', 11, 'u2Styling') &&
 test(oneU2('8:18', 7, 'u2Reactive'), 'Semantic tokens: dynamic() carries u2Reactive');
 test(! u2Tok['9:12'] && ! u2Tok['10:14'], 'Semantic tokens: no u2 token in a comment or a string');
 
+// One request looks at each file once, and the memo ends with it, also when it throws.
+var fsReal = require('fs'), statReal = fsReal.statSync, statted = {};
+var memoText = "foam.CLASS({ package: 't', name: 'M', requires: [ 'foam.core.auth.User' ], methods: [ function f() {\n" +
+  "  var u = this.User.create(), v = this.User.create(); u.email; u.firstName; v.lastName; v.id;\n} ] });";
+fsReal.statSync = function(p) { statted[p] = ( statted[p] || 0 ) + 1; return statReal.apply(this, arguments); };
+try { semanticHandler.handle(memoText, 'file:///tmp/lsptest-memo.js'); }
+finally { fsReal.statSync = statReal; }
+var userFiles = Object.keys(statted).filter(function(p) { return /auth\/User\.js$/.test(p); });
+test(userFiles.length === 1 && statted[userFiles[0]] === 1, 'Semantic tokens: a file is looked at once a request');
+var world = semanticHandler.resolver.binder.world, threw;
+try { world.request(function() { throw new Error('boom'); }); } catch ( e ) { threw = e.message; }
+test(threw === 'boom' && ! world.memo, 'The memo of a request ends when it throws');
+
 var u2Off = foam.parse.lsp.handlers.SemanticTokenHandler.create({
-  index: h.index, cache: h.cache, typeTracker: h.typeTracker,
+  index: h.index, cache: h.cache,
   featureConfig: require('../src/FeatureConfig').load({ initOptions: { features: { 'semanticTokens.u2': false } } })
 });
 var offTok = tokensAt(u2Off.handle(u2Text, 'file:///tmp/lsptest-u2-intents.js').data);
@@ -312,7 +325,7 @@ test(lockTok['5:18'] && lockTok['5:18'][0].type === VARIABLE && lockTok['5:18'][
 test(lockTok['5:33'] && lockTok['5:33'][0].type === VARIABLE && lockTok['5:33'][0].modifiers === 0,
   'Semantic tokens: this.firstName carries no modifier: ' + JSON.stringify(lockTok['5:33']));
 var lockOff = foam.parse.lsp.handlers.SemanticTokenHandler.create({
-  index: h.index, cache: h.cache, typeTracker: h.typeTracker,
+  index: h.index, cache: h.cache,
   featureConfig: require('../src/FeatureConfig').load({ initOptions: { features: { 'semanticTokens.permissions': false } } })
 });
 var lockOffTok = tokensAt(lockOff.handle(lockText, 'file:///tmp/lsptest-permissioned.js').data);
@@ -950,15 +963,16 @@ section('VS Code TextMate: FOAM css selectors (<< and ^)');
 section('SignatureHelpHandler — the call under the cursor');
 (function() {
   var help = function(body) {
-    var src = "foam.CLASS({\n  package: 'x', name: 'Y',\n  requires: [ 'foam.dao.ArraySink' ],\n  properties: [ { class: 'foam.dao.DAOProperty', name: 'dao' } ],\n" +
+    var src = "foam.CLASS({\n  package: 'x', name: 'Y',\n  requires: [ 'foam.dao.ArraySink' ],\n  properties: [ { class: 'FObjectProperty', of: 'foam.dao.DAO', name: 'dao' } ],\n" +
       "  methods: [\n    function foo(a, b) {},\n    function bar() {\n      " + body + "▮\n    }\n  ]\n});";
     var p = src.split('▮')[0].split('\n');
     var handler = foam.parse.lsp.handlers.SignatureHelpHandler.create({
       index: { getMethods: function(id) { return id === 'x.Y' ? [ { name: 'foo', args: [ { name: 'a' }, { name: 'b' } ] } ] : index.getMethods(id); },
         classExists: function(id) { return index.classExists(id); },
-        resolvePropertyTypeClassId: function(c, n) { return c === 'x.Y' && n === 'dao' ? 'foam.dao.DAO' : null; },
         getMethodReturnType: function(c, n) { return index.getMethodReturnType(c, n); } },
-      cache: cache });
+      cache: cache,
+      // The names are read by the real classes; the fake index above has the methods.
+      resolver: foam.parse.lsp.NameResolver.create({ index: index, cache: cache }) });
     var r = handler.handle(src.replace('▮', ''), { line: p.length - 1, character: p[p.length - 1].length });
     return r ? r.signatures[0].label + ' @' + r.activeParameter : null;
   };
@@ -991,6 +1005,13 @@ section('SignatureHelpHandler — the call under the cursor');
   test(one === 'put_(x, obj) @1', 'SignatureHelp: a one-line string with escaped quotes (got ' + one + ')');
   one = inJava('`\n    log("\\\\"("); super.put_(x, ▮obj);\n  `');
   test(one === 'put_(x, obj) @1', 'SignatureHelp: an escaped quote in a Java string does not end it (got ' + one + ')');
+  var file = "class A extends foam.dao.ProxyDAO {\n  void go(foam.core.logger.LogMessageDAO d) {\n    run(() -> { d.put_(x, ";
+  var inFile = foam.parse.lsp.handlers.SignatureHelpHandler.create({ index: index, cache: cache }).handle(file, { line: 2, character: 26 }, 'file:///tmp/A.java');
+  test(inFile && inFile.signatures[0].label === 'put_(x, obj)' && inFile.activeParameter === 1, 'SignatureHelp: a .java file (got ' + JSON.stringify(inFile) + ')');
+  var quoted = foam.parse.lsp.handlers.SignatureHelpHandler.create({ index: index, cache: cache }).handle("class A { void go(foam.core.logger.LogMessageDAO d) {\n    d.put_(\"say \\\"(\", ", { line: 1, character: 22 }, 'file:///tmp/A.java');
+  test(quoted && quoted.activeParameter === 1, 'SignatureHelp: an escaped quote in a .java string does not end it (got ' + JSON.stringify(quoted) + ')');
+  var lambda = foam.parse.lsp.handlers.SignatureHelpHandler.create({ index: index, cache: cache }).handle("class A { void go(foam.core.logger.LogMessageDAO d) {\n    d.put_(x, () -> { ", { line: 1, character: 22 }, 'file:///tmp/A.java');
+  test(lambda === null, 'SignatureHelp: the body of a Java lambda is no argument');
   var dao = help('this.dao.where(');
   test(dao && dao.indexOf('where(') === 0, 'SignatureHelp: a property receiver is followed (got ' + dao + ')');
 })();

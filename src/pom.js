@@ -2,7 +2,6 @@ foam.POM({
   name: 'lsp',
   files: [
     { name: 'FileModelCache', flags: 'js' },
-    { name: 'TypeTracker', flags: 'js' },
     { name: 'CursorSentinel', flags: 'js' },
     { name: 'CompletionItem', flags: 'js' },
     { name: 'Diagnostic', flags: 'js' },
@@ -11,6 +10,7 @@ foam.POM({
     { name: 'World', flags: 'js' },
     { name: 'Binder', flags: 'js' },
     { name: 'JavaBinder', flags: 'js' },
+    { name: 'NameResolver', flags: 'js' },
     { name: 'JrlGrammar',       flags: 'js' },
     { name: 'CursorAnalyzer', flags: 'js' },
     { name: 'FileClassifier', flags: 'js' },

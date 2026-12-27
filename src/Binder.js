@@ -20,6 +20,11 @@ foam.CLASS({
     OBJECT_HOOKS: [ 'factory', 'expression', 'adapt', 'preSet', 'postSet', 'getter', 'setter' ],
     // Calls whose function argument FOAM runs with the same `this`.
     SAME_THIS_CALLS: [ 'slot', 'dynamic' ],
+    // Keys of a property, action or section whose function FOAM calls with the members its parameters name.
+    FILLED_BY_NAME: [ 'validateObj', 'internalValidateObj', 'visibility', 'createVisibility', 'readVisibility', 'updateVisibility',
+      'isAvailable', 'internalIsAvailable', 'isEnabled', 'internalIsEnabled', 'confirmationRequired', 'toolTip', 'title', 'subTitle' ],
+    // Globals that a browser has and node does not.
+    BROWSER_GLOBALS: [ 'Image', 'Element', 'Node', 'Range', 'Option', 'Audio', 'Notification', 'History', 'Location', 'Document', 'Window' ],
     // Lists of member names of the class that holds them.
     NAME_LISTS: [ 'tableColumns', 'searchColumns', 'ids' ]
   },
@@ -29,12 +34,30 @@ foam.CLASS({
     {
       name: 'world',
       factory: function() { return this.World.create({ index: this.index }); }
+    },
+    {
+      name: 'scopes_',
+      documentation: 'What scan_ found in each function node.',
+      factory: function() { return new WeakMap(); }
     }
   ],
 
   methods: [
     function at(text, offset, path) {
       /** The row of the name at `offset` of the file at `path`, or null when there is no FOAM name there. */
+      var nodes = this.nodesAt_(text, offset, path);
+      var node = nodes[nodes.length - 1], parent = nodes[nodes.length - 2];
+      if ( node.type === 'Literal' && typeof node.value === 'string' ) return this.string_(nodes, offset - node.start);
+      if ( node.type !== 'Identifier' || ! parent ) return null;
+      if ( parent.type === 'MemberExpression' && parent.property === node && ! parent.computed ) return this.memberAccess_(nodes);
+      if ( parent.type === 'Property' && parent.key === node ) return this.key_(nodes);
+      // `new Map()` is no foam.lang.Map: a row, so that no rule for class names reads it.
+      if ( this.isGlobal_(node.name) && this.world.classId(node.name) && ! this.isLocal_(node.name, nodes) )
+        return this.row_(node, {}, 'ref', 'a global of JavaScript');
+      return null;
+    },
+
+    function nodesAt_(text, offset, path) {
       // A request with no file has a name of its own, so the text's classes are still read.
       path = path || '(open file)';
       if ( ! this.last_ || this.last_.text !== text || this.last_.path !== path ) {
@@ -42,13 +65,117 @@ foam.CLASS({
         this.last_.path = path;
       }
       this.world.opened = this.last_;
-      var nodes = require('../lib/read/tree').at(this.last_.root, offset);
+      return require('../lib/read/tree').at(this.last_.root, offset);
+    },
+
+    function receiverAt(text, offset, path) {
+      /**
+       * What stands before the name at `offset`: { model, key, own, short, type }, `type` as
+       * typeOf_ gives it. `key` is a name written as a key of create(), `own` a member of
+       * this or self, `short` the X of a `this.X` receiver. Null where the name is neither.
+       */
+      var nodes = this.nodesAt_(text, offset, path);
       var node = nodes[nodes.length - 1], parent = nodes[nodes.length - 2];
-      if ( node.type === 'Literal' && typeof node.value === 'string' ) return this.string_(nodes, offset - node.start);
       if ( node.type !== 'Identifier' || ! parent ) return null;
-      if ( parent.type === 'MemberExpression' && parent.property === node && ! parent.computed ) return this.memberAccess_(nodes);
-      if ( parent.type === 'Property' && parent.key === node ) return this.key_(nodes);
-      return null;
+      var model = this.modelAt_(nodes), id = model && model.id;
+      if ( parent.type === 'MemberExpression' && parent.property === node && ! parent.computed ) {
+        var dotted = this.dotted_(parent.object, nodes), whole = dotted && this.world.classId(dotted);
+        if ( whole ) return { model: id, type: { cls: whole } };
+        return { model: id, own: this.isOwn_(parent.object), short: this.shortName_(parent.object),
+          type: this.typeOf_(parent.object, nodes.slice(0, -2)) };
+      }
+      var object = nodes[nodes.length - 3], call = nodes[nodes.length - 4];
+      // acorn gives a shorthand's value a node of its own.
+      if ( parent.type !== 'Property' || parent.key !== node && ! parent.shorthand || ! call || call.type !== 'CallExpression' ) return null;
+      var c = call.callee;
+      if ( call.arguments[0] !== object || c.type !== 'MemberExpression' || c.property.name !== 'create' ) return null;
+      var t = this.typeOf_(c.object, nodes.slice(0, -3));
+      return { model: id, key: true, short: this.shortName_(c.object), type: t && t.cls ? t : null };
+    },
+
+    function isOwn_(expr) {
+      return expr.type === 'ThisExpression' || expr.name === 'self';
+    },
+
+    function shortName_(expr) {
+      return expr.type === 'MemberExpression' && ! expr.computed && this.isOwn_(expr.object) ? expr.property.name : null;
+    },
+
+    function occurrences(text, path) {
+      /**
+       * The rows of every name of the file read through a value: each member after a dot, and
+       * each variable whose class is written ({ local: true, declaration }).
+       */
+      this.nodesAt_(text, 0, path);
+      var tree = require('../lib/read/tree'), out = [], at = [];
+      var stack = [ { node: this.last_.root, depth: 0 } ];
+      var self = this;
+      this.world.request(function() {
+        while ( stack.length ) {
+          var item = stack.pop(), node = item.node;
+          at.length = item.depth;
+          at.push(node);
+          var parent = at[at.length - 2];
+          if ( node.type === 'MemberExpression' && ! node.computed ) {
+            var row = self.memberAccess_(at.concat(node.property));
+            var model = row && row.why === 'this unknown' && self.modelAt_(at);
+            if ( model && model.id ) row = self.memberRow_(node.property, model.id, node.property.name, 'ref');
+            if ( row ) out.push(row);
+          } else if ( node.type === 'Identifier' && parent && ! ( parent.type === 'Property' && parent.key === node ) &&
+                      ! ( parent.type === 'MemberExpression' && parent.property === node && ! parent.computed ) && self.local_(node, at, new Set()) ) {
+            out.push({ start: node.start, end: node.end, local: true, declaration: parent.type === 'VariableDeclarator' && parent.id === node });
+          }
+          tree.children(node).forEach(function(c) { stack.push({ node: c, depth: item.depth + 1 }); });
+        }
+      });
+      return out;
+    },
+
+    function nameAt(text, offset, path) {
+      /**
+       * What a name that at() gives no row is, as { kind, id }:
+       * 'local' a variable or parameter, with the class written for it in `id` or null;
+       * 'bound' a parameter FOAM fills with the property of that name;
+       * 'declared' a member being written, or a string;
+       * 'key' a key of some other object; 'other' anything else.
+       */
+      var nodes = this.nodesAt_(text, offset, path);
+      var node = nodes[nodes.length - 1], parent = nodes[nodes.length - 2];
+      if ( node.type === 'Literal' && typeof node.value === 'string' ) return { kind: 'declared' };
+      if ( node.type !== 'Identifier' || ! parent ) return { kind: 'other' };
+      if ( parent.type === 'MemberExpression' && parent.property === node && ! parent.computed ) return { kind: 'other' };
+      var model = this.modelAt_(nodes);
+      // A key of an entry of an enum's values: names a property of the enum.
+      if ( parent.type === 'Property' && parent.key === node ) return { kind: this.isValueKey_(nodes, model) ? 'declared' : 'key' };
+      if ( /Function/.test(parent.type) && parent.id === node )
+        return { kind: model && this.isMemberFunction_(nodes, nodes.length - 2, model) ? 'declared' : 'other' };
+      for ( var i = nodes.length - 2 ; i >= 0 ; i-- ) {
+        var fn = nodes[i];
+        if ( ! /Function|Program/.test(fn.type) ) continue;
+        var param = ( fn.params || [] ).some(function(p) { return p.type === 'Identifier' && p.name === node.name; });
+        if ( ! param && ! this.declared_(fn, node.name) ) continue;
+        var up = nodes[i - 1], call = up && up.type === 'CallExpression' && up.callee.property;
+        if ( param && up && ( up.type === 'Property' && up.key.name === 'expression' || call && this.SAME_THIS_CALLS.indexOf(call.name) !== -1 ) )
+          return { kind: 'bound' };
+        if ( param && up && up.type === 'Property' && this.FILLED_BY_NAME.indexOf(up.key.name) !== -1 ) return { kind: 'filled' };
+        var t = this.local_(node, nodes, new Set());
+        return { kind: 'local', id: t && ( t.inst || t.cls ) || null };
+      }
+      return { kind: 'other' };
+    },
+
+    function isValueKey_(path, model) {
+      var n = path.length, list = path[n - 5];
+      return !! model && n - 6 === model.depth && list.type === 'Property' && list.key.name === 'values' &&
+        path[n - 4].type === 'ArrayExpression';
+    },
+
+    function hasMember(id, name) {
+      /** Whether a file writes the member, or the loaded class has it (from a mixin, a proxy or a relationship). */
+      if ( this.world.member(id, name).state === 'yes' ) return true;
+      var axiom = this.index.classExists(id) && this.index.getClass(id).getAxiomByName(name);
+      // The axiom map is a plain object: `valueOf` and `constructor` find Object's own.
+      return !! axiom && axiom !== ( {} )[name];
     },
 
     function row_(node, symbol, role, why) {
@@ -56,9 +183,9 @@ foam.CLASS({
     },
 
     function memberRow_(node, id, name, role) {
-      // `x$` is the slot of the property x.
-      if ( name.length > 1 && name.endsWith('$') ) name = name.slice(0, -1);
+      // `x$` is the slot of the property x, unless a member is really named so.
       var m = this.world.member(id, name);
+      if ( m.state !== 'yes' && name.length > 1 && name.endsWith('$') ) m = this.world.member(id, name = name.slice(0, -1));
       if ( m.state !== 'yes' ) return this.row_(node, { id: id, member: name }, role,
         m.state === 'no' ? 'no such member' : 'class not loaded');
       if ( m.kind === 'requires' ) {
@@ -74,7 +201,7 @@ foam.CLASS({
       var whole  = dotted && this.world.classId(dotted);
       if ( whole ) return this.row_(node, { id: whole }, 'ref');
       var t = this.typeOf_(expr.object, path.slice(0, -2));
-      if ( t && t.cls && this.isOfInstances_(t.cls, node.name) ) return this.row_(node, { id: t.cls, member: node.name }, 'ref', 'no such member');
+      if ( t && t.cls && this.isOfInstances_(t.cls, node.name) ) return this.row_(node, { id: t.cls, member: node.name }, 'ref', 'only an instance has it');
       if ( t ) return this.memberRow_(node, t.inst || t.cls, node.name, 'ref');
       // What else starts with a package's name is a package or a LIB, which is no member.
       if ( dotted && this.index.isPackageRoot(dotted.slice(0, dotted.indexOf('.'))) ) return null;
@@ -91,12 +218,18 @@ foam.CLASS({
     },
 
     function binds_(pattern, name) {
-      /** Whether a parameter or the left side of a declaration declares `name`: `x`, `{ x }`, `[ x ]`, `x = 1`, `...x`. */
-      if ( ! pattern ) return false;
-      if ( pattern.type === 'Identifier' ) return pattern.name === name;
+      /** Whether a parameter or the left side of a declaration declares `name`. */
+      return this.namesIn_(pattern).indexOf(name) !== -1;
+    },
+
+    function namesIn_(pattern) {
+      /** The names that `x`, `{ x }`, `[ x ]`, `x = 1` or `...x` declares. */
+      if ( ! pattern ) return [];
+      if ( pattern.type === 'Identifier' ) return [ pattern.name ];
+      if ( pattern.type === 'MemberExpression' ) return [];
       var self = this;
       return ( pattern.properties || pattern.elements || [ pattern.type === 'Property' ? pattern.value : pattern.left || pattern.argument ] )
-        .some(function(p) { return self.binds_(p, name); });
+        .flatMap(function(p) { return self.namesIn_(p); });
     },
 
     function dotted_(expr, path) {
@@ -104,12 +237,24 @@ foam.CLASS({
       var parts = [];
       for ( ; expr.type === 'MemberExpression' && ! expr.computed ; expr = expr.object ) parts.unshift(expr.property.name);
       if ( expr.type !== 'Identifier' ) return null;
-      var name = expr.name, self = this;
-      var local = path.some(function(fn) {
+      var name = expr.name;
+      // A bare global of JavaScript is not the foam.lang class of the same name. Image is one only in a browser.
+      return this.isLocal_(name, path) || ! parts.length && this.isGlobal_(name) ? null : [ name ].concat(parts).join('.');
+    },
+
+    function isLocal_(name, path) {
+      /** Whether a function or catch around the position declares `name`. */
+      var self = this;
+      return path.some(function(fn) {
         return fn.type === 'CatchClause' ? self.binds_(fn.param, name) : /Function/.test(fn.type) &&
           ( fn.params.some(function(p) { return self.binds_(p, name); }) || !! self.declared_(fn, name) );
       });
-      return local ? null : [ name ].concat(parts).join('.');
+    },
+
+    function isGlobal_(name) {
+      // Image and its like are globals in a browser and not in node.
+      // FOAM puts a class with no package on globalThis too.
+      return this.world.classId(name) !== name && ( Object.hasOwn(globalThis, name) || this.BROWSER_GLOBALS.indexOf(name) !== -1 );
     },
 
     function string_(path, opt_at) {
@@ -159,7 +304,7 @@ foam.CLASS({
         var fn = path[i];
         if ( fn.type !== 'FunctionExpression' && fn.type !== 'FunctionDeclaration' ) continue;
         var up = path[i - 1];
-        if ( model && this.isMemberFunction_(path, i, model) ) return { inst: model.id };
+        if ( model && model.id && this.isMemberFunction_(path, i, model) ) return { inst: model.id };
         if ( up.type === 'CallExpression' && up.arguments.indexOf(fn) !== -1 ) {
           var c = up.callee, name = c.type === 'MemberExpression' && c.property.name;
           if ( this.SAME_THIS_CALLS.indexOf(name) !== -1 && c.object.type !== 'CallExpression' ) return this.typeOf_(c.object, path.slice(0, i - 1));
@@ -241,20 +386,36 @@ foam.CLASS({
 
     function declared_(fn, name) {
       /** { writes: [ value, null where it is taken out of a pattern ] } when `fn` itself declares `name`, else null. */
+      var names = this.scopes_.get(fn);
+      if ( ! names ) this.scopes_.set(fn, names = this.scan_(fn));
+      var found = names.get(name);
+      return found && found.declared ? found : null;
+    },
+
+    function scan_(fn) {
+      /** name → { declared, writes } for the names `fn` declares or assigns. */
       var tree = require('../lib/read/tree');
-      var declared = false, writes = [], stack = [ { node: fn.body || fn, inner: false } ];
+      var names = new Map(), stack = [ { node: fn.body || fn, inner: false } ];
+      var of = function(name) {
+        var n = names.get(name);
+        if ( ! n ) names.set(name, n = { declared: false, writes: [] });
+        return n;
+      };
       while ( stack.length ) {
         var item = stack.pop(), node = item.node, inner = item.inner;
-        if ( node.type === 'VariableDeclarator' && ! inner && this.binds_(node.id, name) ) {
-          declared = true;
-          if ( node.id.type !== 'Identifier' ) writes.push(null);
-          else if ( node.init ) writes.push(node.init);
-        }
-        if ( node.type === 'AssignmentExpression' && this.binds_(node.left, name) ) writes.push(node.left.type === 'Identifier' ? node.right : null);
+        if ( node.type === 'VariableDeclarator' && ! inner ) this.namesIn_(node.id).forEach(function(name) {
+          var n = of(name);
+          n.declared = true;
+          if ( node.id.type !== 'Identifier' ) n.writes.push(null);
+          else if ( node.init ) n.writes.push(node.init);
+        });
+        if ( node.type === 'AssignmentExpression' ) this.namesIn_(node.left).forEach(function(name) {
+          of(name).writes.push(node.left.type === 'Identifier' ? node.right : null);
+        });
         if ( /Function/.test(node.type) ) inner = true;
         tree.children(node).forEach(function(c) { stack.push({ node: c, inner: inner }); });
       }
-      return declared ? { writes: writes } : null;
+      return names;
     },
 
     function argType_(name, path) {

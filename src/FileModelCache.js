@@ -106,7 +106,8 @@ foam.CLASS({
 
     function buildRequiresMap(model) {
       /** Build { alias: fullClassId } from model.requires, handling 'as' aliases. */
-      var map = {};
+      // No prototype: a name from source may be `toString`.
+      var map = Object.create(null);
       var requires = model ? model.requires || [] : [];
       for ( var i = 0 ; i < requires.length ; i++ ) {
         var parsed = this.parseRequiresEntry(requires[i]);
@@ -158,16 +159,6 @@ foam.CLASS({
        */
       var map = this.resolveRequiresMap(uri, text, opt_line);
       return map[name] || null;
-    },
-
-    function resolveClassIdFromText(text) {
-      /**
-       * Mid-edit fallback: extract the file's class id (`package.name`) by
-       * regex when no model is available. Used by handlers that need to
-       * stay useful while the user types broken code. Routes through the
-       * analyzer so the single tactical surface lives in CursorAnalyzer.
-       */
-      return this.analyzer_.resolveClassId(text);
     },
 
     function resolveImports(uri, text, opt_line) {

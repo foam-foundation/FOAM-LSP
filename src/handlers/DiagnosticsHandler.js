@@ -110,7 +110,7 @@ foam.CLASS({
     {
       name: 'validTypes_',
       factory: function() {
-        var types = {};
+        var types = Object.create(null);
         var propTypes = this.index.getPropertyTypes();
         for ( var i = 0 ; i < propTypes.length ; i++ ) {
           types[propTypes[i].name] = true;
@@ -343,7 +343,7 @@ foam.CLASS({
 
     function collectPropNames_(model) {
       /** Property-name set for a model: registry props + own raw props. */
-      var propNames = {};
+      var propNames = Object.create(null);
       var classId = this.cache.getClassId(model);
       this.index.memberSources(classId, model).forEach(function(id) {
         this.index.getProperties(id).forEach(function(p) { propNames[p.name] = true; });
@@ -361,7 +361,7 @@ foam.CLASS({
       /** Action-name set for a model: registry actions + own raw actions.
        *  Mirrors collectPropNames_ — parent fallback covers mid-edit models
        *  not yet in the registry. */
-      var actionNames = {};
+      var actionNames = Object.create(null);
       var classId = this.cache.getClassId(model);
       this.index.memberSources(classId, model).forEach(function(id) {
         this.index.getActions(id).forEach(function(a) { actionNames[a.name] = true; });
@@ -797,7 +797,7 @@ foam.CLASS({
        * Only string-valued tokens are included — function/$-reference values
        * can't be resolved without the runtime.
        */
-      var map = {};
+      var map = Object.create(null);
       var normalize = function(v) {
         if ( ! v || typeof v !== 'string' ) return null;
         var s = v.trim().toLowerCase();
@@ -865,7 +865,7 @@ foam.CLASS({
       // Keep EVERY occurrence per name: an unused class is flagged at each
       // selector it appears in — ^foo, ^foo:hover, ^foo p — not just the
       // first (issue #5092: pseudo-selector occurrences escaped the warning).
-      var defs  = {};
+      var defs  = Object.create(null);
       var order = [];
       var src   = css.tree.raw;
       css.parser.walk(css.tree, function(n) {
@@ -1200,7 +1200,7 @@ foam.CLASS({
        * parameters — i.e., anything accessible on `this.`: own + inherited
        * properties, plus imports (which FOAM exposes on `this` too).
        */
-      var propNames = {};
+      var propNames = Object.create(null);
 
       // Registry properties (own + inherited)
       this.index.memberSources(classId, modelObj).forEach(function(id) {
