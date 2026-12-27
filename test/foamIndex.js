@@ -479,6 +479,9 @@ test(longWidth && longWidth.file === 'Element2.js',
   'so does a parent: Long.displayWidth is where Int gets it, not on another class of types.js'
   + ' (got ' + ( longWidth ? longWidth.file + ':' + longWidth.line : 'null' ) + ')');
 
+var summary = index.getSymbolPosition('foam.core.crunch.AgentCapabilityJunction', 'toSummary', 6);
+test(summary.uri.endsWith('UserCapabilityJunctionRefine.js'), 'a parent in the same file comes before the Java of a class above it (got ' + summary.uri.split('/').pop() + ':' + summary.line + ')');
+
 // FromCsvRefines.js declares `fromCSV` six times, once per refined class, and
 // the file's position map recorded only the first (line 14, the
 // foam.lang.Property refinement). Both assertions below would land on 14
