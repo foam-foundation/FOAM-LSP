@@ -9,12 +9,16 @@
 // the classes that declare the member. The templates tune the binder; the .java files are
 // held back: their numbers are printed only with --held, and only the templates' misses
 // are written to <out dir>/misses.json. The answers of <ref> are kept in <out dir>.
+//
+// Two limits of the numbers. The judge accepts any line of the owner's file that has the
+// word, so answering the clicked line itself passes where that file is the owner's. And the
+// recording has no locals, parameters or pattern variables: they are not measured.
 'use strict';
 const { execFile, execFileSync } = require('child_process');
 const fs   = require('fs');
 const os   = require('os');
 const path = require('path');
-const { boot, hash } = require('./definition');
+const { boot, hash, inputsKey } = require('./definition');
 
 const repo = path.join(__dirname, '..');
 const JDK  = /^(javax?|jakarta|jdk|sun|com\.sun|org)\./;
@@ -212,12 +216,14 @@ else (async function() {
   const ref = argv[3], outDir = path.resolve(argv[4]);
   const file = function(n) { return path.join(outDir, n); };
   fs.mkdirSync(outDir, { recursive: true });
+  const asked = 'positions-' + inputsKey(null, [ root, per ], [ templates, hand ]) + '.json';
+  const old   = 'old-' + inputsKey(ref, [ root, per ], [ templates, hand ]) + '.json';
   const log = fs.openSync(file('boot.log'), 'a');
   const answer = async function(checkout, name) {
     const parts = Array.from({ length: shards }, function(_, i) { return file(name + '.' + i); });
     await Promise.all(parts.map(function(part, i) {
       return new Promise(function(done, fail) {
-        const p = execFile(process.execPath, [ '--max-old-space-size=3000', __filename, '--answers', root, checkout, file('positions.json'), part, i, shards ],
+        const p = execFile(process.execPath, [ '--max-old-space-size=3000', __filename, '--answers', root, checkout, file(asked), part, i, shards ],
           { maxBuffer: 1 << 28 }, function(e) { if ( e ) fail(e); else done(); });
         p.stderr.on('data', function(d) { fs.writeSync(log, d); });
       });
@@ -228,14 +234,15 @@ else (async function() {
     fs.writeFileSync(file(name), JSON.stringify({ first: all[0].first, rows: rows }));
     parts.forEach(function(p) { fs.unlinkSync(p); });
   };
-  if ( ! fs.existsSync(file('positions.json')) ) await positions([ [ 'template', templates ], [ 'hand', hand ] ], per, file('positions.json'));
-  if ( ! fs.existsSync(file('old.json')) ) {
+  if ( ! fs.existsSync(file(asked)) ) await positions([ [ 'template', templates ], [ 'hand', hand ] ], per, file(asked));
+  console.log('positions: ' + file(asked));
+  if ( ! fs.existsSync(file(old)) ) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lsp-ref-'));
     execFileSync('tar', [ '-x', '-C', dir ], { input: execFileSync('git', [ '-C', repo, 'archive', ref ], { maxBuffer: 1 << 28 }) });
-    await answer(dir, 'old.json');
+    await answer(dir, old);
     fs.rmSync(dir, { recursive: true, force: true });
   }
   await answer(repo, 'new.json');
   const load = function(n) { return JSON.parse(fs.readFileSync(file(n))); };
-  score(load('positions.json'), load('old.json'), load('new.json'), declaredIn(fs.realpathSync(root)), outDir, held);
+  score(load(asked), load(old), load('new.json'), declaredIn(fs.realpathSync(root)), outDir, held);
 })();

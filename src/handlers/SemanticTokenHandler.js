@@ -67,6 +67,11 @@ foam.CLASS({
 
     function handle(text, opt_uri) {
       /** Returns encoded semantic tokens array for the file. */
+      var self = this;
+      return this.resolver.binder.world.request(function() { return self.tokens_(text, opt_uri); });
+    },
+
+    function tokens_(text, opt_uri) {
       var models = this.cache.getModels(opt_uri || '', text);
       var tokens = [];
 
@@ -110,7 +115,7 @@ foam.CLASS({
       var binder     = this.resolver.binder;
       var markLocked = this.featureOn_('semanticTokens.permissions');
       var lockedBit  = 1 << this.TOKEN_MODIFIERS.indexOf('permissioned');
-      var requires   = Object.assign.apply(Object, [ {} ].concat(models.map(this.cache.buildRequiresMap.bind(this.cache))));
+      var requires   = Object.assign.apply(Object, [ Object.create(null) ].concat(models.map(this.cache.buildRequiresMap.bind(this.cache))));
       var rows;
       try { rows = binder.occurrences(text, require('../uri').uriToPath(uri)); }
       catch ( e ) {

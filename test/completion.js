@@ -1220,4 +1220,37 @@ section('Member completion — the receiver decides');
   has("foam.CLASS({\n  package: 'mc', name: 'Child', extends: 'foam.core.auth.User',\n  methods: [\n    { name: 'run', javaCode: `this.^` }\n  ]\n});",
     'getEmail', 'Java: a class FOAM did not load has what it extends');
   has(java('get^', "  properties: [ 'title' ],\n"), 'getTitle', 'Java: a bare get lists the class\'s own');
+
+  // Only what Java can call.
+  var user = java('User u = null;\nu.^');
+  [ 'ABS', 'AND', 'initArgs', 'hasOwnProperty', 'axiomMap_', 'setTickets' ].forEach(function(n) {
+    lacks(user, n, 'Java: ' + n + ' is JavaScript only');
+  });
+  [ 'equals', 'hashCode', 'toString', 'getTickets', 'toSummary' ].forEach(function(n) { has(user, n, 'Java: every ' + n); });
+  lacks(java('foam.core.auth.LifecycleState s = null;\ns.^'), 'ORDINAL', 'Java: an enum has no PropertyInfo constant');
+  lacks(java('foam.core.logger.Logger l = null;\nl.^'), 'getClassInfo', 'Java: an interface has no FObject methods');
+  has(java('foam.lang.PropertyInfo p = null;\np.^'), 'getClassInfo', 'Java: an interface has those of a short name in javaExtends:');
+  has(java('foam.box.ProxyBox b = null;\nb.^'), 'getX', 'Java: a class made by code has what it extends');
+  has(java('foam.box.ProxyBox b = null;\nb.^'), 'toSummary', 'and the FObject methods');
+  if ( ! foam.maybeLookup('mc.ClientLogger') ) foam.CLASS({ package: 'mc', name: 'ClientLogger',
+    properties: [ { class: 'Stub', of: 'foam.core.logger.Logger', name: 'delegate' } ] });
+  has(java('mc.ClientLogger s = null;\ns.^'), 'warning', 'Java: the methods of a stub');
+  lacks(java('foam.mlang.predicate.Predicate p = null;\np.^'), 'toIndex', 'Java: a method for JavaScript only, on an interface');
+
+  // One of each kind of member, of a loaded class.
+  if ( ! foam.maybeLookup('mc.Kinds') ) foam.CLASS({ package: 'mc', name: 'Kinds',
+    constants: [ { name: 'TYPED', type: 'String', value: 'a' }, { name: 'JS_ONLY', value: 1, flags: [ 'js' ] } ],
+    properties: [ { class: 'String', name: 'both' }, { class: 'String', name: 'noJava', generateJava: false }, { class: 'String', name: 'jsFlag', flags: [ 'js' ] } ],
+    methods: [ function jsOnly() {}, { name: 'inJava', javaCode: 'return;' }, { name: 'left', abstract: true, code: function() {} } ],
+    actions: [ { name: 'press', code: function() {} } ] });
+  var kinds = names(java('mc.Kinds k = null;\nk.^'));
+  var shown = [ 'TYPED', 'JS_ONLY', 'getBoth', 'getNoJava', 'getJsFlag', 'jsOnly', 'inJava', 'left', 'press' ].filter(function(n) { return kinds.indexOf(n) !== -1; }).join();
+  test(shown === 'TYPED,getBoth,inJava,left', 'Java: only the members FOAM writes Java for (got ' + shown + ')');
+
+  // A global of JavaScript is no foam.lang class.
+  [ 'Object', 'Array', 'String', 'Date', 'Map', 'URL', 'Image' ].forEach(function(n) {
+    test(names(method(n + '.^')).length === 0, n + '. lists nothing');
+  });
+  if ( ! foam.maybeLookup('LspNoPackage') ) foam.CLASS({ name: 'LspNoPackage', properties: [ 'size' ] });
+  test(names(method('LspNoPackage.^')).length > 0, 'a class with no package is on globalThis and still a class');
 })();

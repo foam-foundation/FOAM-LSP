@@ -284,7 +284,7 @@ foam.CLASS({
             var nameEnd = j + 1;
             while ( j >= 0 && /[A-Za-z0-9_$]/.test(text[j]) ) j--;
             var name = text.substring(j + 1, nameEnd);
-            if ( name && scopeMap[name] ) return scopeMap[name];
+            if ( name && scopeMap.hasOwnProperty(name) ) return scopeMap[name];
           }
           // Array isn't one we know about — treat as top-level for now.
           return 'topKey';
@@ -314,7 +314,7 @@ foam.CLASS({
 
     function memberHover_(name, text, position) {
       var id = name.id, member = name.member;
-      if ( member.length > 1 && member.endsWith('$') ) member = member.slice(0, -1);
+      if ( member.length > 1 && member.endsWith('$') && ! this.index.getMethods(id).some(function(m) { return m.name === member; }) ) member = member.slice(0, -1);
       var markdown = function(value) { return { contents: { kind: 'markdown', value: value } }; };
       var line = text.split('\n')[position.line] || '';
       var word = this.analyzer.getSegmentAtPosition(text, position) || member;

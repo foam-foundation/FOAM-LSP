@@ -39,6 +39,14 @@ foam.CLASS({
   ],
 
   methods: [
+    function request(f) {
+      /** Runs `f` as one request: each file and member is looked up once. A nested call shares the memo. */
+      if ( this.memo ) return f();
+      this.memo = new Map();
+      try { return f(); }
+      finally { this.memo = null; }
+    },
+
     function file(path) {
       /** { models } of a file on disk, or of the open one, or null. Only what member() and place() read is kept. */
       if ( this.opened && this.opened.path === path ) return this.opened;
@@ -88,6 +96,7 @@ foam.CLASS({
       var name = str('name'), pkg = str('package');
       var id   = outer ? outer + '.' + name : ( pkg && type !== 'LIB' ? pkg + '.' + name : name );
       var m    = { id: refines ? '' : id, refines: refines, type: type, node: node, line: placeOf(at).line, members: new Map() };
+      if ( outer ) m.outer = outer;
       out.push(m);
 
       if ( str('extends') ) m.extends = str('extends');
@@ -99,6 +108,7 @@ foam.CLASS({
         }).filter(Boolean) : [];
       };
       m.mixins     = listed('mixins');
+      m.earlyMixins = decl.earlyMixins(keys.get('mixins') && keys.get('mixins').value);
       m.implements = listed('implements');
       m.javaImports = listed('javaImports');
       m.javaSupers  = [ str('javaExtends') ].filter(Boolean).concat(listed('javaExtends'), listed('javaImplements'));
@@ -108,20 +118,22 @@ foam.CLASS({
       var add = function(name, kind, at, extra) {
         if ( ! m.members.has(name) ) m.members.set(name, Object.assign({ name: name, kind: kind, at: at }, placeOf(at, name), extra));
       };
+      var world = this;
       this.MEMBER_LISTS.forEach(function(list) {
         var p = keys.get(list);
         if ( ! p ) return;
         if ( list === 'imports' || list === 'requires' ) {
-          decl.aliases(p.value, list === 'requires').forEach(function(e) { add(e.name, list, e.at, { target: e.target }); });
+          decl.aliases(p.value, list === 'requires').forEach(function(e) { add(e.name, list, e.at, e.type ? { target: e.target, typeName: e.type } : { target: e.target }); });
           return;
         }
         decl.elements(p.value, list !== 'methods', list === 'constants').forEach(function(e) {
-          add(list === 'messages' ? decl.constantize(e.name) : e.name, list, e.at);
+          add(list === 'messages' ? decl.constantize(e.name) : e.name, list, e.at, e.type && { typeName: e.type, args: world.readArgs(e.args) });
         });
       });
+      // ids: makes the property id, but [ 'id' ] keeps the one the class has.
+      if ( keys.get('ids') && listed('ids').join() !== 'id' ) add('id', 'properties', keys.get('ids').start);
 
       // What a member writes about its type, which Java needs for a class FOAM did not load.
-      var world = this;
       [ 'properties', 'methods', 'actions', 'listeners', 'constants' ].forEach(function(list) {
         var p = keys.get(list);
         if ( p ) decl.items(p.value).forEach(function(el) {
@@ -130,6 +142,7 @@ foam.CLASS({
           var member = m.members.get(decl.str(k.get('name').value));
           if ( ! member ) return;
           if ( k.get('args') ) member.args = world.readArgs(k.get('args').value);
+          if ( k.get('javaCode') || k.get('abstract') ) member.java = true;
           [ 'of', 'class', 'type', 'javaType' ].forEach(function(key) {
             var v = k.get(key) && decl.str(k.get(key).value);
             if ( v ) member[key === 'class' ? 'propClass' : key === 'type' ? 'typeName' : key] = v;
@@ -149,12 +162,12 @@ foam.CLASS({
     function readArgs(node) {
       /** [ { name, type } ] of a written args: value, a list of objects or one 'Type name, ...' string. */
       var decl = require('../lib/read/declarations'), out = [];
-      var written = decl.str(node);
-      if ( written ) written.split(',').forEach(function(a) {
+      var written = typeof node === 'string' ? node : decl.str(node);
+      if ( written !== undefined ) written.split(',').forEach(function(a) {
         var p = a.trim().split(/\s+/);
         if ( p.length > 1 ) out.push({ type: p.slice(0, -1).join(' '), name: p[p.length - 1] });
       });
-      else if ( node.type === 'ArrayExpression' ) node.elements.forEach(function(el) {
+      else if ( node && node.type === 'ArrayExpression' ) node.elements.forEach(function(el) {
         var k = el && el.type === 'ObjectExpression' && decl.keys(el);
         var name = k && k.get('name') && decl.str(k.get('name').value);
         var type = k && ( k.get('javaType') || k.get('type') );
@@ -199,7 +212,7 @@ foam.CLASS({
        * Where `id` takes its members from (lib/memberOrder.js), its rows as { file, model }.
        * `unread` is set when one of those classes is neither loaded nor in a file.
        */
-      var self = this, unread = false;
+      var self = this, unread = false, LISTS = { mix: 'mixins', early: 'earlyMixins', impl: 'implements' };
       var toId = function(n) {
         var p = n.path || n;
         return self.classId(p) || self.classId('foam.lang.' + p);
@@ -210,12 +223,13 @@ foam.CLASS({
         if ( ! rows.length && ! cls ) { unread = true; return null; }
         var own = rows.find(function(d) { return ! d.model.refines; });
         // A class made by code has no model in a file: the registry's lists stand in.
-        if ( ! rows.length ) rows = [ { model: { members: new Map(), mixins: cls.model_.mixins, implements: cls.model_.implements } } ];
+        if ( ! rows.length ) rows = [ { model: { members: new Map(), mixins: cls.model_.mixins, implements: cls.model_.implements,
+          earlyMixins: ( cls.model_.mixins || [] ).filter(function(x) { return x.priority > 100; }) } } ];
         return {
           rows: rows,
           isInterface: !! own && own.model.type === 'INTERFACE',
           listed: function(from, key) {
-            var names = from.flatMap(function(d) { return d.model[key === 'mix' ? 'mixins' : 'implements'] || []; });
+            var names = from.flatMap(function(d) { return d.model[LISTS[key]] || []; });
             return names.map(function(n) {
               var to = toId(n);
               if ( ! to ) unread = true;
@@ -303,11 +317,17 @@ foam.CLASS({
       var cls  = this.index.classExists(id) && this.index.getClass(id);
       var prop = cls && cls.getAxiomByName(name);
       var of;
+      // The value of such a property is a list, an id or a class, not an instance of its `of`.
+      var holdsOther = function(type) {
+        return !! type && [ foam.lang.FObjectArray, foam.lang.Reference, foam.lang.Class ].some(function(c) { return c === type || c.isSubClass(type); });
+      };
       if ( prop && foam.lang.Property.isInstance(prop) ) {
-        if ( foam.lang.FObjectArray.isInstance(prop) || foam.lang.Reference.isInstance(prop) || foam.lang.Class.isInstance(prop) ) return null;
+        if ( holdsOther(prop.cls_) ) return null;
         of = prop.of && ( typeof prop.of === 'string' ? prop.of : prop.of.id );
       } else if ( m.state === 'yes' ) {
         // A class FOAM did not load: what its file writes.
+        var type = m.propClass && ( this.classId(m.propClass) || this.classId('foam.lang.' + m.propClass) );
+        if ( type && holdsOther(this.index.getClass(type)) ) return null;
         of = m.of;
       }
       of = this.classId(of);

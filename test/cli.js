@@ -23,6 +23,11 @@ var commentSpans  = require('../lib/jsScan').commentSpans;
 var daemon        = require('../src/daemon');
 var mcp           = require('../editors/mcp/server');
 
+// Every project here is a test repository that is its own foam3: an exported FOAM3_ROOT would replace it,
+// here and in the processes started here.
+var foamWas = process.env.FOAM3_ROOT;
+delete process.env.FOAM3_ROOT;
+
 var CLI = path.join(__dirname, '..', 'bin', 'foam-lsp-cli.js');
 function tmp() { return fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'foam-lsp-cli-test-')); }
 function git(dir, args) { return cp.execFileSync('git', [ '-C', dir ].concat(args), { stdio: [ 'ignore', 'pipe', 'pipe' ] }).toString(); }
@@ -214,6 +219,19 @@ var broken = reader.extract('src/a/Broken.js', [ "foam.CLASS({ package: 'a', nam
 test(broken.x === 'syntax' && broken.m.map(function(r) { return r.id; }).join() === 'a.Before,a.B,a.After' && JSON.stringify(broken.m[1].m) === '[["ok",3],["half",4],["after",5]]',
   'a file that does not parse is flagged, and its models and members around the error are read: ' + JSON.stringify(broken));
 test(reader.extract('src/a/Open.js', "foam.CLASS({ name: 'B' ").m[0].id === 'B', 'a file that ends inside a model still has it');
+// Read line by line, the rest of a template that never closes is scanned once a line, and each
+// line after the first is a statement of its own, until the stack overflows.
+var rest = '\n' + '  x();\n'.repeat(50), open = require('../lib/read/tree').parse('var a = 1, t = `' + rest).tree.body;
+test(open.length === 1 && open[0].declarations[1].init.quasis[0].value.raw === rest, 'the rest of a template that never closes is one piece of text: ' + open.length);
+var regexp = reader.extract('src/a/Regexp.js', "foam.CLASS({ name: 'A', methods: [ function half() {\n  var r = /(template/;\n} ] });\nfoam.CLASS({ name: 'B' });");
+test(regexp.m.map(function(r) { return r.id; }).join() === 'A,B', 'an error in a regular expression that says "template" does not hide the models after it: ' + JSON.stringify(regexp.m));
+// acorn counts the lines from the start of the text in its raise, so the calls are the work.
+var counted = 0, proto = require('../lib/read/acorn/acorn').Parser.prototype, raisers = [ proto.raise, proto.raiseRecoverable ];
+proto.raise = proto.raiseRecoverable = function() { counted++; return raisers[0].apply(this, arguments); };
+var skipped = reader.extract('src/a/Skips.js', '# 1__0\n'.repeat(50) + "foam.CLASS({ name: 'S' });");
+proto.raise = raisers[0];
+proto.raiseRecoverable = raisers[1];
+test(counted === 1 && skipped.m.length === 1 && skipped.m[0].ln === 51, 'the errors skipped in a broken file count no lines, only the one of the strict parse does: ' + counted);
 test(reader.extract('src/a/pom.js', "foam.POM({ name: 'x' });").m === undefined, 'pom.js has no models');
 var named = function(text) { return reader.extract('src/a/x.js', text).t.sort().join(); };
 test(named('a.util.deep.go.call(x); a.util.MAX;') === 'a.util,a.util.MAX,a.util.deep,a.util.deep.go' && named("package: 'a'; f(a.util); f(e.x.y);") === 'a.util,e.x', 'a lower-case name before a member is a token, each prefix too; the whole name only from the root of a package: ' + named('a.util.deep.go.call(x); a.util.MAX;'));
@@ -294,7 +312,8 @@ var taking = (function() {
     "foam.CLASS({ package: 'a', name: 'ProxyKept', properties: [ 'delay' ] });",
     "foam.CLASS({ package: 'a', name: 'Kid', extends: 'a.Again' });",
     "foam.LIB({ name: 'a.D', methods: { log: function() {} } });",
-    "foam.CLASS({ package: 'a', refines: 'a.D', mixins: [ 'MixB' ] });"
+    "foam.CLASS({ package: 'a', refines: 'a.D', mixins: [ 'MixB' ] });",
+    "foam.CLASS({ package: 'a', name: 'Firm', mixins: [ { path: 'a.Mix', priority: 200 } ], methods: [ function mixed() {} ] });"
   ].join('\n'));
   write(root, 'src/a/One.js', "foam.CLASS({ package: 'a', name: 'Again', methods: [ function first() {} ] });\n");
   write(root, 'src/a/Two.js', "foam.CLASS({ package: 'a', name: 'Again', methods: [ function second() {}, function clone() {} ] });\n");
@@ -325,9 +344,10 @@ var took = WorktreeIndex.open(taking).then(function(idx) {
   test(why.references.length === 1 && why.references[0].line === 20, 'a constant with a digit before a capital is found by the name FOAM gives it: ' + JSON.stringify(why));
   test(idx.definition('a.Twice.go').map(function(d) { return d.line; }).join() === '18,19', 'a member one class declares twice has both places: ' + JSON.stringify(idx.definition('a.Twice.go')));
   test(at('a.Zed.mixed') === 'a.MixB.mixed:22' && at('a.Zed.KIND') === 'a.Face.KIND:21', 'the last mixin and the last interface win: ' + at('a.Zed.mixed') + ' ' + at('a.Zed.KIND'));
+  test(/^a\.Firm\.mixed:/.test(at('a.Firm.mixed')), 'the class\'s own member wins over a mixin with a priority over 100: ' + at('a.Firm.mixed'));
   test(at('a.Face.mixed') === 'a.Face.mixed:21', 'an interface\'s own method stays over its mixin\'s: ' + at('a.Face.mixed'));
   test(at('a.Zed.none') === 'none' && at('a.Ring.none') === 'none', 'a mixin no file declares, and two classes that extend each other, end the search');
-  test(idx.hierarchy('a.Face').subtypes.join() === 'a.Zed' && idx.hierarchy('a.Mix').mixedInto.join() === 'a.Face,a.R,a.Zed', 'each class that implements it or mixes it in, once: ' + JSON.stringify([ idx.hierarchy('a.Face').subtypes, idx.hierarchy('a.Mix').mixedInto ]));
+  test(idx.hierarchy('a.Face').subtypes.join() === 'a.Zed' && idx.hierarchy('a.Mix').mixedInto.join() === 'a.Face,a.Firm,a.R,a.Zed', 'each class that implements it or mixes it in, once: ' + JSON.stringify([ idx.hierarchy('a.Face').subtypes, idx.hierarchy('a.Mix').mixedInto ]));
   test(at('a.D.log') === 'a.D.log:30', 'a LIB\'s own function stays over an inherited method: ' + at('a.D.log'));
   test(idx.hierarchy('a.MixB').mixedInto.join() === 'a.D,a.Zed', 'a short name in a refinement with no name is of its own package: ' + idx.hierarchy('a.MixB').mixedInto);
   var delay = idx.memberReferences('a.ProxyKept.delay'), due = idx.memberReferences('a.Early.due');
@@ -480,7 +500,7 @@ var done = manifestLib.manifest(roots).then(function(files) {
       var fake = []; for ( var j = 0 ; j < 320 ; j++ ) fake.push({ path: 'src/x' + j + '.js', abs: stub, sha: 'x' + j });
       return Promise.race([
         factStore.factsFor(fake, path.join(tmp(), 'facts-x-y.jsonl')).then(function() { return 'resolved'; }, function(e) { return e.message; }),
-        new Promise(function(r) { timer = setTimeout(function() { r('never settled'); }, 30000); })
+        new Promise(function(r) { timer = setTimeout(function() { r('never settled'); }, h.WAIT_MS); })
       ]).then(function(how) {
         clearTimeout(timer);
         factStore.workerFile = was;
@@ -865,5 +885,7 @@ var done = manifestLib.manifest(roots).then(function(files) {
   if ( cacheWas === undefined ) delete process.env.FOAM_LSP_CACHE_DIR; else process.env.FOAM_LSP_CACHE_DIR = cacheWas;
 });
 
-module.exports = { done: Promise.all([ done, Promise.all([ took, mixed ]).catch(function(e) { test(false, 'cli tests threw - ' + ( e && e.stack ? e.stack : e )); }) ]) };
+module.exports = { done: Promise.all([ done, Promise.all([ took, mixed ]).catch(function(e) { test(false, 'cli tests threw - ' + ( e && e.stack ? e.stack : e )); }) ]).finally(function() {
+  if ( foamWas !== undefined ) process.env.FOAM3_ROOT = foamWas;
+}) };
 

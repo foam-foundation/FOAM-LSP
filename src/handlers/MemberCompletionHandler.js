@@ -284,7 +284,7 @@ foam.CLASS({
       if ( ! partial || ! /^[A-Z]/.test(partial) ) return [];
       var ownJavaOnly = this.isJavaOnly_(model && model.flags);
 
-      var taken = {};
+      var taken = Object.create(null);
       for ( var alias in requiresMap ) {
         taken[alias] = true;
         taken[requiresMap[alias]] = true;
@@ -373,7 +373,7 @@ foam.CLASS({
           add(typeof i === 'string' ? i : i && i.path);
         });
       }
-      var inner = {};
+      var inner = Object.create(null);
       ( model && model.classes || [] ).forEach(function(c) { if ( c && c.name ) inner[c.name] = true; });
       return function(short) {
         if ( inner[short] ) return true;

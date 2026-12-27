@@ -10,7 +10,8 @@
 // Each connection gets its own server (open documents, config) over the one
 // booted index. The daemon exits after FOAM_LSP_DAEMON_IDLE_MS (default 30
 // min) with no client, when git HEAD changes (FOAM_LSP_EXIT_ON_HEAD_CHANGE),
-// and when a client connects after an edit the registry cannot follow.
+// when a client connects after an edit the registry cannot follow, and when its
+// main thread stops answering (endIfStuck).
 
 var net  = require('net');
 var fs   = require('fs');
@@ -41,6 +42,23 @@ function privateDir(sockPath) {
     throw new Error('FOAM-LSP: ' + dir + ' is not a private folder of this user; remove it, or set FOAM_LSP_NO_DAEMON=1');
   }
   return dir;
+}
+
+// Ends this process once its main thread has not run for `ms`. A client gives up
+// after 5 minutes (editors/mcp/server.js) and starts another daemon, so by 10 no
+// session is still served by this one, and only another thread can end it. It
+// counts its own ticks, not the clock: a machine that slept is not stuck.
+function endIfStuck(ms) {
+  var Worker = require('worker_threads').Worker;
+  var ticks = new Int32Array(new SharedArrayBuffer(4)), every = ms / 10;
+  new Worker(
+    "var d = require('worker_threads').workerData;" +
+    "setInterval(function() {" +
+    "  if ( Atomics.add(d.ticks, 0, 1) < 10 ) return;" +
+    "  try { require('fs').writeSync(2, '[LSP] daemon stuck - ending\\n'); }" +
+    "  finally { process.kill(process.pid, 'SIGKILL'); }" +   // also when the disk is full
+    "}, d.every);", { eval: true, workerData: { ticks: ticks, every: every } }).unref();
+  setInterval(function() { Atomics.store(ticks, 0, 0); }, every).unref();
 }
 
 function listen(sockPath) {
@@ -80,11 +98,15 @@ function listen(sockPath) {
     try {
       var changes = index.fileChanges_;
       index.buildFileIndex();
-      if ( index.fileChanges_ !== changes ) index.invalidateSymbolIndex_();
+      var changed = index.fileChanges_ !== changes;
+      if ( changed ) index.invalidateSymbolIndex_();
       var stale = index.registryStaleReason();
       if ( stale ) { sock.destroy(); return exit(0, stale); }
-      index.reregisterChanged();
-      index.refreshJournals();
+      if ( index.reregisterChanged() ) changed = true;
+      if ( index.refreshJournals() ) changed = true;
+      // A server reads journals and the registry when it is built: the spare
+      // built before these edits would answer from before them.
+      if ( changed ) { spare.server.stop(); spare = makeSpare(); }
     }
     catch ( e ) { require('./logError').logLspError('daemon refresh', e); }
     clients++;
@@ -123,6 +145,8 @@ function listen(sockPath) {
     if ( ! clients && Date.now() - lastClosed > idleMs ) exit(0, 'idle');
   }, Math.min(60000, idleMs));
   reaper.ref();
+  // A client told to wait longer (FOAM_LSP_REQUEST_TIMEOUT_MS) is not cut off either.
+  endIfStuck(Math.max(10 * 60 * 1000, 2 * ( Number(process.env.FOAM_LSP_REQUEST_TIMEOUT_MS) || 0 )));
 }
 
-module.exports = { listen: listen, socketPath: socketPath, privateDir: privateDir };
+module.exports = { listen: listen, socketPath: socketPath, privateDir: privateDir, endIfStuck: endIfStuck };
