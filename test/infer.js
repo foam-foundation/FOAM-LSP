@@ -162,12 +162,13 @@ section('infer — FOAM callbacks and views');
 
 r = run({ 'b.js': B, 'a.js': `foam.CLASS({ package: 't', name: 'P', extends: 'foam.lang.Property', properties: [
     { name: 'held', value: function() { this.normalize(); } },
-    { name: 'adapt', value: function() { this.label; } },
+    { name: 'adapt', value: function(o, n, prop) { this.label; prop.held; } },
     { name: 'tableCellFormatter', value: function() { this.start(); } } ],
   methods: [ function normalize() {} ] });
 foam.CLASS({ package: 't', name: 'Q', properties: [ { name: 'adapt', value: function() { this.mine; } }, 'mine' ] });` });
 is(r, 'a.js', 'this.normalize', 't.P', 'a function held as a value is called on what holds it');
 test(( r.at('a.js', 'this.label') || [ 0 ] )[0] === 0, 'an adapt that a Property class holds as a value is not called on the property');
+is(r, 'a.js', 'prop.held', 't.P', 'and gets the property as its last argument');
 is(r, 'a.js', 'this.start', 'foam.u2.Element', 'and a cell formatter so held runs on an element');
 is(r, 'a.js', 'this.mine', 't.Q', 'the same name in a class that is no Property is a plain function');
 
@@ -458,6 +459,7 @@ rules([
   [ 'getAxiomByName()', view("this.cls_.getAxiomByName('x').label;"), 'foam.lang.Property', '.label' ],
   [ 'getAxiomsByClass()', view('this.cls_.getAxiomsByClass(this.B)[0].both;'), 't.B' ],
   [ 'also of a class nothing is known of', 'q.getAxiomsByClass(this.B)[0].both;', 't.B' ],
+  [ 'and of a class known as some object', view('this.h.getAxiomsByClass(this.B)[0].both;'), 't.B' ],
   [ 'getAxioms()', view('this.cls_.getAxioms()[0].code;'), 'foam.lang.Method', '.code' ],
   [ 'clone()', 'this.B.create().clone().both;', 't.B' ],
   [ 'copyFrom()', view('var h = this.H.create(); h.copyFrom({ y: this.B.create() }).y.both;'), 't.B' ],
@@ -830,6 +832,10 @@ async function childCases() {
     write(root, 'src/more.js', `// a comment\n` + fs.readFileSync(path.join(root, 'src/more.js'), 'utf8'));
     await second.changed(path.join(root, 'src/more.js'));
     test(second.runs() === runs, 'a comment in a file git has no text of changes nothing either');
+    write(root, 'tools/setup.js', `foam.CLASS({ package: 't', name: 'S', requires: [ 't.B', 't.H' ], methods: [ function f() { ${CALL} } ] });`);
+    await second.changed(path.join(root, 'tools/setup.js'));
+    await second.idle();
+    test(second.runs() === runs, 'a save outside src/, which no run reads, starts none');
     fs.rmSync(path.join(root, 'src/more.js'));
     await second.changed(path.join(root, 'src/more.js'));
     await second.idle();
