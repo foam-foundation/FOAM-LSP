@@ -317,7 +317,7 @@ foam.CLASS({
 
       for ( var i = 0 ; i < found.length ; i++ ) {
         var object = found[i].object;
-        var holder = read.models.filter(function(m) { return m.node_.start <= object.start && object.end <= m.node_.end; })[0];
+        var holder = this.cache.innermostModel(read.models, object.start, object.end);
         var classId = this.cache.buildRequiresMap(holder)[found[i].classText] || found[i].classText;
         if ( ! this.index.classExists(classId) ) continue;
         for ( var e = 0 ; e < object.properties.length ; e++ ) {

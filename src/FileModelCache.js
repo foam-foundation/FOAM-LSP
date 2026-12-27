@@ -12,6 +12,15 @@ foam.CLASS({
     syntax tree (lib/read/models.js): no code of the file runs, and a half-typed file
     still has its models.`,
 
+  requires: [ 'foam.parse.lsp.CursorAnalyzer' ],
+
+  properties: [
+    {
+      name: 'analyzer_',
+      factory: function() { return this.CursorAnalyzer.create(); }
+    }
+  ],
+
   methods: [
     function getModels(uri, text) {
       /** The models of a file, in the order of the text; shared, not to be changed. */
@@ -32,6 +41,25 @@ foam.CLASS({
       return best;
     },
 
+    function modelsWithin(model) {
+      /** The model and the inner classes written in it, each before its own inner classes. */
+      var out = [ model ];
+      for ( var i = 0 ; i < out.length ; i++ ) {
+        var inner = Array.isArray(out[i].classes) ? out[i].classes : [];
+        for ( var j = 0 ; j < inner.length ; j++ ) if ( inner[j] && inner[j].node_ ) out.push(inner[j]);
+      }
+      return out;
+    },
+
+    function innermostModel(models, start, end) {
+      /** Of these models and their inner classes, the deepest whose object holds start..end. */
+      var hit = null, self = this;
+      models.forEach(function(m) {
+        self.modelsWithin(m).forEach(function(c) { if ( c.node_ && c.node_.start <= start && end <= c.node_.end ) hit = c; });
+      });
+      return hit;
+    },
+
     function parseRequiresEntry(entry) {
       /**
        * Parse a requires entry into { classId, alias }.
@@ -44,7 +72,7 @@ foam.CLASS({
       if ( ! raw ) return null;
       var parts = raw.split(/\s+as\s+/);
       var classId = parts[0].trim();
-      var alias = parts.length > 1 ? parts[1].trim() : classId.split('.').pop();
+      var alias = parts.length > 1 ? parts[1].trim() : typeof entry.name === 'string' && entry.name || classId.split('.').pop();
       return { classId: classId, alias: alias };
     },
 
@@ -82,14 +110,17 @@ foam.CLASS({
       return this.getClassId(this.getModelAt(uri || '', text, line));
     },
 
-    function resolveRequiresMap(uri, text, opt_line) {
-      /** { alias: classId } of the model at `opt_line`. */
-      return this.buildRequiresMap(this.getModelAt(uri || '', text, opt_line || 0));
+    function resolveRequiresMap(uri, text, opt_position) {
+      /** { alias: classId } of the class at the position: an inner class has a requires: of its own. */
+      var position = opt_position || { line: 0, character: 0 };
+      var models = this.getModels(uri || '', text), offset = this.analyzer_.positionToOffset(text, position);
+      var hit = this.innermostModel(models, offset, offset);
+      return this.buildRequiresMap(hit && models.indexOf(hit) === -1 ? hit : this.getModelAt(uri || '', text, position.line));
     },
 
-    function resolveShortName(uri, text, name, opt_line) {
+    function resolveShortName(uri, text, name, opt_position) {
       /** The full id of a short class name such as `DetailView`, or null. */
-      return this.resolveRequiresMap(uri, text, opt_line)[name] || null;
+      return this.resolveRequiresMap(uri, text, opt_position)[name] || null;
     },
 
     function resolveImports(uri, text, opt_line) {

@@ -129,9 +129,14 @@ section('runner - a split run');
     var said = path.join(dir, 'said'), fd = fs.openSync(said, 'w');
     cp.spawnSync(process.execPath, [ path.join(__dirname, 'run.js'), '--jobs=2' ], { env: env, stdio: [ 'ignore', 'ignore', fd ], timeout: 8000 });
     fs.closeSync(fd);
-    var alive = fs.readFileSync(seen, 'utf8').split(',').filter(Boolean).map(Number).filter(function(pid) {
-      try { process.kill(pid, 0); return true; } catch ( e ) { return false; }
-    });
+    var living = function() {
+      return fs.readFileSync(seen, 'utf8').split(',').filter(Boolean).map(Number).filter(function(pid) {
+        try { process.kill(pid, 0); return true; } catch ( e ) { return false; }
+      });
+    };
+    // A killed process has its pid until the system clears it away, on Linux a moment after its parent ended.
+    for ( var alive = living(), until = Date.now() + 5000 ; alive.length && Date.now() < until ; alive = living() )
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
     test(fs.readFileSync(seen, 'utf8') !== '' && ! alive.length, 'a stopped run leaves none of its processes (' + alive.length + ')');
     alive.forEach(function(pid) { process.kill(pid, 'SIGKILL'); });
     test(/\(stopped\)\n[^#]*got this far/.test(fs.readFileSync(said, 'utf8')), 'a stopped run shows what its processes wrote');

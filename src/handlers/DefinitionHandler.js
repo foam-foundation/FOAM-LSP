@@ -164,7 +164,7 @@ foam.CLASS({
         }
 
         // Try as short name from requires (via the captured model — no regex).
-        var resolved = this.cache.resolveShortName(uri, text, segment, position.line);
+        var resolved = this.cache.resolveShortName(uri, text, segment, position);
         if ( resolved ) {
           filePath = this.index.getFilePath(resolved);
           if ( filePath ) return this.buildLocation(filePath, resolved);

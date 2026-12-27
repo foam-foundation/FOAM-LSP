@@ -482,6 +482,12 @@ test(longWidth && longWidth.file === 'Element2.js',
 var summary = index.getSymbolPosition('foam.core.crunch.AgentCapabilityJunction', 'toSummary', 6);
 test(summary.uri.endsWith('UserCapabilityJunctionRefine.js'), 'a parent in the same file comes before the Java of a class above it (got ' + summary.uri.split('/').pop() + ':' + summary.line + ')');
 
+var nodeText = index.getSymbolPosition('foam.dao.index.CITreeIndexNode', 'toString', 6);
+test(nodeText.uri.endsWith('TreeIndex.js'), 'and so it does when a third class of the file declares the name first (got ' + nodeText.uri.split('/').pop() + ':' + nodeText.line + ')');
+
+var compareTo = index.getSymbolPosition('foam.lang.Int', 'compareTo', 6);
+test(compareTo.uri.endsWith('Property.js'), 'a method that a parent model writes is there, not in the Java of a class above it (got ' + compareTo.uri.split('/').pop() + ':' + compareTo.line + ')');
+
 // FromCsvRefines.js declares `fromCSV` six times, once per refined class, and
 // the file's position map recorded only the first (line 14, the
 // foam.lang.Property refinement). Both assertions below would land on 14

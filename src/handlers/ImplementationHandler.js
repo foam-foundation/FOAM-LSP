@@ -61,7 +61,7 @@ foam.CLASS({
       // A bare word is a short name: some demo file declares a class of it with no package.
       if ( word.indexOf('.') !== -1 && ( this.index.classExists(word) || this.index.declaredClass(word) ) ) return word;
       if ( this.cache ) {
-        var resolved = this.cache.resolveShortName(opt_uri, text, word.split('.').pop(), position.line);
+        var resolved = this.cache.resolveShortName(opt_uri, text, word.split('.').pop(), position);
         if ( resolved ) return resolved;
         var selfId = this.cache.getClassIdAt(opt_uri || '', text, position.line);
         if ( selfId && selfId.split('.').pop() === word ) return selfId;

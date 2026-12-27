@@ -40,7 +40,7 @@ foam.CLASS({
         var segment = this.analyzer.getSegmentAtPosition(text, position);
         if ( ! segment ) return null;
         var direct = this.index.classExists(segment) ? segment :
-          this.cache && this.cache.resolveShortName(opt_uri, text, segment, position.line);
+          this.cache && this.cache.resolveShortName(opt_uri, text, segment, position);
         var directLoc = direct && this.index.classExists(direct) && this.location_(direct);
         if ( directLoc ) return directLoc;
       }

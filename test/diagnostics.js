@@ -33,6 +33,11 @@ var i18nHandler = foam.parse.lsp.handlers.I18nHandler.create({ index: index });
 // Valid file — no errors
 var validText = "foam.CLASS({\n  package: 'test',\n  name: 'Valid',\n  extends: 'foam.lang.FObject'\n})";
 var diags = diagHandler.handle(validText);
+
+var innerValue = diagHandler.handle("foam.CLASS({\n  package: 'test.diag',\n  name: 'InnerRequires',\n  classes: [ { name: 'Inner', requires: [ 'foam.u2.tag.Button as Btn' ],\n" +
+  "    methods: [ function f() { this.Btn.create({ buttonStyle: 'NOPE' }); } ] } ]\n});", 'file:///nowhere/InnerRequires.js');
+test(innerValue.some(function(d) { return d.message.indexOf("'NOPE' is not a valid") === 0; }),
+  'diagnostics: an inner class\'s own requires: says what is created');
 var errors = diags.filter(function(d) { return d.severity <= 2; });
 test(errors.length === 0, 'Valid file has no errors/warnings');
 

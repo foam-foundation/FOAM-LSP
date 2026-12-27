@@ -44,12 +44,12 @@ test(cache.getClassIdAt('test:///x', classText, 0) === 'foam.parse.Suggestion',
 
 // requires resolution via cache.resolveRequiresMap (was analyzer.parseRequires regex)
 var reqText = 'foam.CLASS({ package: ' + Q + 'x' + Q + ', name: ' + Q + 'Y' + Q + ', requires: [' + Q + 'foam.u2.DetailView' + Q + ', ' + Q + 'foam.u2.Element as El' + Q + '] })';
-var reqMap = cache.resolveRequiresMap('test:///req', reqText, 0);
+var reqMap = cache.resolveRequiresMap('test:///req', reqText);
 test(reqMap['DetailView'] === 'foam.u2.DetailView', 'cache.resolveRequiresMap: DetailView');
 test(reqMap['El'] === 'foam.u2.Element', 'cache.resolveRequiresMap: alias El');
-test(cache.resolveShortName('test:///req', reqText, 'DetailView', 0) === 'foam.u2.DetailView',
+test(cache.resolveShortName('test:///req', reqText, 'DetailView') === 'foam.u2.DetailView',
   'cache.resolveShortName: DetailView → foam.u2.DetailView');
-test(cache.resolveShortName('test:///req', reqText, 'Nonexistent', 0) === null,
+test(cache.resolveShortName('test:///req', reqText, 'Nonexistent') === null,
   'cache.resolveShortName: unknown short name returns null');
 
 // getMethodSignature
