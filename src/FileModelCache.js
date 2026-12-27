@@ -122,7 +122,7 @@ foam.CLASS({
       if ( ! raw ) return null;
       var parts = raw.split(/\s+as\s+/);
       var classId = parts[0].trim();
-      var alias = parts.length > 1 ? parts[1].trim() : classId.split('.').pop();
+      var alias = parts.length > 1 ? parts[1].trim() : typeof entry.name === 'string' && entry.name || classId.split('.').pop();
       return { classId: classId, alias: alias };
     },
 

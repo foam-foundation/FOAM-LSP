@@ -184,6 +184,7 @@ module.exports.done = (async function() {
     try {
       fsR.writeFileSync(pathR.join(noGit, 'a.js'), 'x.walrus();\n');
       fsR.mkdirSync(pathR.join(noGit, 'locked'), 0);
+      fsR.symlinkSync('loop.js', pathR.join(noGit, 'loop.js'));
       var many = foam.parse.lsp.References.create({ index: index });
       many.roots = [ noGit ];
       many.listed_ = function() { return Array.from({ length: 4000 }, function(_, i) { return pathR.join(noGit, 'a_file_with_a_long_name_that_a_pom_lists_' + i + '.js'); }); };
@@ -418,8 +419,8 @@ module.exports.done = (async function() {
       said = [];
       test(( await find() ) === '' && ! said.length, 'candidates: a named file that is gone is left out, and no repository says nothing');
       answer = function(args, done) { if ( args[2] === 'grep' ) { done(null, 'size.js/in.js\0'); return true; } };
-      var refused = await find().then(function() { return ''; }, function(e) { return e.code; });
-      test(refused === 'ENOTDIR', 'candidates: only a gone file is left out quietly (got ' + refused + ')');
+      said = [];
+      test(( await find() ) === '' && /cannot read .*in\.js.*ENOTDIR/.test(said.join()), 'candidates: only a gone file is left out quietly (got ' + said.join() + ')');
       answer = null;
 
       // Words read ahead: the first search opens no file.

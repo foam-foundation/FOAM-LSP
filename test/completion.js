@@ -1359,6 +1359,8 @@ section('Completion — the place in the model');
     "    methods: [ function f() { this.Btn.create({ buttonStyle: '^' }); } ] } ]\n});";
   var created = ask(mh, head + innerBtn).map(function(i) { return i.label; });
   test(created.indexOf('PRIMARY') !== -1, 'an inner class\'s own requires: says what is created (got ' + created.length + ')');
+  var zed = ask(mh, inner("requires: [ { path: 'foam.u2.tag.Button', name: 'Zed' } ], methods: [ function f() { this.^ } ]")).map(function(i) { return i.label; });
+  test(zed.indexOf('Zed') !== -1 && zed.indexOf('Button') === -1, 'a requires: written with path and name is offered by that name (got ' + zed.length + ')');
 
   // A written class answers in a function.
   has(head + "  methods: [ function f() { this.tag({ class: 'foam.u2.ActionView', buttonStyle: '^' }); } ]\n});", 'PRIMARY', 'a view spec in a method has enum values');

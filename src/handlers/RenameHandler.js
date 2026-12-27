@@ -212,7 +212,8 @@ foam.CLASS({
           if ( ! own[oldShort] || ! this.requiresAs_(c, oldId, oldShort, read) ) continue;
           if ( own[newShort] ) return false;
           inJs.lastIndex = 0;
-          edits(c.node_.start, content.substring(c.node_.start, c.node_.end), inJs, newShort);
+          edits(c.node_.start, content.substring(c.node_.start, c.node_.end), inJs, newShort,
+            inner.filter(d => c.node_.start < d.node_.start && d.node_.end <= c.node_.end));
         }
         inJs.lastIndex = 0;
         var uses  = inJs.test(code);
