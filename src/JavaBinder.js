@@ -1099,7 +1099,7 @@ foam.CLASS({
 
     function classRow_(ctx, i, id) {
       var place = this.classPlace_(id);
-      return this.row_(ctx, i, { id: id }, place, place ? undefined : 'class not found');
+      return this.row_(ctx, i, { id: id }, place, place ? undefined : 'no written place');
     },
 
     function typeRow_(ctx, i, type) {
