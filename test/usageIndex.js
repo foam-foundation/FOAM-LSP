@@ -54,7 +54,7 @@ refsFile('test/refs/Made.js', model('Made', "  javaImports: [ 'test.refs.Maker' 
 
 fsR.mkdirSync(pathR.join(refsDir, 'shut'));
 refsFile('shut/Shut.js', model('Shut', "  properties: [ 'a' ]"));
-refsFile('Opens.js', model('Opens', "  requires: [ 'test.refs.Shut' ],\n  methods: [ { name: 'stay', type: 'Void', javaCode: `` } ]"));
+refsFile('Opens.js', model('Opens', "  requires: [ 'test.refs.Shut' ],\n  methods: [ { name: 'stay', type: 'Void', javaCode: `Shut s = null;` } ]"));
 
 var refsPom = refsFile('pom.js', "foam.POM({\n  name: 'refs',\n  files: [ " +
   [ 'Base', 'Sub', 'Over', 'Unrelated', 'User', 'Server', 'Short', 'Number', 'Elsewhere', 'Imports', 'Exports', 'Lone', 'Gen', 'Axiom', 'Outer', 'Forms', 'Whole', 'Nest', 'LangType', 'test/refs/Made', 'shut/Shut', 'Opens', 'test/refs/Helped' ].map(function(n) { return "{ name: '" + n + "', flags: 'js|java' }"; }).join(', ') + " ],\n  javaFiles: [ { name: 'test/refs/Maker' } ]\n});\n");
@@ -161,8 +161,9 @@ module.exports.done = (async function() {
       var shutGot = [ await shutUses(shutFile, 0o600, opens), await shutUses(shutDir, 0o700, opens), await shutUses(shutDir, 0o700, shutFile),
         await shutUses(shutFile, 0o600, opens, function(refs) { refs.binder.place({ id: 'test.refs.Shut' }); }) ];
     } finally { console.error = loggedD; }
-    test(shutGot.every(function(g) { return g.join() === lineOf('Opens.js', 'test.refs.Shut'); }),
-      'references: a class whose file or folder may not be read still has its uses (got ' + shutGot.map(String).join(' / ') + ')');
+    var shutWant = [ lineOf('Opens.js', 'test.refs.Shut'), lineOf('Opens.js', 'Shut s = null') ].join();
+    test(shutGot.every(function(g) { return g.join() === shutWant; }),
+      'references: a class whose file or folder may not be read still has its uses, those in Java too (got ' + shutGot.map(String).join(' / ') + ')');
 
     // Java that names a class whose .java file may not be read.
     var helper = pathR.join(refsDir, 'test/refs/Helper.java'), stays, helped = [];
