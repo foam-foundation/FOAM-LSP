@@ -919,13 +919,13 @@ async function childCases() {
     await third.changed(path.join(root, 'src/caller.js'));
     await third.idle();
     is_(ask(third, root), 'a guess: t.B', 'a save during a run is followed by one more');
-    var ran = third.runs();
     write(root, 'src/caller.js', caller(CALL));
     third.join();
     await new Promise(setImmediate);
     await new Promise(setImmediate);
     await third.idle();
-    test(third.runs() > ran, 'a client that lists its files is not idle');
+    // Not its count of runs: `c` and `second` are on these files too, and one of them may have run first.
+    is_(ask(third, root), 't.B', 'a client that lists its files is not idle');
 
     section('infer — two sessions at once');
     root = project_();
