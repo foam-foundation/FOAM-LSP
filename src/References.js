@@ -143,7 +143,8 @@ foam.CLASS({
       var doubt = row.sure || row.why === 'no written place' ? null : this.UNSURE.indexOf(row.why) !== -1 ? row.why : false;
       if ( target.member === undefined ) {
         if ( s.member !== undefined ) return false;
-        if ( s.id === target.id ) return doubt === null || doubt;
+        // Java that names a class whose file may not be read: the class is known, with no place to open.
+        if ( s.id === target.id ) return doubt === null || row.why === 'class not found' || doubt;
         return row.why === 'unknown name' && s.id === target.short ? 'class not found' : false;
       }
       if ( s.member === undefined ) return false;
