@@ -28,10 +28,14 @@ var test = function(ok, message) { fs.writeSync(3, JSON.stringify([ !! ok, messa
   test(boot.every(function(n) { return index.isBootClass_('foam.lang.' + n); }) && ! index.isBootClass_('foam.lang.String') && ! index.isBootClass_('foam.u2.View'),
     'the classes foam.boot makes are told from the others: ' + boot.filter(function(n) { return ! index.isBootClass_('foam.lang.' + n); }));
   var was = boot.map(function(n) { return foam.lang[n]; });
+  var told = [], logged = console.error;
+  console.error = function(text) { told.push(String(text)); };
   boot.forEach(function(n) {
     var p = path.join(h.roots.foam3, 'src/foam/lang', n + '.js');
     if ( fs.existsSync(p) ) index.reregisterModels(index.runModels_(fs.readFileSync(p, 'utf8')), p);
   });
+  console.error = logged;
+  test(told.some(function(t) { return /foam\.lang\.Property: .* after a restart/.test(t); }), 'a save of one says that it needs a restart (got ' + told.length + ' lines)');
   test(boot.every(function(n, i) { return foam.lookup('foam.lang.' + n) === was[i] && foam.lang[n] === was[i]; }), 'a save of their files leaves them as they are');
   save('AfterBoot', model('AfterBoot', "properties: [ { class: 'String', name: 'x', value: 'v' } ], methods: [ function m() { return this.x; } ]"));
   test(foam.lookup('lsp.rebuild.AfterBoot').create().m() === 'v', 'and a class saved after it still works');

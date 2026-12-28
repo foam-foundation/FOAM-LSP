@@ -1225,8 +1225,46 @@ section('FoamIndex — a save rebuilds what was built from the saved classes');
       test(!! cls.getAxiomByName('LspSelf') && !! cls.getAxiomByName('LspLater') && cls.create().v === 2,
         'a refinement named after its class, saved ' + n + ', is applied before those of later files (2, got ' + cls.create().v + ')');
     });
+    save('SelfLater', self2('LspLater', 2));
+    save('SelfLater', '');
+    save('Self', self1 + self2('LspSelf', 1));
+    test(! foam.lookup('foam.lang.LspSelf').getAxiomByName('LspLater'), 'a refinement taken out of its file is gone from the next save of a class of foam.lang');
+    save('SelfLater', self2('LspLater', 2));
     save('Self', self1);
     test(! foam.lookup('foam.lang.LspSelf').getAxiomByName('LspSelf') && foam.lookup('foam.lang.LspSelf').create().v === 2, 'and is gone once the file no longer has it');
+
+    // Two new ones, the first saved again.
+    save('N1', self2('LspNew1', 4));
+    save('N2', self2('LspNew2', 5));
+    save('N1', self2('LspNew1', 4));
+    save('Self', self1);
+    test(foam.lookup('foam.lang.LspSelf').create().v === 5, 'a new refinement saved again keeps its place (5, got ' + foam.lookup('foam.lang.LspSelf').create().v + ')');
+
+    // What a save writes to the log.
+    var saying = function(f) {
+      var said = [], held = [ 'error', 'assert', 'warn', 'log' ].map(function(k) { return [ k, console[k] ]; });
+      held.forEach(function(p) { console[p[0]] = function() { said.push(Array.prototype.join.call(arguments, ' ')); }; });
+      try { f(); } finally { held.forEach(function(p) { console[p[0]] = p[1]; }); }
+      return said.join('\n');
+    };
+    var fresh = function(x) { return "foam.CLASS({ package: 'foam.lang', name: 'LspFresh', " + x + "properties: [ 'a' ] });\n"; };
+    var typo = saying(function() { save('Fresh', fresh("extends: 'lsp.rebuild.Typo', ")); });
+    test(/LspFresh/.test(typo), 'a new class of foam.lang with a typo is told at the save (got ' + typo.slice(0, 200) + ')');
+    save('Fresh', fresh(''));
+    test(!! foam.lookup('foam.lang.LspFresh').getAxiomByName('a'), 'and is registered once it builds');
+    var inner = function(p) { return "foam.CLASS({ package: 'foam.lang', name: 'LspOuter', classes: [ { name: 'In', properties: [ '" + p + "' ] } ], enums: [ { name: 'En', values: [ '" + p.toUpperCase() + "' ] } ] });\n"; };
+    load('Outer', inner('p'));
+    foam.lookup('foam.lang.LspOuter');
+    var twiceIn = saying(function() { save('Outer', inner('q')); });
+    test(! /already registered/.test(twiceIn), 'the inner classes of a saved one are registered once (got ' + twiceIn.slice(0, 200) + ')');
+    test(!! foam.lookup('foam.lang.LspOuter.In').getAxiomByName('q') && !! foam.lookup('foam.lang.LspOuter').En.Q, 'the inner classes and enums of one are those of the save');
+    // Registered, and not built when it is saved with a typo.
+    var lazy = function(x) { return "foam.CLASS({ package: 'foam.lang', name: 'LspLazy', " + x + "properties: [ 'a' ] });\n"; };
+    load('Lazy', lazy(''));
+    save('Lazy', lazy("extends: 'lsp.rebuild.Typo', "));
+    test(!! foam.maybeLookup('foam.lang.LspLazy'), 'a class not built yet, saved with a typo, stays');
+    save('Lazy', lazy("methods: [ function m() {} ], "));
+    test(!! foam.lookup('foam.lang.LspLazy').getAxiomByName('m'), 'and has the last text once the typo is gone');
   } finally {
     foam.sourceFile = undefined;
     fs.rmSync(tmpDir, { recursive: true, force: true });

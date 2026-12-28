@@ -3033,7 +3033,10 @@ foam.CLASS({
       var note = function(save) {
         var models = save.models, filePath = save.filePath, own = {};
         var saved = models.filter(function(m) {
-          return m.name && ! /^(LIB|RELATIONSHIP)$/.test(m.type_) && ( m.refines || ! self.isBootClass_(idOf(m)) );
+          if ( ! m.name || /^(LIB|RELATIONSHIP)$/.test(m.type_) ) return false;
+          if ( m.refines || ! self.isBootClass_(idOf(m)) ) return true;
+          if ( m.package ) console.error('[LSP] ' + idOf(m) + ': FOAM is built from this class, so an edit shows after a restart');
+          return false;
         });
         saved.forEach(function(m) {
           m.id     = idOf(m);
@@ -3058,12 +3061,17 @@ foam.CLASS({
         // its text: a model read from text has a type_.
         ( declared[filePath] || [] ).slice().forEach(function(id) {
           var old = before[id], now = own[id];
-          if ( ! old || old.source !== filePath || keeps(old.refines || id) || ( ! now && models.partial ) ) return;
+          if ( ! old || old.source !== filePath || ( ! now && models.partial ) ) return;
           // The index keeps one path of an id that two files declare: declaredIn_ has both.
           var declares = ( files[id] && files[id].path === filePath ) || ( ( self.declaredIn_ || {} )[id] || {} )[filePath];
           if ( ! now && ! old.type_ && ! declares ) return;
           // The junction of a relationship in this file: its row is that of the block refining it.
           if ( ! now && ! old.type_ && saved.some(function(m) { return m.refines === id; }) ) return;
+          if ( keeps(old.refines || id) ) {
+            // The running class keeps what a removed refinement gave it, until a save of the class.
+            if ( old.refines && ! now ) { delete before[id]; self.forgetModel_(id, filePath); }
+            return;
+          }
           if ( ! old.refines ) {
             var other = ! now && self.otherModel_(id, filePath);
             if ( other ) {
@@ -3306,17 +3314,15 @@ foam.CLASS({
        * model of an id, the class, so they are not found there.
        */
       var cache = foam.__context__.__cache__, old = m.refines ? null : cache[m.id];
-      if ( ! old || foam.Function.isInstance(old) ) {
+      if ( ! old ) {
         this.refineAgain_(m);
         this.build_(m.id);
         return false;
       }
-      var pkg = foam.package.ensurePackage(globalThis, m.package), held = {}, used = foam.USED[m.id];
+      var pkg = foam.package.ensurePackage(globalThis, m.package), held = {}, used = foam.USED[m.id], unused = foam.UNUSED[m.id];
       var slot = Object.getOwnPropertyDescriptor(pkg, m.name);
       // foam.lang classes are registered by their short name too.
-      [ m.id ].concat(m.package === 'foam.lang' ? m.name : [], this.ownAxioms_(m.id).
-        filter(function(a) { return a.cls_ && a.cls_.id === 'foam.lang.InnerClass'; }).
-        map(function(a) { return m.id + '.' + a.name; })).
+      [ m.id ].concat(m.package === 'foam.lang' ? m.name : [], this.ownAxioms_(m.id).map(function(a) { return m.id + '.' + a.name; })).
         forEach(function(k) { if ( k in cache ) held[k] = cache[k]; delete cache[k]; });
       this.registerAgain_(m, true);
       if ( this.build_(m.id) ) {
@@ -3329,8 +3335,9 @@ foam.CLASS({
       }
       Object.assign(cache, held);
       Object.defineProperty(pkg, m.name, slot);
-      foam.USED[m.id] = used;
+      delete foam.USED[m.id];
       delete foam.UNUSED[m.id];
+      ( used ? foam.USED : foam.UNUSED )[m.id] = used || unused;
       return false;
     },
 
@@ -3352,7 +3359,7 @@ foam.CLASS({
        * `class: 'String'` would find it in place of the property type.
        */
       var cls = foam.__context__.__cache__[id];
-      return ( id.indexOf('.') === -1 || id.indexOf('foam.lang.') === 0 ) && !! cls && ! foam.Function.isInstance(cls) && ! this.latestModel_(id);
+      return ( id.indexOf('.') === -1 || id.indexOf('foam.lang.') === 0 ) && !! cls && ! this.latestModel_(id);
     },
 
     function rebuildDependents_(touched, gone) {
