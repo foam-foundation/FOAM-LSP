@@ -3036,7 +3036,12 @@ foam.CLASS({
       }
       var note = function(save) {
         var models = save.models, filePath = save.filePath, own = {};
-        var saved = models.filter(function(m) { return m.name && ! /^(LIB|RELATIONSHIP)$/.test(m.type_); });
+        var saved = models.filter(function(m) {
+          if ( ! m.name || /^(LIB|RELATIONSHIP)$/.test(m.type_) ) return false;
+          if ( m.refines || ! self.isBootClass_(idOf(m)) ) return true;
+          if ( m.package ) console.error('[LSP] ' + idOf(m) + ': FOAM is built from this class, so an edit shows after a restart');
+          return false;
+        });
         saved.forEach(function(m) {
           m.id     = idOf(m);
           m.source = filePath;
@@ -3060,12 +3065,18 @@ foam.CLASS({
         // its text: a model read from text has a type_.
         ( declared[filePath] || [] ).slice().forEach(function(id) {
           var old = before[id], now = own[id];
-          if ( ! old || old.source !== filePath || keeps(old.refines || id) || ( ! now && models.partial ) ) return;
+          if ( ! old || old.source !== filePath || ( ! now && models.partial ) ) return;
           // The index keeps one path of an id that two files declare: declaredIn_ has both.
           var declares = ( files[id] && files[id].path === filePath ) || ( ( self.declaredIn_ || {} )[id] || {} )[filePath];
           if ( ! now && ! old.type_ && ! declares ) return;
           // The junction of a relationship in this file: its row is that of the block refining it.
           if ( ! now && ! old.type_ && saved.some(function(m) { return m.refines === id; }) ) return;
+          if ( keeps(old.refines || id) ) {
+            // The running class keeps what a removed refinement gave it, until a save of the class.
+            // Its model stays: the id may be one that another file declares too.
+            if ( old.refines && ! now ) old.removed_ = true;
+            return;
+          }
           if ( ! old.refines ) {
             var other = ! now && self.otherModel_(id, filePath);
             if ( other ) {
@@ -3102,11 +3113,13 @@ foam.CLASS({
           ids.push(idOf(m));
           self.invalidate(idOf(m));
         });
+        var whole = {};
         saved.forEach(function(m) {
           if ( m.refines ) refined.push(m.refines);
-          if ( ! keeps(m.refines || m.id) ) return;
-          self.registerAgain_(m);
-          self.build_(m.id);
+          // A class replaced above has all its refinements, one of this file too.
+          if ( keeps(m.refines || m.id) && ! whole[m.refines] ) {
+            whole[m.id] = self.replaceRunning_(m, saved.filter(function(r) { return r.refines === m.id && r.id === m.id; }));
+          }
         });
       };
       saves.forEach(function(save) {
@@ -3218,9 +3231,10 @@ foam.CLASS({
       return out;
     },
 
-    function registerAgain_(m) {
+    function registerAgain_(m, opt_out) {
       /**
-       * foam.CLASS / ENUM / INTERFACE for a model whose id may be registered already.
+       * foam.CLASS / ENUM / INTERFACE for a model whose id may be registered already, unless
+       * opt_out says the caller took the old class out.
        * True if that took out inner classes, which are back once the class is built.
        */
       var had = false;
@@ -3229,7 +3243,7 @@ foam.CLASS({
       if ( ! this.registeredModels_[m.id] ) this.registeredModels_[m.id] = m;
       delete foam.USED[m.id];
       // FOAM asserts on a second registration of an id.
-      if ( ! m.refines ) had = this.dropClass_(m.id);
+      if ( ! m.refines && ! opt_out ) had = this.dropClass_(m.id);
       try {
         // A custom type (foam.FSM) must go through its own function, which builds the class.
         ( foam[m.type_] || foam.CLASS )(m);
@@ -3294,6 +3308,64 @@ foam.CLASS({
         if ( id.indexOf('foam.parse.lsp.') === 0 ) keep(id);
       });
       return function(id) { return !! kept[id] || String(id).indexOf('foam.lang.') === 0; };
+    },
+
+    function replaceRunning_(m, named) {
+      /**
+       * registerAgain_ for a class the LSP runs on, with its refinements, or for a refinement of one. When the new one
+       * does not build (a typo, or foam.lang.Import and FObjectArray, which FOAM needs to build them), the old one
+       * stays: without it nothing else builds. True for a class that was replaced.
+       * named: the refinements in the file of m that have its name. FOAM's tables hold one
+       * model of an id, the class, so they are not found there.
+       */
+      var cache = foam.__context__.__cache__, old = m.refines ? null : cache[m.id];
+      if ( ! old ) {
+        this.refineAgain_(m);
+        this.build_(m.id);
+        return false;
+      }
+      var pkg = foam.package.ensurePackage(globalThis, m.package), held = {}, used = foam.USED[m.id], unused = foam.UNUSED[m.id];
+      var slot = Object.getOwnPropertyDescriptor(pkg, m.name);
+      // foam.lang classes are registered by their short name too.
+      [ m.id ].concat(m.package === 'foam.lang' ? m.name : [], this.ownAxioms_(m.id).map(function(a) { return m.id + '.' + a.name; })).
+        forEach(function(k) { if ( k in cache ) held[k] = cache[k]; delete cache[k]; });
+      this.registerAgain_(m, true);
+      if ( this.build_(m.id) ) {
+        this.unrelay_(old);
+        var only = {};
+        only[m.id] = true;
+        var others = this.refinementsOf_(only, this.latestModels_()).filter(function(r) { return r.id !== m.id || r.source !== m.source; });
+        named.concat(others).forEach(this.refineAgain_.bind(this));
+        return true;
+      }
+      Object.assign(cache, held);
+      Object.defineProperty(pkg, m.name, slot);
+      delete foam.USED[m.id];
+      delete foam.UNUSED[m.id];
+      if ( used ) foam.USED[m.id] = used;
+      else if ( unused ) foam.UNUSED[m.id] = unused;
+      return false;
+    },
+
+    function refineAgain_(m) {
+      /** registerAgain_ that keeps the place of m among all refinements: a later save can point one of another class here. */
+      var order = m.order;
+      this.registerAgain_(m);
+      if ( order !== Infinity ) m.order = order;
+    },
+
+    function isBootClass_(id) {
+      /**
+       * True for the classes FOAM is built from (foam.lang.FObject, Property, Model, Method ...).
+       * foam.boot makes them before foam.CLASS works, so FOAM holds no model of them, and
+       * registering one again breaks every class made after it. An edit shows in a new process.
+       * All are in foam.lang. A class elsewhere also has no model once a save renamed it, while a
+       * parent context still finds it: that one is registered again.
+       * True too for a class with no package yet that has the short name of a foam.lang class:
+       * `class: 'String'` would find it in place of the property type.
+       */
+      var cls = foam.__context__.__cache__[id];
+      return ( id.indexOf('.') === -1 || id.indexOf('foam.lang.') === 0 ) && !! cls && ! this.latestModel_(id);
     },
 
     function rebuildDependents_(touched, gone) {
@@ -3364,12 +3436,7 @@ foam.CLASS({
       });
       // Registered before its target is built, a refinement waits for the
       // build and is applied by it.
-      refinements.forEach(function(m) {
-        var order = m.order;
-        self.registerAgain_(m);
-        // Its place among all refinements: a later save can point one of another class here.
-        if ( order !== Infinity ) m.order = order;
-      });
+      refinements.forEach(function(m) { self.refineAgain_(m); });
       if ( enums.length ) this.freshEnums_(enums);
       refinements.forEach(function(m) { self.build_(m.refines); });
       // An inner class is registered only once its outer class is built.
@@ -3439,7 +3506,7 @@ foam.CLASS({
        * share a slot). A refinement the boot did not load (a test file's) stays out.
        */
       var found = Object.keys(latest).map(function(id) { return latest[id]; }).
-        filter(function(m) { return m.refines && set[m.refines]; });
+        filter(function(m) { return m.refines && set[m.refines] && ! m.removed_; });
       var fs_ = require('fs'), unread = {};
       for ( var target in set ) {
         ( ( this.refinementIndex_ || {} )[target] || [] ).forEach(function(r) {
