@@ -861,6 +861,8 @@ async function childCases() {
     var kept = '';
     try { await nested.changed(path.join(app, 'src/caller.js')); } catch ( e ) { kept = e.message; }
     test(kept === '', 'a save while foam3 is gone does not throw (got ' + kept + ')');
+    // It watches the same files: a run of its own would leave the next client none to start.
+    nested.stop();
     kept = '';
     logs.length = 0;
     try {
@@ -919,13 +921,13 @@ async function childCases() {
     await third.changed(path.join(root, 'src/caller.js'));
     await third.idle();
     is_(ask(third, root), 'a guess: t.B', 'a save during a run is followed by one more');
-    var ran = third.runs();
     write(root, 'src/caller.js', caller(CALL));
     third.join();
     await new Promise(setImmediate);
     await new Promise(setImmediate);
     await third.idle();
-    test(third.runs() > ran, 'a client that lists its files is not idle');
+    // `c` or `second` may run first on these files; `third` then loads that result and starts no run.
+    is_(ask(third, root), 't.B', 'a client that lists its files is not idle');
 
     section('infer — two sessions at once');
     root = project_();
