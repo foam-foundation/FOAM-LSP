@@ -82,7 +82,9 @@ foam.CLASS({
       try { stat = fs_.statSync(path); } catch ( e ) { return null; }
       var hit = this.files_.get(path);
       if ( ! hit || hit.mtime !== stat.mtimeMs || hit.size !== stat.size ) {
-        var models = this.readText(fs_.readFileSync(path, 'utf8')).models;
+        var text = require('../lib/files').readText(path);
+        if ( text === null ) return null;
+        var models = this.readText(text).models;
         models.forEach(function(m) { delete m.node; });
         hit = { path: path, mtime: stat.mtimeMs, size: stat.size, models: models };
         this.files_.set(path, hit);
@@ -96,8 +98,7 @@ foam.CLASS({
       var open = this.openFiles;
       if ( ! open || ! open.size ) return undefined;
       if ( open.has(path) ) return open.get(path);
-      try { return open.get(require('fs').realpathSync(path)); }
-      catch ( e ) { if ( e.code !== 'ENOENT' && e.code !== 'ENOTDIR' ) throw e; }
+      return open.get(require('../lib/files').realPath(path));
     },
 
     function readText(text) {
@@ -434,10 +435,8 @@ foam.CLASS({
       code = code && typeof code.code === 'function' && String(code.code);
       return code && found.find(function(f) {
         var text = f.file.text;
-        if ( text === undefined ) {
-          try { text = require('fs').readFileSync(f.file.path, 'utf8'); }
-          catch ( e ) { require('./logError').logLspError('running_ ' + f.file.path, e); return false; }
-        }
+        if ( text === undefined ) text = require('../lib/files').readText(f.file.path);
+        if ( text === null ) return false;
         var from = text.indexOf(code, f.at);
         return from !== -1 && from - f.at < 2000;
       });

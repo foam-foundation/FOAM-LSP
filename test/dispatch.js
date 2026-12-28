@@ -249,6 +249,12 @@ module.exports.done = (async function() {
   test(mine.length === 1 && mine[0].uri === 'file://' + fs.realpathSync(path.join(real, 'Held.js')),
     'references list the unsaved text of an open document, once (got ' + JSON.stringify(mine) + ')');
 
+  fs.chmodSync(real, 0);
+  refs = await request('textDocument/references', { textDocument: { uri: HELD },
+    position: { line: 3, character: 22 }, context: { includeDeclaration: false } });
+  fs.chmodSync(real, 0o700);
+  test(( refs.result || [] ).some(function(l) { return ! /Held\.js$/.test(l.uri); }), 'and an open document in a folder that can no longer be read does not end the search (got ' + JSON.stringify(refs).slice(0, 200) + ')');
+
   // Unknown method: -32601, the JSON-RPC method-not-found contract.
   // A uri that is no string makes the check itself throw.
   var threw = await request('textDocument/diagnostic', { textDocument: { uri: 5 } });

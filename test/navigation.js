@@ -1013,6 +1013,8 @@ section('RenameHandler — the class\'s own declaration');
   test(got === null, 'rename: refused when New is another class in its Java code');
   got = last([ "foam.CLASS({ package: 'rn.b', name: 'O', requires: [ 'rn.a.Old', 'rn.c.New' ] });" ]);
   test(got === null, 'rename: refused when this.New would be two classes, used or not');
+  got = last([ "foam.CLASS({ package: 'rn.b', name: 'O', classes: [ { name: 'I', requires: [ 'rn.a.Old', 'rn.c.New' ], " + f + " } ] });" ]);
+  test(! got, 'rename: refused when an inner class means another class by the new name');
   got = last([ "foam.CLASS({ package: 'rn.b', name: 'O', requires: [ 'rn.a.Old as A', 'rn.c.New' ] });" ]);
   test(/'rn\.z\.New as A', 'rn\.c\.New'/.test(got), 'rename: an alias keeps the two apart (got ' + got + ')');
   got = last([ "foam.CLASS({ package: 'rn.b', name: 'O', javaImports: [ 'rn.a.Old', 'rn.c.New' ] });" ]);
