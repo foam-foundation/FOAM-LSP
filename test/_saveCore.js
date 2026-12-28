@@ -70,6 +70,20 @@ var test = function(ok, message) { fs.writeSync(3, JSON.stringify([ !! ok, messa
   save('AfterImport', model('AfterImport', "imports: [ 'user?' ], properties: [ { class: 'String', name: 'x', value: 'v' } ]"));
   test(foam.lookup('lsp.rebuild.AfterImport').create().x === 'v', 'a class with imports saved after them still works');
 
+  // A refinement with an id that a file of foam3 declares too, saved and then renamed.
+  index.buildFileIndex();
+  var copy = function(id, name) {
+    return "foam.CLASS({ package: 'foam.lang', name: '" + name + "', refines: 'foam.lang." + id + "', properties: [ 'lspMine' ] });\n";
+  };
+  save('Copy', copy('String', 'StringPropertyValidationRefinement'));
+  save('Copy', copy('String', 'LspRenamed'));
+  saveLang('types');
+  test(!! foam.lang.String.getAxiomByName('minLength') && !! foam.lang.String.getAxiomByName('lspMine'), 'a copied refinement, renamed: the one it was copied from still counts');
+  save('Copy', copy('Currency', 'Currency'));
+  save('Copy', '');
+  saveLang('Currency', function(t) { return t.replace('constants: {', 'constants: { LSP_LAST: 1,'); });
+  test(!! foam.lookup('foam.lang.Currency').getAxiomByName('LSP_LAST'), 'a refinement named after its class, taken out of another file: a save of the class still shows');
+
   // A class outside foam.lang that a parent context holds too.
   var element = index.latestModel_('foam.u2.Element').source, text = fs.readFileSync(element, 'utf8');
   var saveElement = function(t) { index.reregisterModels(index.runModels_(t), element); };
