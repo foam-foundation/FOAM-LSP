@@ -82,7 +82,8 @@ foam.CLASS({
       try { stat = fs_.statSync(path); } catch ( e ) { return null; }
       var hit = this.files_.get(path);
       if ( ! hit || hit.mtime !== stat.mtimeMs || hit.size !== stat.size ) {
-        var models = this.readText(fs_.readFileSync(path, 'utf8')).models;
+        try { var text = fs_.readFileSync(path, 'utf8'); } catch ( e ) { return null; }
+        var models = this.readText(text).models;
         models.forEach(function(m) { delete m.node; });
         hit = { path: path, mtime: stat.mtimeMs, size: stat.size, models: models };
         this.files_.set(path, hit);
@@ -96,8 +97,7 @@ foam.CLASS({
       var open = this.openFiles;
       if ( ! open || ! open.size ) return undefined;
       if ( open.has(path) ) return open.get(path);
-      try { return open.get(require('fs').realpathSync(path)); }
-      catch ( e ) { if ( e.code !== 'ENOENT' && e.code !== 'ENOTDIR' ) throw e; }
+      return open.get(require('../lib/realPath')(path));
     },
 
     function readText(text) {

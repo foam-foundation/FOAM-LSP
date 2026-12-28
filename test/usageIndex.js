@@ -50,8 +50,12 @@ fsR.mkdirSync(pathR.join(refsDir, 'test', 'refs'), { recursive: true });
 refsFile('test/refs/Maker.java', 'package test.refs;\npublic class Maker {\n  void stir() {}\n}\n');
 refsFile('test/refs/Made.js', model('Made', "  javaImports: [ 'test.refs.Maker' ],\n  methods: [\n    { name: 'go', javaCode: `new Maker().make().doIt();` },\n    { name: 'mix', javaCode: `new Maker().stir();` }\n  ]"));
 
+fsR.mkdirSync(pathR.join(refsDir, 'shut'));
+refsFile('shut/Shut.js', model('Shut', "  properties: [ 'a' ]"));
+refsFile('Opens.js', model('Opens', "  requires: [ 'test.refs.Shut' ]"));
+
 var refsPom = refsFile('pom.js', "foam.POM({\n  name: 'refs',\n  files: [ " +
-  [ 'Base', 'Sub', 'Over', 'Unrelated', 'User', 'Server', 'Short', 'Number', 'Elsewhere', 'Imports', 'Exports', 'Lone', 'Gen', 'Axiom', 'Outer', 'Forms', 'Whole', 'Nest', 'LangType', 'test/refs/Made' ].map(function(n) { return "{ name: '" + n + "', flags: 'js|java' }"; }).join(', ') + " ],\n  javaFiles: [ { name: 'test/refs/Maker' } ]\n});\n");
+  [ 'Base', 'Sub', 'Over', 'Unrelated', 'User', 'Server', 'Short', 'Number', 'Elsewhere', 'Imports', 'Exports', 'Lone', 'Gen', 'Axiom', 'Outer', 'Forms', 'Whole', 'Nest', 'LangType', 'test/refs/Made', 'shut/Shut', 'Opens' ].map(function(n) { return "{ name: '" + n + "', flags: 'js|java' }"; }).join(', ') + " ],\n  javaFiles: [ { name: 'test/refs/Maker' } ]\n});\n");
 
 var refsOf = function(symbol, context) {
   var handler = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: cache });
@@ -136,6 +140,33 @@ module.exports.done = (async function() {
     var lone = placesOf(await refsOf({ id: 'test.refs.Lone', member: 'lonely' }, { includeDeclaration: true }));
     test(lone.indexOf(lineOf('Lone.js', 'x.lonely')) !== -1 && lone.length === 2,
       'references: a declaration alone does not hide the unsure places (got ' + lone.join(' ') + ')');
+
+    // A class whose file may not be read. A user has files open: its use, or the file itself.
+    var shutDir = pathR.join(refsDir, 'shut'), shutFile = pathR.join(shutDir, 'Shut.js'), loggedD = console.error;
+    var shutUses = async function(what, mode, openFile) {
+      var asked = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: cache }), text = fsR.readFileSync(openFile, 'utf8');
+      asked.references.roots = [ refsDir ];
+      asked.references.openTexts = function() { return new Map([ [ openFile, text ] ]); };
+      try {
+        fsR.chmodSync(what, 0);
+        return await asked.referencesFor({ id: 'test.refs.Shut' }, { includeDeclaration: false }).then(placesOf, function(e) { return [ e.code ]; });
+      } finally { fsR.chmodSync(what, mode); }
+    };
+    console.error = function(text) { if ( String(text).indexOf(shutDir) === -1 ) loggedD.apply(console, arguments); };
+    try {
+      var opens = pathR.join(refsDir, 'Opens.js');
+      var shutGot = [ await shutUses(shutFile, 0o600, opens), await shutUses(shutDir, 0o700, opens), await shutUses(shutDir, 0o700, shutFile) ];
+    } finally { console.error = loggedD; }
+    test(shutGot.every(function(g) { return g.join() === lineOf('Opens.js', 'test.refs.Shut'); }),
+      'references: a class whose file or folder may not be read still has its uses (got ' + shutGot.map(String).join(' / ') + ')');
+
+    // A journal in such a folder.
+    var usagesJ = index.getJrlUsages;
+    index.getJrlUsages = function() { return [ pathR.join(shutDir, 'a.jrl'), opens ].map(function(f) { return { file: f, line: 0, character: 0, length: 1 }; }); };
+    fsR.chmodSync(shutDir, 0);
+    try { var jrlRows = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: cache }).journalRows_('test.refs.Shut', new Map()); }
+    finally { index.getJrlUsages = usagesJ; fsR.chmodSync(shutDir, 0o700); }
+    test(jrlRows.length === 2, 'references: a journal in a folder that may not be read does not hide the next (got ' + jrlRows.length + ')');
 
     // Open files with three lines the disk does not have.
     var openRefs = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: cache });
@@ -288,9 +319,9 @@ module.exports.done = (async function() {
 
       // A folder with tracked files that can no longer be read.
       var shut = pathR.join(repo, 'shut'), loggedL = console.error, told = 0, others;
-      fsR.mkdirSync(shut);
+      fsR.mkdirSync(pathR.join(shut, 'deep'), { recursive: true });
       write('shut/in.js', 'a.zebra();\n');
-      write('shut/two.js', 'a.zebra();\n');
+      write('shut/deep/two.js', 'a.zebra();\n');
       require('child_process').execFileSync('git', [ '-C', repo, 'add', 'shut' ], { env: require('../lib/manifest').gitEnv() });
       var readable = await named('zebra');
       console.error = function(text) { if ( String(text).indexOf(shut) === -1 ) loggedL.apply(console, arguments); else told++; };
@@ -299,7 +330,7 @@ module.exports.done = (async function() {
         others = await named('zebra').catch(function(e) { return e.code; });
       } finally { console.error = loggedL; fsR.chmodSync(shut, 0o700); }
       // root reads any folder
-      if ( process.getuid && process.getuid() !== 0 ) test(readable === 'edited.js new.js in.js two.js tracked.js' && others === 'edited.js new.js tracked.js' && told === 1,
+      if ( process.getuid && process.getuid() !== 0 ) test(readable === 'edited.js new.js two.js in.js tracked.js' && others === 'edited.js new.js tracked.js' && told === 1,
         'candidates: a tracked folder that can no longer be read is logged once, and the rest searched (got ' + readable + ' / ' + others + ', ' + told + ' lines)');
     } finally {
       fsR.rmSync(repo, { recursive: true, force: true });

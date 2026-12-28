@@ -205,10 +205,7 @@ foam.CLASS({
       var world = this.binder.world;
       world.opened = null;
       // As the candidates are named, so a place of a linked folder is listed once.
-      var real = function(p) {
-        try { return require('fs').realpathSync(p); }
-        catch ( e ) { if ( e.code !== 'ENOENT' ) throw e; return p; }
-      };
+      var real = require('../lib/realPath');
       if ( target.member === undefined ) {
         var at = this.binder.place({ id: target.id });
         return at ? [ Object.assign({ declaration: true }, at, this.nameOf_(at, target.short), { path: real(at.path) }) ] : [];

@@ -99,9 +99,7 @@ foam.CLASS({
       var add = function(path, u) { out.push({ path: path, line: u.line, character: u.character, length: u.length }); };
       try {
         for ( var n = 0 ; n < names.length ; n++ ) index.getJrlUsages(names[n]).forEach(function(u) {
-          var path = u.file;
-          try { path = require('fs').realpathSync(path); }
-          catch ( e ) { if ( e.code !== 'ENOENT' ) throw e; }
+          var path = require('../../lib/realPath')(u.file);
           // An open journal is read from the editor's text below.
           if ( ! open.has(path) ) add(path, u);
         });
