@@ -47,15 +47,17 @@ refsFile('Axiom.js', model('Axiom', "  javaImports: [ 'test.refs.Base' ],\n  axi
 refsFile('Outer.js', model('Outer', "  classes: [\n    { name: 'Inner', methods: [ function run() { test.refs.Base.create().doIt(); } ] }\n  ]"));
 
 fsR.mkdirSync(pathR.join(refsDir, 'test', 'refs'), { recursive: true });
+refsFile('test/refs/Helper.java', 'package test.refs;\npublic class Helper {\n  Opens opens() { return null; }\n}\n');
+refsFile('test/refs/Helped.js', model('Helped', "  javaImports: [ 'test.refs.Helper' ],\n  methods: [ { name: 'go', javaCode: `\n    new Helper().opens().stay();\n    new Opens().stay();` } ]"));
 refsFile('test/refs/Maker.java', 'package test.refs;\npublic class Maker {\n  void stir() {}\n}\n');
 refsFile('test/refs/Made.js', model('Made', "  javaImports: [ 'test.refs.Maker' ],\n  methods: [\n    { name: 'go', javaCode: `new Maker().make().doIt();` },\n    { name: 'mix', javaCode: `new Maker().stir();` }\n  ]"));
 
 fsR.mkdirSync(pathR.join(refsDir, 'shut'));
 refsFile('shut/Shut.js', model('Shut', "  properties: [ 'a' ]"));
-refsFile('Opens.js', model('Opens', "  requires: [ 'test.refs.Shut' ]"));
+refsFile('Opens.js', model('Opens', "  requires: [ 'test.refs.Shut' ],\n  methods: [ { name: 'stay', type: 'Void', javaCode: `` } ]"));
 
 var refsPom = refsFile('pom.js', "foam.POM({\n  name: 'refs',\n  files: [ " +
-  [ 'Base', 'Sub', 'Over', 'Unrelated', 'User', 'Server', 'Short', 'Number', 'Elsewhere', 'Imports', 'Exports', 'Lone', 'Gen', 'Axiom', 'Outer', 'Forms', 'Whole', 'Nest', 'LangType', 'test/refs/Made', 'shut/Shut', 'Opens' ].map(function(n) { return "{ name: '" + n + "', flags: 'js|java' }"; }).join(', ') + " ],\n  javaFiles: [ { name: 'test/refs/Maker' } ]\n});\n");
+  [ 'Base', 'Sub', 'Over', 'Unrelated', 'User', 'Server', 'Short', 'Number', 'Elsewhere', 'Imports', 'Exports', 'Lone', 'Gen', 'Axiom', 'Outer', 'Forms', 'Whole', 'Nest', 'LangType', 'test/refs/Made', 'shut/Shut', 'Opens', 'test/refs/Helped' ].map(function(n) { return "{ name: '" + n + "', flags: 'js|java' }"; }).join(', ') + " ],\n  javaFiles: [ { name: 'test/refs/Maker' } ]\n});\n");
 
 var refsOf = function(symbol, context) {
   var handler = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: cache });
@@ -143,10 +145,11 @@ module.exports.done = (async function() {
 
     // A class whose file may not be read. A user has files open: its use, or the file itself.
     var shutDir = pathR.join(refsDir, 'shut'), shutFile = pathR.join(shutDir, 'Shut.js'), loggedD = console.error;
-    var shutUses = async function(what, mode, openFile) {
+    var shutUses = async function(what, mode, openFile, before) {
       var asked = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: cache }), text = fsR.readFileSync(openFile, 'utf8');
       asked.references.roots = [ refsDir ];
       asked.references.openTexts = function() { return new Map([ [ openFile, text ] ]); };
+      if ( before ) before(asked.references);
       try {
         fsR.chmodSync(what, 0);
         return await asked.referencesFor({ id: 'test.refs.Shut' }, { includeDeclaration: false }).then(placesOf, function(e) { return [ e.code ]; });
@@ -155,10 +158,28 @@ module.exports.done = (async function() {
     console.error = function(text) { if ( String(text).indexOf(shutDir) === -1 ) loggedD.apply(console, arguments); };
     try {
       var opens = pathR.join(refsDir, 'Opens.js');
-      var shutGot = [ await shutUses(shutFile, 0o600, opens), await shutUses(shutDir, 0o700, opens), await shutUses(shutDir, 0o700, shutFile) ];
+      var shutGot = [ await shutUses(shutFile, 0o600, opens), await shutUses(shutDir, 0o700, opens), await shutUses(shutDir, 0o700, shutFile),
+        await shutUses(shutFile, 0o600, opens, function(refs) { refs.binder.place({ id: 'test.refs.Shut' }); }) ];
     } finally { console.error = loggedD; }
     test(shutGot.every(function(g) { return g.join() === lineOf('Opens.js', 'test.refs.Shut'); }),
       'references: a class whose file or folder may not be read still has its uses (got ' + shutGot.map(String).join(' / ') + ')');
+
+    // Java that names a class whose .java file may not be read.
+    var helper = pathR.join(refsDir, 'test/refs/Helper.java'), stays, helped = [];
+    console.error = function(text) { if ( String(text).indexOf(helper) === -1 ) loggedD.apply(console, arguments); else helped.push(String(text)); };
+    try {
+      fsR.chmodSync(helper, 0);
+      stays = placesOf(await refsOf({ id: 'test.refs.Opens', member: 'stay' }, { includeDeclaration: false }));
+      require('../lib/files').readText(helper);
+    } finally { console.error = loggedD; fsR.chmodSync(helper, 0o600); }
+    var stayed = 'Helped.js:' + lineOf('test/refs/Helped.js', 'new Opens().stay()').split(':')[1];
+    test(stays.join() === stayed && helped.length === 2, 'references: a .java file that may not be read hides only its own names, and is logged once by each reader (got ' + stays.join(' ') + '; ' + helped.length + ' lines)');
+
+    var files = require('../lib/files'), realF = fsR.realpathSync;
+    test(files.realPath(pathR.join(opens, 'x')) === pathR.join(opens, 'x'), 'the real path of a file under a plain file is the path as given');
+    fsR.realpathSync = function() { throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' }); };
+    try { var realGot = files.realPath(opens); } catch ( e ) { realGot = e.code; } finally { fsR.realpathSync = realF; }
+    test(realGot === 'EIO', 'and a disk error is not hidden (got ' + realGot + ')');
 
     // A journal in such a folder.
     var usagesJ = index.getJrlUsages;
@@ -328,6 +349,7 @@ module.exports.done = (async function() {
       try {
         fsR.chmodSync(shut, 0);
         others = await named('zebra').catch(function(e) { return e.code; });
+        await words.find([ repo ], [ 'zebra' ], [ 'shut/deep/two.js', 'shut/other/three.js' ].map(function(f) { return pathR.join(repo, f); }));
       } finally { console.error = loggedL; fsR.chmodSync(shut, 0o700); }
       // root reads any folder
       if ( process.getuid && process.getuid() !== 0 ) test(readable === 'edited.js new.js two.js in.js tracked.js' && others === 'edited.js new.js tracked.js' && told === 1,

@@ -140,7 +140,7 @@ function start(opts) {
     var open = new Map();
     for ( var u in documents ) {
       // By real path, as the files searched are named.
-      open.set(require('../lib/realPath')(uriToPath_(u)), documents[u].text);
+      open.set(require('../lib/files').realPath(uriToPath_(u)), documents[u].text);
     }
     return open;
   };

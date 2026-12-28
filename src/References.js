@@ -205,7 +205,7 @@ foam.CLASS({
       var world = this.binder.world;
       world.opened = null;
       // As the candidates are named, so a place of a linked folder is listed once.
-      var real = require('../lib/realPath');
+      var real = require('../lib/files').realPath;
       if ( target.member === undefined ) {
         var at = this.binder.place({ id: target.id });
         return at ? [ Object.assign({ declaration: true }, at, this.nameOf_(at, target.short), { path: real(at.path) }) ] : [];
@@ -217,8 +217,10 @@ foam.CLASS({
 
     function nameOf_(at, short) {
       /** Where the model that starts at `at` writes its name. */
-      var open = this.binder.world.openText_(at.path);
-      var lines = ( open !== undefined ? open : ( this.texts_.get(at.path) || { text: require('fs').readFileSync(at.path, 'utf8') } ).text ).split('\n');
+      var text = this.binder.world.openText_(at.path), hit = this.texts_.get(at.path);
+      if ( text === undefined ) text = hit ? hit.text : require('../lib/files').readText(at.path);
+      if ( text === null ) return {};
+      var lines = text.split('\n');
       for ( var i = at.line ; i < lines.length ; i++ ) {
         var found = lines[i].match(new RegExp('\\bname\\s*:\\s*[\'"](' + short + ')[\'"]'));
         if ( found ) return { line: i, character: found.index + found[0].length - short.length - 1, length: short.length };

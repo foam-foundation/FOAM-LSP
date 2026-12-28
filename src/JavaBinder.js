@@ -563,7 +563,9 @@ foam.CLASS({
       }
       try { stat = fs_.statSync(path); } catch ( e ) { return null; }
       if ( ! hit || hit.mtime !== stat.mtimeMs || hit.size !== stat.size ) {
-        hit = { mtime: stat.mtimeMs, size: stat.size, ctx: this.fileCtx_(fs_.readFileSync(path, 'utf8'), path) };
+        var text = require('../lib/files').readText(path);
+        if ( text === null ) return null;
+        hit = { mtime: stat.mtimeMs, size: stat.size, ctx: this.fileCtx_(text, path) };
         this.files_.set(path, hit);
       }
       return hit.ctx;
@@ -756,8 +758,8 @@ foam.CLASS({
       // The World makes a new entry for a changed file, so an entry's text holds.
       var text = this.texts_.get(file);
       if ( text !== undefined ) return text;
-      try { text = require('fs').readFileSync(file.path, 'utf8'); }
-      catch ( e ) { require('./logError').logLspError('Java definition: ' + file.path, e); return null; }
+      text = require('../lib/files').readText(file.path);
+      if ( text === null ) return null;
       // A few hundred classes are asked for again and again.
       if ( this.texts_.size >= 200 ) this.texts_.delete(this.texts_.keys().next().value);
       this.texts_.set(file, text);
