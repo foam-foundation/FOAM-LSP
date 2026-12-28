@@ -1192,46 +1192,12 @@ section('FoamIndex — a save rebuilds what was built from the saved classes');
     index.rebuildDependents_({ 'foam.parse.Grammar': true, 'foam.lang.FObject': true }, {});
     test(foam.lookup('foam.parse.Grammar') === grammarBase && foam.lookup('foam.u2.Element') === element, 'asking for one of them rebuilds nothing');
 
-    // The classes foam.boot makes, and one of foam.lang that foam.CLASS does.
-    var boot = [ 'FObject', 'Model', 'Property', 'Simple', 'AbstractMethod', 'Method', 'Boolean', 'AxiomArray' ];
-    test(boot.every(function(n) { return index.isBootClass_('foam.lang.' + n); }) && ! index.isBootClass_('foam.lang.String') && ! index.isBootClass_('foam.u2.View'),
-      'the classes foam.boot makes are told from the others: ' + boot.filter(function(n) { return ! index.isBootClass_('foam.lang.' + n); }));
-    var was = boot.map(function(n) { return foam.lang[n]; });
-    boot.forEach(function(n) {
-      var p = path.join(h.roots.foam3, 'src/foam/lang', n + '.js');
-      if ( fs.existsSync(p) ) index.reregisterModels(index.runModels_(fs.readFileSync(p, 'utf8')), p);
-    });
-    test(boot.every(function(n, i) { return foam.lookup('foam.lang.' + n) === was[i] && foam.lang[n] === was[i]; }), 'a save of their files leaves them as they are');
-    save('AfterBoot', model('AfterBoot', "properties: [ { class: 'String', name: 'x', value: 'v' } ], methods: [ function m() { return this.x; } ]"));
-    test(foam.lookup('lsp.rebuild.AfterBoot').create().m() === 'v', 'and a class saved after it still works');
-
-    // FOAM needs foam.lang.Import to build any class, that one too.
-    var saveLang = function(n, edit) {
-      var p = path.join(h.roots.foam3, 'src/foam/lang', n + '.js'), text = fs.readFileSync(p, 'utf8');
-      index.reregisterModels(index.runModels_(edit ? edit(text) : text), p);
-    };
-    var imp = foam.lang.Import, currency = foam.lookup('foam.lang.Currency');
-    saveLang('ImportsExports');
-    test(foam.lang.Import === imp && foam.lookup('foam.lang.Import') === imp && foam.lookup('Import') === imp, 'a class the LSP runs on that does not build again stays as it was');
-    saveLang('Currency', function(t) { return t.replace("extends: 'foam.lang.Unit'", "extends: 'lsp.rebuild.Typo'"); });
-    test(foam.lookup('foam.lang.Currency') === currency && foam.lang.Currency === currency && !! foam.USED['foam.lang.Currency'], 'so does one saved with a typo');
-    saveLang('Currency', function(t) { return t.replace('constants: {', 'constants: { LSP_NEW: 1,'); });
-    test(foam.lookup('foam.lang.Currency').getAxiomByName('LSP_NEW') && foam.lang.Currency === foam.lookup('foam.lang.Currency') && foam.lookup('foam.lang.Currency') !== currency,
-      'and once it builds the new one answers');
-    saveLang('Currency');
-
-    // FOAM registered String before it made the context the LSP looks in, which only inherits it.
-    var string = foam.lang.String, listening = function() {
-      for ( var n = 0, at = foam.lang.Property.pubsub_.private_.listeners.children.installAxiom.next ; at ; at = at.next ) n++;
-      return n;
-    };
-    var many = function() { return foam.lang.String.getAxiomsByClass(foam.lang.Property).map(function(a) { return a.name; }).sort().join(); };
-    var before = listening(), all = many();
-    saveLang('types', function(t) { return t.replace("name: 'String',", "name: 'String', implements: [ 'lsp.rebuild.Typo' ],"); });
-    test(foam.lang.String === string && listening() === before, 'String saved with a typo stays, and still hears of its parent (' + before + ', got ' + listening() + ')');
-    saveLang('types');
-    test(foam.lang.String !== string && many() === all, 'saved whole it is a new class, with the refinements of other files');
-    test(listening() === before, 'and the parent forgets the class it replaced (' + before + ', got ' + listening() + ')');
+    // Saves of FOAM's own files change classes that every group here uses: in a process of their own.
+    var core = require('child_process').spawnSync(process.execPath, [ path.join(__dirname, '_saveCore.js') ],
+      { encoding: 'utf8', timeout: 120000, maxBuffer: 1 << 26, stdio: [ 'ignore', 'ignore', 'pipe', 'pipe' ] });
+    var told = ( core.output && core.output[3] || '' ).split('\n').filter(Boolean).map(JSON.parse);
+    told.forEach(function(r) { test(r[0], r[1]); });
+    test(core.status === 0 && told.length > 0, 'saves of core files: every check ran' + ( core.status === 0 ? '' : ' (' + core.status + ' ' + core.signal + ' ' + String(core.stderr).slice(-600) + ')' ));
 
     // Three refinements in three files, one of them the file of the class, write one property.
     var load = function(n, text) { write(n, text); foam.sourceFile = file(n); eval(text); foam.sourceFile = undefined; };
@@ -1247,8 +1213,20 @@ section('FoamIndex — a save rebuilds what was built from the saved classes');
     save('K2', write1('K2', 2));
     save('Kept', kept);
     test(value() === 3, 'and one saved alone keeps its place for the next save of the class (3, got ' + value() + ')');
-    save('AfterImport', model('AfterImport', "imports: [ 'user?' ], properties: [ { class: 'String', name: 'x', value: 'v' } ]"));
-    test(foam.lookup('lsp.rebuild.AfterImport').create().x === 'v', 'a class with imports saved after them still works');
+    // A refinement named after its class, added to the file of that class.
+    var self1 = "foam.CLASS({ package: 'foam.lang', name: 'LspSelf', properties: [ 'a' ] });\n";
+    var self2 = function(n, v) { return "foam.CLASS({ package: 'foam.lang', name: '" + n + "', refines: 'foam.lang.LspSelf', properties: [ { name: 'v', value: " + v + " }, '" + n + "' ] });\n"; };
+    load('Self', self1);
+    foam.lookup('foam.lang.LspSelf');
+    load('SelfLater', self2('LspLater', 2));
+    [ 'once', 'twice' ].forEach(function(n) {
+      save('Self', self1 + self2('LspSelf', 1));
+      var cls = foam.lookup('foam.lang.LspSelf');
+      test(!! cls.getAxiomByName('LspSelf') && !! cls.getAxiomByName('LspLater') && cls.create().v === 2,
+        'a refinement named after its class, saved ' + n + ', is applied before those of later files (2, got ' + cls.create().v + ')');
+    });
+    save('Self', self1);
+    test(! foam.lookup('foam.lang.LspSelf').getAxiomByName('LspSelf') && foam.lookup('foam.lang.LspSelf').create().v === 2, 'and is gone once the file no longer has it');
   } finally {
     foam.sourceFile = undefined;
     fs.rmSync(tmpDir, { recursive: true, force: true });

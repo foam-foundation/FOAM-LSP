@@ -3104,7 +3104,9 @@ foam.CLASS({
         saved.forEach(function(m) {
           if ( m.refines ) refined.push(m.refines);
           // A class replaced above has all its refinements, one of this file too.
-          if ( keeps(m.refines || m.id) && ! whole[m.refines] ) whole[m.id] = self.replaceRunning_(m);
+          if ( keeps(m.refines || m.id) && ! whole[m.refines] ) {
+            whole[m.id] = self.replaceRunning_(m, saved.filter(function(r) { return r.refines === m.id && r.id === m.id; }));
+          }
         });
       };
       saves.forEach(function(save) {
@@ -3295,11 +3297,13 @@ foam.CLASS({
       return function(id) { return !! kept[id] || String(id).indexOf('foam.lang.') === 0; };
     },
 
-    function replaceRunning_(m) {
+    function replaceRunning_(m, named) {
       /**
        * registerAgain_ for a class the LSP runs on, with its refinements, or for a refinement of one. When the new one
-       * does not build (a typo, or foam.lang.Import, which FOAM needs to build it), the old one
+       * does not build (a typo, or foam.lang.Import and FObjectArray, which FOAM needs to build them), the old one
        * stays: without it nothing else builds. True for a class that was replaced.
+       * named: the refinements in the file of m that have its name. FOAM's tables hold one
+       * model of an id, the class, so they are not found there.
        */
       var cache = foam.__context__.__cache__, old = m.refines ? null : cache[m.id];
       if ( ! old || foam.Function.isInstance(old) ) {
@@ -3319,7 +3323,8 @@ foam.CLASS({
         this.unrelay_(old);
         var only = {};
         only[m.id] = true;
-        this.refinementsOf_(only, this.latestModels_()).forEach(this.refineAgain_.bind(this));
+        var others = this.refinementsOf_(only, this.latestModels_()).filter(function(r) { return r.id !== m.id || r.source !== m.source; });
+        named.concat(others).forEach(this.refineAgain_.bind(this));
         return true;
       }
       Object.assign(cache, held);
@@ -3341,9 +3346,13 @@ foam.CLASS({
        * True for the classes FOAM is built from (foam.lang.FObject, Property, Model, Method ...).
        * foam.boot makes them before foam.CLASS works, so FOAM holds no model of them, and
        * registering one again breaks every class made after it. An edit shows in a new process.
+       * All are in foam.lang. A class elsewhere also has no model once a save renamed it, while a
+       * parent context still finds it: that one is registered again.
+       * True too for a class with no package yet that has the short name of a foam.lang class:
+       * `class: 'String'` would find it in place of the property type.
        */
       var cls = foam.__context__.__cache__[id];
-      return !! cls && ! foam.Function.isInstance(cls) && ! this.latestModel_(id);
+      return ( id.indexOf('.') === -1 || id.indexOf('foam.lang.') === 0 ) && !! cls && ! foam.Function.isInstance(cls) && ! this.latestModel_(id);
     },
 
     function rebuildDependents_(touched, gone) {
