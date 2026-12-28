@@ -166,14 +166,19 @@ module.exports.done = (async function() {
 
     // Java that names a class whose .java file may not be read.
     var helper = pathR.join(refsDir, 'test/refs/Helper.java'), stays, helped = [];
-    console.error = function(text) { if ( String(text).indexOf(helper) === -1 ) loggedD.apply(console, arguments); else helped.push(String(text)); };
+    console.error = function(text) { if ( ! /Helper\.java|gone\.java/.test(text) ) loggedD.apply(console, arguments); else helped.push(String(text)); };
     try {
       fsR.chmodSync(helper, 0);
       stays = placesOf(await refsOf({ id: 'test.refs.Opens', member: 'stay' }, { includeDeclaration: false }));
-      require('../lib/files').readText(helper);
-    } finally { console.error = loggedD; fsR.chmodSync(helper, 0o600); }
+      var readIt = require('../lib/files').readText, gone = pathR.join(refsDir, 'gone.java');
+      readIt(helper);
+      // Read again and shut again, and one that was gone before: one line each.
+      fsR.chmodSync(helper, 0o600); readIt(helper); fsR.chmodSync(helper, 0); readIt(helper);
+      readIt(gone); fsR.writeFileSync(gone, ''); fsR.chmodSync(gone, 0); readIt(gone);
+    } finally { console.error = loggedD; fsR.chmodSync(helper, 0o600); fsR.rmSync(gone, { force: true }); }
     var stayed = 'Helped.js:' + lineOf('test/refs/Helped.js', 'new Opens().stay()').split(':')[1];
-    test(stays.join() === stayed && helped.length === 2, 'references: a .java file that may not be read hides only its own names, and is logged once by each reader (got ' + stays.join(' ') + '; ' + helped.length + ' lines)');
+    // root reads any file
+    if ( process.getuid && process.getuid() !== 0 ) test(stays.join() === stayed && helped.length === 4, 'references: a .java file that may not be read hides only its own names, and is logged once by each reader (got ' + stays.join(' ') + '; ' + helped.length + ' lines)');
 
     var files = require('../lib/files'), realF = fsR.realpathSync;
     test(files.realPath(pathR.join(opens, 'x')) === pathR.join(opens, 'x'), 'the real path of a file under a plain file is the path as given');
