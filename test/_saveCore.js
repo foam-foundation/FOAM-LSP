@@ -76,6 +76,7 @@ var test = function(ok, message) { fs.writeSync(3, JSON.stringify([ !! ok, messa
     return "foam.CLASS({ package: 'foam.lang', name: '" + name + "', refines: 'foam.lang." + id + "', properties: [ 'lspMine' ] });\n";
   };
   save('Copy', copy('String', 'StringPropertyValidationRefinement'));
+  save('Copy', copy('Date', 'StringPropertyValidationRefinement'));
   save('Copy', copy('String', 'LspRenamed'));
   saveLang('types');
   test(!! foam.lang.String.getAxiomByName('minLength') && !! foam.lang.String.getAxiomByName('lspMine'), 'a copied refinement, renamed: the one it was copied from still counts');

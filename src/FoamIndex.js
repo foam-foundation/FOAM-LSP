@@ -3069,17 +3069,8 @@ foam.CLASS({
           if ( ! now && ! old.type_ && saved.some(function(m) { return m.refines === id; }) ) return;
           if ( keeps(old.refines || id) ) {
             // The running class keeps what a removed refinement gave it, until a save of the class.
-            if ( old.refines && ! now ) {
-              // Another file can declare the id too: the class of that name, or a copy of the refinement.
-              var rest = self.otherModel_(id, filePath) || self.otherModel_(id, filePath, old.refines);
-              delete before[id];
-              self.forgetModel_(id, filePath);
-              if ( rest ) {
-                rest.order = old.order;
-                asked[id] = before[id] = rest;
-                self.reindexPath(rest.source, 'class');
-              }
-            }
+            // Its model stays: the id may be one that another file declares too.
+            if ( old.refines && ! now ) old.removed_ = true;
             return;
           }
           if ( ! old.refines ) {
@@ -3140,22 +3131,19 @@ foam.CLASS({
       return ids.concat(Object.keys(gone));
     },
 
-    function otherModel_(id, filePath, opt_refines) {
+    function otherModel_(id, filePath) {
       /**
        * The class as another file declares it: one saved in this session (shadows_),
-       * or one the index read with flags the boot loads. With opt_refines, the refinement
-       * of that class under this id.
+       * or one the index read with flags the boot loads.
        */
-      var shadow = ! opt_refines && ( this.shadows_ || {} )[id], self = this;
-      var paths = ( opt_refines ?
-        this.getRefinements(opt_refines).map(function(r) { return r.path; }) :
-        Object.keys(( this.declaredIn_ || {} )[id] || {}) ).filter(function(p) {
+      var shadow = ( this.shadows_ || {} )[id], self = this;
+      var paths = Object.keys(( this.declaredIn_ || {} )[id] || {}).filter(function(p) {
         var row = self.pathIndex_ && self.pathIndex_[p];
         return row && foam.checkFlags(foam.adaptFlags(row.flags.join('|')));
       });
       if ( shadow ) paths.unshift(shadow);
       for ( var i = 0 ; i < paths.length ; i++ ) {
-        var model = paths[i] !== filePath && this.modelIn_(paths[i], id, opt_refines);
+        var model = paths[i] !== filePath && this.modelIn_(paths[i], id);
         if ( model ) return model;
       }
     },
@@ -3492,12 +3480,12 @@ foam.CLASS({
       }
     },
 
-    function modelIn_(filePath, id, opt_refines) {
-      /** The class, or the refinement of opt_refines, this file declares under id, read from its text. */
+    function modelIn_(filePath, id) {
+      /** The class (not a refinement) this file declares under id, read from its text. */
       var found;
       try {
         this.runModels_(require('fs').readFileSync(filePath, 'utf8')).forEach(function(m) {
-          if ( ( m.refines || undefined ) !== opt_refines || ( m.package ? m.package + '.' : '' ) + m.name !== id ) return;
+          if ( m.refines || ( m.package ? m.package + '.' : '' ) + m.name !== id ) return;
           m.id     = id;
           m.source = filePath;
           found    = m;
@@ -3514,7 +3502,7 @@ foam.CLASS({
        * share a slot). A refinement the boot did not load (a test file's) stays out.
        */
       var found = Object.keys(latest).map(function(id) { return latest[id]; }).
-        filter(function(m) { return m.refines && set[m.refines]; });
+        filter(function(m) { return m.refines && set[m.refines] && ! m.removed_; });
       var fs_ = require('fs'), unread = {};
       for ( var target in set ) {
         ( ( this.refinementIndex_ || {} )[target] || [] ).forEach(function(r) {
