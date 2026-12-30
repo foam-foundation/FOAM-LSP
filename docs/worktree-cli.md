@@ -13,7 +13,7 @@ Each file says what it does in its top comment: `lib/manifest.js`, `lib/candidat
 - A member comes from, in this order: refinements, mixins, the class itself, interfaces, then superclass; an interface method, which has no code, yields to a superclass's.
 - A refinement's `implements:` is a subtype link; `mixins:` show as `mixins` / `mixedInto`, not subtypes.
 - `refs <Class>`: files with the full id, models that write its short name in `extends`, `implements` or `refines`, and `.java` files of its package or that import it whole. A model with no `.java` file loses the name to a JDK class or a class that has one.
-- `refs Class.member` is by name. `references` holds the sure kinds: `this` inside the models and refinements of the hierarchy (not inner classes or non-java strings), `constant` (`Class.M` or a `requires` alias, in files that name the class) and `named` (`a.B.m` in full). `candidates` are name matches: `call`, `accessor`, `slot`, `key`, and `this` elsewhere. `refs foam` exits 3.
+- `refs Class.member` is by name. `references` holds the sure kinds: `this` inside the models and refinements of the hierarchy (not inner classes or non-java strings), `constant` (`Class.M` or a `requires` alias, in files that name the class or have a model of its package; `M` alone in java code of the hierarchy) and `named` (`a.B.m` in full). `candidates` are name matches: `call`, `accessor`, `slot`, `key`, and `this` elsewhere. `refs foam` exits 3.
 
 ## Known gaps against the server
 

@@ -537,6 +537,10 @@ var done = manifestLib.manifest(roots).then(function(files) {
     write(r, 'src/a/Two.js', "foam.CLASS({ package: 'a', name: 'Sub2', extends: 'a.Base',\n  documentation: 'call this.go() first',\n  javaCode: 'b.getY();',\n" +
       "  classes: [ { name: 'Inner', methods: [ function f() { return [ this.go() ]; } ] } ],\n  methods: [ function g() { this.go(); } ] });\n" +
       "foam.CLASS({ package: 'a', name: 'Lone', methods: [ function f() { this.go(); } ] });\n");
+    write(r, 'src/a/Lim.js', "foam.CLASS({\n  package: 'a',\n  name: 'Lim',\n  constants: [ { name: 'MAX_ROWS', type: 'Integer', value: 3 } ],\n  methods: [\n    { name: 'a', code: function() { return MAX_ROWS; }, javaCode: 'return 1;' },\n" +
+      "    { name: 'b', javaCode: `\n      // MAX_ROWS in a comment\n      String s = \"MAX_ROWS\";\n      /* MAX_ROWS */\n      if ( n > 1 )\n        n =\n           MAX_ROWS;\n    ` }\n  ]\n});\n");
+    write(r, 'src/a/Peer.js', "foam.CLASS({\n  package: 'a',\n  name: 'Peer',\n  methods: [ { name: 'c', javaCode: 'return Lim.MAX_ROWS;' } ]\n});\n");
+    write(r, 'src/b/Lim.js', "foam.CLASS({ package: 'b', name: 'Other', methods: [ { name: 'c', javaCode: 'return Lim.MAX_ROWS;' } ] });\n");
     write(r, 'src/a/rows.jrl', 'p({"class":"a.Base","go":1,"note":"go: not a key","code":"""\n  go: 2\n"""})\n');
     return WorktreeIndex.open(r).then(function(idx3) {
       var mr = idx3.memberReferences('a.Base.go');
@@ -559,12 +563,15 @@ var done = manifestLib.manifest(roots).then(function(files) {
       test(ym.candidates.map(how).indexOf('src/a/Two.js:3:accessor') !== -1, 'member refs: getY() in java code inside a model is a candidate');
       test(y.filter(function(g) { return g === 'src/a/Req.js:1:constant'; }).length === 2 && y.indexOf('src/a/Other.java:3:constant') !== -1,
         'member refs: this.Base.Y, a requires alias this.BB.Y and java Base.Y are constant references');
+      var lim = idx3.memberReferences('a.Lim.MAX_ROWS');
+      test(lim.references.map(function(x) { return x.path + ':' + x.line + ':' + x.col + ':' + x.how; }).join() === 'src/a/Lim.js:13:12:constant,src/a/Peer.js:4:45:constant',
+        'member refs: a constant alone in the class\'s own java code, and Lim.MAX_ROWS in a class of the package that does not import it; not in a java string, a java comment or JS code: ' + JSON.stringify(lim.references));
       test(got.indexOf('src/a/Ref.js:1:this') !== -1, 'member refs: this.go() in a refinement of the class is a reference');
       test(! y.concat(ym.candidates.map(how)).some(function(g) { return g.indexOf('Near.js') !== -1; }), 'member refs: this.Y in a file outside the hierarchy (its own constant) and b.Base.Y (another class) are not found');
     }).then(function() {
     write(r, 'src/a/Base.js', BASE[0] + "foam.CLASS({ package: 'a', name: 'Added' });\n");
     return WorktreeIndex.open(r).then(function(idx2) {
-      test(idx2.dirty.filter(function(p) { return ! /\/(Use|Other|Far|Near|Two|rows|Req|Ref)\./.test(p); }).join() === 'src/a/Base.js' && idx2.defs.has('a.Added') && idx.defs.has('a.Added') === false,
+      test(idx2.dirty.filter(function(p) { return ! /\/(Use|Other|Far|Near|Two|rows|Req|Ref|Lim|Peer)\./.test(p); }).join() === 'src/a/Base.js' && idx2.defs.has('a.Added') && idx.defs.has('a.Added') === false,
         'an uncommitted edit is answered from its content, and listed as differing from HEAD');
       fs.unlinkSync(path.join(r, 'src/a/Iface.js'));
       return WorktreeIndex.open(r);

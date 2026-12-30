@@ -495,6 +495,10 @@ module.exports.done = (async function() {
     'foam/byName typeHierarchy answers for it: it extends nothing, got: ' + JSON.stringify(javaTypes.result));
   var javaHover = await request('foam/byName', { name: 'MCPWebAgent', op: 'hover' });
   test(javaHover.result === null, 'foam/byName hover on it stays unresolved, got: ' + JSON.stringify(javaHover.result));
+  var constHover = await request('foam/byName', { name: 'foam.core.auth.User.SYSTEM_USER_ID', op: 'hover' });
+  test(/\*\*SYSTEM_USER_ID\*\*[\s\S]*Value: `1`/.test(constHover.result.contents.value), 'foam/byName hover of a constant is the constant, not its class (got ' + JSON.stringify(constHover).slice(0, 200) + ')');
+  var constRefs = await request('foam/byName', { name: 'foam.core.auth.User.SYSTEM_USER_ID', op: 'references' });
+  test(constRefs.result.locations.some(function(l) { return ! l.uri.endsWith('/auth/User.js'); }), 'foam/byName references of a constant lists where it is used');
   var twinTypes = await request('foam/byName', { name: 'StringParser', op: 'typeHierarchy' });
   test(twinTypes.result === null, 'a name two java classes share has no one hierarchy, got: ' + JSON.stringify(twinTypes.result));
   // ProxyParser is made by `proxy: true`: a class with no file of its own.

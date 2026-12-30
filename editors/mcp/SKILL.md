@@ -16,7 +16,7 @@ grep sweep and finds classes whose file name differs from the class. Then read t
 | Where is X defined? | `foam_definition {symbol:"RulerDAO"}` gives `src/foam/core/ruler/RulerDAO.js:6:0` |
 | I only know part of the name | `foam_workspace_symbols {query:"Ruler"}` |
 | Who uses X (JS, javaCode, `.java`, `.jrl`)? | `foam_references {symbol:"foam.core.ruler.RuleAction"}` |
-| Where is a property or method used? | `foam_references {symbol:"foam.core.ruler.Rule.enabled"}` |
+| Where is a property, method or constant used? | `foam_references {symbol:"foam.core.ruler.Rule.enabled"}` |
 | What does X extend, what extends X? | `foam_type_hierarchy {symbol:"foam.dao.ProxyDAO", direction:"both"}` |
 | Who implements interface X? | `foam_implementation {symbol:"foam.core.ruler.RuleAction"}` |
 | Who calls this method, what does it call? | `foam_call_hierarchy {symbol:"foam.dao.DAO.find", direction:"incoming"}` |
