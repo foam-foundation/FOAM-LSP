@@ -934,6 +934,15 @@ section('Java the compiler refuses (buildErrors)');
   var both = "foam.CLASS({ package: 'foam.jn', name: 'New' });\nfoam.CLASS({ package: 'jn', name: 'Uses', javaImports: [ 'foam.jn.New' ] });";
   test(read(both).models.every(function(m) { return checker.buildErrors(m, both).length === 0; }), 'no error: a class the same text declares');
 
+  none('what the build makes from an interface or a class', "javaImports: [ 'foam.dao.ProxyDAO', 'foam.dao.ClientDAO', 'foam.dao.DAOSkeleton', 'foam.core.auth.UserId' ]");
+  none('a class whose flags leave Java out', "flags: [ 'js' ], javaImports: [ 'foam.dao.Count' ], " + code('super.f();'));
+  one('a class flagged for Java too', 'foam.dao.Count', /Count/, "flags: [ 'js', 'java' ], javaImports: [ 'foam.dao.Count' ]");
+  none('a class whose name starts in lower case', "javaImports: [ 'foam.core.notification.push.iOSNativePushRegistration' ]");
+  one('no owner for the generated name', 'foam.dao.Zz9Skeleton', /^Fix the class id/, "javaImports: [ 'foam.dao.Zz9Skeleton' ]");
+  var made = "foam.INTERFACE({ package: 'foam.jn', name: 'Svc', skeleton: true });\nfoam.CLASS({ package: 'foam.jn', name: 'Out', classes: [ { name: 'Inn' } ] });\n" +
+    "foam.CLASS({ package: 'jn', name: 'Uses', javaImports: [ 'foam.jn.ProxySvc', 'foam.jn.ClientSvc', 'foam.jn.SvcSkeleton', 'foam.jn.OutId', 'foam.jn.Out.Inn' ] });";
+  test(read(made).models.every(function(m) { return checker.buildErrors(m, made).length === 0; }), 'no error: what the build makes from a class of the same text, and its member class');
+
   one('super in a class with no parent', 'super.validate', /foam\.lang\.FObject\.super\.validate/, code(' super.validate(x); '));
   one('super where the class extends FObject by name', 'super.validate', /FObject\.super/, "extends: 'FObject', " + code('super.validate(x);'));
   one('super in the Java of a property', 'super.setAge', /FObject/, "properties: [ { class: 'Int', name: 'age', javaPreSet: 'super.setAge(val);' } ]");
@@ -960,7 +969,12 @@ section('Java the compiler refuses (buildErrors)');
   names('java.util needs an import too', 'List,Date', code('List l = null; Date d = new Date();'));
   names('a kind of property of foam.lang is no Java class', 'URL', code('URL u = null;'));
   names('imports, java.lang, foam.lang and the package itself', '',
-    "javaImports: [ 'foam.dao.DAO', 'foam.core.auth.*', 'java.util.*' ], " + code('DAO d = null; User u = null; List l = null; String s = null; X y = x; FObject f = null; Short t = null;'));
+    "javaImports: [ 'foam.dao.DAO', 'foam.core.auth.*', 'java.util.List' ], " + code('DAO d = null; User u = null; List l = null; String s = null; X y = x; FObject f = null; Short t = null;'));
+  names('a name nothing has, beside a FOAM package imported whole', 'Zork9', "javaImports: [ 'foam.core.auth.*' ], " + code('User u = null; Zork9 z = null;'));
+  names('java.util imported whole: its classes are in no index', '', "javaImports: [ 'java.util.*' ], " + code('BitSet b = null; List l = null;'));
+  names('type parameters of a class and of a method', 'Zork9', "javaCode: `static class Pair<Key extends Comparable<Key>, Value> { Key k; Value v; Zork9 z; } public static <Item> Item first(Item i) { Item j = i; return j; } `");
+  test(short(code('List l = null; URL u = null;')).join('; ') === 'List Add to javaImports: java.util.List; URL Import it in javaImports, or fix the name',
+    'unimported: the fix names java.util, never a property type of foam.lang (got ' + short(code('List l = null; URL u = null;')).join('; ') + ')');
   names('a class of the same package', '', code('ProxyDAO d = null;'), 'foam.dao');
   names('a package of a jar imported whole may have any class', '', "javaImports: [ 'com.jcraft.jsch.*' ], " + code('Session s = null;'));
   names('a member class, declared here or above', '', "javaCode: `static class Row {} `, " + code('Row r = new Row();'));

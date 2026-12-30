@@ -62,8 +62,15 @@ foam.CLASS({
       this.validateGetters_(model, classId, diagnostics, fullText, opt_path);
     },
 
+    function notForJava_(model) {
+      /** Whether the model's flags name a language, and it is not Java: no Java is made of it. */
+      var flags = Array.isArray(model.flags) ? model.flags : [];
+      return flags.indexOf('java') === -1 && flags.some(function(f) { return f === 'js' || f === 'swift' || f === 'node' || f === 'web'; });
+    },
+
     function buildErrors(model, fullText) {
       /** Java the compiler refuses: [ { start, length, message, fix } ], in the order of the text. */
+      if ( this.notForJava_(model) ) return [];
       return this.missingImports_(model, fullText)
         .concat(this.missingNames_(model, fullText))
         .concat(this.parentlessSupers_(model, fullText))
@@ -114,11 +121,10 @@ foam.CLASS({
     function unimported(model, fullText, opt_path) {
       /**
        * The short class names in the model's Java that need an import and have none, as
-       * buildErrors() gives its rows. For lint only: a half-typed name is one of these, and
-       * the first question reads every declaration, which takes seconds.
+       * buildErrors() gives its rows. For lint only: a half-typed name is one of these.
        */
       // A Java class above may have member classes of any name.
-      if ( model.javaOpen_ || this.named_(model.javaExtends) ) return [];
+      if ( model.javaOpen_ || this.named_(model.javaExtends) || this.notForJava_(model) ) return [];
       var self = this, out = [], seen = Object.create(null);
       var owns = function(pkg) { return self.ownPackage_(pkg + '.X'); };
       this.javaStrings_(model).forEach(function(node) {
@@ -197,24 +203,32 @@ foam.CLASS({
     },
 
     function javaClassExists_(id, fullText) {
-      /** The class, or one around it: a.b.Outer.Inner needs Outer only, whose Java may be generated. */
-      var c = id;
+      /**
+       * The class, or one that brings it: a.b.Outer.Inner needs Outer only, whose Java may be
+       * generated, and the build makes ProxyX, ClientX, XSkeleton and XId from X.
+       */
+      var ids = [], index = this.index, c = id;
       do {
-        if ( this.index.classDeclared(c) ) return true;
-        c = c.slice(0, c.lastIndexOf('.'));
+        var pkg = c.slice(0, c.lastIndexOf('.') + 1), short = c.slice(pkg.length);
+        var from = /^(?:Proxy|Client)([A-Z].*)$/.exec(short) || /^(.+)(?:Skeleton|Id)$/.exec(short);
+        ids.push(c);
+        if ( from ) ids.push(pkg + from[1]);
+        c = c.slice(0, pkg.length - 1);
       } while ( /\.[A-Z][\w$]*$/.test(c) );
-      var name = id.slice(id.lastIndexOf('.') + 1);
-      if ( this.index.findJavaOnlyTypes(name).some(function(t) { return t.id === id; }) ) return true;
+      if ( ids.some(function(i) {
+        return index.classDeclared(i) || index.findJavaOnlyTypes(i.slice(i.lastIndexOf('.') + 1)).some(function(t) { return t.id === i; });
+      }) ) return true;
       // A class this unsaved text declares.
       return require('../../lib/read/models').read(fullText).models.some(function(m) {
-        return ( m.package ? m.package + '.' : '' ) + m.name === id;
+        return ids.indexOf(( m.package ? m.package + '.' : '' ) + m.name) !== -1;
       });
     },
 
     function sameName_(id) {
-      /** Up to three classes with the simple name of `id`. */
-      var tail = id.slice(id.lastIndexOf('.'));
-      var ids  = this.index.getAllClassIds().filter(function(c) { return c.endsWith(tail); });
+      /** Up to three classes that Java can import with the simple name of `id`. */
+      var tail = id.slice(id.lastIndexOf('.')), binder = this.binder;
+      var ids  = this.index.getAllClassIds().filter(function(c) { return c.endsWith(tail) && ! binder.isPropertyType(c); });
+      if ( binder.inJavaUtil(tail.slice(1)) ) ids.unshift('java.util' + tail);
       this.index.findJavaOnlyTypes(tail.slice(1)).forEach(function(t) { ids.push(t.id); });
       return Array.from(new Set(ids)).slice(0, 3);
     },

@@ -42,8 +42,8 @@ foam.CLASS({
       'IllegalCallerException IllegalMonitorStateException IllegalStateException IllegalThreadStateException ' +
       'IndexOutOfBoundsException InstantiationException InterruptedException LayerInstantiationException MatchException ' +
       'NegativeArraySizeException NoSuchFieldException NoSuchMethodException NullPointerException NumberFormatException ' +
-      'ReflectiveOperationException RuntimeException SecurityException StringIndexOutOfBoundsException TypeNotPresentException ' +
-      'UnsupportedOperationException AbstractMethodError AssertionError BootstrapMethodError ClassCircularityError ClassFormatError ' +
+      'ReflectiveOperationException RuntimeException SecurityException SecurityManager StringIndexOutOfBoundsException TypeNotPresentException ' +
+      'UnsupportedOperationException WrongThreadException AbstractMethodError AssertionError BootstrapMethodError ClassCircularityError ClassFormatError ' +
       'Error ExceptionInInitializerError IllegalAccessError IncompatibleClassChangeError InstantiationError InternalError ' +
       'LinkageError NoClassDefFoundError NoSuchFieldError NoSuchMethodError OutOfMemoryError StackOverflowError ThreadDeath ' +
       'UnknownError UnsatisfiedLinkError UnsupportedClassVersionError VerifyError VirtualMachineError ' +
@@ -99,26 +99,47 @@ foam.CLASS({
       /**
        * The short class names in the Java at `offset` that no import, package or class
        * brings in: [ { name, start, end } ]. Empty where that can not be known: `owns(pkg)`
-       * says whether the index has all classes of a package imported whole.
+       * says whether the index has all classes of a package imported whole, java.util's too.
        */
-      var ctx = this.ctxAt_(text, offset, path), self = this;
+      var ctx = this.ctxAt_(text, offset, path);
       if ( ! ctx || ! ctx.wild.every(owns) ) return [];
-      var toks = ctx.u.toks, out = [];
+      var toks = ctx.u.toks, out = [], params = this.typeParams_(toks);
       for ( var i = 0 ; i < toks.length ; i++ ) {
         var name = toks[i].v, prev = i ? toks[i - 1].v : '', next = toks[i + 1] ? toks[i + 1].v : '';
         // One capital is a type parameter, X apart.
         if ( ! toks[i].word || ! /^[A-Z]\w/.test(name) || /^(\.|::|@)$/.test(prev) ) continue;
         // `NAME.x` reads a constant; `Name.x` a class, unless a variable has the name.
         var type = prev === 'new' || this.typePosition_(ctx, i) || ( next === '.' || next === '::' ) && /[a-z]/.test(name);
-        if ( ! type || this.JAVA_LANG.has(name) || ctx.one[name] || this.variable_(ctx, i, name) || this.resolvesInside_(ctx, i, name) ) continue;
+        if ( ! type || this.JAVA_LANG.has(name) || params.has(name) || ctx.one[name] || this.variable_(ctx, i, name) || this.resolvesInside_(ctx, i, name) ) continue;
         var hit = this.resolveName_(ctx, name);
         // JDK_NAMES also has java.util's, which need an import. foam.lang.URL is a kind of
         // property, with no Java class.
-        var jdk = hit && ( hit.jdk || this.isPropertyType(hit.id) );
-        if ( hit && ( ! jdk || ctx.wild.some(function(p) { return p.indexOf('java.') === 0; }) ) ) continue;
+        if ( hit && ! hit.jdk && ! this.isPropertyType(hit.id) ) continue;
         out.push({ name: name, start: ctx.base + toks[i].s, end: ctx.base + toks[i].e });
       }
       return out;
+    },
+
+    function typeParams_(toks) {
+      /** The type parameters the Java declares: `class Pair<Key, Value>`, `static <Item> Item f()`. */
+      var out = new Set();
+      for ( var i = 1 ; i < toks.length ; i++ ) {
+        if ( toks[i].v !== '<' ) continue;
+        var ofClass = i > 1 && /^(class|interface|record)$/.test(toks[i - 2].v);
+        if ( ! ofClass && ! /^(public|protected|private|static|final|abstract|synchronized|default|[{};])$/.test(toks[i - 1].v) ) continue;
+        // `<K extends Comparable<K>, V>`: the names straight inside, each after `<` or `,`.
+        for ( var depth = 1, j = i + 1 ; j < toks.length && depth > 0 ; j++ ) {
+          if ( toks[j].v === '<' ) depth++;
+          else if ( /^>+$/.test(toks[j].v) ) depth -= toks[j].v.length;
+          else if ( depth === 1 && toks[j].word && ( j === i + 1 || toks[j - 1].v === ',' ) ) out.add(toks[j].v);
+        }
+      }
+      return out;
+    },
+
+    function inJavaUtil(name) {
+      /** Whether JDK_NAMES has the name for java.util: the rest of it is java.lang's. */
+      return this.JDK_NAMES.indexOf(name) !== -1 && ! this.JAVA_LANG.has(name);
     },
 
     function isPropertyType(id) {
