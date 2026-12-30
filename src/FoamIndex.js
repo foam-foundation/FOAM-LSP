@@ -1955,7 +1955,7 @@ foam.CLASS({
           } catch (e) {
             if ( e.code === 'ENOENT' || e.code === 'ENOTDIR' ) continue;
             // What it lists is unknown, so the pom itself stands for its files: rename has to know of it.
-            if ( e.code && ! this.collectedFiles_ ) ( this.pomFiles_ || ( this.pomFiles_ = {} ) )[projPomPath] = { flags: split, pomFile: pomPath, pomEntryName: projName };
+            if ( e.code && ! this.collectedFiles_ ) ( this.pomFiles_ || ( this.pomFiles_ = {} ) )[projPomPath] = { flags: split, pomFile: pomPath, pomEntryName: projName, shutPom: true };
             require('./logError').logLspError('POM sub-project walk ' + (projPomPath || ''), e);
           }
         }
@@ -2340,7 +2340,13 @@ foam.CLASS({
     function getIndexedFiles() {
       /** Every .js file the poms name, loaded in this process or not, those with
        *  no model (a script, a foam.LIB) and those that may not be read included. */
-      if ( ! this.fileIndex_ ) this.buildFileIndex();
+      var fs_ = require('fs'), rows = this.pomFiles_ || {};
+      // A sub-pom that can be read now lists files the index has not seen.
+      var opened = Object.keys(rows).some(function(p) {
+        if ( ! rows[p].shutPom ) return false;
+        try { fs_.accessSync(p, fs_.constants.R_OK); return true; } catch ( e ) { return e.code === 'ENOENT' || e.code === 'ENOTDIR'; }
+      });
+      if ( ! this.fileIndex_ || opened ) this.buildFileIndex();
       return Object.keys(this.pomFiles_ || {});
     },
 

@@ -1842,6 +1842,7 @@ if ( process.getuid && process.getuid() !== 0 ) (function() {   // root reads an
   var at  = function(n) { return path.join(dir, n); };
   fs.mkdirSync(at('shut')); fs.mkdirSync(at('sub'));
   fs.writeFileSync(at('shut/A.js'), "foam.CLASS({ package: 'lsptest.shut', name: 'A' });\n");
+  fs.writeFileSync(at('sub/B.js'), '');
   fs.writeFileSync(at('sub/pom.js'), "foam.POM({ name: 'sub', files: [ { name: 'B' } ] });\n");
   fs.writeFileSync(at('pom.js'), "foam.POM({ name: 'p', projects: [ { name: 'sub/pom' }, { name: 'gone/pom' } ] });\n");
   var logError = require('../src/logError'), was = logError.logLspError;
@@ -1855,6 +1856,16 @@ if ( process.getuid && process.getuid() !== 0 ) (function() {   // root reads an
     idx.walkSkippedProjects_({ path: at('pom.js'), location: dir }, path, fs, {});
     var got = idx.getIndexedFiles().map(function(p) { return path.relative(dir, p); }).join();
     test(got === 'shut/A.js,sub/pom.js', 'a file of a shut folder and a shut sub-pom are listed, a file or sub-pom that is gone is not (got ' + got + ')');
+
+    // The refusal names the sub-pom. Once it can be read, its files count too.
+    var walks = 0;
+    idx.buildFileIndex = function() { walks++; idx.pomFiles_ = {}; idx.walkSkippedProjects_({ path: at('pom.js'), location: dir }, path, fs, {}); };
+    idx.getIndexedFiles();
+    test(walks === 0, 'a sub-pom that is still shut starts no new walk');
+    fs.chmodSync(at('sub/pom.js'), 0o600);
+    got = idx.getIndexedFiles().map(function(p) { return path.relative(dir, p); }).join();
+    idx.getIndexedFiles();
+    test(got === 'sub/B.js' && walks === 1, 'a sub-pom that can be read again is walked, once (got ' + got + ', ' + walks + ' walks)');
   } finally {
     logError.logLspError = was;
     fs.chmodSync(at('shut'), 0o700); fs.chmodSync(at('sub/pom.js'), 0o600);
