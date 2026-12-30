@@ -353,6 +353,8 @@ section('FoamIndex — getClassLine / getSymbolPosition / resolveSymbol');
 test(index.resolveSymbol('foam.core.auth.User.NO_SUCH_CONSTANT') === null, 'resolveSymbol: a name no axiom of the class has is still none');
 test(/constant `Long`/.test(index.getConstantDoc('foam.core.auth.User', 'SYSTEM_USER_ID')) && index.getConstantDoc('foam.core.auth.User', 'email') === null,
   'getConstantDoc: the type of a constant, and nothing for a property');
+foam.CLASS({ package: 'lsp.tick', name: 'Tick', constants: [ { name: 'T', value: 'a`b' } ] });
+test(/Value: `` "a`b" ``/.test(index.getConstantDoc('lsp.tick.Tick', 'T')), 'getConstantDoc: a backtick in the value does not end its code span (got ' + index.getConstantDoc('lsp.tick.Tick', 'T') + ')');
 var POS_CLASS = 'foam.core.controller.ApplicationController';
 if ( index.classExists(POS_CLASS) && index.getFilePath(POS_CLASS) ) {
   var clsLine = index.getClassLine(POS_CLASS);

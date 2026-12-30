@@ -1145,7 +1145,11 @@ foam.CLASS({
       var value = axiom.value, simple = [ 'number', 'string', 'boolean' ].indexOf(typeof value) !== -1;
       var md = '**' + name + '** (constant' + ( axiom.type ? ' `' + axiom.type + '`' : '' ) + ')\n\n';
       if ( axiom.documentation ) md += axiom.documentation + '\n\n';
-      if ( simple ) md += 'Value: `' + ( typeof value === 'string' ? JSON.stringify(value.length > 200 ? value.slice(0, 200) + '...' : value) : value ) + '`\n';
+      if ( simple ) {
+        var shown = typeof value === 'string' ? JSON.stringify(value.length > 200 ? value.slice(0, 200) + '...' : value) : String(value);
+        // A code span that holds a backtick needs two around it.
+        md += 'Value: ' + ( shown.indexOf('`') === -1 ? '`' + shown + '`' : '`` ' + shown + ' ``' ) + '\n';
+      }
       return md;
     },
 
