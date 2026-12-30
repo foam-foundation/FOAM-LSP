@@ -666,6 +666,25 @@ var byNameHoverDone = h.withServerLane(async function() {
     test(clsVal.indexOf('foam.core.auth.User') !== -1 && clsVal.length > 1000,
       'byName hover on the bare class still returns the class hover (' +
       clsVal.length + ' chars)');
+
+    // A refusal reaches the editor with its reason; null would only say that nothing can be
+    // renamed. Here since this server runs in the test's process, where a read can be made to fail.
+    section('rename — a refusal is an error with its reason');
+    var fs_ = require('fs'), realRead = fs_.readFileSync;
+    var defFile = index.getFilePath('foam.dao.ResetListener'), defUri = 'file://' + defFile;
+    var shutFile = index.getIndexedFiles().find(function(p) { return p !== defFile; });
+    process.stdin.emit('data', ( function(json) { return Buffer.from('Content-Length: ' + Buffer.byteLength(json) + '\r\n\r\n' + json, 'utf8'); } )(JSON.stringify({
+      jsonrpc: '2.0', method: 'textDocument/didOpen', params: { textDocument: { uri: defUri, languageId: 'javascript', version: 1,
+        text: "// 'foam.dao.ResetListener'\n" + realRead(defFile, 'utf8') } } })));
+    fs_.readFileSync = function(p) {
+      if ( p === shutFile ) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      return realRead.apply(fs_, arguments);
+    };
+    try {
+      var refused = await request('textDocument/rename', { textDocument: { uri: defUri }, position: { line: 0, character: 6 }, newName: 'Renamed' }, 'refused rename');
+    } finally { fs_.readFileSync = realRead; }
+    test(refused.error && refused.error.code === -32803 && refused.error.message.indexOf(shutFile) !== -1,
+      'rename over a file that cannot be read answers an error that names it (got ' + JSON.stringify(refused).slice(0, 300) + ')');
   } finally {
     process.stdout.write = origWrite;
     process.stdin.removeAllListeners('data');

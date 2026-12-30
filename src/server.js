@@ -246,11 +246,14 @@ function start(opts) {
 
   // A request whose handler threw. An editor gets the empty answer; a client
   // that set initializationOptions.errorsAsErrors (the MCP bridge) gets the
-  // error, since it would print an empty answer as "No results".
+  // error, since it would print an empty answer as "No results". So does any
+  // client when the handler refused with something the user has to know (`refusal`).
   var errorsAsErrors = false;
   function failed(id, what, e, empty) {
     console.error('[LSP] ' + what + ' error:', e.message);
-    if ( errorsAsErrors ) respondError(id, -32603, what + ' failed: ' + e.message);
+    // LSP's RequestFailed: editors show its message.
+    if ( e.refusal ) respondError(id, -32803, e.message);
+    else if ( errorsAsErrors ) respondError(id, -32603, what + ' failed: ' + e.message);
     else respond(id, empty);
   }
 
