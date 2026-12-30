@@ -355,6 +355,8 @@ test(/constant `Long`/.test(index.getConstantDoc('foam.core.auth.User', 'SYSTEM_
   'getConstantDoc: the type of a constant, and nothing for a property');
 foam.CLASS({ package: 'lsp.tick', name: 'Tick', constants: [ { name: 'T', value: 'a`b' } ] });
 test(/Value: `` "a`b" ``/.test(index.getConstantDoc('lsp.tick.Tick', 'T')), 'getConstantDoc: a backtick in the value does not end its code span (got ' + index.getConstantDoc('lsp.tick.Tick', 'T') + ')');
+var lowConst = index.resolveSymbol('foam.dao.EasyDAO.ALIASES');
+test(lowConst && lowConst.memberName === 'aliases', 'resolveSymbol: a constant asked for as JS writes it has the name its class gives it (got ' + JSON.stringify(lowConst) + ')');
 var POS_CLASS = 'foam.core.controller.ApplicationController';
 if ( index.classExists(POS_CLASS) && index.getFilePath(POS_CLASS) ) {
   var clsLine = index.getClassLine(POS_CLASS);

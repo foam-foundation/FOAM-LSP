@@ -755,6 +755,11 @@ section('Hover, type definition and parameter help name what definition opens');
   is('x.get(', 2, /Object get\(String key\)/, 'x.get is described');
   is('getX().put(', 7, /X put\(String key, Object value\)/, 'and so is put on any context');
   is('LogLevel.INFO', 9, /LogLevel\.INFO\*\*\n\nEnum value/, 'a Java enum constant');
+  (function() {
+    var text = "foam.CLASS({ package: 'x', name: 'Const', javaImports: [ 'foam.core.auth.User' ], methods: [ { name: 'f', javaCode: 'return User.SYSTEM_USER_ID;' } ] });";
+    var r = hoverHandler.handle(text, { line: 0, character: text.indexOf('SYSTEM_USER_ID') + 3 }, uri), v = r && r.contents.value;
+    test(/constant `Long`/.test(v), 'names: a constant at the cursor (got ' + JSON.stringify(v && v.slice(0, 90)) + ')');
+  })();
   is('INFO.getName', 5, /getName\(\)/, 'an accessor the loaded class has');
 
   var type = function(needle, off) {

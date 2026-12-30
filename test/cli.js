@@ -590,6 +590,26 @@ var done = manifestLib.manifest(roots).then(function(files) {
     });
   });
 }).then(function() {
+  section('CLI - constants in java');
+  var r = makeRepo();
+  write(r, 'src/k/Lim.js', "foam.CLASS({\n  package: 'k',\n  name: 'Lim',\n  properties: [ 'size', 'dao' ],\n  constants: [ { name: 'MAX_ROWS', type: 'Integer', value: 3 } ],\n  methods: [\n    { name: 'a', javaCode: 'DAO d = null; x.f(SIZE);' },\n    { name: 'b', javaCode: 'long SIZE = 1; return SIZE;' },\n    { name: 'c', javaCode: `\n      String s = \"say \\\\\"MAX_ROWS\\\\\" MAX_ROWS\";\n      f(\"\\\\\"\", MAX_ROWS);\n    ` }\n  ]\n});\n");
+  write(r, 'src/k/DAO.js', "foam.INTERFACE({ package: 'k', name: 'DAO' });\n");
+  write(r, 'src/k/Peer.java', "package k;\nclass Peer { int n = Lim.MAX_ROWS; String s = \"Lim.MAX_ROWS\"; }\n");
+  write(r, 'src/k/Under.java', "package k;\nclass Under extends Lim {\n  int f() { return MAX_ROWS; }\n  int g(int MAX_ROWS) { return MAX_ROWS; }\n}\n");
+  write(r, 'src/m/Whole.java', "package m;\nimport k.*;\nclass Whole { int n = Lim.MAX_ROWS; }\n");
+  write(r, 'src/m/Whole.js', "foam.CLASS({ package: 'm', name: 'WholeJs', javaImports: [ 'k.*' ],\n  javaCode: 'int n = Lim.MAX_ROWS;' });\n");
+  write(r, 'src/m/Refines.js', "foam.CLASS({ package: 'm', name: 'R', refines: 'k.DAO',\n  javaCode: 'int n = Lim.MAX_ROWS;' });\n");
+  write(r, 'src/m/No.java', "package m;\nclass No { int n = Lim.MAX_ROWS; }\n");
+  write(r, 'src/k/Other.java', "package k;\nimport q.Lim;\nclass Other { int n = Lim.MAX_ROWS; }\n");
+  write(r, 'src/k/Other.js', "foam.CLASS({ package: 'k', name: 'OtherJs', javaImports: [ 'q.Lim' ],\n  javaCode: 'int n = Lim.MAX_ROWS;' });\n");
+  return WorktreeIndex.open(r).then(function(idx) {
+    var at = function(s) { return idx.memberReferences(s).references.map(function(x) { return x.path.slice(4) + ':' + x.line; }).join(); };
+    test(at('k.Lim.MAX_ROWS') === 'k/Lim.js:11,k/Peer.java:2,k/Under.java:3,m/Refines.js:2,m/Whole.java:3,m/Whole.js:2',
+      'member refs: a constant in java of the package, of one that imports it whole and of a subclass; not in a string with quotes, as a parameter, or of an imported class of the same name: ' + at('k.Lim.MAX_ROWS'));
+    test(at('k.Lim.size') === 'k/Lim.js:7', 'member refs: the constant of a property alone in java, not a local variable of its name: ' + at('k.Lim.size'));
+    test(at('k.Lim.dao') === '', 'member refs: DAO is the class, not the constant of a property dao: ' + at('k.Lim.dao'));
+  });
+}).then(function() {
   section('CLI - classes only a .java file declares');
   var r = makeRepo();
   write(r, 'src/a/Agent.java', 'package a;\n\npublic class Agent extends Base implements Iface {\n  void run() {}\n}\n');

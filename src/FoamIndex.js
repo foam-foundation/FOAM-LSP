@@ -2521,7 +2521,7 @@ foam.CLASS({
       /** symbolInfo_'s answer for a member (of one kind) as the files write it, or null. */
       var m = this.getWorld().member(classId, memberName);
       return m.state === 'yes' && this.MEMBER_SYMBOL_KINDS[m.kind] && ( ! opt_kind || m.kind === opt_kind ) ? {
-        classId: classId, memberName: memberName, uri: 'file://' + m.file.path,
+        classId: classId, memberName: m.name, uri: 'file://' + m.file.path,
         line: m.line, character: m.column, kind: this.MEMBER_SYMBOL_KINDS[m.kind]
       } : null;
     },

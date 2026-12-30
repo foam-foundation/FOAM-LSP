@@ -345,7 +345,7 @@ foam.CLASS({
         return markdown(md);
       }
 
-      var propDoc = this.index.getPropertyDoc(id, member);
+      var propDoc = this.index.getPropertyDoc(id, member) || this.index.getConstantDoc(id, member);
       if ( propDoc ) return markdown(propDoc);
 
       if ( method ) {
