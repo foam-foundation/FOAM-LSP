@@ -1075,6 +1075,11 @@ section('RenameHandler — the class\'s own declaration');
     test(withOpen && withOpen.changes['file://' + files[4]], 'rename: an open buffer stands in for a file that cannot be read');
     fs.chmodSync(files[4], 0o600);
   }
+  // Under a file: what is left of a folder that a file replaced (ENOTDIR).
+  files.push(files[4] + '/Under.js');
+  var under = refusal();
+  test(! under, 'rename: a folder that became a file does not refuse it (got ' + ( under && under.message ) + ')');
+  files.pop();
   fs.unlinkSync(files[4]);
   var gone = refusal() || foam.parse.lsp.handlers.RenameHandler.create({ index: stub }).handle('rn.a.Old', { line: 0, character: 5 }, 'New');
   test(gone && gone.changes, 'rename: a file that is gone does not refuse it (got ' + ( gone && gone.message ) + ')');
