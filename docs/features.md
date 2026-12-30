@@ -115,7 +115,7 @@ Names are a class's short name and the member name, lowercased: the object's cla
 - Refuses to scaffold outside the workspace root the client opened
 
 ## Registration Lint
-- `foam/lint` reports the registration a new class still needs in another file: a `pom.js` entry, the `ruleGroups.jrl` group its rule names, a `StrategyReference` entry
+- `foam/lint` reports the registration a new class still needs in another file: a `pom.js` entry, the `ruleGroups.jrl` group its rule names, a `StrategyReference` entry. For the files it is given it also reports Java the build would refuse
 - Runs only when asked (VS Code **FOAM: Lint Registrations** and on save, MCP `foam_lint`, `lint-cli.js`), so it has no `foam.features.*` flag; VS Code has its own `foam.lint.*` settings
 - See [lint.md](lint.md)
 
