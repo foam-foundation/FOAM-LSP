@@ -119,7 +119,7 @@ function render(result) {
 
 // Cuts the lists of a refs answer to the limit, and says what is left out and where it is.
 function cut(out) {
-  var max = asked === null || isNaN(Number(asked)) ? REFS : Number(asked) || Infinity;
+  var max = /^\d+$/.test(asked) ? Number(asked) || Infinity : REFS;
   [ 'references', 'candidates' ].forEach(function(key) {
     var list = out[key];
     if ( ! list || list.length <= max ) return;

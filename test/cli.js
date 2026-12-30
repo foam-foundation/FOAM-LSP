@@ -1069,6 +1069,20 @@ section('CLI - context names, the limit of refs, a folder with no git');
   r = run(plain, [ 'def', 'a.Late' ]);
   test(r.status === 0 && r.out[0].line === 9, '... an edit is seen at the next call: ' + r.err);
 
+  // No git at all, as in a small Docker image, and one that answers in the user's language unless asked for C.
+  var alone = function(git, args) {
+    var dir = tmp();
+    if ( git ) { write(dir, 'git', git); fs.chmodSync(path.join(dir, 'git'), 0o755); }
+    return cp.spawnSync(process.execPath, [ CLI, '--root', plain ].concat(args), { encoding: 'utf8', env: Object.assign({}, process.env, { LANG: 'fr_FR.UTF-8', LC_ALL: 'fr_FR.UTF-8', PATH: dir, FOAM_LSP_CACHE_DIR: path.join(plain, '.cache') }) });
+  };
+  r = alone(null, [ 'def', 'a.Base' ]);
+  test(r.status === 0 && /src\/a\/Base\.js/.test(r.stdout), '... with no git installed too: ' + r.stderr);
+  r = alone('#!/bin/sh\nif [ "$LC_ALL" = C ]; then echo "fatal: not a git repository" >&2; else echo "fatal: pas un depot git" >&2; fi\nexit 128\n', [ 'def', 'a.Base' ]);
+  test(r.status === 0 && /src\/a\/Base\.js/.test(r.stdout), '... and with a git that speaks another language: ' + r.stderr);
+  fs.symlinkSync(path.join(plain, 'src/b'), path.join(plain, 'src/linked.js'));
+  r = run(plain, [ 'def', 'a.Base' ]);
+  test(r.status === 0, '... and beside a link to a folder that is named like a file: ' + r.err);
+
   r = run(plain, [ 'refs', 'catDAO' ]);
   var hows = r.out && r.out.references.map(function(x) { return x.path + ':' + x.line + ' ' + x.how; }).join(', ');
   test(r.status === 0 && r.out.declared.path === 'src/a/services.jrl' && r.out.declared.line === 1, 'refs of a DAO name gives its services.jrl row: ' + r.err);
@@ -1086,6 +1100,7 @@ section('CLI - context names, the limit of refs, a folder with no git');
   write(plain, 'src/c/Many.js', many);
   r = run(plain, [ 'refs', 'a.Base' ]);
   var all = run(plain, [ '--limit', '0', 'refs', 'a.Base' ]);
+  test(run(plain, [ '--limit', '-5', 'refs', 'a.Base' ]).out.references.length === 200, 'a --limit that is no count is left out');
   test(r.out.references.length === 200 && r.out.more.references.all === all.out.references.length && all.out.references.length > 205 && ! all.out.more,
     'refs stops at 200 by itself, and --limit 0 gives all: ' + r.out.references.length + ' of ' + all.out.references.length);
 })();

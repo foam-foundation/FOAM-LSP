@@ -8,7 +8,7 @@ Each file says what it does in its top comment: `lib/manifest.js`, `lib/candidat
 
 ## Which answer wins
 
-- `refs userDAO`, a name that is no class: its `services.jrl` row and every file that writes it as a word outside a comment. `how` is `service`, `import`, `string` or `name`. `declared` is null when no `services.jrl` under `src/` has the row. A word that no service declares and no model imports is not found (exit 1).
+- `refs userDAO`, a name that is no class: its `services.jrl` row and every file that writes it as a word, outside comments in `.js` and `.java`. Uses through an alias (`imports: [ 'userDAO as u' ]`, then `this.u`) are not listed. `how` is `service`, `import`, `string` or `name`. `declared` is null when no `services.jrl` under `src/` has the row. A word that no service declares and no model imports is not found (exit 1).
 - `refs` prints 200 references and 200 candidates at most. `more` then holds the full count and the 15 folders with the most. `--limit N` changes it, `--limit 0` gives all.
 - A folder that is no git checkout is walked and every file hashed at each call. `changes` is empty there, since nothing says what changed.
 - Of the rows with one id, a model declares the class before a `foam.LIB` of that name and hand-written java. A short name in a model means the `foam.lang` class; in java, one of its package or of a package it imports whole.
