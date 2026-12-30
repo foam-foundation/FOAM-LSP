@@ -103,7 +103,10 @@ foam.CLASS({
        */
       var ctx = this.ctxAt_(text, offset, path);
       if ( ! ctx || ! ctx.wild.every(owns) ) return [];
+      // `static java.util.Map.*` brings in the member classes of a class no model or file has.
+      if ( ctx.statics.some(function(s) { return s.name === '*' && ! this.known_(s.cls); }, this) ) return [];
       var toks = ctx.u.toks, out = [], params = this.typeParams_(toks);
+      ctx.statics.forEach(function(s) { params.add(s.name); });   // `static a.Outer.Inner` names a member class too
       for ( var i = 0 ; i < toks.length ; i++ ) {
         var name = toks[i].v, prev = i ? toks[i - 1].v : '', next = toks[i + 1] ? toks[i + 1].v : '';
         // One capital is a type parameter, X apart.
@@ -142,6 +145,11 @@ foam.CLASS({
     function inJavaUtil(name) {
       /** Whether JDK_NAMES has the name for java.util: the rest of it is java.lang's. */
       return this.JDK_NAMES.indexOf(name) !== -1 && ! this.JAVA_LANG.has(name);
+    },
+
+    function keptFromJava(id) {
+      /** Whether the poms keep the class's file out of the Java build. */
+      return this.javaPaths_().jsOnly.has(this.index.getFilePath(id));
     },
 
     function isPropertyType(id) {

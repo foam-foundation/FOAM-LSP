@@ -151,7 +151,7 @@ foam.CLASS({
       var listed = function(k) {
         var p = keys.get(k);
         return p ? decl.items(p.value).map(function(el) {
-          var path = el.type === 'ObjectExpression' && decl.keys(el).get('path');
+          var path = el.type === 'ObjectExpression' && ( decl.keys(el).get('path') || k === 'javaImports' && decl.keys(el).get('import') );
           return decl.str(path ? path.value : el);
         }).filter(Boolean) : [];
       };

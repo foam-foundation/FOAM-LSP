@@ -944,6 +944,7 @@ section('Java the compiler refuses (buildErrors)');
   test(read(made).models.every(function(m) { return checker.buildErrors(m, made).length === 0; }), 'no error: what the build makes from a class of the same text, and its member class');
 
   one('a class named in the Java of a static method', 'foam.dao.Zz9', /^Fix the class id/, "static: [ { name: 'f', javaCode: `foam.dao.Zz9 z = null;` } ]");
+  one('a class named in the Java of javaSetter', 'foam.dao.Zz9', /^Fix the class id/, "properties: [ { class: 'String', name: 'a', javaSetter: 'foam.dao.Zz9.f(val);' } ]");
   one('super in a class with no parent', 'super.validate', /foam\.lang\.FObject\.super\.validate/, code(' super.validate(x); '));
   one('super where the class extends FObject by name', 'super.validate', /FObject\.super/, "extends: 'FObject', " + code('super.validate(x);'));
   one('super in the Java of a property', 'super.setAge', /FObject/, "properties: [ { class: 'Int', name: 'age', javaPreSet: 'super.setAge(val);' } ]");
@@ -953,6 +954,17 @@ section('Java the compiler refuses (buildErrors)');
   none('a method of java.lang.Object', code('return super.toString() + super.hashCode();'));
   none('super in a class inside the Java', code(' new foam.dao.ProxyDAO(x) { public void f() { if ( a ) { super.removeAll(); } } }; '));
   none('super in a refinement, whose class may have a parent', "refines: 'foam.dao.ProxyDAO', " + code('super.removeAll();'));
+
+  // The editor asks at each keystroke: the list of all classes is read once a pass, not once a name.
+  (function() {
+    var lists = 0, stub = Object.create(index);
+    stub.getAllClassIds = function() { lists++; return index.getAllClassIds(); };
+    var ck = foam.parse.lsp.handlers.JavaBlockValidator.create({ index: index }); ck.binder;
+    ck.index = stub;
+    var many = "foam.CLASS({ package: 'jn', name: 'Many', javaImports: [ " + new Array(30).fill("'jn.sub.Known', 'com.jcraft.jsch.Session'").join() + ' ] });';
+    ck.buildErrors(read(many).models[0], many);
+    test(lists === 1, 'buildErrors reads the list of classes once for 60 imports (got ' + lists + ')');
+  })();
 
   // A short name that nothing brings in, for lint.
   var short = function(keys, opt_pkg) {
@@ -970,6 +982,20 @@ section('Java the compiler refuses (buildErrors)');
   names('the Java of a static method', 'Zork9', "static: [ { name: 'f', javaCode: `Zork9 z = null;` } ]");
   names('the Java of a value of an enum', 'Zork9', "values: [ { name: 'A', javaCode: `Zork9 z = null;` } ]");
   names('type parameters at the start, and after an annotation', 'Zork9', 'javaCode: `<Item> Item a(Item i) { return i; } @Override <Row> Row b(Row r) { Zork9 z; return r; }`');
+  (function() {
+    var refines = "foam.CLASS({ package: 'foam.dao', name: 'R', refines: 'foam.core.auth.User', " + code('ProxyDAO d = null;') + ' });';
+    test(checker.unimported(read(refines).models[0], refines).length === 1, 'unimported: the Java of a refinement is in the package of the refined class, not in its own');
+  })();
+  names('a class the build makes beside one of the package', '', code('new DAOSkeleton(); ClientDAO c = null;'), 'foam.dao');
+  names('a class the build makes, its package imported whole', '', "javaImports: [ 'foam.dao.*' ], " + code('new DAOSkeleton();'));
+  names('an import written as an object', '', "javaImports: [ { import: 'foam.dao.DAO' } ], " + code('DAO d = null;'));
+  names('javaImports that is no list', 'DAO', "javaImports: 'foam.dao.DAO', " + code('DAO d = null;'));
+  names('a member class that a static import may bring', '', "javaImports: [ 'static java.util.Map.*' ], " + code('Entry e = null;'));
+  names('a member class that a static import names', '', "javaImports: [ 'static java.util.Map.Entry' ], " + code('Entry e = null;'));
+  names('the Java of javaSetter', 'Zork9', "properties: [ { class: 'String', name: 'a', javaSetter: 'Zork9.f(val);' } ]");
+  [ "'js'", "[ 'js|web' ]" ].forEach(function(flags) { names('a class flagged ' + flags, '', 'flags: ' + flags + ', ' + code('Zork9 z = null;')); });
+  names("a class flagged 'js|java'", 'Zork9', "flags: 'js|java', " + code('Zork9 z = null;'));
+  test(! /foam\.u2\.View/.test(short(code('View v = null;'))[0]), 'unimported: the fix names no class whose file the build keeps from Java (got ' + short(code('View v = null;'))[0] + ')');
   names('java.util needs an import too', 'List,Date', code('List l = null; Date d = new Date();'));
   names('a kind of property of foam.lang is no Java class', 'URL', code('URL u = null;'));
   names('imports, java.lang, foam.lang and the package itself', '',

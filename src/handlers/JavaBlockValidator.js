@@ -64,13 +64,15 @@ foam.CLASS({
 
     function notForJava_(model) {
       /** Whether the model's flags name a language, and it is not Java: no Java is made of it. */
-      var flags = Array.isArray(model.flags) ? model.flags : [];
+      // A list, or one text: 'js|web'.
+      var flags = [].concat(model.flags || []).join('|').split(/[|&]/);
       return flags.indexOf('java') === -1 && flags.some(function(f) { return f === 'js' || f === 'swift' || f === 'node' || f === 'web'; });
     },
 
     function buildErrors(model, fullText) {
       /** Java the compiler refuses: [ { start, length, message, fix } ], in the order of the text. */
       if ( this.notForJava_(model) ) return [];
+      this.packages_ = null;   // the registry may have grown since the last pass
       return this.missingImports_(model, fullText)
         .concat(this.missingNames_(model, fullText))
         .concat(this.parentlessSupers_(model, fullText))
@@ -100,7 +102,7 @@ foam.CLASS({
     function missingNames_(model, fullText) {
       /** The classes the model's Java names in full, `foam.dao.Count`, that nothing declares. */
       var javaScan = require('../../lib/javaScan'), out = [];
-      this.javaStrings_(model, [ 'static', 'values' ]).forEach(function(node) {
+      this.javaStrings_(model, [ 'static', 'values' ], true).forEach(function(node) {
         var base = node.start + 1;
         var toks = javaScan.scan(fullText.slice(base, node.end - 1), false, true).toks;
         for ( var i = 0 ; i < toks.length ; i++ ) {
@@ -126,8 +128,10 @@ foam.CLASS({
       // A Java class above may have member classes of any name.
       if ( model.javaOpen_ || this.named_(model.javaExtends) || this.notForJava_(model) ) return [];
       var self = this, out = [], seen = Object.create(null);
+      var pkgs = [ this.javaPackage_(model) ].concat(this.importsOf_(model)
+        .filter(function(i) { return /^[\w.]+\.\*$/.test(i); }).map(function(i) { return i.slice(0, -2); }));
       var owns = function(pkg) { return self.ownPackage_(pkg + '.X'); };
-      this.javaStrings_(model, [ 'static', 'values' ]).forEach(function(node) {
+      this.javaStrings_(model, [ 'static', 'values' ], true).forEach(function(node) {
         if ( ! self.namesUnsettled_(model, fullText.slice(node.start + 1, node.end - 1)) ) return;
         self.binder.unimportedTypes(fullText, node.start + 1, opt_path, owns).forEach(function(t) {
           // Once for each model: one import mends them all.
@@ -135,6 +139,14 @@ foam.CLASS({
           seen[t.name] = true;
           // Declared by Java that an axiom of the model writes, which the binder does not read.
           if ( new RegExp('\\b(class|interface|enum|record)\\s+' + t.name + '\\b').test(fullText) || self.madeFromSpec_(opt_path) ) return;
+          // SvcSkeleton, ClientSvc and the like: the build makes them beside Svc.
+          if ( pkgs.some(function(p) { return self.javaClassExists_(p + '.' + t.name, fullText); }) ) return;
+          // A Java class above a FOAM parent has member classes too.
+          var id = model.refines || ( model.package ? model.package + '.' : '' ) + model.name;
+          if ( self.index.memberSources(id, model).some(function(c) {
+            var cls = self.index.getClass(c);
+            return cls && cls.model_ && self.named_(cls.model_.javaExtends);
+          }) ) return;
           var same = self.sameName_('.' + t.name);
           out.push({
             start: t.start, length: t.name.length,
@@ -164,14 +176,23 @@ foam.CLASS({
        * which reads every declaration at its first question, is then not asked.
        */
       var index = this.index, binder = this.binder, known = Object.create(null), lang = binder.JAVA_LANG;
-      ( model.javaImports || [] ).forEach(function(i) {
-        if ( typeof i === 'string' ) known[i.slice(i.lastIndexOf('.') + 1)] = true;
-      });
+      var pkg = this.javaPackage_(model);
+      this.importsOf_(model).forEach(function(i) { known[i.slice(i.lastIndexOf('.') + 1)] = true; });
       return require('../../lib/javaScan').scan(java, false, true).toks.some(function(t, i, toks) {
         return t.word && /^[A-Z]\w/.test(t.v) && ! ( i && toks[i - 1].v === '.' ) && ! known[t.v] && ! lang.has(t.v) &&
-          ! index.classExists(( model.package || '' ) + '.' + t.v) &&
+          ! index.classExists(pkg + '.' + t.v) &&
           ! ( index.classExists('foam.lang.' + t.v) && ! binder.isPropertyType('foam.lang.' + t.v) );
       });
+    },
+
+    function javaPackage_(model) {
+      /** The package the model's Java is in: a refinement's goes into the class it refines. */
+      return model.refines ? model.refines.slice(0, Math.max(0, model.refines.lastIndexOf('.'))) : model.package || '';
+    },
+
+    function importsOf_(model) {
+      /** The model's javaImports as texts: FOAM also takes `{ import: 'a.B' }`. */
+      return Array.isArray(model.javaImports) ? model.javaImports.map(function(i) { return typeof i === 'string' ? i : i && i.import; }).filter(function(i) { return typeof i === 'string'; }) : [];
     },
 
     function missing_(id, fullText) {
@@ -193,13 +214,12 @@ foam.CLASS({
        * is in no index, so nothing can be said about it.
        */
       if ( id.indexOf('foam.') === 0 ) return true;
-      var count = this.index.getAllClassIds().length;
-      if ( ! this.packages_ || this.packages_.count !== count ) {
+      if ( ! this.packages_ ) {
         var ids = new Set();
         this.index.getAllClassIds().forEach(function(c) { ids.add(c.slice(0, c.lastIndexOf('.'))); });
-        this.packages_ = { count: count, ids: ids };
+        this.packages_ = ids;
       }
-      return this.packages_.ids.has(id.slice(0, id.lastIndexOf('.')));
+      return this.packages_.has(id.slice(0, id.lastIndexOf('.')));
     },
 
     function javaClassExists_(id, fullText) {
@@ -230,7 +250,7 @@ foam.CLASS({
     function sameName_(id) {
       /** Up to three classes that Java can import with the simple name of `id`. */
       var tail = id.slice(id.lastIndexOf('.')), binder = this.binder;
-      var ids  = this.index.getAllClassIds().filter(function(c) { return c.endsWith(tail) && ! binder.isPropertyType(c); });
+      var ids  = this.index.getAllClassIds().filter(function(c) { return c.endsWith(tail) && ! binder.isPropertyType(c) && ! binder.keptFromJava(c); });
       if ( binder.inJavaUtil(tail.slice(1)) ) ids.unshift('java.util' + tail);
       this.index.findJavaOnlyTypes(tail.slice(1)).forEach(function(t) { ids.push(t.id); });
       return Array.from(new Set(ids)).slice(0, 3);
@@ -284,14 +304,15 @@ foam.CLASS({
       }, this);
     },
 
-    function javaStrings_(model, opt_lists) {
-      /** The nodes of the model's Java: its own keys, and those of its members, with the lists named in `opt_lists` too. */
+    function javaStrings_(model, opt_lists, opt_all) {
+      /** The nodes of the model's Java: its own keys, and those of its members, with the lists named in `opt_lists` too.
+       *  JAVA_KEYS only, unless `opt_all` asks for every key that holds Java: javaSetter, javaCSVParser. */
       var decl = require('../../lib/read/declarations'), out = [], self = this;
       var of = function(object) {
         if ( ! object || object.type !== 'ObjectExpression' ) return;
         decl.keys(object).forEach(function(p, key) {
           var v = p.value;
-          if ( self.JAVA_KEYS[key] && ( v.type === 'TemplateLiteral' || v.type === 'Literal' && typeof v.value === 'string' ) ) out.push(v);
+          if ( ( opt_all ? self.binder.CODE_KEY.test(key) : self.JAVA_KEYS[key] ) && ( v.type === 'TemplateLiteral' || v.type === 'Literal' && typeof v.value === 'string' ) ) out.push(v);
         });
       };
       var keys = decl.keys(model.node_);
