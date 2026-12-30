@@ -22,8 +22,8 @@ var DEFAULT = [
 //   typing        TypingChecker's rules over the project's model files
 //   journal-rows  JrlHandler's journal diagnostics: rows FOAM's reader cannot
 //                 use, unknown classes, unknown keys
-//   java-names    JavaBlockValidator.buildErrors: Java that javac refuses. A run
-//                 over given paths includes it, see PATHS
+//   java-names    JavaBlockValidator: Java that javac refuses. A run over given
+//                 paths includes it, see PATHS
 var OPT_IN = [
   'typing',
   'journal-rows',

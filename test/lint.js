@@ -360,6 +360,9 @@ module.exports.done = (async function() {
   var java = (await opt.lint({ checks: [ 'java-names' ] })).findings;
   test(java.length === 1 && java[0].severity === 'error' && java[0].line === 4 && /foam\.dao\.Count/.test(java[0].message) && /foam\.mlang\.sink\.Count/.test(java[0].fix),
     'java-names: the import of a class that does not exist, at its line (got ' + JSON.stringify(java) + ')');
+  fs.writeFileSync(path.join(OPT, 'src', 'Short.js'), "foam.CLASS({\n  package: 'lint.optin',\n  name: 'Short',\n  methods: [ { name: 'f', javaCode: `SafetyUtil.isEmpty(s);` } ]\n});\n");
+  java = (await opt.lint({ checks: [ 'java-names' ], scope: 'paths', paths: [ 'src/Short.js' ] })).findings;
+  test(java.length === 1 && java[0].line === 4 && /foam\.util\.SafetyUtil/.test(java[0].fix), 'java-names: a class with no import (got ' + JSON.stringify(java) + ')');
   var ran = async function(params) {
     return (await opt.lint(params)).findings.some(function(f) { return f.check === 'java-names'; });
   };

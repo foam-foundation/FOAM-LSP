@@ -32,6 +32,22 @@ foam.CLASS({
       'Objects LinkedList TreeMap TreeSet Queue Deque ArrayDeque Collection Comparator Locale Random TimeZone ' +
       'Currency Timer Base64 Properties Scanner StringTokenizer NoSuchElementException ' +
       'ConcurrentModificationException').split(' '),
+    // What java.lang gives every class with no import.
+    JAVA_LANG: new Set(('Appendable AutoCloseable CharSequence Cloneable Comparable Iterable ProcessHandle Readable Runnable ' +
+      'Boolean Byte Character Class ClassLoader ClassValue Double Enum Float InheritableThreadLocal Integer Long Math Module ' +
+      'ModuleLayer Number Object Package Process ProcessBuilder Record Runtime RuntimePermission ScopedValue Short StackTraceElement ' +
+      'StackWalker StrictMath String StringBuffer StringBuilder StringTemplate System Thread ThreadGroup ThreadLocal Throwable Void ' +
+      'ArithmeticException ArrayIndexOutOfBoundsException ArrayStoreException ClassCastException ClassNotFoundException ' +
+      'CloneNotSupportedException EnumConstantNotPresentException Exception IllegalAccessException IllegalArgumentException ' +
+      'IllegalCallerException IllegalMonitorStateException IllegalStateException IllegalThreadStateException ' +
+      'IndexOutOfBoundsException InstantiationException InterruptedException LayerInstantiationException MatchException ' +
+      'NegativeArraySizeException NoSuchFieldException NoSuchMethodException NullPointerException NumberFormatException ' +
+      'ReflectiveOperationException RuntimeException SecurityException StringIndexOutOfBoundsException TypeNotPresentException ' +
+      'UnsupportedOperationException AbstractMethodError AssertionError BootstrapMethodError ClassCircularityError ClassFormatError ' +
+      'Error ExceptionInInitializerError IllegalAccessError IncompatibleClassChangeError InstantiationError InternalError ' +
+      'LinkageError NoClassDefFoundError NoSuchFieldError NoSuchMethodError OutOfMemoryError StackOverflowError ThreadDeath ' +
+      'UnknownError UnsatisfiedLinkError UnsupportedClassVersionError VerifyError VirtualMachineError ' +
+      'Deprecated FunctionalInterface Override SafeVarargs SuppressWarnings').split(' ')),
     // Methods a property gets in Java.
     ACCESSOR: /^(get|set|is|has|clear)([A-Z]\w*)$/
   },
@@ -77,6 +93,52 @@ foam.CLASS({
         return id ? this.classRow_(ctx, found, id) : none;
       }
       return this.resolve_(ctx, found);
+    },
+
+    function unimportedTypes(text, offset, path, owns) {
+      /**
+       * The short class names in the Java at `offset` that no import, package or class
+       * brings in: [ { name, start, end } ]. Empty where that can not be known: `owns(pkg)`
+       * says whether the index has all classes of a package imported whole.
+       */
+      var ctx = this.ctxAt_(text, offset, path), self = this;
+      if ( ! ctx || ! ctx.wild.every(owns) ) return [];
+      var toks = ctx.u.toks, out = [];
+      for ( var i = 0 ; i < toks.length ; i++ ) {
+        var name = toks[i].v, prev = i ? toks[i - 1].v : '', next = toks[i + 1] ? toks[i + 1].v : '';
+        // One capital is a type parameter, X apart.
+        if ( ! toks[i].word || ! /^[A-Z]\w/.test(name) || /^(\.|::|@)$/.test(prev) ) continue;
+        // `NAME.x` reads a constant; `Name.x` a class, unless a variable has the name.
+        var type = prev === 'new' || this.typePosition_(ctx, i) || ( next === '.' || next === '::' ) && /[a-z]/.test(name);
+        if ( ! type || this.JAVA_LANG.has(name) || ctx.one[name] || this.variable_(ctx, i, name) || this.resolvesInside_(ctx, i, name) ) continue;
+        var hit = this.resolveName_(ctx, name);
+        // JDK_NAMES also has java.util's, which need an import. foam.lang.URL is a kind of
+        // property, with no Java class.
+        var jdk = hit && ( hit.jdk || this.isPropertyType(hit.id) );
+        if ( hit && ( ! jdk || ctx.wild.some(function(p) { return p.indexOf('java.') === 0; }) ) ) continue;
+        out.push({ name: name, start: ctx.base + toks[i].s, end: ctx.base + toks[i].e });
+      }
+      return out;
+    },
+
+    function isPropertyType(id) {
+      /** Whether the class is one of foam.lang's property types, which only JavaScript has. */
+      var cls = /^foam\.lang\.\w+$/.test(id) && this.index.classExists(id) && this.index.getClass(id);
+      return !! cls && foam.lang.Property.isSubClass(cls);
+    },
+
+    function resolvesInside_(ctx, i, name) {
+      /** Whether the name is a member class of a class around token `i`, or of one that class inherits from. */
+      var self = this, seen = new Set();
+      var ids = this.enclosing_(ctx, i).map(function(t) { return ctx.ids.get(t); }).concat(ctx.self || [], ctx.outers || []);
+      while ( ids.length ) {
+        var id = ids.pop();
+        if ( seen.has(id) ) continue;
+        seen.add(id);
+        if ( self.known_(id + '.' + name) ) return true;
+        ids = ids.concat(self.supersOf_(id));
+      }
+      return false;
     },
 
     function ctxAt_(text, offset, path) {
@@ -356,9 +418,18 @@ foam.CLASS({
         { u: null, pkg: id.slice(0, id.lastIndexOf('.')), one: Object.create(null), wild: [], statics: [], params: Object.create(null), outers: [] };
       if ( inner ) ctx.outers.push(inner.model.outer);
       ctx.self = id;
-      models.forEach(function(d) {
+      // A mixin's axioms are copied into the class, its javaImports among them.
+      var seen = new Set([ id ]);
+      var add = function(d) {
         ( d.model.javaImports || [] ).forEach(function(j) { self.addImport_(ctx, j); });
-      });
+        ( d.model.mixins || [] ).forEach(function(m) {
+          var mixin = self.world.classId(m);
+          if ( ! mixin || seen.has(mixin) ) return;
+          seen.add(mixin);
+          self.world.modelsOf(mixin).forEach(add);
+        });
+      };
+      models.forEach(add);
       return ctx;
     },
 

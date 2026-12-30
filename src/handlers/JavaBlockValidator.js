@@ -111,6 +111,63 @@ foam.CLASS({
       return out;
     },
 
+    function unimported(model, fullText, opt_path) {
+      /**
+       * The short class names in the model's Java that need an import and have none, as
+       * buildErrors() gives its rows. For lint only: a half-typed name is one of these, and
+       * the first question reads every declaration, which takes seconds.
+       */
+      // A Java class above may have member classes of any name.
+      if ( model.javaOpen_ || this.named_(model.javaExtends) ) return [];
+      var self = this, out = [], seen = Object.create(null);
+      var owns = function(pkg) { return self.ownPackage_(pkg + '.X'); };
+      this.javaStrings_(model).forEach(function(node) {
+        if ( ! self.namesUnsettled_(model, fullText.slice(node.start + 1, node.end - 1)) ) return;
+        self.binder.unimportedTypes(fullText, node.start + 1, opt_path, owns).forEach(function(t) {
+          // Once for each model: one import mends them all.
+          if ( seen[t.name] ) return;
+          seen[t.name] = true;
+          // Declared by Java that an axiom of the model writes, which the binder does not read.
+          if ( new RegExp('\\b(class|interface|enum|record)\\s+' + t.name + '\\b').test(fullText) || self.madeFromSpec_(opt_path) ) return;
+          var same = self.sameName_('.' + t.name);
+          out.push({
+            start: t.start, length: t.name.length,
+            message: "Java does not know '" + t.name + "' here, so the build fails",
+            fix: same.length ? 'Add to javaImports: ' + same.join(' or ') : 'Import it in javaImports, or fix the name'
+          });
+        });
+      });
+      return out;
+    },
+
+    function madeFromSpec_(opt_path) {
+      /** Whether a foam.OpenAPI spec beside the file makes classes of this package, whose names only the build knows. */
+      if ( ! opt_path ) return false;
+      var fs_ = require('fs'), dir = require('path').dirname(opt_path), readText = require('../../lib/files').readText;
+      try {
+        return fs_.readdirSync(dir).some(function(f) {
+          return f.endsWith('.js') && /^foam\.OpenAPI\(/m.test(readText(dir + '/' + f) || '');
+        });
+      } catch ( e ) { require('../logError').logLspError('OpenAPI specs in ' + dir, e); return true; }
+    },
+
+    function namesUnsettled_(model, java) {
+      /**
+       * Whether a capitalised name in this Java is none of the model's imports, java.lang's,
+       * or a loaded class of its package or foam.lang. Most Java has none, and the binder,
+       * which reads every declaration at its first question, is then not asked.
+       */
+      var index = this.index, binder = this.binder, known = Object.create(null), lang = binder.JAVA_LANG;
+      ( model.javaImports || [] ).forEach(function(i) {
+        if ( typeof i === 'string' ) known[i.slice(i.lastIndexOf('.') + 1)] = true;
+      });
+      return require('../../lib/javaScan').scan(java, false, true).toks.some(function(t, i, toks) {
+        return t.word && /^[A-Z]\w/.test(t.v) && ! ( i && toks[i - 1].v === '.' ) && ! known[t.v] && ! lang.has(t.v) &&
+          ! index.classExists(( model.package || '' ) + '.' + t.v) &&
+          ! ( index.classExists('foam.lang.' + t.v) && ! binder.isPropertyType('foam.lang.' + t.v) );
+      });
+    },
+
     function missing_(id, fullText) {
       return this.ownPackage_(id) && ! this.javaClassExists_(id, fullText);
     },

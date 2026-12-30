@@ -146,12 +146,12 @@ foam.CLASS({
     },
 
     function checkJavaNames_(opt_paths) {
-      /** JavaBlockValidator's build errors over the project's model files. */
+      /** JavaBlockValidator's build errors and unimported names over the project's model files. */
       var self = this, findings = [];
       var checker = this.JavaBlockValidator.create({ index: this.index || this.FoamIndex.create() });
       this.eachModel_(opt_paths, function(m, text, file) {
         if ( m.type_ === 'LIB' ) return;
-        checker.buildErrors(m, text).forEach(function(e) {
+        checker.buildErrors(m, text).concat(checker.unimported(m, text, file)).forEach(function(e) {
           findings.push(self.finding_('java-names', 'error', file, text.slice(0, e.start).split('\n').length, e.message, e.fix));
         });
       }, true);   // a foam3 file that was changed breaks the project's build as well
