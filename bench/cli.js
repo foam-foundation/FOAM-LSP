@@ -100,8 +100,8 @@ async function accuracy(root, truthFile) {
   console.log('class'.padEnd(46), 'LSP positioned files/lines  found | LSP no-position files  found via subtypes | CLI-only files');
   for ( const c of CLASSES ) {
     const lsp = truth.refs[c].map(l => /^(.+):(\d+):(\d+)$/.exec(l)).filter(Boolean).map(m => ( { p: m[1], l: +m[2] + 1, c: +m[3] + 1 } ));
-    const direct = JSON.parse(cli(root, cache, [ 'refs', c ]).out).references;
-    const wide   = JSON.parse(cli(root, cache, [ '--subtypes', 'refs', c ]).out).references;
+    const direct = JSON.parse(cli(root, cache, [ '--limit', '0', 'refs', c ]).out).references;
+    const wide   = JSON.parse(cli(root, cache, [ '--limit', '0', '--subtypes', 'refs', c ]).out).references;
     t.out += lsp.filter(x => ! IN_SCOPE(x.p)).length;
     const mine = lsp.filter(x => IN_SCOPE(x.p));
     const positioned = mine.filter(x => x.l > 1 || x.c > 1), bare = mine.filter(x => x.l <= 1 && x.c <= 1);
@@ -158,7 +158,7 @@ async function members(root, truthFile) {
   console.log('member'.padEnd(34), 'ms   LSP lines writing the name  found | CLI entries  in LSP files | by how');
   const tot = { lsp: 0, hit: 0, cli: 0, inFiles: 0 }, byHow = {};
   for ( const m of MEMBERS ) {
-    const r = cli(root, cache, [ 'refs', m ]);
+    const r = cli(root, cache, [ '--limit', '0', 'refs', m ]);
     // The LSP lists subtypes at their class header too; only a line that writes the member name is a usage.
     const writes = x => { try { return fs.readFileSync(path.join(root, x.p), 'utf8').split('\n')[x.l - 1].includes(m.slice(m.lastIndexOf('.') + 1)); } catch (e) { return false; } };
     const cliRefs = r.status === 0 ? ( o => o.references.concat(o.candidates) )(JSON.parse(r.out)) : [];

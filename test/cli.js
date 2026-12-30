@@ -1035,6 +1035,61 @@ var done = manifestLib.manifest(roots).then(function(files) {
   }
 })();
 
+section('CLI - context names, the limit of refs, a folder with no git');
+(function() {
+  var run = function(root, args) {
+    var r = cp.spawnSync(process.execPath, [ CLI, '--root', root ].concat(args), { encoding: 'utf8', env: Object.assign({}, process.env, { FOAM_LSP_CACHE_DIR: path.join(root, '.cache') }) });
+    var out = null;
+    try { out = JSON.parse(r.stdout); } catch ( e ) { /* the test prints stderr */ }
+    return { status: r.status, out: out, err: r.stderr };
+  };
+  var fill = function(root) {
+    write(root, 'src/foam.js', '');
+    write(root, 'src/a/Base.js', BASE[0]);
+    write(root, 'src/a/Child.js', BASE[1]);
+    write(root, 'src/a/services.jrl', 'p({ "class": "foam.core.boot.CSpec", "name": "catDAO" })\np({ "class": "foam.core.boot.CSpec", "name": "bigCatDAO" })\n');
+    write(root, 'src/a/View.js', "foam.CLASS({\n  package: 'a',\n  name: 'View',\n  imports: [ 'catDAO' ],\n  // catDAO in a comment\n  methods: [\n    function go() { return this.catDAO; }\n  ]\n});\n");
+    write(root, 'src/b/Reader.java', 'class Reader { Object o = x.get("catDAO"); }\n');
+    write(root, 'src/b/Lone.java', 'class Lone { Object looseWord; }\n');
+  };
+  var plain = tmp();
+  fill(plain);
+
+  var r = run(plain, [ 'def', 'a.Base' ]);
+  test(r.status === 0 && r.out[0].path === 'src/a/Base.js', 'def answers in a folder that is no git checkout: ' + r.err);
+  r = run(plain, [ 'hierarchy', 'a.Child' ]);
+  test(r.status === 0 && r.out.supertypes[0] === 'a.Base', '... hierarchy too: ' + r.err);
+  r = run(plain, [ 'changes' ]);
+  test(r.status === 1 && r.out && r.out.length === 0, '... changes lists nothing, since nothing says what changed: ' + r.err);
+  r = run(plain, [ 'status' ]);
+  test(r.status === 0 && r.out.cacheHits === r.out.files && r.out.files > 0, '... the facts are kept between calls: ' + r.err);
+  r = run(plain, [ 'status', '--prune' ]);
+  test(r.status === 0 && r.out.dropped === 0 && r.out.kept > 0, '... and a prune keeps them: ' + r.err);
+  fs.appendFileSync(path.join(plain, 'src/a/Base.js'), "foam.CLASS({ package: 'a', name: 'Late' });\n");
+  r = run(plain, [ 'def', 'a.Late' ]);
+  test(r.status === 0 && r.out[0].line === 9, '... an edit is seen at the next call: ' + r.err);
+
+  r = run(plain, [ 'refs', 'catDAO' ]);
+  var hows = r.out && r.out.references.map(function(x) { return x.path + ':' + x.line + ' ' + x.how; }).join(', ');
+  test(r.status === 0 && r.out.declared.path === 'src/a/services.jrl' && r.out.declared.line === 1, 'refs of a DAO name gives its services.jrl row: ' + r.err);
+  test(hows === 'src/a/View.js:4 import, src/a/View.js:7 name, src/a/services.jrl:1 service, src/b/Reader.java:1 string', '... and each place, not the comment nor bigCatDAO: ' + hows);
+  r = run(plain, [ 'refs', 'looseWord' ]);
+  test(r.status === 1 && r.out.references.length === 0, 'a word no service declares and no model imports is no context name');
+  r = run(plain, [ 'refs', 'noSuchDAO' ]);
+  test(r.status === 1, 'refs of an unknown name still exits 1');
+
+  r = run(plain, [ '--limit', '1', 'refs', 'catDAO' ]);
+  test(r.out.references.length === 1 && r.out.more.references.all === 4 && r.out.more.references.shown === 1 && r.out.more.references.most[0] === 'src/a 3',
+    '--limit cuts refs and says how many there are and where: ' + JSON.stringify(r.out.more));
+  var many = '';
+  for ( var i = 0 ; i < 205 ; i++ ) many += 'a.Base;\n';
+  write(plain, 'src/c/Many.js', many);
+  r = run(plain, [ 'refs', 'a.Base' ]);
+  var all = run(plain, [ '--limit', '0', 'refs', 'a.Base' ]);
+  test(r.out.references.length === 200 && r.out.more.references.all === all.out.references.length && all.out.references.length > 205 && ! all.out.more,
+    'refs stops at 200 by itself, and --limit 0 gives all: ' + r.out.references.length + ' of ' + all.out.references.length);
+})();
+
 module.exports = { done: Promise.all([ done, Promise.all([ took, mixed ]).catch(function(e) { test(false, 'cli tests threw - ' + ( e && e.stack ? e.stack : e )); }) ]).finally(function() {
   if ( foamWas !== undefined ) process.env.FOAM3_ROOT = foamWas;
 }) };

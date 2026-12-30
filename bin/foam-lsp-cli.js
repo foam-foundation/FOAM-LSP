@@ -22,6 +22,9 @@
 //   refs <Class>                   every place its id is written, outside comments, and its short
 //                                  name in .java files that import it or see its package;
 //                                  --subtypes adds the files that mention a subtype
+//   refs <name>                    a name that is no class but a service, a DAO or a context key
+//                                  (`userDAO`): its services.jrl row and every file that
+//                                  writes it, each entry with `how`
 //   refs <Class.member>            by name, no types, in the files of the class, its subtypes
 //                                  and the files that name one of them. references: sure
 //                                  hits, this.m / self.m / this.M inside those classes' models
@@ -32,6 +35,8 @@
 //                                  key m: outside a string value, and this.m elsewhere. Each
 //                                  entry says `how`. Java inside a journal string (a
 //                                  serviceScript) is not searched
+//   refs prints at most 200 references and 200 candidates (--limit N, 0 for all). When it cuts,
+//   `more` has the full counts, and the count for each folder
 //   symbols <query>                classes and members whose name contains the query
 //   hierarchy <Class>              supertypes, implemented interfaces, direct subtypes, and
 //                                  mixins / mixedInto where there are any
@@ -76,12 +81,14 @@ var HELP = [
   '',
   '  def <Class|Class.member>    where it is declared (and, for a class, refined)',
   '  refs <Class|Class.member>   where it is used; --subtypes adds files naming a subtype',
+  '  refs <userDAO>              the same for a service, a DAO or a context key',
   '  symbols <query>             classes and members whose name contains the query (--limit, default 20)',
   '  hierarchy <Class>           supertypes, interfaces, direct subtypes, mixins',
   '  changes [path...]           classes a file defines and who mentions them (default: uncommitted files)',
   '  status [--prune]            files, cache hits, timings; --prune drops unused cache entries',
   '',
   '--root <dir>  the project (default: the current folder)   --text  one line per result',
+  'refs prints at most 200 places, with the counts by folder when there are more: --limit N, 0 for all.',
   'Output is JSON. Lines and columns are 1-based. Not here: hover, diagnostics (use the MCP tools).',
   'Exit: 0 found, 1 nothing, 2 usage or an ambiguous short name, 3 needs the server.',
   '',
@@ -92,7 +99,9 @@ var root  = path.resolve(flag('--root', true) || process.cwd());
 var text  = flag('--text');
 var subtypes = flag('--subtypes');
 var prune = flag('--prune');
-var limit = Number(flag('--limit', true)) || 20;
+var asked = flag('--limit', true);
+var limit = Number(asked) || 20;
+var REFS  = 200;   // about 8,000 tokens; `refs foam.dao.DAO.put` is 213,000 in full
 var cmd   = argv.shift();
 var arg   = argv[0];
 
@@ -106,6 +115,22 @@ function render(result) {
   return ( Array.isArray(result) ? result : [ result ] ).map(function(r) {
     return typeof r === 'string' ? r : JSON.stringify(r);
   }).join('\n');
+}
+
+// Cuts the lists of a refs answer to the limit, and says what is left out and where it is.
+function cut(out) {
+  var max = asked === null || isNaN(Number(asked)) ? REFS : Number(asked) || Infinity;
+  [ 'references', 'candidates' ].forEach(function(key) {
+    var list = out[key];
+    if ( ! list || list.length <= max ) return;
+    var by = {};
+    list.forEach(function(r) { var d = path.dirname(r.path); by[d] = ( by[d] || 0 ) + 1; });
+    var dirs = Object.keys(by).sort(function(a, b) { return by[b] - by[a] || ( a < b ? -1 : 1 ); });
+    var more = out.more || ( out.more = { say: 'cut: --limit N for more, --limit 0 for all' } );
+    more[key] = { all: list.length, shown: max, folders: dirs.length, most: dirs.slice(0, 15).map(function(d) { return d + ' ' + by[d]; }) };
+    out[key] = list.slice(0, max);
+  });
+  return out;
 }
 
 ( async function() {
@@ -135,6 +160,7 @@ function render(result) {
   }
   else if ( cmd === 'refs' ) {
     out = defs.length ? idx.memberReferences(arg) : idx.references(arg, { subtypes: subtypes });
+    if ( ! out.declared && ! out.references.length ) out = idx.contextReferences(arg) || out;
     // Nothing found for a member of a known class this index does not record, or a lowercase name nothing declares.
     var dot = arg.lastIndexOf('.'), owner = dot > 0 ? arg.slice(0, dot) : '';
     if ( ! defs.length && ! classes.length && ! out.references.length && ( ( owner && idx.find(owner).length ) || /\.[a-z]\w*$/.test(arg) ) ) {
@@ -158,7 +184,7 @@ function render(result) {
     uncommitted: idx.dirty.length, unparsed: idx.broken,
     cacheHits: idx.hits, parsed: idx.misses, workers: idx.workers, store: idx.store, storeBytes: fs.existsSync(idx.store) ? fs.statSync(idx.store).size : 0, timing: idx.timing
   };
-  console.log(render(out));
   var none = out == null || ( Array.isArray(out) && ! out.length ) || ( cmd === 'refs' && ! out.declared && ! out.references.length );
+  console.log(render(cmd === 'refs' ? cut(out) : out));
   process.exitCode = none ? 1 : 0;
 } )().catch(function(e) { console.error('foam-lsp-cli: ' + e.message); process.exit(2); });

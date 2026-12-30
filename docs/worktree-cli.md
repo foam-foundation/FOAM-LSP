@@ -14,6 +14,9 @@ Each file says what it does in its top comment: `lib/manifest.js`, `lib/candidat
 - A refinement's `implements:` is a subtype link; `mixins:` show as `mixins` / `mixedInto`, not subtypes.
 - `refs <Class>`: files with the full id, models that write its short name in `extends`, `implements` or `refines`, and `.java` files of its package or that import it whole. A model with no `.java` file loses the name to a JDK class or a class that has one.
 - `refs Class.member` is by name. `references` holds the sure kinds: `this` inside the models and refinements of the hierarchy (not inner classes or non-java strings), `constant` (`Class.M` or a `requires` alias, in files that name the class) and `named` (`a.B.m` in full). `candidates` are name matches: `call`, `accessor`, `slot`, `key`, and `this` elsewhere. `refs foam` exits 3.
+- `refs userDAO`, a name that is no class: its `services.jrl` row and every file that writes it as a word outside a comment. `how` is `service`, `import`, `string` or `name`. `declared` is null when no `services.jrl` under `src/` has the row. A word that no service declares and no model imports is not found (exit 1).
+- `refs` prints 200 references and 200 candidates at most. `more` then holds the full count and the 15 folders with the most. `--limit N` changes it, `--limit 0` gives all.
+- A folder that is no git checkout is walked and every file hashed at each call. `changes` is empty there, since nothing says what changed.
 
 ## Known gaps against the server
 
