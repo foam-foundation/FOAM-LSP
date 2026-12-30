@@ -123,10 +123,12 @@ foam.CLASS({
     function typeParams_(toks) {
       /** The type parameters the Java declares: `class Pair<Key, Value>`, `static <Item> Item f()`. */
       var out = new Set();
-      for ( var i = 1 ; i < toks.length ; i++ ) {
+      for ( var i = 0 ; i < toks.length ; i++ ) {
         if ( toks[i].v !== '<' ) continue;
         var ofClass = i > 1 && /^(class|interface|record)$/.test(toks[i - 2].v);
-        if ( ! ofClass && ! /^(public|protected|private|static|final|abstract|synchronized|default|[{};])$/.test(toks[i - 1].v) ) continue;
+        // At the start of the text, or after an annotation: `@Override <Item> Item f()`.
+        var first = i === 0 || i > 1 && toks[i - 2].v === '@';
+        if ( ! ofClass && ! first && ! /^(public|protected|private|static|final|abstract|synchronized|default|[{};])$/.test(toks[i - 1].v) ) continue;
         // `<K extends Comparable<K>, V>`: the names straight inside, each after `<` or `,`.
         for ( var depth = 1, j = i + 1 ; j < toks.length && depth > 0 ; j++ ) {
           if ( toks[j].v === '<' ) depth++;

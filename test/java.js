@@ -939,10 +939,11 @@ section('Java the compiler refuses (buildErrors)');
   one('a class flagged for Java too', 'foam.dao.Count', /Count/, "flags: [ 'js', 'java' ], javaImports: [ 'foam.dao.Count' ]");
   none('a class whose name starts in lower case', "javaImports: [ 'foam.core.notification.push.iOSNativePushRegistration' ]");
   one('no owner for the generated name', 'foam.dao.Zz9Skeleton', /^Fix the class id/, "javaImports: [ 'foam.dao.Zz9Skeleton' ]");
-  var made = "foam.INTERFACE({ package: 'foam.jn', name: 'Svc', skeleton: true });\nfoam.CLASS({ package: 'foam.jn', name: 'Out', classes: [ { name: 'Inn' } ] });\n" +
-    "foam.CLASS({ package: 'jn', name: 'Uses', javaImports: [ 'foam.jn.ProxySvc', 'foam.jn.ClientSvc', 'foam.jn.SvcSkeleton', 'foam.jn.OutId', 'foam.jn.Out.Inn' ] });";
+  var made = "foam.INTERFACE({ package: 'foam.jn', name: 'Svc', skeleton: true });\nfoam.INTERFACE({ package: 'foam.jn', name: 'ClientRow', skeleton: true });\nfoam.CLASS({ package: 'foam.jn', name: 'Out', classes: [ { name: 'Inn' } ] });\n" +
+    "foam.CLASS({ package: 'jn', name: 'Uses', javaImports: [ 'foam.jn.ProxySvc', 'foam.jn.ClientSvc', 'foam.jn.SvcSkeleton', 'foam.jn.ClientRowSkeleton', 'foam.jn.OutId', 'foam.jn.Out.Inn' ] });";
   test(read(made).models.every(function(m) { return checker.buildErrors(m, made).length === 0; }), 'no error: what the build makes from a class of the same text, and its member class');
 
+  one('a class named in the Java of a static method', 'foam.dao.Zz9', /^Fix the class id/, "static: [ { name: 'f', javaCode: `foam.dao.Zz9 z = null;` } ]");
   one('super in a class with no parent', 'super.validate', /foam\.lang\.FObject\.super\.validate/, code(' super.validate(x); '));
   one('super where the class extends FObject by name', 'super.validate', /FObject\.super/, "extends: 'FObject', " + code('super.validate(x);'));
   one('super in the Java of a property', 'super.setAge', /FObject/, "properties: [ { class: 'Int', name: 'age', javaPreSet: 'super.setAge(val);' } ]");
@@ -966,6 +967,9 @@ section('Java the compiler refuses (buildErrors)');
   names('a type, a new, a cast and a static call, each once', 'Count,ProxyDAO,SafetyUtil,User',
     code('Count c = (Count) a; Object o = new ProxyDAO(x); SafetyUtil.isEmpty(s); User u = null; User v = u;'));
   test(/foam\.util\.SafetyUtil/.test(short(code('SafetyUtil.isEmpty(s);'))[0]), 'unimported: the fix names the class to import');
+  names('the Java of a static method', 'Zork9', "static: [ { name: 'f', javaCode: `Zork9 z = null;` } ]");
+  names('the Java of a value of an enum', 'Zork9', "values: [ { name: 'A', javaCode: `Zork9 z = null;` } ]");
+  names('type parameters at the start, and after an annotation', 'Zork9', 'javaCode: `<Item> Item a(Item i) { return i; } @Override <Row> Row b(Row r) { Zork9 z; return r; }`');
   names('java.util needs an import too', 'List,Date', code('List l = null; Date d = new Date();'));
   names('a kind of property of foam.lang is no Java class', 'URL', code('URL u = null;'));
   names('imports, java.lang, foam.lang and the package itself', '',

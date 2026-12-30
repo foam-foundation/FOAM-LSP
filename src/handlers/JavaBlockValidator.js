@@ -100,7 +100,7 @@ foam.CLASS({
     function missingNames_(model, fullText) {
       /** The classes the model's Java names in full, `foam.dao.Count`, that nothing declares. */
       var javaScan = require('../../lib/javaScan'), out = [];
-      this.javaStrings_(model).forEach(function(node) {
+      this.javaStrings_(model, [ 'static', 'values' ]).forEach(function(node) {
         var base = node.start + 1;
         var toks = javaScan.scan(fullText.slice(base, node.end - 1), false, true).toks;
         for ( var i = 0 ; i < toks.length ; i++ ) {
@@ -127,7 +127,7 @@ foam.CLASS({
       if ( model.javaOpen_ || this.named_(model.javaExtends) || this.notForJava_(model) ) return [];
       var self = this, out = [], seen = Object.create(null);
       var owns = function(pkg) { return self.ownPackage_(pkg + '.X'); };
-      this.javaStrings_(model).forEach(function(node) {
+      this.javaStrings_(model, [ 'static', 'values' ]).forEach(function(node) {
         if ( ! self.namesUnsettled_(model, fullText.slice(node.start + 1, node.end - 1)) ) return;
         self.binder.unimportedTypes(fullText, node.start + 1, opt_path, owns).forEach(function(t) {
           // Once for each model: one import mends them all.
@@ -210,9 +210,12 @@ foam.CLASS({
       var ids = [], index = this.index, c = id;
       do {
         var pkg = c.slice(0, c.lastIndexOf('.') + 1), short = c.slice(pkg.length);
-        var from = /^(?:Proxy|Client)([A-Z].*)$/.exec(short) || /^(.+)(?:Skeleton|Id)$/.exec(short);
         ids.push(c);
-        if ( from ) ids.push(pkg + from[1]);
+        // ClientBuilderSkeleton is made from ClientBuilder: each rule is tried.
+        [ /^(?:Proxy|Client)([A-Z].*)$/, /^(.+)(?:Skeleton|Id)$/ ].forEach(function(re) {
+          var from = re.exec(short);
+          if ( from ) ids.push(pkg + from[1]);
+        });
         c = c.slice(0, pkg.length - 1);
       } while ( /\.[A-Z][\w$]*$/.test(c) );
       if ( ids.some(function(i) {
@@ -242,7 +245,8 @@ foam.CLASS({
       if ( model.extends && ! /^(foam\.lang\.)?FObject$/.test(model.extends) ) return [];
 
       var javaScan = require('../../lib/javaScan'), out = [];
-      this.javaStrings_(model).forEach(function(node) {
+      // Not the Java of an enum's `values:`, whose parent is the enum.
+      this.javaStrings_(model, [ 'static' ]).forEach(function(node) {
         var base = node.start + 1;
         var u = javaScan.scan(fullText.slice(base, node.end - 1), false, true), toks = u.toks;
         // `new X() { ... }` and `class X { ... }` in the text have a parent of their own.
@@ -280,8 +284,8 @@ foam.CLASS({
       }, this);
     },
 
-    function javaStrings_(model) {
-      /** The nodes of the model's Java: its own keys, and those of its members. */
+    function javaStrings_(model, opt_lists) {
+      /** The nodes of the model's Java: its own keys, and those of its members, with the lists named in `opt_lists` too. */
       var decl = require('../../lib/read/declarations'), out = [], self = this;
       var of = function(object) {
         if ( ! object || object.type !== 'ObjectExpression' ) return;
@@ -292,7 +296,7 @@ foam.CLASS({
       };
       var keys = decl.keys(model.node_);
       of(model.node_);
-      [ 'properties', 'methods', 'actions', 'listeners' ].forEach(function(list) {
+      [ 'properties', 'methods', 'actions', 'listeners' ].concat(opt_lists || []).forEach(function(list) {
         var p = keys.get(list);
         if ( p ) decl.items(p.value).forEach(of);
       });
