@@ -6,7 +6,8 @@
 
 // Called by DiagnosticsHandler: Java import validation, and an unqualified getX() or
 // setX() in any java* value, reported only when no property, import or import static has
-// the name and JavaBinder finds no method.
+// the name and JavaBinder finds no method. buildErrors() finds Java that javac refuses, for
+// the diagnostics and for lint's java-names check.
 
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
@@ -24,7 +25,10 @@ foam.CLASS({
     JAVA_KEYS: { javaCode: true, javaPreSet: true, javaPostSet: true, javaFactory: true, javaGetter: true },
     // getX() of these is no property of the class.
     NO_PROPERTY: { __proto__: null, x: true, class: true, classInfo: true, ownClassInfo: true, instance: true, logger: true,
-      primaryKey: true, declaringClass: true }
+      primaryKey: true, declaringClass: true },
+    // What a class with no parent class inherits: java.lang.Object's methods.
+    OBJECT_METHODS: { __proto__: null, clone: true, equals: true, finalize: true, getClass: true, hashCode: true,
+      notify: true, notifyAll: true, toString: true, wait: true }
   },
 
   properties: [
@@ -52,7 +56,138 @@ foam.CLASS({
     function validateModel(model, classId, diagnostics, fullText, opt_path) {
       /** Validate the Java of a model of lib/read/models. */
       this.validateImports_(model, diagnostics, fullText);
+      this.buildErrors(model, fullText).forEach(function(e) {
+        this.add_(diagnostics, fullText, e.start, e.length, this.Diagnostic.ERROR, e.message + '. ' + e.fix);
+      }, this);
       this.validateGetters_(model, classId, diagnostics, fullText, opt_path);
+    },
+
+    function buildErrors(model, fullText) {
+      /** Java the compiler refuses: [ { start, length, message, fix } ], in the order of the text. */
+      return this.missingImports_(model, fullText)
+        .concat(this.missingNames_(model, fullText))
+        .concat(this.parentlessSupers_(model, fullText))
+        .sort(function(a, b) { return a.start - b.start; });
+    },
+
+    function missingImports_(model, fullText) {
+      /** The javaImports that name a class of this code base that nothing declares. */
+      var decl = require('../../lib/read/declarations');
+      var bad  = Object.keys(this.index.getJavaImportMappings()), out = [];
+      var p    = decl.keys(model.node_).get('javaImports');
+
+      decl.items(p && p.value).forEach(function(node) {
+        var imp = decl.str(node);
+        // validateImports_ names the right package for these.
+        if ( ! imp || bad.some(function(b) { return imp.indexOf(b) === 0; }) ) return;
+        var m = /^(static\s+)?([\w$]+(?:\.[\w$]+)+)(\.\*)?$/.exec(imp.trim());
+        // `a.b.*` brings in a package; `static a.b.C.m` and `static a.b.C.*` a class.
+        if ( ! m || ! m[1] && m[3] ) return;
+        var id = m[1] && ! m[3] ? m[2].slice(0, m[2].lastIndexOf('.')) : m[2];
+        if ( ! this.missing_(id, fullText) ) return;
+        out.push(this.missingRow_(id, node.start + 1, imp.length));
+      }, this);
+      return out;
+    },
+
+    function missingNames_(model, fullText) {
+      /** The classes the model's Java names in full, `foam.dao.Count`, that nothing declares. */
+      var javaScan = require('../../lib/javaScan'), out = [];
+      this.javaStrings_(model).forEach(function(node) {
+        var base = node.start + 1;
+        var toks = javaScan.scan(fullText.slice(base, node.end - 1), false, true).toks;
+        for ( var i = 0 ; i < toks.length ; i++ ) {
+          if ( ! toks[i].word || i && toks[i - 1].v === '.' ) continue;
+          var j = i, id = toks[i].v;
+          // Packages are lower case; the first capital is the class.
+          while ( /^[a-z][a-z0-9_]*$/.test(toks[j].v) && toks[j + 1] && toks[j + 1].v === '.' && toks[j + 2] && toks[j + 2].word ) {
+            j += 2;
+            id += '.' + toks[j].v;
+          }
+          if ( j === i || ! /^[A-Z]/.test(toks[j].v) || ! this.missing_(id, fullText) ) continue;
+          out.push(this.missingRow_(id, base + toks[i].s, toks[j].e - toks[i].s));
+        }
+      }, this);
+      return out;
+    },
+
+    function missing_(id, fullText) {
+      return this.ownPackage_(id) && ! this.javaClassExists_(id, fullText);
+    },
+
+    function missingRow_(id, start, length) {
+      var same = this.sameName_(id);
+      return {
+        start: start, length: length,
+        message: "Java class '" + id + "' does not exist, so the build fails",
+        fix: same.length ? 'Use ' + same.join(' or ') : 'Fix the class id, or remove it'
+      };
+    },
+
+    function ownPackage_(id) {
+      /**
+       * Whether a class of this id would be FOAM's or the project's own. A class of a jar
+       * is in no index, so nothing can be said about it.
+       */
+      if ( id.indexOf('foam.') === 0 ) return true;
+      var count = this.index.getAllClassIds().length;
+      if ( ! this.packages_ || this.packages_.count !== count ) {
+        var ids = new Set();
+        this.index.getAllClassIds().forEach(function(c) { ids.add(c.slice(0, c.lastIndexOf('.'))); });
+        this.packages_ = { count: count, ids: ids };
+      }
+      return this.packages_.ids.has(id.slice(0, id.lastIndexOf('.')));
+    },
+
+    function javaClassExists_(id, fullText) {
+      /** The class, or one around it: a.b.Outer.Inner needs Outer only, whose Java may be generated. */
+      var c = id;
+      do {
+        if ( this.index.classDeclared(c) ) return true;
+        c = c.slice(0, c.lastIndexOf('.'));
+      } while ( /\.[A-Z][\w$]*$/.test(c) );
+      var name = id.slice(id.lastIndexOf('.') + 1);
+      if ( this.index.findJavaOnlyTypes(name).some(function(t) { return t.id === id; }) ) return true;
+      // A class this unsaved text declares.
+      return require('../../lib/read/models').read(fullText).models.some(function(m) {
+        return ( m.package ? m.package + '.' : '' ) + m.name === id;
+      });
+    },
+
+    function sameName_(id) {
+      /** Up to three classes with the simple name of `id`. */
+      var tail = id.slice(id.lastIndexOf('.'));
+      var ids  = this.index.getAllClassIds().filter(function(c) { return c.endsWith(tail); });
+      this.index.findJavaOnlyTypes(tail.slice(1)).forEach(function(t) { ids.push(t.id); });
+      return Array.from(new Set(ids)).slice(0, 3);
+    },
+
+    function parentlessSupers_(model, fullText) {
+      /**
+       * `super.x()` in a class that extends nothing. Its Java class implements the
+       * interface foam.lang.FObject, whose default methods need `foam.lang.FObject.super.x()`.
+       */
+      if ( model.type_ !== 'CLASS' || model.refines || model.javaOpen_ || this.named_(model.javaExtends) ) return [];
+      if ( model.extends && ! /^(foam\.lang\.)?FObject$/.test(model.extends) ) return [];
+
+      var javaScan = require('../../lib/javaScan'), out = [];
+      this.javaStrings_(model).forEach(function(node) {
+        var base = node.start + 1;
+        var u = javaScan.scan(fullText.slice(base, node.end - 1), false, true), toks = u.toks;
+        // `new X() { ... }` and `class X { ... }` in the text have a parent of their own.
+        var inner = function(i) { return u.types.some(function(t) { return t.open < i && i < t.close; }); };
+        for ( var i = 0 ; i < toks.length - 3 ; i++ ) {
+          if ( toks[i].v !== 'super' || toks[i + 1].v !== '.' || toks[i + 3].v !== '(' ) continue;
+          if ( i && toks[i - 1].v === '.' || this.OBJECT_METHODS[toks[i + 2].v] || inner(i) ) continue;
+          var call = 'super.' + toks[i + 2].v;
+          out.push({
+            start: base + toks[i].s, length: toks[i + 2].e - toks[i].s,
+            message: "'" + call + "()' does not compile: " + model.name + ' has no parent class',
+            fix: "Write 'foam.lang.FObject." + call + "(...)' if FObject has the method, else remove the call"
+          });
+        }
+      }, this);
+      return out;
     },
 
     function validateImports_(model, diagnostics, fullText) {

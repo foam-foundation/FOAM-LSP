@@ -409,13 +409,13 @@ function toolSchemas() {
     },
     {
       name:        'foam_lint',
-      description: 'Registration-completeness lint (it also loads the files it is given, or git\'s changed ones, so a new file\'s class becomes known to the other tools; its lines are 1-based): classes missing from pom.js, Rules whose ruleGroup is undefined (rule never runs), StrategyReference entries pointing at missing classes / implementors invisible in the Rule-creation UI. Run after adding classes, rules, or jrl entries.',
+      description: 'Registration-completeness lint (it also loads the files it is given, or git\'s changed ones, so a new file\'s class becomes known to the other tools; its lines are 1-based): classes missing from pom.js, Rules whose ruleGroup is undefined (rule never runs), StrategyReference entries pointing at missing classes / implementors invisible in the Rule-creation UI. With scope=paths also Java the build would refuse: classes that do not exist, super calls with no parent class. Run after adding classes, rules, jrl entries or Java.',
       inputSchema: {
         type: 'object',
         properties: {
           scope:           { type: 'string', enum: [ 'all', 'paths' ], description: "Default 'all'. 'paths' filters findings to the given files (pass changed files for a diff-scoped run)." },
           paths:           { type: 'array', items: { type: 'string' }, description: 'Project-relative or absolute paths (used with scope=paths)' },
-          checks:          { type: 'array', items: { type: 'string', enum: LINT_CHECKS }, description: 'Subset of: ' + LINT_CHECKS.join(', ') + '. Default: ' + LINT_CHECKS.DEFAULT.join(', ') + '; ' + LINT_CHECKS.OPT_IN.join(' and ') + ' run only when named (typing: a property with no class, an untyped argument or import; journal-rows: journal rows FOAM cannot use, unknown classes and keys).' },
+          checks:          { type: 'array', items: { type: 'string', enum: LINT_CHECKS }, description: 'Subset of: ' + LINT_CHECKS.join(', ') + '. Default: ' + LINT_CHECKS.DEFAULT.join(', ') + ', with scope=paths also ' + LINT_CHECKS.PATHS.join(', ') + '; ' + LINT_CHECKS.OPT_IN.join(', ') + ' otherwise run only when named (typing: a property with no class, an untyped argument or import; journal-rows: journal rows FOAM cannot use, unknown classes and keys; java-names: Java classes that do not exist, super calls with no parent class).' },
           strategyTargets: { type: 'array', items: { type: 'string' }, description: "Extra strategy interfaces for the strategy-ref check. Default: ['foam.core.ruler.RuleAction']." }
         }
       }

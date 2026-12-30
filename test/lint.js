@@ -238,7 +238,7 @@ module.exports.done = (async function() {
   test(JSON.stringify(full.ALL_CHECKS.DEFAULT) === JSON.stringify([ 'pom-membership', 'rule-group', 'strategy-ref' ]),
     'the default checks are the three registration checks');
   test(! all.findings.some(function(f) { return full.ALL_CHECKS.OPT_IN.indexOf(f.check) !== -1; }),
-    'lint({}) does not run the opt-in checks (typing, journal-rows)');
+    'lint({}) does not run the opt-in checks (typing, journal-rows, java-names)');
 
   var only = await full.lint({ checks: [ 'rule-group' ] });
   test(only.findings.length > 0 && only.findings.every(function(f) { return f.check === 'rule-group'; }),
@@ -352,6 +352,32 @@ module.exports.done = (async function() {
 
   var diffOnly = (await opt.lint({ checks: [ 'typing', 'journal-rows' ], scope: 'paths', paths: [ 'rows.jrl' ] })).findings;
   test(diffOnly.length === 1 && diffOnly[0].check === 'journal-rows', 'a paths run reads only the given files');
+
+  section('LintHandler — java-names');
+
+  var bad = "foam.CLASS({\n  package: 'lint.optin',\n  name: 'Bad',\n  javaImports: [ 'foam.dao.Count' ]\n});\n";
+  fs.writeFileSync(path.join(OPT, 'src', 'Bad.js'), bad);
+  var java = (await opt.lint({ checks: [ 'java-names' ] })).findings;
+  test(java.length === 1 && java[0].severity === 'error' && java[0].line === 4 && /foam\.dao\.Count/.test(java[0].message) && /foam\.mlang\.sink\.Count/.test(java[0].fix),
+    'java-names: the import of a class that does not exist, at its line (got ' + JSON.stringify(java) + ')');
+  var ran = async function(params) {
+    return (await opt.lint(params)).findings.some(function(f) { return f.check === 'java-names'; });
+  };
+  test(await ran({ scope: 'paths', paths: [ 'src/Bad.js' ] }), 'java-names runs unasked on the files a run names');
+  test(! await ran({ scope: 'paths', paths: [ 'src/Thing.js' ] }), 'java-names says nothing about a file the run does not name');
+  test(! await ran({ scope: 'paths', paths: [ 'src/Bad.js' ], checks: [ 'rule-group' ] }), 'java-names stays out when other checks are named');
+
+  // The foam3 of a project: out of a full run, in when the run names the file.
+  // The calls are synchronous, so no other group sees the changed root.
+  var roots = globalThis.__foamLSPRoots__, own = roots.foam3;
+  fs.mkdirSync(path.join(OPT, 'foam3', 'src'), { recursive: true });
+  fs.writeFileSync(path.join(OPT, 'foam3', 'src', 'Bad.js'), bad);
+  roots.foam3 = path.join(OPT, 'foam3');
+  try {
+    var inFoam3 = function(r) { return r.findings.filter(function(f) { return /foam3.src.Bad\.js$/.test(f.path); }).length; };
+    test(inFoam3({ findings: opt.checkJavaNames_() }) === 0, 'java-names: a full run leaves out the foam3 a project builds with');
+    test(inFoam3({ findings: opt.checkJavaNames_([ 'foam3/src/Bad.js' ]) }) === 1, 'java-names: a foam3 file the run names is checked');
+  } finally { roots.foam3 = own; }
 
   fs.rmSync(OPT, { recursive: true, force: true });
 })();

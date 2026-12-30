@@ -22,11 +22,18 @@ var DEFAULT = [
 //   typing        TypingChecker's rules over the project's model files
 //   journal-rows  JrlHandler's journal diagnostics: rows FOAM's reader cannot
 //                 use, unknown classes, unknown keys
+//   java-names    JavaBlockValidator.buildErrors: Java that javac refuses. A run
+//                 over given paths includes it, see PATHS
 var OPT_IN = [
   'typing',
-  'journal-rows'
+  'journal-rows',
+  'java-names'
 ];
+// Added to the default checks when a run names its files (--diff, scope 'paths'):
+// whoever wrote those files learns in seconds what a build would refuse.
+var PATHS = [ 'java-names' ];
 
 module.exports = DEFAULT.concat(OPT_IN);
 module.exports.DEFAULT = DEFAULT;
 module.exports.OPT_IN  = OPT_IN;
+module.exports.PATHS   = PATHS;

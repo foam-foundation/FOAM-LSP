@@ -899,3 +899,52 @@ section('Go to definition in Java (JavaBinder)');
     test(! threw, 'cut text does not throw: ' + code + ( threw ? ' ' + threw : '' ));
   });
 })();
+
+section('Java the compiler refuses (buildErrors)');
+
+(function() {
+  var checker = foam.parse.lsp.handlers.JavaBlockValidator.create({ index: index });
+  var read    = require('../lib/read/models').read;
+  // The errors of a class with these keys, each as 'text at it -> fix'.
+  var errors = function(keys, opt_call) {
+    var text = "foam." + ( opt_call || 'CLASS' ) + "({ package: 'jn', name: 'Thing',\n" + keys + "\n});";
+    return read(text).models.reduce(function(out, m) { return out.concat(checker.buildErrors(m, text)); }, [])
+      .map(function(e) { return Object.assign({ at: text.substr(e.start, e.length) }, e); });
+  };
+  var none = function(what, keys, opt_call) {
+    var got = errors(keys, opt_call);
+    test(got.length === 0, 'no error: ' + what + ( got.length ? ' (got ' + got[0].message + ')' : '' ));
+  };
+  var one = function(what, at, fix, keys, opt_call) {
+    var got = errors(keys, opt_call);
+    test(got.length === 1 && got[0].at === at && fix.test(got[0].fix), 'error: ' + what + ' (got ' + JSON.stringify(got) + ')');
+  };
+  var code = function(java) { return "methods: [ { name: 'f', javaCode: `" + java + "` } ]"; };
+
+  one('an import of a class that does not exist, with the class of that name', 'foam.dao.Count', /^Use .*foam\.mlang\.sink\.Count/,
+    "javaImports: [ 'foam.dao.DAO', 'foam.dao.Count' ]");
+  one('an import from a package FOAM does not have', 'foam.nowhere.Zz9', /^Fix the class id/, "javaImports: [ 'foam.nowhere.Zz9' ]");
+  one('a static import of a class that does not exist', 'static foam.dao.Zz9.make', /^Fix the class id/, "javaImports: [ 'static foam.dao.Zz9.make' ]");
+  one('a class named in full in the code', 'foam.dao.Count', /foam\.mlang\.sink\.Count/, code(' Object o = new foam.dao.Count(); '));
+  none('classes a model or a .java file declares, a member class, static and whole-package imports',
+    "javaImports: [ 'foam.dao.DAO', 'foam.lang.X', 'foam.util.SafetyUtil', 'foam.dao.DAO.Inner', 'static foam.mlang.MLang.*', 'static foam.mlang.MLang.EQ', 'foam.dao.*' ]");
+  none('a class of the JDK or a jar', "javaImports: [ 'java.util.Zz9', 'org.apache.Zz9', 'com.google.gson.Zz9' ]");
+  none('a name in a comment, a string or behind a dot', code(' // foam.dao.Count\n String s = "foam.dao.Count"; a.foam.dao.Count(); foam.dao.DAO d = null; '));
+  test(errors("javaImports: [ 'foam.nanos.logger.Logger' ]").length === 0, 'a foam.nanos import is left to the check that names the new package');
+  var both = "foam.CLASS({ package: 'foam.jn', name: 'New' });\nfoam.CLASS({ package: 'jn', name: 'Uses', javaImports: [ 'foam.jn.New' ] });";
+  test(read(both).models.every(function(m) { return checker.buildErrors(m, both).length === 0; }), 'no error: a class the same text declares');
+
+  one('super in a class with no parent', 'super.validate', /foam\.lang\.FObject\.super\.validate/, code(' super.validate(x); '));
+  one('super where the class extends FObject by name', 'super.validate', /FObject\.super/, "extends: 'FObject', " + code('super.validate(x);'));
+  one('super in the Java of a property', 'super.setAge', /FObject/, "properties: [ { class: 'Int', name: 'age', javaPreSet: 'super.setAge(val);' } ]");
+  none('super with a parent class', "extends: 'foam.dao.ProxyDAO', " + code('return super.put_(x, obj);'));
+  none('super with a Java parent class', "javaExtends: 'java.lang.Thread', " + code('super.run();'));
+  none('the interface form', code('foam.lang.FObject.super.validate(x);'));
+  none('a method of java.lang.Object', code('return super.toString() + super.hashCode();'));
+  none('super in a class inside the Java', code(' new foam.dao.ProxyDAO(x) { public void f() { if ( a ) { super.removeAll(); } } }; '));
+  none('super in a refinement, whose class may have a parent', "refines: 'foam.dao.ProxyDAO', " + code('super.removeAll();'));
+
+  var shown = diagHandler.handle("foam.CLASS({ package: 'jn', name: 'Shown',\n  javaImports: [ 'foam.dao.Count' ] });")
+    .filter(function(d) { return /does not exist/.test(d.message); });
+  test(shown.length === 1 && shown[0].severity === 1 && shown[0].range.start.line === 1, 'the editor shows it as an error on its line');
+})();

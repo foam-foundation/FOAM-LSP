@@ -30,7 +30,7 @@ if ( has('--help') || has('-h') ) {
     '',
     'Run it from the FOAM project root (pom.js and foam3/). It boots the models (about 30 s).',
     '--diff <ref>   only findings the files changed since <ref> can have caused',
-    '--checks       ' + require('../src/lintChecks').join(', ') + ' (default: ' + require('../src/lintChecks').DEFAULT.join(', ') + ')',
+    '--checks       ' + require('../src/lintChecks').join(', ') + ' (default: ' + require('../src/lintChecks').DEFAULT.join(', ') + '; with --diff also ' + require('../src/lintChecks').PATHS.join(', ') + ')',
     '--strict       warnings fail too',
     'Exit: 0 clean or warnings only, 1 errors, 2 boot, check name or ref error.',
     '',

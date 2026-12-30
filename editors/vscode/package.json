@@ -163,9 +163,9 @@
         },
         "foam.lint.checks": {
           "type": "array",
-          "items": { "type": "string", "enum": ["pom-membership", "rule-group", "strategy-ref", "typing", "journal-rows"] },
+          "items": { "type": "string", "enum": ["pom-membership", "rule-group", "strategy-ref", "typing", "journal-rows", "java-names"] },
           "default": ["rule-group", "strategy-ref"],
-          "description": "Which lint checks to run. 'pom-membership' is off by default: on a mature workspace it reports hundreds of pre-existing findings. Enable it for a debt triage pass. 'typing' (a property with no class, an untyped argument or import) and 'journal-rows' (journal rows FOAM's reader cannot use, unknown classes and keys) run only when listed here."
+          "description": "Which lint checks to run. 'pom-membership' is off by default: on a mature workspace it reports hundreds of pre-existing findings. Enable it for a debt triage pass. 'typing' (a property with no class, an untyped argument or import) and 'journal-rows' (journal rows FOAM's reader cannot use, unknown classes and keys) run only when listed here. So does 'java-names' (Java classes that do not exist, super calls with no parent class), which the editor already shows as errors in open files."
         },
         "foam.lint.scope": {
           "type": "string",
