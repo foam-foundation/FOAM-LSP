@@ -92,7 +92,8 @@ var HELP = [
   'refs prints at most 200 references and 200 candidates, with the counts by folder when there are',
   'more: --limit N, 0 for all.',
   'Output is JSON. Lines and columns are 1-based. Not here: hover, diagnostics (use the MCP tools).',
-  'Exit: 0 found, 1 nothing, 2 usage or an ambiguous short name, 3 needs the server.',
+  'Exit: 0 found, 1 nothing, 2 usage or an ambiguous short name, 3 needs the server, or changes needs',
+  'paths (git knows nothing of the folder).',
   '',
   'example: node foam-lsp-cli.js --root ~/myapp --text refs foam.dao.ProxyDAO'
 ].join('\n');
@@ -179,10 +180,11 @@ function cut(out) {
   else if ( cmd === 'symbols' ) out = idx.symbols(arg, limit * 5);
   else if ( cmd === 'hierarchy' ) out = idx.hierarchy(arg);
   else if ( cmd === 'changes' ) {
-    if ( ! argv.length && idx.walked ) {
+    if ( ! argv.length && ( idx.walked || idx.owner.git === false ) ) {
       console.error('git knows no checkout at ' + idx.roots.project + ', or is not installed, so nothing says what changed: name the paths.');
       process.exit(3);
     }
+    if ( ! argv.length && idx.foam3Walked ) console.error('git knows no checkout at ' + idx.roots.foam3 + ': what changed there is not listed.');
     var paths = argv.length ? argv.map(function(p) { return path.isAbsolute(p) ? path.relative(idx.roots.project, p) : p; }) : idx.dirty;
     out = paths.map(function(p) { return idx.describe(p, limit) || { path: p, deleted: idx.gone.has(p), models: [] }; });
   }

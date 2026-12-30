@@ -1103,6 +1103,16 @@ section('CLI - context names, the limit of refs, a folder with no git');
   r = run(inner, [ 'def', 'a.Base' ]);
   test(r.status === 0, '... and in a folder that the checkout around it ignores: ' + r.err);
   test(run(inner, [ 'changes' ]).status === 3, '... where changes asks for the paths too');
+  // A git project beside a foam3 its checkout ignores, with all of its own files staged as deleted.
+  var half = tmp(), hg = function(args) { cp.execFileSync('git', [ '-C', half, '-c', 'user.name=t', '-c', 'user.email=t@t' ].concat(args)); };
+  hg([ 'init', '-q' ]);
+  write(half, '.gitignore', 'foam3/\n.cache/\n');
+  write(half, 'src/z/Late.js', "foam.CLASS({ package: 'z', name: 'Late' });\n");
+  fill(path.join(half, 'foam3'));
+  hg([ 'add', '.' ]); hg([ 'commit', '-qm', 'one' ]); hg([ 'rm', '-qr', 'src' ]);
+  r = run(half, [ 'changes' ]);
+  test(r.status === 0 && r.out.length === 1 && r.out[0].path === 'src/z/Late.js' && r.out[0].deleted, '... and not where every file is staged as deleted: ' + JSON.stringify(r.out) + r.err);
+  test(/foam3: what changed there is not listed/.test(r.err), '... which says that foam3 was not compared: ' + r.err);
 
   // The server's text store and type inference take texts out of git: neither hashes such a folder.
   r = cp.spawnSync(process.execPath, [ '-e', "var m = require('./lib/manifest'), r = { project: process.argv[1], foam3: process.argv[1] };" +
