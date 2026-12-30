@@ -1080,6 +1080,7 @@ section('CLI - context names, the limit of refs, a folder with no git');
   r = alone('#!/bin/sh\nif [ "$LC_ALL" = C ]; then echo "fatal: not a git repository" >&2; else echo "fatal: pas un depot git" >&2; fi\nexit 128\n', [ 'def', 'a.Base' ]);
   test(r.status === 0 && /src\/a\/Base\.js/.test(r.stdout), '... and with a git that speaks another language: ' + r.stderr);
   fs.symlinkSync(path.join(plain, 'src/b'), path.join(plain, 'src/linked.js'));
+  fs.symlinkSync('itself.js', path.join(plain, 'src/itself.js'));
   r = run(plain, [ 'def', 'a.Base' ]);
   test(r.status === 0, '... and beside a link to a folder that is named like a file: ' + r.err);
 
