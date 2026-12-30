@@ -6,7 +6,7 @@
  */
 
 // One-shot structure questions about a worktree, answered without booting FOAM:
-// well under a second, from the worktree's git manifest and the per-file facts
+// well under a second (a context name reads every file: one to three), from the worktree's git manifest and the per-file facts
 // shared by every worktree (lib/WorktreeIndex.js).
 //
 //   foam-lsp-cli.js [--root <dir>] [--text] [--limit N] [--subtypes] <command> [args]
@@ -43,7 +43,8 @@
 //   changes [path...]              per file: the classes and members it defines and
 //                                  which other files mention each class (default:
 //                                  the files that differ from HEAD: staged, unstaged,
-//                                  untracked, and deleted, described from HEAD)
+//                                  untracked, and deleted, described from HEAD). Where git
+//                                  does not know the folder it needs the paths (exit 3)
 //   status [--prune]               files, cache hits, timings; --prune drops the cached facts
 //                                  that no live worktree of the project holds any more, and any
 //                                  other store (project, repository or version) unused for 7 days
@@ -88,7 +89,8 @@ var HELP = [
   '  status [--prune]            files, cache hits, timings; --prune drops unused cache entries',
   '',
   '--root <dir>  the project (default: the current folder)   --text  one line per result',
-  'refs prints at most 200 places, with the counts by folder when there are more: --limit N, 0 for all.',
+  'refs prints at most 200 references and 200 candidates, with the counts by folder when there are',
+  'more: --limit N, 0 for all.',
   'Output is JSON. Lines and columns are 1-based. Not here: hover, diagnostics (use the MCP tools).',
   'Exit: 0 found, 1 nothing, 2 usage or an ambiguous short name, 3 needs the server.',
   '',
@@ -128,7 +130,9 @@ function cut(out) {
     var dirs = Object.keys(by).sort(function(a, b) { return by[b] - by[a] || ( a < b ? -1 : 1 ); });
     var more = out.more || ( out.more = { say: 'cut: --limit N for more, --limit 0 for all' } );
     more[key] = { all: list.length, shown: max, folders: dirs.length, most: dirs.slice(0, 15).map(function(d) { return d + ' ' + by[d]; }) };
-    out[key] = list.slice(0, max);
+    // The project's own places first: foam3's many would push them out.
+    var own = function(r) { return r.path.startsWith('src/'); };
+    out[key] = list.filter(own).concat(list.filter(function(r) { return ! own(r); })).slice(0, max);
   });
   return out;
 }
@@ -175,6 +179,10 @@ function cut(out) {
   else if ( cmd === 'symbols' ) out = idx.symbols(arg, limit * 5);
   else if ( cmd === 'hierarchy' ) out = idx.hierarchy(arg);
   else if ( cmd === 'changes' ) {
+    if ( ! argv.length && idx.walked ) {
+      console.error('git knows no checkout at ' + idx.roots.project + ', or is not installed, so nothing says what changed: name the paths.');
+      process.exit(3);
+    }
     var paths = argv.length ? argv.map(function(p) { return path.isAbsolute(p) ? path.relative(idx.roots.project, p) : p; }) : idx.dirty;
     out = paths.map(function(p) { return idx.describe(p, limit) || { path: p, deleted: idx.gone.has(p), models: [] }; });
   }

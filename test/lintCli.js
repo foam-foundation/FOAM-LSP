@@ -55,7 +55,7 @@ fs.appendFileSync(path.join(APP, 'src', 'x', 'Changed.js'), '\n');
 var PLAIN = path.join(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'foam-lint-plain-'))), 'app');
 fs.cpSync(APP, PLAIN, { recursive: true, verbatimSymlinks: true });
 var plain = run(PLAIN, [ '--checks', 'rule-group' ]);
-test(plain.status === 1 && /missing-group/.test(plain.stdout), 'lint runs in a folder that is no git checkout (exit ' + plain.status + '): ' + ( plain.stdout + plain.stderr ).slice(-300));
+test(plain.status === 1 && /missing-group/.test(plain.stdout) && ! /no shared model cache/.test(plain.stderr), 'lint runs in a folder that is no git checkout (exit ' + plain.status + '): ' + ( plain.stdout + plain.stderr ).slice(-300));
 
 // A bad ref is a usage error (documented exit 2), not a lint failure.
 var bad = run(APP, [ '--diff', 'no-such-ref', '--checks', 'rule-group' ]);

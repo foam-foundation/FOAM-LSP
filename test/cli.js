@@ -1047,8 +1047,8 @@ section('CLI - context names, the limit of refs, a folder with no git');
     write(root, 'src/foam.js', '');
     write(root, 'src/a/Base.js', BASE[0]);
     write(root, 'src/a/Child.js', BASE[1]);
-    write(root, 'src/a/services.jrl', 'p({ "class": "foam.core.boot.CSpec", "name": "catDAO" })\np({ "class": "foam.core.boot.CSpec", "name": "bigCatDAO" })\n');
-    write(root, 'src/a/View.js', "foam.CLASS({\n  package: 'a',\n  name: 'View',\n  imports: [ 'catDAO' ],\n  // catDAO in a comment\n  methods: [\n    function go() { return this.catDAO; }\n  ]\n});\n");
+    write(root, 'src/a/services.jrl', 'p({ "class": "foam.core.boot.CSpec", "name": "catDAO" })\np({ "class": "foam.core.boot.CSpec", "name": "bigCatDAO" })\n// p({ "class": "foam.core.boot.CSpec", "name": "offDAO" })\np({ class: "foam.core.boot.CSpec", name: \'oneQuote\' })\n');
+    write(root, 'src/a/View.js', "foam.CLASS({\n  package: 'a',\n  name: 'View',\n  imports: [ 'catDAO' ],\n  // catDAO in a comment\n  methods: [\n    function go() { return this.catDAO; },\n    function on() { return this.catDAO$; }\n  ]\n});\n");
     write(root, 'src/b/Reader.java', 'class Reader { Object o = x.get("catDAO"); }\n');
     write(root, 'src/b/Lone.java', 'class Lone { Object looseWord; }\n');
   };
@@ -1060,7 +1060,9 @@ section('CLI - context names, the limit of refs, a folder with no git');
   r = run(plain, [ 'hierarchy', 'a.Child' ]);
   test(r.status === 0 && r.out.supertypes[0] === 'a.Base', '... hierarchy too: ' + r.err);
   r = run(plain, [ 'changes' ]);
-  test(r.status === 1 && r.out && r.out.length === 0, '... changes lists nothing, since nothing says what changed: ' + r.err);
+  test(r.status === 3 && r.out === null && /name the paths/.test(r.err), '... changes asks for the paths, since nothing says what changed: ' + r.err);
+  r = run(plain, [ 'changes', 'src/a/Base.js' ]);
+  test(r.status === 0 && r.out[0].models[0].id === 'a.Base', '... and answers for a path: ' + r.err);
   r = run(plain, [ 'status' ]);
   test(r.status === 0 && r.out.cacheHits === r.out.files && r.out.files > 0, '... the facts are kept between calls: ' + r.err);
   r = run(plain, [ 'status', '--prune' ]);
@@ -1084,17 +1086,50 @@ section('CLI - context names, the limit of refs, a folder with no git');
   r = run(plain, [ 'def', 'a.Base' ]);
   test(r.status === 0, '... and beside a link to a folder that is named like a file: ' + r.err);
 
+  // root reads any file
+  if ( process.getuid && process.getuid() !== 0 ) {
+    write(plain, 'src/shut/In.js', '');
+    write(plain, 'src/a/Shut.js', '');
+    fs.chmodSync(path.join(plain, 'src/shut'), 0); fs.chmodSync(path.join(plain, 'src/a/Shut.js'), 0);
+    r = run(plain, [ 'def', 'a.Base' ]);
+    test(r.status === 0 && /src\/shut/.test(r.err) && /Shut\.js/.test(r.err), '... and says which folder and file it cannot read: ' + r.err);
+    fs.chmodSync(path.join(plain, 'src/shut'), 0o700); fs.chmodSync(path.join(plain, 'src/a/Shut.js'), 0o600);
+  }
+  // Unpacked inside a checkout that ignores it: git answers, for the outer one.
+  var outer = tmp(), inner = path.join(outer, 'unpacked');
+  cp.execFileSync('git', [ '-C', outer, 'init', '-q' ]);
+  write(outer, '.gitignore', 'unpacked/\n');
+  fill(inner);
+  r = run(inner, [ 'def', 'a.Base' ]);
+  test(r.status === 0, '... and in a folder that the checkout around it ignores: ' + r.err);
+  test(run(inner, [ 'changes' ]).status === 3, '... where changes asks for the paths too');
+
+  // The server's text store and type inference take texts out of git: neither hashes such a folder.
+  r = cp.spawnSync(process.execPath, [ '-e', "var m = require('./lib/manifest'), r = { project: process.argv[1], foam3: process.argv[1] };" +
+    "require('./lib/textStore').open(r).then(function(s) { return m.manifest(r).then(function() { return 'walked'; }, function() { return s; }); }).then(function(s) { console.log(String(s)); });", plain ],
+    { encoding: 'utf8', cwd: path.join(__dirname, '..'), env: Object.assign({}, process.env, { FOAM_LSP_CACHE_DIR: path.join(plain, '.cache') }) });
+  test(r.stdout.trim() === 'null' && ! r.stderr, '... with no text store, no walk and no word of it: ' + r.stdout + r.stderr);
+
+  var app = tmp();
+  fill(path.join(app, 'foam3'));
+  write(app, 'src/z/Late.js', "foam.CLASS({ package: 'z', name: 'Late', extends: 'a.Base' });\n");
+  r = run(app, [ '--limit', '1', 'refs', 'a.Base' ]);
+  test(r.out && r.out.references[0].path === 'src/z/Late.js' && r.out.more.references.all > 1, "a cut keeps the project's own places before foam3's: " + JSON.stringify(r.out) + r.err);
+
   r = run(plain, [ 'refs', 'catDAO' ]);
   var hows = r.out && r.out.references.map(function(x) { return x.path + ':' + x.line + ' ' + x.how; }).join(', ');
   test(r.status === 0 && r.out.declared.path === 'src/a/services.jrl' && r.out.declared.line === 1, 'refs of a DAO name gives its services.jrl row: ' + r.err);
-  test(hows === 'src/a/View.js:4 import, src/a/View.js:7 name, src/a/services.jrl:1 service, src/b/Reader.java:1 string', '... and each place, not the comment nor bigCatDAO: ' + hows);
+  test(hows === 'src/a/View.js:4 import, src/a/View.js:7 name, src/a/View.js:8 name, src/a/services.jrl:1 service, src/b/Reader.java:1 string', '... and each place, its slot too, not the comment nor bigCatDAO: ' + hows);
+  r = run(plain, [ 'refs', 'oneQuote' ]);
+  test(r.status === 0 && r.out.declared.line === 4, '... a row with single quotes is one too: ' + r.err);
+  test(run(plain, [ 'refs', 'offDAO' ]).status === 1, '... and a row in a comment is none');
   r = run(plain, [ 'refs', 'looseWord' ]);
   test(r.status === 1 && r.out.references.length === 0, 'a word no service declares and no model imports is no context name');
   r = run(plain, [ 'refs', 'noSuchDAO' ]);
   test(r.status === 1, 'refs of an unknown name still exits 1');
 
   r = run(plain, [ '--limit', '1', 'refs', 'catDAO' ]);
-  test(r.out.references.length === 1 && r.out.more.references.all === 4 && r.out.more.references.shown === 1 && r.out.more.references.most[0] === 'src/a 3',
+  test(r.out.references.length === 1 && r.out.more.references.all === 5 && r.out.more.references.shown === 1 && r.out.more.references.most[0] === 'src/a 4',
     '--limit cuts refs and says how many there are and where: ' + JSON.stringify(r.out.more));
   var many = '';
   for ( var i = 0 ; i < 205 ; i++ ) many += 'a.Base;\n';

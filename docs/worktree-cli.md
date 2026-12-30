@@ -1,6 +1,6 @@
 # Worktree CLI (no registry)
 
-`bin/foam-lsp-cli.js` answers `def`, `refs`, `symbols`, `hierarchy`, `changes` and `status` for one worktree in 0.2-0.6 s, without booting FOAM. Hover, a member's usages through a typed receiver and diagnostics still need the LSP (exit 3 names the MCP tool). Lines and columns it prints are 1-based; the LSP's `path:line:col` output is 0-based. Its first statement turns V8's baseline compiler (Sparkplug) off for the process and its workers: Node 24 before 24.22.0 can crash in a garbage collection inside that compiler's code (exit 139, no answer; nodejs/node#62393). `node bench/cold-calls.js <root> <checkout>...` repeats cold calls and prints crashes, answers and times.
+`bin/foam-lsp-cli.js` answers `def`, `refs`, `symbols`, `hierarchy`, `changes` and `status` for one worktree in 0.2-0.6 s, without booting FOAM. `refs` of a name that is no class reads every file and takes 1-3 s. Hover, a member's usages through a typed receiver and diagnostics still need the LSP (exit 3 names the MCP tool). Lines and columns it prints are 1-based; the LSP's `path:line:col` output is 0-based. Its first statement turns V8's baseline compiler (Sparkplug) off for the process and its workers: Node 24 before 24.22.0 can crash in a garbage collection inside that compiler's code (exit 139, no answer; nodejs/node#62393). `node bench/cold-calls.js <root> <checkout>...` repeats cold calls and prints crashes, answers and times.
 
 ## Parts
 
@@ -8,9 +8,9 @@ Each file says what it does in its top comment: `lib/manifest.js`, `lib/candidat
 
 ## Which answer wins
 
-- `refs userDAO`, a name that is no class: its `services.jrl` row and every file that writes it as a word, outside comments in `.js` and `.java`. Uses through an alias (`imports: [ 'userDAO as u' ]`, then `this.u`) are not listed. `how` is `service`, `import`, `string` or `name`. `declared` is null when no `services.jrl` under `src/` has the row. A word that no service declares and no model imports is not found (exit 1).
-- `refs` prints 200 references and 200 candidates at most. `more` then holds the full count and the 15 folders with the most. `--limit N` changes it, `--limit 0` gives all.
-- A folder that is no git checkout is walked and every file hashed at each call. `changes` is empty there, since nothing says what changed.
+- `refs userDAO`, a name that is no class: its `services.jrl` row and every file that writes it as a word, outside comments. Uses through an alias (`imports: [ 'userDAO as u' ]`, then `this.u`) are not listed. `how` is `service`, `import`, `string` or `name`. `declared` is null when no `services.jrl` under `src/` has the row. A word that no service declares and no model imports is not found (exit 1).
+- `refs` prints 200 references and 200 candidates at most. `more` then holds the full count and the 15 folders with the most. `--limit N` changes it, `--limit 0` gives all. When it cuts, the project's own places come before those in `foam3/`.
+- A folder git does not know (no checkout, no git installed, or a checkout that ignores it) is walked and every file hashed at each call. `changes` needs paths there (exit 3 without), since nothing says what changed. Only this CLI walks: the server's text store and type inference need git.
 - Of the rows with one id, a model declares the class before a `foam.LIB` of that name and hand-written java. A short name in a model means the `foam.lang` class; in java, one of its package or of a package it imports whole.
 - `def` of a class also gives `refinedIn` and, for each other `foam.LIB` of its name, `alsoIn`. A member declared in several files has several answers, the class's first.
 - A member comes from, in this order: refinements, mixins, the class itself, interfaces, then superclass; an interface method, which has no code, yields to a superclass's.
