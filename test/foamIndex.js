@@ -344,6 +344,19 @@ section('FoamIndex — getClassLine / getSymbolPosition / resolveSymbol');
   test(/foam\.RELATIONSHIP\(/.test(lines[at.line]) && block.indexOf("sourceModel: 'foam.core.auth.Group'") !== -1 && block.indexOf(c[1]) !== -1,
     'resolveSymbol: ' + c[0] + ' is at its relationship (got ' + at.uri + ':' + at.line + ')');
 });
+// A constant is a member too, found where the class or interface that has it writes it.
+[ [ 'foam.core.auth.User.SYSTEM_USER_ID', 'User.js', "'SYSTEM_USER_ID'" ], [ 'foam.core.auth.User.GLOBAL_SPID', 'ServiceProviderAware.js', "'GLOBAL_SPID'" ] ].forEach(function(c) {
+  var at = index.resolveSymbol(c[0]);
+  var line = at && require('fs').readFileSync(at.uri.slice(7), 'utf8').split('\n')[at.line];
+  test(at && at.kind === 14 && at.uri.endsWith('/' + c[1]) && line.indexOf(c[2]) !== -1, 'resolveSymbol: ' + c[0] + ' is at its constant (got ' + JSON.stringify(at) + ')');
+});
+test(index.resolveSymbol('foam.core.auth.User.NO_SUCH_CONSTANT') === null, 'resolveSymbol: a name no axiom of the class has is still none');
+test(/constant `Long`/.test(index.getConstantDoc('foam.core.auth.User', 'SYSTEM_USER_ID')) && index.getConstantDoc('foam.core.auth.User', 'email') === null,
+  'getConstantDoc: the type of a constant, and nothing for a property');
+foam.CLASS({ package: 'lsp.tick', name: 'Tick', constants: [ { name: 'T', value: 'a`b' } ] });
+test(/Value: `` "a`b" ``/.test(index.getConstantDoc('lsp.tick.Tick', 'T')), 'getConstantDoc: a backtick in the value does not end its code span (got ' + index.getConstantDoc('lsp.tick.Tick', 'T') + ')');
+var lowConst = index.resolveSymbol('foam.dao.EasyDAO.ALIASES');
+test(lowConst && lowConst.memberName === 'aliases', 'resolveSymbol: a constant asked for as JS writes it has the name its class gives it (got ' + JSON.stringify(lowConst) + ')');
 var POS_CLASS = 'foam.core.controller.ApplicationController';
 if ( index.classExists(POS_CLASS) && index.getFilePath(POS_CLASS) ) {
   var clsLine = index.getClassLine(POS_CLASS);

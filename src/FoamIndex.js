@@ -1138,6 +1138,21 @@ foam.CLASS({
       return md;
     },
 
+    function getConstantDoc(classId, name) {
+      /** The hover of a constant: its type, value and documentation, or null when the class has none of the name. */
+      var cls = this.getClass(classId), axiom = cls && cls.getAxiomByName(name);
+      if ( ! axiom || ! foam.lang.Constant.isInstance(axiom) ) return null;
+      var value = axiom.value, simple = [ 'number', 'string', 'boolean' ].indexOf(typeof value) !== -1;
+      var md = '**' + name + '** (constant' + ( axiom.type ? ' `' + axiom.type + '`' : '' ) + ')\n\n';
+      if ( axiom.documentation ) md += axiom.documentation + '\n\n';
+      if ( simple ) {
+        var shown = typeof value === 'string' ? JSON.stringify(value.length > 200 ? value.slice(0, 200) + '...' : value) : String(value);
+        // A code span that holds a backtick needs two around it.
+        md += 'Value: ' + ( shown.indexOf('`') === -1 ? '`' + shown + '`' : '`` ' + shown + ' ``' ) + '\n';
+      }
+      return md;
+    },
+
     function ofName_(p) {
       /**
        * Short name of a property's `of:` target, or '' when there is nothing
@@ -2490,16 +2505,11 @@ foam.CLASS({
       /** resolveSymbol's answer for one class, or null when it has no such member. */
       var kind;
       // A class FOAM did not build: its members and their places are in its files.
-      if ( memberName && ! this.getClass(classId) && this.declaredClass(classId) ) {
-        var m = this.getWorld().member(classId, memberName);
-        return m.state === 'yes' && this.MEMBER_SYMBOL_KINDS[m.kind] ? {
-          classId: classId, memberName: memberName, uri: 'file://' + m.file.path,
-          line: m.line, character: m.column, kind: this.MEMBER_SYMBOL_KINDS[m.kind]
-        } : null;
-      }
+      if ( memberName && ! this.getClass(classId) && this.declaredClass(classId) ) return this.writtenMember_(classId, memberName);
       if ( memberName ) {
         kind = this.memberKind_(classId, memberName);
-        if ( ! kind ) return null;
+        // A constant: the loaded class does not say which interface it comes from, the files do.
+        if ( ! kind ) return this.writtenMember_(classId, memberName, 'constants');
       } else {
         kind = this.isInterface(classId) ? 11 :
           ( this.getClass(classId) && this.getClass(classId).VALUES ) ? 10 : 5;
@@ -2514,6 +2524,15 @@ foam.CLASS({
         character:  pos.character,
         kind:       kind
       };
+    },
+
+    function writtenMember_(classId, memberName, opt_kind) {
+      /** symbolInfo_'s answer for a member (of one kind) as the files write it, or null. */
+      var m = this.getWorld().member(classId, memberName);
+      return m.state === 'yes' && this.MEMBER_SYMBOL_KINDS[m.kind] && ( ! opt_kind || m.kind === opt_kind ) ? {
+        classId: classId, memberName: m.name, uri: 'file://' + m.file.path,
+        line: m.line, character: m.column, kind: this.MEMBER_SYMBOL_KINDS[m.kind]
+      } : null;
     },
 
     function classIdsNamed_(name) {

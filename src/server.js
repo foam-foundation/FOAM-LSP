@@ -334,7 +334,7 @@ function start(opts) {
         // an enum member still reaches buildClassHover as before.
         if ( info.memberName && ! index.getClass(classId) ) return hoverHandler.buildDeclaredHover(classId, info.memberName);
         if ( info.memberName ) {
-          var propMd = index.getPropertyDoc(classId, info.memberName);
+          var propMd = index.getPropertyDoc(classId, info.memberName) || index.getConstantDoc(classId, info.memberName);
           if ( propMd ) return { contents: { kind: 'markdown', value: propMd } };
 
           var cls = index.getClass(classId);
