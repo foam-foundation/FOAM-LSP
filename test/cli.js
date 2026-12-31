@@ -1133,6 +1133,28 @@ section('CLI - context names, the limit of refs, a folder with no git');
   r = run(plain, [ 'refs', 'oneQuote' ]);
   test(r.status === 0 && r.out.declared.line === 4, '... a row with single quotes is one too: ' + r.err);
   test(run(plain, [ 'refs', 'offDAO' ]).status === 1, '... and a row in a comment is none');
+
+  // An app keeps services in journals beside src/, and a deployment has its own.
+  write(app, 'journals/services.jrl', 'p({ "class": "foam.core.boot.CSpec", "name": "rootDAO" })\n');
+  write(app, 'journals/menus.jrl', 'p({ "class": "foam.core.menu.Menu", "handler": { "daoKey": "rootDAO" } })\n');
+  write(app, 'deployment/one/services.jrl', 'p({ "class": "foam.core.boot.CSpec", "name": "oneDAO" })\n');
+  write(app, 'deployment/one/users.jrl', 'p({ "note": "rootDAO" })\n');
+  write(app, 'foam3/journals/services.jrl', 'p({ "class": "foam.core.boot.CSpec", "name": "foamDAO" })\n');
+  write(app, 'src/z/Asks.java', 'class Asks { Object a = x.get("rootDAO"), b = x.get("oneDAO"), c = x.get("foamDAO"); }\n');
+  var placesOf = function(name) {
+    r = run(app, [ 'refs', name ]);
+    return ( r.out && r.out.declared && r.out.declared.path ) + ' < ' + ( r.out ? r.out.references.map(function(x) { return x.path; }).join() : '' ) + r.err;
+  };
+  test(placesOf('rootDAO') === 'journals/services.jrl < journals/menus.jrl,journals/services.jrl,src/z/Asks.java', "refs of a service that the app's root journals declare: " + placesOf('rootDAO'));
+  test(placesOf('oneDAO') === 'deployment/one/services.jrl < deployment/one/services.jrl,src/z/Asks.java', '... or one deployment: ' + placesOf('oneDAO'));
+  test(placesOf('foamDAO') === 'foam3/journals/services.jrl < foam3/journals/services.jrl,src/z/Asks.java', "... or foam3's root journals: " + placesOf('foamDAO'));
+  if ( process.getuid && process.getuid() !== 0 ) {
+    fs.chmodSync(path.join(app, 'journals/menus.jrl'), 0);
+    r = run(app, [ 'refs', 'rootDAO' ]);
+    test(r.status === 0 && r.out.references.length === 2 && /not searched.*menus\.jrl/.test(r.err), '... and names a journal it cannot read: ' + r.err);
+    fs.chmodSync(path.join(app, 'journals/menus.jrl'), 0o600);
+  }
+
   r = run(plain, [ 'refs', 'looseWord' ]);
   test(r.status === 1 && r.out.references.length === 0, 'a word no service declares and no model imports is no context name');
   r = run(plain, [ 'refs', 'noSuchDAO' ]);

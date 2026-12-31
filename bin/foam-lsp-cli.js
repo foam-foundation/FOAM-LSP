@@ -24,7 +24,8 @@
 //                                  --subtypes adds the files that mention a subtype
 //   refs <name>                    a name that is no class but a service, a DAO or a context key
 //                                  (`userDAO`): its services.jrl row and every file that
-//                                  writes it, each entry with `how`
+//                                  writes it, each entry with `how`. Also reads journals/ and
+//                                  the services.jrl files of deployment/, beside src/
 //   refs <Class.member>            by name, no types, in the files of the class, its subtypes
 //                                  and the files that name one of them. references: sure
 //                                  hits, this.m / self.m / this.M inside those classes' models
@@ -132,7 +133,7 @@ function cut(out) {
     var more = out.more || ( out.more = { say: 'cut: --limit N for more, --limit 0 for all' } );
     more[key] = { all: list.length, shown: max, folders: dirs.length, most: dirs.slice(0, 15).map(function(d) { return d + ' ' + by[d]; }) };
     // The project's own places first: foam3's many would push them out.
-    var own = function(r) { return r.path.startsWith('src/'); };
+    var own = function(r) { return /^(src|journals|deployment)\//.test(r.path); };
     out[key] = list.filter(own).concat(list.filter(function(r) { return ! own(r); })).slice(0, max);
   });
   return out;
