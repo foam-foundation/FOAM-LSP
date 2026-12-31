@@ -160,16 +160,22 @@ foam.CLASS({
 
     function resolvesInside_(ctx, i, name) {
       /** Whether the name is a member class of a class around token `i`, or of one that class inherits from. */
-      var self = this, seen = new Set();
-      var ids = this.enclosing_(ctx, i).map(function(t) { return ctx.ids.get(t); }).concat(ctx.self || [], ctx.outers || []);
-      while ( ids.length ) {
+      return !! this.memberClass_(this.enclosing_(ctx, i).map(function(t) { return ctx.ids.get(t); }).concat(ctx.self || [], ctx.outers || []), name);
+    },
+
+    function memberClass_(ids, name) {
+      /** The id of the member class `name` that the classes `ids` have or inherit, or null. */
+      var self = this;
+      for ( var seen = new Set() ; ids.length ; ) {
         var id = ids.pop();
         if ( seen.has(id) ) continue;
         seen.add(id);
-        if ( self.known_(id + '.' + name) ) return true;
-        ids = ids.concat(self.supersOf_(id));
+        // The classes in a model's javaCode are known once that is read.
+        this.world.modelsOf(id).forEach(function(d) { if ( d.model.javaCode !== undefined ) self.classCode_(id, d); });
+        if ( this.known_(id + '.' + name) ) return id + '.' + name;
+        ids = ids.concat(this.supersOf_(id));
       }
-      return false;
+      return null;
     },
 
     function ctxAt_(text, offset, path) {
@@ -692,6 +698,9 @@ foam.CLASS({
       var ids = from.map(function(p) { return p + '.' + name; });
       var lang = 'foam.lang.' + name, self = this;
       var found = ids.find(function(id) { return self.inJava_(id); });
+      if ( found ) return { id: found };
+      // `static a.Fix.*` brings in the member classes of Fix, the ones it inherits too.
+      found = ! this.JAVA_LANG.has(name) && this.memberClass_(ctx.statics.filter(function(s) { return s.name === '*'; }).map(function(s) { return s.cls; }), name);
       if ( found ) return { id: found };
       if ( jdk ) return { jdk: name };
       if ( this.inJava_(lang) ) return { id: lang };

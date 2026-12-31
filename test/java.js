@@ -1011,6 +1011,24 @@ section('Java the compiler refuses (buildErrors)');
   names('a class that an axiom\'s Java declares', '', "axioms: [ { buildJavaClass: function(c) { c.extras.push('static class Kept {}'); } } ], " + code('Kept k = null;'));
   names('a constant, a type parameter and an annotation', '', code('LIMIT.add(1); T t = null; @Zz9 int i = 0;'));
 
+  // ProxyDAO is also a class of foam.dao, which the fix would name. The comment after `class`
+  // keeps the check for a class declared in the same text from answering first.
+  (function() {
+    var made = "foam.CLASS({ package: 'jn.st', name: 'Fix', javaCode: `public static class /**/ Teams { public int size() { return 1; } } public static class /**/ ProxyDAO {}` });\n" +
+      "foam.CLASS({ package: 'jn.st', name: 'Kid', extends: 'jn.st.Fix' });\n";
+    var asked = function(imports) {
+      var text = made + "foam.CLASS({ package: 'jn', name: 'Uses', javaImports: [ " + imports + " ], " + code('Teams t = build(); ProxyDAO p = null; Zork9 z = null;') + ' });';
+      return checker.unimported(read(text).models[2], text).map(function(e) { return e.message.split("'")[1]; }).join();
+    };
+    test(asked("'static jn.st.Fix.*'") === 'Zork9', 'unimported: the member classes of a class imported by static .* (got ' + asked("'static jn.st.Fix.*'") + ')');
+    test(asked("'static jn.st.Kid.*'") === 'Zork9', 'unimported: ... those it inherits too (got ' + asked("'static jn.st.Kid.*'") + ')');
+    test(asked("'jn.st.Fix'") === 'Teams,ProxyDAO,Zork9', 'unimported: ... and not where the class itself is imported (got ' + asked("'jn.st.Fix'") + ')');
+    test(asked("'jn.st.Fix.Teams', 'static jn.st.Fix.build'") === 'ProxyDAO,Zork9', 'unimported: ... or one of its static members (got ' + asked("'jn.st.Fix.Teams', 'static jn.st.Fix.build'") + ')');
+    var all = made + "foam.CLASS({ package: 'jn', name: 'Uses', javaImports: [ 'static jn.st.Kid.*' ], " + code('Teams t = build(); t.size();') + ' });';
+    var b = foam.parse.lsp.JavaBinder.create({ index: index }), row = b.at(all, all.lastIndexOf('Teams') + 2, 'x.js');
+    test(row && row.sure && row.symbol.id === 'jn.st.Fix.Teams', 'at: a member class that static .* brings in (got ' + JSON.stringify(row) + ')');
+  })();
+
   // A mixin gives the class its javaImports.
   (function() {
     var made = "foam.CLASS({ package: 'jn', name: 'Mix', javaImports: [ 'foam.dao.DAO' ] });\nfoam.CLASS({ package: 'jn', name: 'Mixed', mixins: [ 'jn.Mix' ], " + code('DAO d = null;') + " });";
