@@ -625,7 +625,9 @@ var done = manifestLib.manifest(roots).then(function(files) {
   java('Enums',   'import static k.Mode.*;',           'Object n = ON;');
   java('Switch',  'import static k.Mode.*;',           'int f(Mode m) { switch ( m ) { case ON: return 1; case OFF, ON -> g(); } }');
   java('Plain',   'import k.Mode;',                    'int f(Mode m) { switch ( m ) { case ON : return 1; } }\n  int n = ON;');
-  java('Lists',   'import static k.Mode.*;',           'int f(Mode m) { switch ( m ) {\n    case OFF, // first\n      ON: return 1;\n    case /* x */ ON: return 2;\n    case Mode.OFF, ON -> g();\n    case OFF -> h(ON);\n  } }');
+  java('Lists',   'import static k.Mode.*;',           'int f(Mode m) { switch ( m ) {\n    case OFF, // first\n      ON: return 1;\n    case /* x */ ON: return 2;\n    case Mode.OFF, ON -> g();\n    case OFF -> h(ON);\n  } }\n  int g(int caseId) { return h(caseId, ON); }');
+  java('Both',    'import static k.Mode.*;',           'Object n = ON;');
+  write(r, 'src/m/Both.js', "foam.CLASS({ package: 'm', name: 'Both' });\n");
   model('RuleF', "'static k.Mode.*' ], ruleF: 'return x == ON;', requires: [", '');
   write(r, 'src/k/Own.js', "foam.ENUM({ package: 'k', name: 'Own', values: [ 'YES', 'NO' ],\n  javaCode: 'Own f() { return YES; }' });\n");
   model('Split', "'static k.Lim.*'",          'int n = MAX_ROWS;');
@@ -649,7 +651,7 @@ var done = manifestLib.manifest(roots).then(function(files) {
       'member refs: a constant alone where a static import brings it in, whole, by name or through a subclass, in .java and in a model or its refinement; not in a comment, a string, as a parameter, behind a receiver, with a plain import, in the next model of the file, or where another import, the class itself or its parent has the name: ' + at('k.Lim.MAX_ROWS'));
     test(at('k.Lim.MIN') === 'Limits.java:4', 'member refs: a static import of one constant does not bring in the next, and a constant in a case is a use: ' + at('k.Lim.MIN'));
     test(at('k.Lim.size') === 'Star.java:7', 'member refs: the constant of a property too: ' + at('k.Lim.size'));
-    test(at('k.Mode.ON') === 'Enums.java:4,Lists.java:9,RuleF.js:1', 'member refs: an enum value too, what a case returns and the java of a ruleF: ' + at('k.Mode.ON'));
+    test(at('k.Mode.ON') === 'Both.java:4,Enums.java:4,Lists.java:9,Lists.java:11,RuleF.js:1', 'member refs: an enum value too, what a case returns, behind a name that starts with case, in a .java file beside a model of its name, and the java of a ruleF: ' + at('k.Mode.ON'));
     test(idx.memberReferences('k.Own.YES').references.map(function(x) { return x.path + ':' + x.line; }).join() === 'src/k/Own.js:2', 'member refs: an enum value alone in the java of its own enum: ' + JSON.stringify(idx.memberReferences('k.Own.YES')));
     var cases = idx.memberReferences('k.Mode.ON').candidates.map(function(x) { return x.path.slice(6) + ':' + x.line + ':' + x.col + ':' + x.how; }).join();
     test(cases === 'Lists.java:6:7:case,Lists.java:7:18:case,Lists.java:8:20:case,Plain.java:4:39:case,Switch.java:4:39:case,Switch.java:4:63:case', 'member refs: an enum value in a case belongs to the enum of the switch, which is not known: a candidate, with a static import or without: ' + cases);
