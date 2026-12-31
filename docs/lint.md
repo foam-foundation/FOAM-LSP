@@ -14,8 +14,38 @@ cross-file checks the per-file diagnostics above can't see (`LintHandler.js`).
 | `rule-group` | ERROR (WARN if the group is defined only in a *different* deployment dir) | `rules.jrl` entry's `ruleGroup` isn't defined in a reachable `ruleGroups.jrl` — the rule never runs, and the server only logs `RuleGroup not found` at startup. A rule with no `ruleGroup` takes `default` and is not flagged |
 | `typing` (only when named) | WARN | A property with no class, a method argument with no type, an import with no type, a DAO import with no `of` (`TypingChecker`, the same rules as the `diagnostics.typing` warnings). The fix names a class when the property's value says it |
 | `journal-rows` (only when named) | ERROR where the row is lost, WARN otherwise | The journal diagnostics (`JrlHandler`): a row FOAM's reader cannot use (split over lines, not a row, does not parse, text after its `}`, rows with no id), an unknown class, an unknown key. Journals over 2 MB are skipped |
-| `java-names` (when named, or when the run names its files) | ERROR | Java the compiler refuses, found without a build (`JavaBlockValidator`): a `javaImports` entry or a full class name in the Java that no model or `.java` file declares, `super.x()` in a class that extends nothing, and a short class name that nothing imports. Only packages FOAM or the project owns are checked, since a class of a jar is in no index: with `org.x.*` or `java.util.*` imported whole, the short names of that model are not checked. The Java of a class under `classes:` is not read. The editor shows all but the last, which a half-typed name would set off |
+| `java-names` (when named, or when the run names its files) | ERROR | Java the compiler refuses, found without a build (`JavaBlockValidator`): a `javaImports` entry or a full class name in the Java that no model or `.java` file declares, `super.x()` in a class that extends nothing, and a short class name that nothing imports. See [What `java-names` does not say](#what-java-names-does-not-say). The editor shows all but the last, which a half-typed name would set off |
 | `strategy-ref` | ERROR for a jrl entry pointing at a class in no pom at all; WARN for an entry pointing at a class that is registered but flag-gated (e.g. `js&test` — not loaded under current flags); WARN for a strategy implementor with no `StrategyReference` entry | ERROR case is a stale/typo'd entry; flag-gated WARN is usually expected for test-only strategies; no-entry WARN makes the class invisible in the Rule-creation UI (often intentional for jrl-only actions) |
+
+### What `java-names` does not say
+
+It runs unasked with `--diff` and fails the run, so where it can not know, it is silent:
+
+- A model that imports a jar's package whole, `org.x.*` or `jakarta.servlet.*`: a class of a
+  jar is in no index, so none of the model's short names is checked. The same for
+  `static java.util.Map.*` and `java.util.Map.*`, which bring in member classes.
+- A `javaImports` entry or a full class name in a package that neither FOAM nor the project
+  has: `java.util.Lisst` is not reported.
+- A model with a Java class above it (`javaExtends`), which may have member classes of any name.
+- A model beside a `foam.OpenAPI` spec, whose classes only the build knows.
+- An annotation, the Java of a class under `classes:`, and Java under a key that does not
+  start with `java`, such as `ruleF:`.
+- A name that can be a constant: one all in capitals before a dot (`UUID.randomUUID()`), and
+  one that a property of the model has as its constant (`PM`, beside a property `pm`).
+- An import the model lacks and one of its `mixins:` has: the build copies it into the class,
+  so this is no mistake.
+
+The classes of Java's own `java.*` and `javax.*` packages are in `lib/jdkClasses.json`, so
+`java.util.*` imported whole hides nothing. The list is made from Java 27, with the classes
+that Java 8 to 26 had in the same packages. Code that is built for an older Java can
+thus use a newer class with no error here. A class newer than the list is an error where
+its package is imported whole, or where it is one of `java.lang`; an import of the class by its
+full name ends the error, and beside a package imported whole the fix says so and names the
+Java of the list. To make the list again, with the newest JDK:
+
+```bash
+java lib/JdkClasses.java > lib/jdkClasses.json
+```
 
 ## `foam/lint` request
 

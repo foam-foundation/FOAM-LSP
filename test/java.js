@@ -1001,7 +1001,18 @@ section('Java the compiler refuses (buildErrors)');
   names('imports, java.lang, foam.lang and the package itself', '',
     "javaImports: [ 'foam.dao.DAO', 'foam.core.auth.*', 'java.util.List' ], " + code('DAO d = null; User u = null; List l = null; String s = null; X y = x; FObject f = null; Short t = null;'));
   names('a name nothing has, beside a FOAM package imported whole', 'Zork9', "javaImports: [ 'foam.core.auth.*' ], " + code('User u = null; Zork9 z = null;'));
-  names('java.util imported whole: its classes are in no index', '', "javaImports: [ 'java.util.*' ], " + code('BitSet b = null; List l = null;'));
+  names('java.util imported whole has its classes, and no others', 'LocalDate,Zork9', "javaImports: [ 'java.util.*' ], " + code('BitSet b = null; List l = null; Date d = new Date(); LocalDate t = null; Zork9 z = null;'));
+  names('two packages of Java imported whole', 'Zork9', "javaImports: [ 'java.util.*', 'java.time.*' ], " + code('BitSet b = null; LocalDate t = null; Zork9 z = null;'));
+  names('java.util beside a package of a jar, both imported whole', '', "javaImports: [ 'java.util.*', 'com.jcraft.jsch.*' ], " + code('Zork9 z = null;'));
+  names('javax.annotation, which Java dropped and a jar brings', '', "javaImports: [ 'javax.annotation.*' ], " + code('Zork9 z = null;'));
+  names('the member classes of a class of Java', '', "javaImports: [ 'java.util.Map.*' ], " + code('Entry e = null;'));
+  names('a class that an older Java had', '', "javaImports: [ 'java.util.jar.*' ], " + code('Pack200 p = null;'));
+  names('a class of java.lang that came after Java 25', '', code('LazyConstant<String> c = null;'));
+  names('a class of a newer Java, imported by its full name', '', "javaImports: [ 'java.util.*', 'java.util.Zork9' ], " + code('Zork9 z = null;'));
+  test(/Up to Java \d+, java\.util\.\* has no Zork9: import a class of a newer Java by its full name$/.test(short("javaImports: [ 'java.util.*' ], " + code('Zork9 z = null;'))[0]),
+    'unimported: the fix says up to which Java the classes of java.util are known (got ' + short("javaImports: [ 'java.util.*' ], " + code('Zork9 z = null;'))[0] + ')');
+  names('foam.lang imported whole has no Java class Date, a kind of property', 'Date', "javaImports: [ 'foam.lang.*' ], " + code('Date d = new Date(); X y = x; Detachable e = null;'));
+  names('... nor has the package itself', 'Date', code('Date d = new Date(); X y = x;'), 'foam.lang');
   names('type parameters of a class and of a method', 'Zork9', "javaCode: `static class Pair<Key extends Comparable<Key>, Value> { Key k; Value v; Zork9 z; } public static <Item> Item first(Item i) { Item j = i; return j; } `");
   test(short(code('List l = null; URL u = null;')).join('; ') === 'List Add to javaImports: java.util.List; URL Import it in javaImports, or fix the name',
     'unimported: the fix names java.util, never a property type of foam.lang (got ' + short(code('List l = null; URL u = null;')).join('; ') + ')');
@@ -1089,6 +1100,9 @@ section('Java the compiler refuses (buildErrors)');
     var made = "foam.CLASS({ package: 'jn', name: 'Mix', javaImports: [ 'foam.dao.DAO' ] });\nfoam.CLASS({ package: 'jn', name: 'Mixed', mixins: [ 'jn.Mix' ], " + code('DAO d = null;') + " });";
     var got = read(made).models.reduce(function(out, m) { return out.concat(checker.unimported(m, made)); }, []);
     test(got.length === 0, 'unimported: a mixin brings its javaImports (got ' + JSON.stringify(got) + ')');
+    made = made.replace('foam.dao.DAO', 'java.util.*').replace('DAO d = null;', 'BitSet b = null; Zork9 z = null;');
+    got = read(made).models.reduce(function(out, m) { return out.concat(checker.unimported(m, made)); }, []);
+    test(got.length === 1 && /'Zork9'/.test(got[0].message) && /java\.util\.\* has no Zork9/.test(got[0].fix), 'unimported: ... java.util imported whole too (got ' + JSON.stringify(got) + ')');
   })();
 
   // The classes of a foam.OpenAPI spec are made by the build.

@@ -32,22 +32,10 @@ foam.CLASS({
       'Objects LinkedList TreeMap TreeSet Queue Deque ArrayDeque Collection Comparator Locale Random TimeZone ' +
       'Currency Timer Base64 Properties Scanner StringTokenizer NoSuchElementException ' +
       'ConcurrentModificationException').split(' '),
+    // Java's own packages: name → the names of its classes. lib/JdkClasses.java makes the list.
+    JDK: require('../lib/jdkClasses.json'),
     // What java.lang gives every class with no import.
-    JAVA_LANG: new Set(('Appendable AutoCloseable CharSequence Cloneable Comparable Iterable ProcessHandle Readable Runnable ' +
-      'Boolean Byte Character Class ClassLoader ClassValue Double Enum Float InheritableThreadLocal Integer Long Math Module ' +
-      'ModuleLayer Number Object Package Process ProcessBuilder Record Runtime RuntimePermission ScopedValue Short StackTraceElement ' +
-      'StackWalker StrictMath String StringBuffer StringBuilder StringTemplate System Thread ThreadGroup ThreadLocal Throwable Void ' +
-      'ArithmeticException ArrayIndexOutOfBoundsException ArrayStoreException ClassCastException ClassNotFoundException ' +
-      'CloneNotSupportedException EnumConstantNotPresentException Exception IllegalAccessException IllegalArgumentException ' +
-      'IllegalCallerException IllegalMonitorStateException IllegalStateException IllegalThreadStateException ' +
-      'IndexOutOfBoundsException InstantiationException InterruptedException LayerInstantiationException MatchException ' +
-      'NegativeArraySizeException NoSuchFieldException NoSuchMethodException NullPointerException NumberFormatException ' +
-      'ReflectiveOperationException RuntimeException SecurityException SecurityManager StringIndexOutOfBoundsException TypeNotPresentException ' +
-      'UnsupportedOperationException WrongThreadException AbstractMethodError AssertionError BootstrapMethodError ClassCircularityError ClassFormatError ' +
-      'Error ExceptionInInitializerError IllegalAccessError IncompatibleClassChangeError InstantiationError InternalError ' +
-      'LinkageError NoClassDefFoundError NoSuchFieldError NoSuchMethodError OutOfMemoryError StackOverflowError ThreadDeath ' +
-      'UnknownError UnsatisfiedLinkError UnsupportedClassVersionError VerifyError VirtualMachineError ' +
-      'Deprecated FunctionalInterface Override SafeVarargs SuppressWarnings').split(' ')),
+    JAVA_LANG: new Set(require('../lib/jdkClasses.json').packages['java.lang'].split(' ')),
     // Methods a property gets in Java.
     ACCESSOR: /^(get|set|is|has|clear)([A-Z]\w*)$/
   },
@@ -98,13 +86,15 @@ foam.CLASS({
     function unimportedTypes(text, offset, path, owns) {
       /**
        * The short class names in the Java at `offset` that no import, package or class
-       * brings in: [ { name, start, end } ]. Empty where that can not be known: `owns(pkg)`
-       * says whether the index has all classes of a package imported whole, java.util's too.
+       * brings in: [ { name, start, end, jdk } ], `jdk` the packages of Java's own imported
+       * whole. Empty where that can not be known: `owns(pkg)` says whether all classes of a
+       * package imported whole are known.
        */
       var ctx = this.ctxAt_(text, offset, path);
       if ( ! ctx || ! ctx.wild.every(owns) ) return [];
       // `static java.util.Map.*` brings in the member classes of a class no model or file has.
       if ( ctx.statics.some(function(s) { return s.name === '*' && ( ! this.known_(s.cls) || this.hasUnreadParent_(s.cls, new Set()) ); }, this) ) return [];
+      var jdk = ctx.wild.filter(function(p) { return this.inJdk(p); }, this);
       var toks = ctx.u.toks, out = [], params = this.typeParams_(toks);
       ctx.statics.forEach(function(s) { params.add(s.name); });   // `static a.Outer.Inner` names a member class too
       for ( var i = 0 ; i < toks.length ; i++ ) {
@@ -114,11 +104,12 @@ foam.CLASS({
         // `NAME.x` reads a constant; `Name.x` a class, unless a variable has the name.
         var type = prev === 'new' || this.typePosition_(ctx, i) || ( next === '.' || next === '::' ) && /[a-z]/.test(name);
         if ( ! type || this.JAVA_LANG.has(name) || params.has(name) || ctx.one[name] || this.variable_(ctx, i, name) || this.resolvesInside_(ctx, i, name) ) continue;
+        if ( jdk.some(function(p) { return this.inJdk(p, name); }, this) ) continue;
         var hit = this.resolveName_(ctx, name);
         // JDK_NAMES also has java.util's, which need an import. foam.lang.URL is a kind of
         // property, with no Java class.
         if ( hit && ! hit.jdk && ! this.isPropertyType(hit.id) ) continue;
-        out.push({ name: name, start: ctx.base + toks[i].s, end: ctx.base + toks[i].e });
+        out.push({ name: name, start: ctx.base + toks[i].s, end: ctx.base + toks[i].e, jdk: jdk });
       }
       return out;
     },
@@ -140,6 +131,12 @@ foam.CLASS({
         }
       }
       return out;
+    },
+
+    function inJdk(pkg, opt_name) {
+      /** Whether Java itself has the package, java.util, and the class of that name in it. */
+      var names = this.JDK.packages[pkg];
+      return !! names && ( ! opt_name || names.split(' ').indexOf(opt_name) !== -1 );
     },
 
     function inJavaUtil(name) {
