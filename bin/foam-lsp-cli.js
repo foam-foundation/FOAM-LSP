@@ -6,7 +6,7 @@
  */
 
 // One-shot structure questions about a worktree, answered without booting FOAM:
-// well under a second, from the worktree's git manifest and the per-file facts
+// well under a second (a context name reads every file: one to three), from the worktree's git manifest and the per-file facts
 // shared by every worktree (lib/WorktreeIndex.js).
 //
 //   foam-lsp-cli.js [--root <dir>] [--text] [--limit N] [--subtypes] <command> [args]
@@ -19,9 +19,15 @@
 //                                  `method`), and so is what a refinement adds: one answer
 //                                  for each file that declares it. The other files with a
 //                                  foam.LIB of the name are in `alsoIn`
-//   refs <Class>                   every place its id is written, outside comments, and its short
+//   refs <Class>                   every place under src/ its id is written, outside comments, and its short
 //                                  name in .java files that import it or see its package;
 //                                  --subtypes adds the files that mention a subtype
+//   refs <name>                    a name that is no class but a service, a DAO or a context key
+//                                  (`userDAO`): its services.jrl row and every file that
+//                                  writes it, each entry with `how`. Also reads journals/ and
+//                                  the services.jrl files of deployment/ (no other journal there),
+//                                  beside src/. `declared` is a deployment's row only when no
+//                                  other file has one; the rest are in `alsoDeclared`
 //   refs <Class.member>            by name, no types, in the files of the class, its subtypes
 //                                  and the files that name one of them. references: sure
 //                                  hits, this.m / self.m / this.M inside those classes' models
@@ -32,13 +38,16 @@
 //                                  key m: outside a string value, and this.m elsewhere. Each
 //                                  entry says `how`. Java inside a journal string (a
 //                                  serviceScript) is not searched
+//   refs prints at most 200 references and 200 candidates (--limit N, 0 for all). When it cuts,
+//   `more` has the full counts, and the count for each folder
 //   symbols <query>                classes and members whose name contains the query
 //   hierarchy <Class>              supertypes, implemented interfaces, direct subtypes, and
 //                                  mixins / mixedInto where there are any
 //   changes [path...]              per file: the classes and members it defines and
 //                                  which other files mention each class (default:
 //                                  the files that differ from HEAD: staged, unstaged,
-//                                  untracked, and deleted, described from HEAD)
+//                                  untracked, and deleted, described from HEAD). Where git
+//                                  does not know the folder it needs the paths (exit 3)
 //   status [--prune]               files, cache hits, timings; --prune drops the cached facts
 //                                  that no live worktree of the project holds any more, and any
 //                                  other store (project, repository or version) unused for 7 days
@@ -76,14 +85,19 @@ var HELP = [
   '',
   '  def <Class|Class.member>    where it is declared (and, for a class, refined)',
   '  refs <Class|Class.member>   where it is used; --subtypes adds files naming a subtype',
+  '  refs <userDAO>              the same for a service, a DAO or a context key; also reads journals/ and the',
+  '                              services.jrl files of deployment/ (no other journal there)',
   '  symbols <query>             classes and members whose name contains the query (--limit, default 20)',
   '  hierarchy <Class>           supertypes, interfaces, direct subtypes, mixins',
   '  changes [path...]           classes a file defines and who mentions them (default: uncommitted files)',
   '  status [--prune]            files, cache hits, timings; --prune drops unused cache entries',
   '',
   '--root <dir>  the project (default: the current folder)   --text  one line per result',
+  'refs prints at most 200 references and 200 candidates, with the counts by folder when there are',
+  'more: --limit N, 0 for all.',
   'Output is JSON. Lines and columns are 1-based. Not here: hover, diagnostics (use the MCP tools).',
-  'Exit: 0 found, 1 nothing, 2 usage or an ambiguous short name, 3 needs the server.',
+  'Exit: 0 found, 1 nothing, 2 usage or an ambiguous short name, 3 needs the server, or changes needs',
+  'paths (git knows nothing of the folder).',
   '',
   'example: node foam-lsp-cli.js --root ~/myapp --text refs foam.dao.ProxyDAO'
 ].join('\n');
@@ -92,7 +106,9 @@ var root  = path.resolve(flag('--root', true) || process.cwd());
 var text  = flag('--text');
 var subtypes = flag('--subtypes');
 var prune = flag('--prune');
-var limit = Number(flag('--limit', true)) || 20;
+var asked = flag('--limit', true);
+var limit = Number(asked) || 20;
+var REFS  = 200;   // about 8,000 tokens; `refs foam.dao.DAO.put` is 213,000 in full
 var cmd   = argv.shift();
 var arg   = argv[0];
 
@@ -106,6 +122,24 @@ function render(result) {
   return ( Array.isArray(result) ? result : [ result ] ).map(function(r) {
     return typeof r === 'string' ? r : JSON.stringify(r);
   }).join('\n');
+}
+
+// Cuts the lists of a refs answer to the limit, and says what is left out and where it is.
+function cut(out) {
+  var max = /^\d+$/.test(asked) ? Number(asked) || Infinity : REFS;
+  [ 'references', 'candidates' ].forEach(function(key) {
+    var list = out[key];
+    if ( ! list || list.length <= max ) return;
+    var by = {};
+    list.forEach(function(r) { var d = path.dirname(r.path); by[d] = ( by[d] || 0 ) + 1; });
+    var dirs = Object.keys(by).sort(function(a, b) { return by[b] - by[a] || ( a < b ? -1 : 1 ); });
+    var more = out.more || ( out.more = { say: 'cut: --limit N for more, --limit 0 for all' } );
+    more[key] = { all: list.length, shown: max, folders: dirs.length, most: dirs.slice(0, 15).map(function(d) { return d + ' ' + by[d]; }) };
+    // The project's own places first: foam3's many would push them out.
+    var own = function(r) { return /^(src|journals|deployment)\//.test(r.path); };
+    out[key] = list.filter(own).concat(list.filter(function(r) { return ! own(r); })).slice(0, max);
+  });
+  return out;
 }
 
 ( async function() {
@@ -135,6 +169,7 @@ function render(result) {
   }
   else if ( cmd === 'refs' ) {
     out = defs.length ? idx.memberReferences(arg) : idx.references(arg, { subtypes: subtypes });
+    if ( ! out.declared && ! out.references.length ) out = idx.contextReferences(arg) || out;
     // Nothing found for a member of a known class this index does not record, or a lowercase name nothing declares.
     var dot = arg.lastIndexOf('.'), owner = dot > 0 ? arg.slice(0, dot) : '';
     if ( ! defs.length && ! classes.length && ! out.references.length && ( ( owner && idx.find(owner).length ) || /\.[a-z]\w*$/.test(arg) ) ) {
@@ -149,6 +184,11 @@ function render(result) {
   else if ( cmd === 'symbols' ) out = idx.symbols(arg, limit * 5);
   else if ( cmd === 'hierarchy' ) out = idx.hierarchy(arg);
   else if ( cmd === 'changes' ) {
+    if ( ! argv.length && ( idx.walked || idx.owner.git === false ) ) {
+      console.error('git knows no checkout at ' + idx.roots.project + ', or is not installed, so nothing says what changed: name the paths.');
+      process.exit(3);
+    }
+    if ( ! argv.length && idx.foam3Walked ) console.error('git knows no checkout at ' + idx.roots.foam3 + ': what changed there is not listed.');
     var paths = argv.length ? argv.map(function(p) { return path.isAbsolute(p) ? path.relative(idx.roots.project, p) : p; }) : idx.dirty;
     out = paths.map(function(p) { return idx.describe(p, limit) || { path: p, deleted: idx.gone.has(p), models: [] }; });
   }
@@ -158,7 +198,7 @@ function render(result) {
     uncommitted: idx.dirty.length, unparsed: idx.broken,
     cacheHits: idx.hits, parsed: idx.misses, workers: idx.workers, store: idx.store, storeBytes: fs.existsSync(idx.store) ? fs.statSync(idx.store).size : 0, timing: idx.timing
   };
-  console.log(render(out));
   var none = out == null || ( Array.isArray(out) && ! out.length ) || ( cmd === 'refs' && ! out.declared && ! out.references.length );
+  console.log(render(cmd === 'refs' ? cut(out) : out));
   process.exitCode = none ? 1 : 0;
 } )().catch(function(e) { console.error('foam-lsp-cli: ' + e.message); process.exit(2); });

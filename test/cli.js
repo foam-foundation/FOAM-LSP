@@ -1035,6 +1035,166 @@ var done = manifestLib.manifest(roots).then(function(files) {
   }
 })();
 
+section('CLI - context names, the limit of refs, a folder with no git');
+(function() {
+  var run = function(root, args) {
+    var r = cp.spawnSync(process.execPath, [ CLI, '--root', root ].concat(args), { encoding: 'utf8', env: Object.assign({}, process.env, { FOAM_LSP_CACHE_DIR: path.join(root, '.cache') }) });
+    var out = null;
+    try { out = JSON.parse(r.stdout); } catch ( e ) { /* the test prints stderr */ }
+    return { status: r.status, out: out, err: r.stderr };
+  };
+  var fill = function(root) {
+    write(root, 'src/foam.js', '');
+    write(root, 'src/a/Base.js', BASE[0]);
+    write(root, 'src/a/Child.js', BASE[1]);
+    write(root, 'src/a/services.jrl', 'p({ "class": "foam.core.boot.CSpec", "name": "catDAO" })\np({ "class": "foam.core.boot.CSpec", "name": "bigCatDAO" })\n// p({ "class": "foam.core.boot.CSpec", "name": "offDAO" })\np({ class: "foam.core.boot.CSpec", name: \'oneQuote\' })\n');
+    write(root, 'src/a/View.js', "foam.CLASS({\n  package: 'a',\n  name: 'View',\n  imports: [ 'catDAO' ],\n  // catDAO in a comment\n  methods: [\n    function go() { return this.catDAO; },\n    function on() { return this.catDAO$; }\n  ]\n});\n");
+    write(root, 'src/b/Reader.java', 'class Reader { Object o = x.get("catDAO"); }\n');
+    write(root, 'src/b/Lone.java', 'class Lone { Object looseWord; }\n');
+  };
+  var plain = tmp();
+  fill(plain);
+
+  var r = run(plain, [ 'def', 'a.Base' ]);
+  test(r.status === 0 && r.out[0].path === 'src/a/Base.js', 'def answers in a folder that is no git checkout: ' + r.err);
+  r = run(plain, [ 'hierarchy', 'a.Child' ]);
+  test(r.status === 0 && r.out.supertypes[0] === 'a.Base', '... hierarchy too: ' + r.err);
+  r = run(plain, [ 'changes' ]);
+  test(r.status === 3 && r.out === null && /name the paths/.test(r.err), '... changes asks for the paths, since nothing says what changed: ' + r.err);
+  r = run(plain, [ 'changes', 'src/a/Base.js' ]);
+  test(r.status === 0 && r.out[0].models[0].id === 'a.Base', '... and answers for a path: ' + r.err);
+  r = run(plain, [ 'status' ]);
+  test(r.status === 0 && r.out.cacheHits === r.out.files && r.out.files > 0, '... the facts are kept between calls: ' + r.err);
+  r = run(plain, [ 'status', '--prune' ]);
+  test(r.status === 0 && r.out.dropped === 0 && r.out.kept > 0, '... and a prune keeps them: ' + r.err);
+  fs.appendFileSync(path.join(plain, 'src/a/Base.js'), "foam.CLASS({ package: 'a', name: 'Late' });\n");
+  r = run(plain, [ 'def', 'a.Late' ]);
+  test(r.status === 0 && r.out[0].line === 9, '... an edit is seen at the next call: ' + r.err);
+
+  // No git at all, as in a small Docker image, and one that answers in the user's language unless asked for C.
+  var alone = function(git, args) {
+    var dir = tmp();
+    if ( git ) { write(dir, 'git', git); fs.chmodSync(path.join(dir, 'git'), 0o755); }
+    return cp.spawnSync(process.execPath, [ CLI, '--root', plain ].concat(args), { encoding: 'utf8', env: Object.assign({}, process.env, { LANG: 'fr_FR.UTF-8', LC_ALL: 'fr_FR.UTF-8', PATH: dir, FOAM_LSP_CACHE_DIR: path.join(plain, '.cache') }) });
+  };
+  r = alone(null, [ 'def', 'a.Base' ]);
+  test(r.status === 0 && /src\/a\/Base\.js/.test(r.stdout), '... with no git installed too: ' + r.stderr);
+  r = alone('#!/bin/sh\nif [ "$LC_ALL" = C ]; then echo "fatal: not a git repository" >&2; else echo "fatal: pas un depot git" >&2; fi\nexit 128\n', [ 'def', 'a.Base' ]);
+  test(r.status === 0 && /src\/a\/Base\.js/.test(r.stdout), '... and with a git that speaks another language: ' + r.stderr);
+  fs.symlinkSync(path.join(plain, 'src/b'), path.join(plain, 'src/linked.js'));
+  fs.symlinkSync('itself.js', path.join(plain, 'src/itself.js'));
+  r = run(plain, [ 'def', 'a.Base' ]);
+  test(r.status === 0, '... and beside a link to a folder that is named like a file: ' + r.err);
+
+  // root reads any file
+  if ( process.getuid && process.getuid() !== 0 ) {
+    write(plain, 'src/shut/In.js', '');
+    write(plain, 'src/a/Shut.js', '');
+    fs.chmodSync(path.join(plain, 'src/shut'), 0); fs.chmodSync(path.join(plain, 'src/a/Shut.js'), 0);
+    r = run(plain, [ 'def', 'a.Base' ]);
+    test(r.status === 0 && /src\/shut/.test(r.err) && /Shut\.js/.test(r.err), '... and says which folder and file it cannot read: ' + r.err);
+    fs.chmodSync(path.join(plain, 'src/shut'), 0o700); fs.chmodSync(path.join(plain, 'src/a/Shut.js'), 0o600);
+  }
+  // Unpacked inside a checkout that ignores it: git answers, for the outer one.
+  var outer = tmp(), inner = path.join(outer, 'unpacked');
+  cp.execFileSync('git', [ '-C', outer, 'init', '-q' ]);
+  write(outer, '.gitignore', 'unpacked/\n');
+  fill(inner);
+  r = run(inner, [ 'def', 'a.Base' ]);
+  test(r.status === 0, '... and in a folder that the checkout around it ignores: ' + r.err);
+  test(run(inner, [ 'changes' ]).status === 3, '... where changes asks for the paths too');
+  // A git project beside a foam3 its checkout ignores, with all of its own files staged as deleted.
+  var half = tmp(), hg = function(args) { cp.execFileSync('git', [ '-C', half, '-c', 'user.name=t', '-c', 'user.email=t@t' ].concat(args)); };
+  hg([ 'init', '-q' ]);
+  write(half, '.gitignore', 'foam3/\n.cache/\n');
+  write(half, 'src/z/Late.js', "foam.CLASS({ package: 'z', name: 'Late' });\n");
+  fill(path.join(half, 'foam3'));
+  hg([ 'add', '.' ]); hg([ 'commit', '-qm', 'one' ]); hg([ 'rm', '-qr', 'src' ]);
+  r = run(half, [ 'changes' ]);
+  test(r.status === 0 && r.out.length === 1 && r.out[0].path === 'src/z/Late.js' && r.out[0].deleted, '... and not where every file is staged as deleted: ' + JSON.stringify(r.out) + r.err);
+  test(/foam3: what changed there is not listed/.test(r.err), '... which says that foam3 was not compared: ' + r.err);
+
+  // The server's text store and type inference take texts out of git: neither hashes such a folder.
+  r = cp.spawnSync(process.execPath, [ '-e', "var m = require('./lib/manifest'), r = { project: process.argv[1], foam3: process.argv[1] };" +
+    "require('./lib/textStore').open(r).then(function(s) { return m.manifest(r).then(function() { return 'walked'; }, function() { return s; }); }).then(function(s) { console.log(String(s)); });", plain ],
+    { encoding: 'utf8', cwd: path.join(__dirname, '..'), env: Object.assign({}, process.env, { FOAM_LSP_CACHE_DIR: path.join(plain, '.cache') }) });
+  test(r.stdout.trim() === 'null' && ! r.stderr, '... with no text store, no walk and no word of it: ' + r.stdout + r.stderr);
+
+  var app = tmp();
+  fill(path.join(app, 'foam3'));
+  write(app, 'src/z/Late.js', "foam.CLASS({ package: 'z', name: 'Late', extends: 'a.Base' });\n");
+  r = run(app, [ '--limit', '1', 'refs', 'a.Base' ]);
+  test(r.out && r.out.references[0].path === 'src/z/Late.js' && r.out.more.references.all > 1, "a cut keeps the project's own places before foam3's: " + JSON.stringify(r.out) + r.err);
+
+  r = run(plain, [ 'refs', 'catDAO' ]);
+  var hows = r.out && r.out.references.map(function(x) { return x.path + ':' + x.line + ' ' + x.how; }).join(', ');
+  test(r.status === 0 && r.out.declared.path === 'src/a/services.jrl' && r.out.declared.line === 1, 'refs of a DAO name gives its services.jrl row: ' + r.err);
+  test(hows === 'src/a/View.js:4 import, src/a/View.js:7 name, src/a/View.js:8 name, src/a/services.jrl:1 service, src/b/Reader.java:1 string', '... and each place, its slot too, not the comment nor bigCatDAO: ' + hows);
+  r = run(plain, [ 'refs', 'oneQuote' ]);
+  test(r.status === 0 && r.out.declared.line === 4, '... a row with single quotes is one too: ' + r.err);
+  test(run(plain, [ 'refs', 'offDAO' ]).status === 1, '... and a row in a comment is none');
+
+  // An app keeps services in journals beside src/, and a deployment has its own.
+  write(app, 'journals/services.jrl', 'p({ "class": "foam.core.boot.CSpec", "name": "rootDAO" })\n');
+  write(app, 'journals/menus.jrl', 'p({ "class": "foam.core.menu.Menu", "handler": { "daoKey": "rootDAO" } })\n');
+  write(app, 'deployment/one/services.jrl', 'p({ "class": "foam.core.boot.CSpec", "name": "oneDAO" })\n');
+  write(app, 'deployment/one/users.jrl', 'p({ "note": "rootDAO" })\n');
+  write(app, 'foam3/journals/services.jrl', 'p({ "class": "foam.core.boot.CSpec", "name": "foamDAO" })\n');
+  write(app, 'src/z/Asks.java', 'class Asks { Object a = x.get("rootDAO"), b = x.get("oneDAO"), c = x.get("foamDAO"); }\n');
+  var placesOf = function(name) {
+    r = run(app, [ 'refs', name ]);
+    return ( r.out && r.out.declared && r.out.declared.path ) + ' < ' + ( r.out ? r.out.references.map(function(x) { return x.path; }).join() : '' ) + r.err;
+  };
+  test(placesOf('rootDAO') === 'journals/services.jrl < journals/menus.jrl,journals/services.jrl,src/z/Asks.java', "refs of a service that the app's root journals declare: " + placesOf('rootDAO'));
+  test(placesOf('oneDAO') === 'deployment/one/services.jrl < deployment/one/services.jrl,src/z/Asks.java', '... or one deployment: ' + placesOf('oneDAO'));
+  test(placesOf('foamDAO') === 'foam3/journals/services.jrl < foam3/journals/services.jrl,src/z/Asks.java', "... or foam3's root journals: " + placesOf('foamDAO'));
+  write(app, 'deployment/a/services.jrl', 'p({ "class": "foam.core.boot.CSpec", "name": "rootDAO" })\n');
+  test(placesOf('rootDAO').startsWith('journals/services.jrl <') && r.out.alsoDeclared[0].path === 'deployment/a/services.jrl', "a deployment's row does not take the place of the app's own: " + placesOf('rootDAO'));
+  fs.rmSync(path.join(app, 'deployment/a'), { recursive: true });
+  r = run(app, [ '--limit', '1', 'refs', 'foamDAO' ]);
+  test(r.out.references[0].path === 'src/z/Asks.java', "... and foam3's journals come after the project's own places");
+  r = run(app, [ '--limit', '1', 'refs', 'rootDAO' ]);
+  test(r.out.references[0].path === 'journals/menus.jrl', '... among which are its journals');
+  write(app, 'journals/flows.jrl', '// ' + 'x'.repeat(2100000) + '\np({ "daoKey": "oneDAO" })\n');
+  test(placesOf('oneDAO').includes('journals/flows.jrl'), 'a root journal over 2 MB is read');
+  fs.rmSync(path.join(app, 'journals/flows.jrl'));
+  write(app, 'shared.jrl', 'p({ "daoKey": "oneDAO" })\n');
+  fs.symlinkSync('../shared.jrl', path.join(app, 'journals/linked.jrl'));
+  fs.symlinkSync('nowhere.jrl', path.join(app, 'journals/broken.jrl'));
+  test(placesOf('oneDAO') === 'deployment/one/services.jrl < deployment/one/services.jrl,journals/linked.jrl,src/z/Asks.java', '... and a linked one, while a link to nothing is passed over: ' + placesOf('oneDAO'));
+  fs.rmSync(path.join(app, 'journals/linked.jrl')); fs.rmSync(path.join(app, 'journals/broken.jrl'));
+  fs.renameSync(path.join(app, 'deployment/one'), path.join(app, 'one'));
+  r = run(app, [ 'refs', 'oneDAO' ]);
+  test(r.status === 1 && /not searched.*deployment is empty/.test(r.err), 'an empty deployment folder is named: ' + r.err);
+  fs.renameSync(path.join(app, 'one'), path.join(app, 'deployment/one'));
+  r = run(path.join(app, 'foam3'), [ 'refs', 'foamDAO' ]);
+  test(r.status === 0 && r.out.references.length === 1, 'a project that is its own foam3 is read once');
+
+  if ( process.getuid && process.getuid() !== 0 ) {
+    fs.chmodSync(path.join(app, 'journals/menus.jrl'), 0);
+    r = run(app, [ 'refs', 'rootDAO' ]);
+    test(r.status === 0 && r.out.references.length === 2 && /not searched.*menus\.jrl/.test(r.err), '... and names a journal it cannot read: ' + r.err);
+    fs.chmodSync(path.join(app, 'journals/menus.jrl'), 0o600);
+  }
+
+  r = run(plain, [ 'refs', 'looseWord' ]);
+  test(r.status === 1 && r.out.references.length === 0, 'a word no service declares and no model imports is no context name');
+  r = run(plain, [ 'refs', 'noSuchDAO' ]);
+  test(r.status === 1, 'refs of an unknown name still exits 1');
+
+  r = run(plain, [ '--limit', '1', 'refs', 'catDAO' ]);
+  test(r.out.references.length === 1 && r.out.more.references.all === 5 && r.out.more.references.shown === 1 && r.out.more.references.most[0] === 'src/a 4',
+    '--limit cuts refs and says how many there are and where: ' + JSON.stringify(r.out.more));
+  var many = '';
+  for ( var i = 0 ; i < 205 ; i++ ) many += 'a.Base;\n';
+  write(plain, 'src/c/Many.js', many);
+  r = run(plain, [ 'refs', 'a.Base' ]);
+  var all = run(plain, [ '--limit', '0', 'refs', 'a.Base' ]);
+  test(run(plain, [ '--limit', '-5', 'refs', 'a.Base' ]).out.references.length === 200, 'a --limit that is no count is left out');
+  test(r.out.references.length === 200 && r.out.more.references.all === all.out.references.length && all.out.references.length > 205 && ! all.out.more,
+    'refs stops at 200 by itself, and --limit 0 gives all: ' + r.out.references.length + ' of ' + all.out.references.length);
+})();
+
 module.exports = { done: Promise.all([ done, Promise.all([ took, mixed ]).catch(function(e) { test(false, 'cli tests threw - ' + ( e && e.stack ? e.stack : e )); }) ]).finally(function() {
   if ( foamWas !== undefined ) process.env.FOAM3_ROOT = foamWas;
 }) };
