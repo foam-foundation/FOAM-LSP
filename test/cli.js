@@ -610,6 +610,45 @@ var done = manifestLib.manifest(roots).then(function(files) {
     test(at('k.Lim.dao') === '', 'member refs: DAO is the class, not the constant of a property dao: ' + at('k.Lim.dao'));
   });
 }).then(function() {
+  section('CLI - constants that a static import brings in');
+  var r = makeRepo();
+  write(r, 'src/k/Lim.js', "foam.CLASS({\n  package: 'k',\n  name: 'Lim',\n  properties: [ 'size' ],\n  constants: [ { name: 'MAX_ROWS', type: 'Integer', value: 3 }, { name: 'MIN', type: 'Integer', value: 1 } ]\n});\n");
+  write(r, 'src/k/Mode.js', "foam.ENUM({ package: 'k', name: 'Mode', values: [ 'ON', 'OFF' ] });\n");
+  write(r, 'src/k/Under.js', "foam.CLASS({ package: 'k', name: 'Under', extends: 'k.Lim' });\n");
+  var java = function(name, imports, body) { write(r, 'src/m/' + name + '.java', 'package m;\n' + imports + '\nclass ' + name + ' {\n  ' + body + '\n}\n'); };
+  var model = function(name, jimp, body, more) {
+    write(r, 'src/m/' + name + '.js', "foam.CLASS({ package: 'm', name: '" + name + "', " + ( more || '' ) + "javaImports: [ " + jimp + " ],\n  javaCode: '" + body + "' });\n");
+  };
+  java('Star',    'import static k.Lim.*;',            'int n = MAX_ROWS; // MAX_ROWS\n  String s = "MAX_ROWS";\n  int f(int MAX_ROWS) { return MAX_ROWS; }\n  int z = SIZE.x + other.MAX_ROWS;');
+  java('One',     'import  static  k.Lim.MAX_ROWS ;',  'int n = MAX_ROWS;\n  int o = MIN;');
+  java('Sub',     'import static k.Under.*;',          'int n = MAX_ROWS;');
+  java('Enums',   'import static k.Mode.*;',           'Object n = ON;');
+  java('Switch',  'import static k.Mode.*;',           'int f(Mode m) { switch ( m ) { case ON: return 1; case OFF, ON -> g(); } }');
+  java('Plain',   'import k.Mode;',                    'int f(Mode m) { switch ( m ) { case ON : return 1; } }\n  int n = ON;');
+  java('Limits',  'import static k.Lim.*;',            'int f(int m) { switch ( m ) { case MIN: return 1; } }');
+  java('Named',   'import k.Lim;',                     'int n = MAX_ROWS;');
+  java('Quoted',  'import k.Lim;\n// import static k.Lim.*;', 'int n = MAX_ROWS;');
+  java('Another', 'import static k.Lim.*;\nimport static q.Lim.MAX_ROWS;', 'int n = MAX_ROWS;');
+  java('Hides',   'import static k.Lim.*;',            'static int MAX_ROWS = 4;\n  int n = MAX_ROWS;');
+  model('StarJs', "'static k.Lim.*'",         'int n = MAX_ROWS;');
+  model('OneJs',  "'static k.Lim.MAX_ROWS'",  'int n = MAX_ROWS + MIN;');
+  model('NamedJs', "'k.Lim'",                 'int n = MAX_ROWS;');
+  model('AnotherJs', "'static k.Lim.*', 'static q.Lim.MAX_ROWS'", 'int n = MAX_ROWS;');
+  model('HidesJs', "'static k.Lim.*'",        'int n = MAX_ROWS;', "constants: { MAX_ROWS: 4 }, ");
+  model('HeirJs', "'static k.Lim.*'",         'int n = MAX_ROWS;', "extends: 'm.HidesJs', ");
+  write(r, 'src/m/Two.js', "foam.CLASS({ package: 'm', name: 'With', javaImports: [ 'static k.Lim.*' ],\n  javaCode: 'int n = MAX_ROWS;' });\nfoam.CLASS({ package: 'm', name: 'Without', javaImports: [ 'k.Lim' ],\n  javaCode: 'int n = MAX_ROWS;' });\n");
+  write(r, 'src/m/Refined.js', "foam.CLASS({ package: 'm', name: 'StarRefined', refines: 'm.StarJs',\n  javaCode: 'int o = MAX_ROWS;' });\n");
+  return WorktreeIndex.open(r).then(function(idx) {
+    var at = function(s) { return idx.memberReferences(s).references.map(function(x) { return x.path.slice(6) + ':' + x.line; }).join(); };
+    test(at('k.Lim.MAX_ROWS') === 'One.java:2,One.java:4,OneJs.js:1,OneJs.js:2,Refined.js:2,Star.java:4,StarJs.js:2,Sub.java:4,Two.js:2',
+      'member refs: a constant alone where a static import brings it in, whole, by name or through a subclass, in .java and in a model or its refinement; not in a comment, a string, as a parameter, behind a receiver, with a plain import, in the next model of the file, or where another import, the class itself or its parent has the name: ' + at('k.Lim.MAX_ROWS'));
+    test(at('k.Lim.MIN') === 'Limits.java:4', 'member refs: a static import of one constant does not bring in the next, and a constant in a case is a use: ' + at('k.Lim.MIN'));
+    test(at('k.Lim.size') === 'Star.java:7', 'member refs: the constant of a property too: ' + at('k.Lim.size'));
+    test(at('k.Mode.ON') === 'Enums.java:4', 'member refs: an enum value too: ' + at('k.Mode.ON'));
+    var cases = idx.memberReferences('k.Mode.ON').candidates.map(function(x) { return x.path.slice(6) + ':' + x.line + ':' + x.col + ':' + x.how; }).join();
+    test(cases === 'Plain.java:4:39:case,Switch.java:4:39:case,Switch.java:4:63:case', 'member refs: an enum value in a case belongs to the enum of the switch, which is not known: a candidate, with a static import or without: ' + cases);
+  });
+}).then(function() {
   section('CLI - classes only a .java file declares');
   var r = makeRepo();
   write(r, 'src/a/Agent.java', 'package a;\n\npublic class Agent extends Base implements Iface {\n  void run() {}\n}\n');
