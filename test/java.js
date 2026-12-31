@@ -1048,6 +1048,12 @@ section('Java the compiler refuses (buildErrors)');
     var loop = "foam.CLASS({ package: 'jn', name: 'Uses', javaImplements: [ 'Gone' ], javaImports: [ 'static jn.Uses.*' ], " + code('Zork9 z = null;') + ' });', threw = null;
     try { checker.unimported(read(loop).models[0], loop); } catch ( e ) { threw = e.message; }
     test(! threw, 'unimported: a class that imports its own members ends (got ' + threw + ')');
+    var ring = [ 0, 1, 2, 3, 4, 5, 6, 7 ], all8 = ring.map(function(i) {
+      return "foam.CLASS({ package: 'jn.k', name: 'K" + i + "', javaImplements: [ 'Gone" + i + "' ], javaImports: [ " +
+        ring.filter(function(o) { return o !== i; }).map(function(o) { return "'static jn.k.K" + o + ".*'"; }).join() + ' ], ' + code('Zork9 z = null;') + ' });';
+    }).join('\n'), started = Date.now();
+    checker.unimported(read(all8).models[0], all8);
+    test(Date.now() - started < 5000, 'unimported: eight classes that import each other take no 17 s (got ' + ( Date.now() - started ) + ' ms)');
   })();
 
   // Each way Java brings a name in, by each place a member class can be declared.

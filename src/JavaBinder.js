@@ -175,7 +175,8 @@ foam.CLASS({
         if ( this.known_(id + '.' + name) ) return id + '.' + name;
         // Reading what a class extends asks for names, which a class that imports itself has here again.
         var walking = this.req_.walking;
-        if ( walking.has(id) ) continue;
+        // Classes that import each other would be tried in every order: 8 of them take 17 s without a limit.
+        if ( walking.has(id) || walking.size > 3 ) continue;
         walking.add(id);
         try { ids = ids.concat(this.supersOf_(id)); } finally { walking.delete(id); }
       }
