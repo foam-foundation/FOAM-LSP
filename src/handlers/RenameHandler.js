@@ -10,8 +10,9 @@
 // models that import it.
 //
 // Null when the declaration cannot be edited, the class has no package, or the new name
-// is no class id, is taken, or is another class in a file that uses the old one. Journals
-// and hand-written .java files are left as they are.
+// is no class id, is taken, or is another class in a file that uses the old one. A file that
+// cannot be read refuses the rename, and the editor says which. Journals and hand-written
+// .java files are left as they are.
 
 foam.CLASS({
   package: 'foam.parse.lsp.handlers',
@@ -81,7 +82,8 @@ foam.CLASS({
        * '.' keeps the package. `opt_documents` ({ uri: { text } }) are the open
        * buffers, read in place of their files. Null when the edits would not
        * leave working code: the declaration cannot be edited, or the new name is
-       * no class id, is taken, or already means another class in a file.
+       * no class id, is taken, or already means another class in a file. Throws a
+       * refusal that names the file when one cannot be read: it would keep the old name.
        */
       var oldId = this.analyzer.getDottedWordAtPosition(text, position);
       if ( ! oldId || ! this.index.classExists(oldId) ) return null;
@@ -97,7 +99,12 @@ foam.CLASS({
       for ( var uri in opt_documents || {} ) open[require('../uri').uriToPath(uri)] = opt_documents[uri].text;
       var read = function(path) {
         if ( open[path] !== undefined ) return open[path];
-        try { return require('fs').readFileSync(path, 'utf8'); } catch ( e ) { return ''; }
+        try { return require('fs').readFileSync(path, 'utf8'); }
+        catch ( e ) {
+          // A file that is gone has no use to rename.
+          if ( e.code === 'ENOENT' || e.code === 'ENOTDIR' ) return '';
+          throw Object.assign(new Error('nothing renamed: ' + path + ' may use ' + oldId + ' and cannot be read (' + e.code + ')'), { refusal: true });
+        }
       };
 
       var defPath = this.index.getFilePath(oldId);

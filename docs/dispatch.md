@@ -15,6 +15,8 @@ throw. Only four things differ per request, so a row declares only those:
 
 A client that sets `initializationOptions.errorsAsErrors` (the MCP server does) gets an
 error instead of the empty value when a handler throws (`failed` in `src/server.js`).
+A thrown error with `refusal: true` reaches every client with its message: `rename` does so
+when it cannot read a file that may use the class.
 
 `answerDocRequest_` holds the shape itself, once. **Adding a request of this
 kind is one row, not a new case** — and a case that needs anything else

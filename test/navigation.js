@@ -1061,6 +1061,30 @@ section('RenameHandler — the class\'s own declaration');
   var we = foam.parse.lsp.handlers.RenameHandler.create({ index: stub }).handle('rn.a.Old', { line: 0, character: 5 }, 'New', docs);
   test(we.changes['file://' + files[4]][0].range.start.line === 1, 'rename: positions are those of the open buffer');
 
+  // A file nobody can read would keep the old name.
+  var refusal = function(opt_docs) {
+    try { foam.parse.lsp.handlers.RenameHandler.create({ index: stub }).handle('rn.a.Old', { line: 0, character: 5 }, 'New', opt_docs); return null; } catch ( e ) { return e; }
+  };
+  // root reads any file
+  if ( process.getuid && process.getuid() !== 0 ) {
+    fs.chmodSync(files[4], 0);
+    var no = refusal();
+    test(no && no.refusal && no.message.indexOf(files[4]) !== -1, 'rename: refused, with the file named, when one cannot be read (got ' + ( no && no.message ) + ')');
+    var withOpen;
+    try { withOpen = foam.parse.lsp.handlers.RenameHandler.create({ index: stub }).handle('rn.a.Old', { line: 0, character: 5 }, 'New', docs); } catch ( e ) { /* stays undefined */ }
+    test(withOpen && withOpen.changes['file://' + files[4]], 'rename: an open buffer stands in for a file that cannot be read');
+    fs.chmodSync(files[4], 0o600);
+  }
+  // Under a file: what is left of a folder that a file replaced (ENOTDIR).
+  files.push(files[4] + '/Under.js');
+  var under = refusal();
+  test(! under, 'rename: a folder that became a file does not refuse it (got ' + ( under && under.message ) + ')');
+  files.pop();
+  fs.unlinkSync(files[4]);
+  var gone = refusal() || foam.parse.lsp.handlers.RenameHandler.create({ index: stub }).handle('rn.a.Old', { line: 0, character: 5 }, 'New');
+  test(gone && gone.changes, 'rename: a file that is gone does not refuse it (got ' + ( gone && gone.message ) + ')');
+  put('Last.js', [ "foam.CLASS({ package: 'rn.b', name: 'O', requires: [ 'rn.a.Old' ] });" ]);
+
   foam.CLASS({ package: 'rn.t', name: 'Old' });
   foam.CLASS({ package: 'rn.t', name: 'Alias', requires: [ 'rn.t.Old as Old' ] });
   foam.CLASS({ package: 'rn.t', name: 'Plain', requires: [ 'rn.t.Old' ] });

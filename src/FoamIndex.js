@@ -83,7 +83,7 @@ foam.CLASS({
     },
     {
       name: 'pomFiles_',
-      documentation: 'File path → the flags and pom it was indexed under, for every .js file the poms name that is on disk, one that does not parse included. See getIndexedFiles.'
+      documentation: 'File path → the flags and pom it was indexed under, for every .js file the poms name that is on disk, one that does not parse or may not be read included, and each sub-pom that may not be read. See getIndexedFiles.'
     },
     {
       name: 'rawModelFiles_',
@@ -1583,7 +1583,8 @@ foam.CLASS({
        * found, from its syntax tree: the refinement's own identity and its target.
        */
       try {
-        if ( ! fs_.existsSync(filePath) ) return;
+        // One in a folder that may not be read is there: rename has to know of it.
+        try { fs_.statSync(filePath); } catch ( e ) { if ( e.code === 'ENOENT' || e.code === 'ENOTDIR' ) return; }
         if ( this.collectedFiles_ ) { this.collectedFiles_.push(filePath); return; }
         if ( ! this.pomFiles_ ) this.pomFiles_ = {};
         this.pomFiles_[filePath] = { flags: fileFlags, pomFile: pomFile, pomEntryName: pomEntryName };
@@ -1932,7 +1933,6 @@ foam.CLASS({
           split.loads = this.checkRawFlags_(projFlags);
           var alreadyLoaded = foam.poms.some(function(p) { return p.path === projPomPath; });
           if ( alreadyLoaded ) continue;
-          if ( ! fs_.existsSync(projPomPath) ) continue;
 
           try {
             var projContent = fs_.readFileSync(projPomPath, 'utf8');
@@ -1953,6 +1953,9 @@ foam.CLASS({
             var subPom = { path: projPomPath, location: projLocation };
             this.walkSkippedProjects_(subPom, path_, fs_, visited);
           } catch (e) {
+            if ( e.code === 'ENOENT' || e.code === 'ENOTDIR' ) continue;
+            // What it lists is unknown, so the pom itself stands for its files: rename has to know of it.
+            if ( e.code && ! this.collectedFiles_ ) ( this.pomFiles_ || ( this.pomFiles_ = {} ) )[projPomPath] = { flags: split, pomFile: pomPath, pomEntryName: projName, shutPom: true };
             require('./logError').logLspError('POM sub-project walk ' + (projPomPath || ''), e);
           }
         }
@@ -2336,8 +2339,14 @@ foam.CLASS({
 
     function getIndexedFiles() {
       /** Every .js file the poms name, loaded in this process or not, those with
-       *  no model (a script, a foam.LIB) included. */
-      if ( ! this.fileIndex_ ) this.buildFileIndex();
+       *  no model (a script, a foam.LIB) and those that may not be read included. */
+      var fs_ = require('fs'), rows = this.pomFiles_ || {};
+      // A sub-pom that can be read now lists files the index has not seen.
+      var opened = Object.keys(rows).some(function(p) {
+        if ( ! rows[p].shutPom ) return false;
+        try { fs_.accessSync(p, fs_.constants.R_OK); return true; } catch ( e ) { return e.code === 'ENOENT' || e.code === 'ENOTDIR'; }
+      });
+      if ( ! this.fileIndex_ || opened ) this.buildFileIndex();
       return Object.keys(this.pomFiles_ || {});
     },
 
