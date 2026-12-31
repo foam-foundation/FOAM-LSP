@@ -19,13 +19,15 @@
 //                                  `method`), and so is what a refinement adds: one answer
 //                                  for each file that declares it. The other files with a
 //                                  foam.LIB of the name are in `alsoIn`
-//   refs <Class>                   every place its id is written, outside comments, and its short
+//   refs <Class>                   every place under src/ its id is written, outside comments, and its short
 //                                  name in .java files that import it or see its package;
 //                                  --subtypes adds the files that mention a subtype
 //   refs <name>                    a name that is no class but a service, a DAO or a context key
 //                                  (`userDAO`): its services.jrl row and every file that
 //                                  writes it, each entry with `how`. Also reads journals/ and
-//                                  the services.jrl files of deployment/, beside src/
+//                                  the services.jrl files of deployment/ (no other journal there),
+//                                  beside src/. `declared` is a deployment's row only when no
+//                                  other file has one; the rest are in `alsoDeclared`
 //   refs <Class.member>            by name, no types, in the files of the class, its subtypes
 //                                  and the files that name one of them. references: sure
 //                                  hits, this.m / self.m / this.M inside those classes' models
@@ -83,7 +85,8 @@ var HELP = [
   '',
   '  def <Class|Class.member>    where it is declared (and, for a class, refined)',
   '  refs <Class|Class.member>   where it is used; --subtypes adds files naming a subtype',
-  '  refs <userDAO>              the same for a service, a DAO or a context key',
+  '  refs <userDAO>              the same for a service, a DAO or a context key; also reads journals/ and the',
+  '                              services.jrl files of deployment/ (no other journal there)',
   '  symbols <query>             classes and members whose name contains the query (--limit, default 20)',
   '  hierarchy <Class>           supertypes, interfaces, direct subtypes, mixins',
   '  changes [path...]           classes a file defines and who mentions them (default: uncommitted files)',

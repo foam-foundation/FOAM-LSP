@@ -1148,6 +1148,28 @@ section('CLI - context names, the limit of refs, a folder with no git');
   test(placesOf('rootDAO') === 'journals/services.jrl < journals/menus.jrl,journals/services.jrl,src/z/Asks.java', "refs of a service that the app's root journals declare: " + placesOf('rootDAO'));
   test(placesOf('oneDAO') === 'deployment/one/services.jrl < deployment/one/services.jrl,src/z/Asks.java', '... or one deployment: ' + placesOf('oneDAO'));
   test(placesOf('foamDAO') === 'foam3/journals/services.jrl < foam3/journals/services.jrl,src/z/Asks.java', "... or foam3's root journals: " + placesOf('foamDAO'));
+  write(app, 'deployment/a/services.jrl', 'p({ "class": "foam.core.boot.CSpec", "name": "rootDAO" })\n');
+  test(placesOf('rootDAO').startsWith('journals/services.jrl <') && r.out.alsoDeclared[0].path === 'deployment/a/services.jrl', "a deployment's row does not take the place of the app's own: " + placesOf('rootDAO'));
+  fs.rmSync(path.join(app, 'deployment/a'), { recursive: true });
+  r = run(app, [ '--limit', '1', 'refs', 'foamDAO' ]);
+  test(r.out.references[0].path === 'src/z/Asks.java', "... and foam3's journals come after the project's own places");
+  r = run(app, [ '--limit', '1', 'refs', 'rootDAO' ]);
+  test(r.out.references[0].path === 'journals/menus.jrl', '... among which are its journals');
+  write(app, 'journals/flows.jrl', '// ' + 'x'.repeat(2100000) + '\np({ "daoKey": "oneDAO" })\n');
+  test(placesOf('oneDAO').includes('journals/flows.jrl'), 'a root journal over 2 MB is read');
+  fs.rmSync(path.join(app, 'journals/flows.jrl'));
+  write(app, 'shared.jrl', 'p({ "daoKey": "oneDAO" })\n');
+  fs.symlinkSync('../shared.jrl', path.join(app, 'journals/linked.jrl'));
+  fs.symlinkSync('nowhere.jrl', path.join(app, 'journals/broken.jrl'));
+  test(placesOf('oneDAO') === 'deployment/one/services.jrl < deployment/one/services.jrl,journals/linked.jrl,src/z/Asks.java', '... and a linked one, while a link to nothing is passed over: ' + placesOf('oneDAO'));
+  fs.rmSync(path.join(app, 'journals/linked.jrl')); fs.rmSync(path.join(app, 'journals/broken.jrl'));
+  fs.renameSync(path.join(app, 'deployment/one'), path.join(app, 'one'));
+  r = run(app, [ 'refs', 'oneDAO' ]);
+  test(r.status === 1 && /not searched.*deployment is empty/.test(r.err), 'an empty deployment folder is named: ' + r.err);
+  fs.renameSync(path.join(app, 'one'), path.join(app, 'deployment/one'));
+  r = run(path.join(app, 'foam3'), [ 'refs', 'foamDAO' ]);
+  test(r.status === 0 && r.out.references.length === 1, 'a project that is its own foam3 is read once');
+
   if ( process.getuid && process.getuid() !== 0 ) {
     fs.chmodSync(path.join(app, 'journals/menus.jrl'), 0);
     r = run(app, [ 'refs', 'rootDAO' ]);
