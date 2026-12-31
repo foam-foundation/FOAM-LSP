@@ -1029,6 +1029,34 @@ section('Java the compiler refuses (buildErrors)');
     test(row && row.sure && row.symbol.id === 'jn.st.Fix.Teams', 'at: a member class that static .* brings in (got ' + JSON.stringify(row) + ')');
   })();
 
+  // Each way Java brings a name in, by each place a member class can be declared.
+  (function() {
+    var where = {
+      'javaCode':          "foam.CLASS({ package: 'jn.g', name: 'Fix', javaCode: `public static class /**/ Teams {}` });",
+      'an interface':      "foam.INTERFACE({ package: 'jn.g', name: 'Fix', javaCode: `interface /**/ Teams {}` });",
+      'an enum':           "foam.ENUM({ package: 'jn.g', name: 'Fix', values: [ 'A' ], javaCode: `public enum /**/ Teams { X }` });",
+      'classes:':          "foam.CLASS({ package: 'jn.g', name: 'Fix', classes: [ { name: 'Teams' } ] });",
+      'a refinement':      "foam.CLASS({ package: 'jn.g', name: 'Fix' }); foam.CLASS({ package: 'jn.g', name: 'FixRefine', refines: 'jn.g.Fix', javaCode: `public static class /**/ Teams {}` });",
+      'the parent':        "foam.CLASS({ package: 'jn.g', name: 'Up', javaCode: `public static class /**/ Teams {}` }); foam.CLASS({ package: 'jn.g', name: 'Fix', extends: 'jn.g.Up' });",
+      'an interface of it': "foam.INTERFACE({ package: 'jn.g', name: 'Up', javaCode: `class /**/ Teams {}` }); foam.CLASS({ package: 'jn.g', name: 'Fix', implements: [ 'jn.g.Up' ] });"
+    };
+    // No loaded class is in jn.g, so `jn.g.*` may bring in any class: no error.
+    var ways = { 'jn.g.Fix': 1, 'jn.g.*': 0, 'jn.g.Fix.Teams': 0, 'static jn.g.Fix.Teams': 0, 'static jn.g.Fix.*': 0, 'static jn.g.Fix.make': 1 };
+    var count = function(text) {
+      var ms = read(text).models, m = ms[ms.length - 1];
+      return checker.unimported(m, text).filter(function(e) { return /'Teams'/.test(e.message); }).length + checker.buildErrors(m, text).length;
+    };
+    Object.keys(where).forEach(function(w) {
+      var got = Object.keys(ways).filter(function(i) {
+        return count(where[w] + "\nfoam.CLASS({ package: 'jn', name: 'Uses', javaImports: [ '" + i + "' ], " + code('Teams t = null;') + ' });') !== ways[i];
+      });
+      test(got.length === 0, 'unimported: a member class of ' + w + ', by each import (wrong: ' + got.join(', ') + ')');
+      test(count(where[w] + "\nfoam.CLASS({ package: 'jn', name: 'Uses', extends: 'jn.g.Fix', " + code('Teams t = null;') + ' });') === 0, 'unimported: ... and in a subclass');
+    });
+    names('a member class of a .java file, by static .*', '', "javaImports: [ 'static foam.dao.MDAO.*' ], " + code('WhenCmd w = null;'));
+    names('... not by an import of the class around it', 'WhenCmd', "javaImports: [ 'foam.dao.MDAO' ], " + code('WhenCmd w = null;'));
+  })();
+
   // A mixin gives the class its javaImports.
   (function() {
     var made = "foam.CLASS({ package: 'jn', name: 'Mix', javaImports: [ 'foam.dao.DAO' ] });\nfoam.CLASS({ package: 'jn', name: 'Mixed', mixins: [ 'jn.Mix' ], " + code('DAO d = null;') + " });";
