@@ -157,7 +157,7 @@ foam.CLASS({
             message: "Java does not know '" + t.name + "' here, so the build fails",
             fix: ( same.length ? 'Add to javaImports: ' + same.join(' or ') : 'Import it in javaImports, or fix the name' ) +
               // A class of a newer Java than the list is not known: say so, and what ends the error.
-              ( t.jdk.length ? '. Up to Java ' + self.binder.JDK.java + ', ' + t.jdk.join('.* and ') + '.* has no ' + t.name +
+              ( t.jdk.length && ! self.binder.jdkIds(t.name).length ? '. Up to Java ' + self.binder.JDK.java + ', ' + t.jdk.join('.* and ') + '.* has no ' + t.name +
                 ': import a class of a newer Java by its full name' : '' )
           });
         });
@@ -254,12 +254,15 @@ foam.CLASS({
     },
 
     function sameName_(id) {
-      /** Up to three classes that Java can import with the simple name of `id`. */
+      /**
+       * Up to three classes that Java can import with the simple name of `id`: java.util's,
+       * then FOAM's, then the rest of Java's. javax.security.auth.Subject is seldom meant.
+       */
       var tail = id.slice(id.lastIndexOf('.')), binder = this.binder;
       var ids  = this.index.getAllClassIds().filter(function(c) { return c.endsWith(tail) && ! binder.isPropertyType(c) && ! binder.keptFromJava(c); });
-      if ( binder.inJavaUtil(tail.slice(1)) ) ids.unshift('java.util' + tail);
       this.index.findJavaOnlyTypes(tail.slice(1)).forEach(function(t) { ids.push(t.id); });
-      return Array.from(new Set(ids)).slice(0, 3);
+      var java = binder.jdkIds(tail.slice(1)), util = java.filter(function(j) { return j === 'java.util' + tail; });
+      return Array.from(new Set(util.concat(ids, java))).slice(0, 3);
     },
 
     function parentlessSupers_(model, fullText) {

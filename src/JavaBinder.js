@@ -94,7 +94,8 @@ foam.CLASS({
       if ( ! ctx || ! ctx.wild.every(owns) ) return [];
       // `static java.util.Map.*` brings in the member classes of a class no model or file has.
       if ( ctx.statics.some(function(s) { return s.name === '*' && ( ! this.known_(s.cls) || this.hasUnreadParent_(s.cls, new Set()) ); }, this) ) return [];
-      var jdk = ctx.wild.filter(function(p) { return this.inJdk(p); }, this);
+      // A mixin may import the same package as the class.
+      var jdk = Array.from(new Set(ctx.wild)).filter(function(p) { return this.inJdk(p); }, this);
       var toks = ctx.u.toks, out = [], params = this.typeParams_(toks);
       ctx.statics.forEach(function(s) { params.add(s.name); });   // `static a.Outer.Inner` names a member class too
       for ( var i = 0 ; i < toks.length ; i++ ) {
@@ -139,9 +140,10 @@ foam.CLASS({
       return !! names && ( ! opt_name || names.split(' ').indexOf(opt_name) !== -1 );
     },
 
-    function inJavaUtil(name) {
-      /** Whether JDK_NAMES has the name for java.util: the rest of it is java.lang's. */
-      return this.JDK_NAMES.indexOf(name) !== -1 && ! this.JAVA_LANG.has(name);
+    function jdkIds(name) {
+      /** Java's own classes of that short name: java.util.List, java.awt.List. */
+      return Object.keys(this.JDK.packages).filter(function(p) { return this.inJdk(p, name); }, this)
+        .map(function(p) { return p + '.' + name; });
     },
 
     function keptFromJava(id) {

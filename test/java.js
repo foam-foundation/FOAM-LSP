@@ -1014,8 +1014,17 @@ section('Java the compiler refuses (buildErrors)');
   names('foam.lang imported whole has no Java class Date, a kind of property', 'Date', "javaImports: [ 'foam.lang.*' ], " + code('Date d = new Date(); X y = x; Detachable e = null;'));
   names('... nor has the package itself', 'Date', code('Date d = new Date(); X y = x;'), 'foam.lang');
   names('type parameters of a class and of a method', 'Zork9', "javaCode: `static class Pair<Key extends Comparable<Key>, Value> { Key k; Value v; Zork9 z; } public static <Item> Item first(Item i) { Item j = i; return j; } `");
-  test(short(code('List l = null; URL u = null;')).join('; ') === 'List Add to javaImports: java.util.List; URL Import it in javaImports, or fix the name',
-    'unimported: the fix names java.util, never a property type of foam.lang (got ' + short(code('List l = null; URL u = null;')).join('; ') + ')');
+  test(short(code('List l = null; URL u = null;')).join('; ') === 'List Add to javaImports: java.util.List or java.awt.List; URL Add to javaImports: java.net.URL',
+    'unimported: the fix names the classes of Java, never a property type of foam.lang (got ' + short(code('List l = null; URL u = null;')).join('; ') + ')');
+  (function() {
+    var fix = function(name, opt_imports) { return short(( opt_imports || '' ) + code(name + ' a = null;'))[0]; };
+    var got = fix('LocalDate', "javaImports: [ 'java.util.*' ], ");
+    test(got === 'LocalDate Add to javaImports: java.time.LocalDate', 'unimported: a class of another package of Java is named, and is no class of a newer Java (got ' + got + ')');
+    got = fix('TimeUnit');
+    test(/java\.util\.concurrent\.TimeUnit/.test(got), 'unimported: ... beside the classes of FOAM with that name (got ' + got + ')');
+    got = fix('Subject');
+    test(/: foam\.core\.auth\.Subject or javax\.security\.auth\.Subject$/.test(got), "unimported: ... after FOAM's own (got " + got + ')');
+  })();
   names('a class of the same package', '', code('ProxyDAO d = null;'), 'foam.dao');
   names('a package of a jar imported whole may have any class', '', "javaImports: [ 'com.jcraft.jsch.*' ], " + code('Session s = null;'));
   names('a member class, declared here or above', '', "javaCode: `static class Row {} `, " + code('Row r = new Row();'));
@@ -1103,6 +1112,9 @@ section('Java the compiler refuses (buildErrors)');
     made = made.replace('foam.dao.DAO', 'java.util.*').replace('DAO d = null;', 'BitSet b = null; Zork9 z = null;');
     got = read(made).models.reduce(function(out, m) { return out.concat(checker.unimported(m, made)); }, []);
     test(got.length === 1 && /'Zork9'/.test(got[0].message) && /java\.util\.\* has no Zork9/.test(got[0].fix), 'unimported: ... java.util imported whole too (got ' + JSON.stringify(got) + ')');
+    made = made.replace("name: 'Mixed',", "name: 'Mixed', javaImports: [ 'java.util.*' ],");
+    got = read(made).models.reduce(function(out, m) { return out.concat(checker.unimported(m, made)); }, []);
+    test(got.length === 1 && /Java \d+, java\.util\.\* has no Zork9/.test(got[0].fix), 'unimported: ... named once where the class imports it too (got ' + JSON.stringify(got) + ')');
   })();
 
   // The classes of a foam.OpenAPI spec are made by the build.
