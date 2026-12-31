@@ -53,5 +53,5 @@ After a `pom.js` change or a branch switch, reconnect the MCP server.
 - The first call takes 10-30 s (more on a first run) while the models load.
 - The server is down or hangs: reconnect it (Claude Code: `/mcp`). Check the install from the project
   root with `~/.foam/lsp/install.sh check` (with `FOAM_LSP_HOME` set, the clone is there instead of `~/.foam/lsp`).
-- With no server, this answers `def`, `refs`, `symbols` and `hierarchy` in under a second (1-based lines):
+- With no server, this answers `def`, `refs`, `symbols` and `hierarchy` in under a second, and `refs` of a service or DAO name in 1-3 s (1-based lines):
   `node ~/.foam/lsp/bin/foam-lsp-cli.js --text refs foam.dao.ProxyDAO`
