@@ -1027,6 +1027,27 @@ section('Java the compiler refuses (buildErrors)');
     var all = made + "foam.CLASS({ package: 'jn', name: 'Uses', javaImports: [ 'static jn.st.Kid.*' ], " + code('Teams t = build(); t.size();') + ' });';
     var b = foam.parse.lsp.JavaBinder.create({ index: index }), row = b.at(all, all.lastIndexOf('Teams') + 2, 'x.js');
     test(row && row.sure && row.symbol.id === 'jn.st.Fix.Teams', 'at: a member class that static .* brings in (got ' + JSON.stringify(row) + ')');
+    var isAt = function(what, id, src, path, word) {
+      var got;
+      try { got = b.at(src, src.lastIndexOf(word) + 1, path || 'x.js'); } catch ( e ) { got = { symbol: { id: e.message } }; }
+      test(got && got.symbol && got.symbol.id === id, 'at: ' + what + ' (got ' + JSON.stringify(got) + ')');
+    };
+    var par = "foam.CLASS({ package: 'jn.st', name: 'Par', javaCode: `public static class /**/ Teams {}` });\n";
+    isAt('a member class the class inherits comes before one of static .*', 'jn.st.Par.Teams',
+      made + par + "foam.CLASS({ package: 'jn', name: 'Uses', extends: 'jn.st.Par', javaImports: [ 'static jn.st.Fix.*' ], " + code('Teams t = null;') + ' });', null, 'Teams t');
+    isAt('a member class that a static import names comes before one of a package imported whole', 'jn.st.Fix.ProxyDAO',
+      made + "foam.CLASS({ package: 'jn', name: 'Uses', javaImports: [ 'static jn.st.Fix.ProxyDAO', 'foam.dao.*' ], " + code('ProxyDAO t = null;') + ' });', null, 'ProxyDAO t');
+    // Reading the parent of a class that imports its own members asks for the same names again.
+    isAt('a .java file that imports the constants of its own enum', 'Zork9',
+      'package jn.jv;\nimport static jn.jv.Job.State.*;\npublic class Job { enum State implements Gone { OPEN; } void f() { Zork9 z = null; } }', '/nowhere/jn/jv/Job.java', 'Zork9');
+    [ 'java.util.HashMap', 'org.zz.Lib' ].forEach(function(up) {
+      var lib = "foam.CLASS({ package: 'jn.st', name: 'Lib', javaExtends: '" + up + "' });\nfoam.CLASS({ package: 'jn.st', name: 'Kid2', extends: 'jn.st.Lib' });\n" +
+        "foam.CLASS({ package: 'jn', name: 'Uses', javaImports: [ 'static jn.st.Kid2.*' ], " + code('Entry e = null;') + ' });';
+      test(checker.unimported(read(lib).models[2], lib).length === 0, 'unimported: a class above the one of static .* is of ' + up + ', whose member classes are not known');
+    });
+    var loop = "foam.CLASS({ package: 'jn', name: 'Uses', javaImplements: [ 'Gone' ], javaImports: [ 'static jn.Uses.*' ], " + code('Zork9 z = null;') + ' });', threw = null;
+    try { checker.unimported(read(loop).models[0], loop); } catch ( e ) { threw = e.message; }
+    test(! threw, 'unimported: a class that imports its own members ends (got ' + threw + ')');
   })();
 
   // Each way Java brings a name in, by each place a member class can be declared.

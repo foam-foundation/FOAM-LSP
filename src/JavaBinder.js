@@ -104,7 +104,7 @@ foam.CLASS({
       var ctx = this.ctxAt_(text, offset, path);
       if ( ! ctx || ! ctx.wild.every(owns) ) return [];
       // `static java.util.Map.*` brings in the member classes of a class no model or file has.
-      if ( ctx.statics.some(function(s) { return s.name === '*' && ! this.known_(s.cls); }, this) ) return [];
+      if ( ctx.statics.some(function(s) { return s.name === '*' && ( ! this.known_(s.cls) || this.hasUnreadParent_(s.cls, new Set()) ); }, this) ) return [];
       var toks = ctx.u.toks, out = [], params = this.typeParams_(toks);
       ctx.statics.forEach(function(s) { params.add(s.name); });   // `static a.Outer.Inner` names a member class too
       for ( var i = 0 ; i < toks.length ; i++ ) {
@@ -173,16 +173,32 @@ foam.CLASS({
         // The classes in a model's javaCode are known once that is read.
         this.world.modelsOf(id).forEach(function(d) { if ( d.model.javaCode !== undefined ) self.classCode_(id, d); });
         if ( this.known_(id + '.' + name) ) return id + '.' + name;
-        ids = ids.concat(this.supersOf_(id));
+        // Reading what a class extends asks for names, which a class that imports itself has here again.
+        var walking = this.req_.walking;
+        if ( walking.has(id) ) continue;
+        walking.add(id);
+        try { ids = ids.concat(this.supersOf_(id)); } finally { walking.delete(id); }
       }
       return null;
+    },
+
+    function hasUnreadParent_(id, seen) {
+      /** Whether the class inherits from a class of the JDK or a jar, whose member classes nothing here tells; java.lang's by short name have none to name. */
+      if ( seen.has(id) ) return false;
+      seen.add(id);
+      var self = this, java = this.javaFile_(id);
+      var unread = function(t) { return ! t || ! t.id && ! self.JAVA_LANG.has(t.jdk); };
+      return !! java && java.type.supers.some(function(r) { return unread(self.typeFromTokens_(java.ctx, r[0], r[1])); }) ||
+        this.world.modelsOf(id).some(function(d) {
+          return ( d.model.javaSupers || [] ).some(function(n) { return unread(self.typeFromString_(self.modelCtx_(id), n)); });
+        }) || this.supersOf_(id).some(function(up) { return self.hasUnreadParent_(up, seen); });
     },
 
     function ctxAt_(text, offset, path) {
       /** Starts a request: the ctx of the Java that holds `offset`, else null. */
       path = path || '(open file)';
       // Lasts one request: the classes of the text being asked about, and the file paths.
-      this.req_ = { open: new Map(), paths: null, names: new Map(), code: new Map() };
+      this.req_ = { open: new Map(), paths: null, names: new Map(), code: new Map(), walking: new Set() };
       if ( ! /\.java$/.test(path) ) return this.blockCtx_(text, offset, path);
       this.world.opened = null;
       if ( ! this.open_ || this.open_.text !== text || this.open_.path !== path ) this.open_ = this.fileCtx_(text, path);
@@ -687,6 +703,9 @@ foam.CLASS({
       }
       var full = ctx.one[name];
       if ( full ) return this.resolveFull_(full);
+      // `static a.Fix.Teams`: a member class, unless Fix has only a field or a method of the name.
+      var single = this.memberClass_(ctx.statics.filter(function(s) { return s.name === name; }).map(function(s) { return s.cls; }), name);
+      if ( single ) return { id: single };
       var around = ( ctx.self ? [ ctx.self ] : [] ).concat(ctx.outers || []);
       for ( var i = 0 ; i < around.length ; i++ ) {
         if ( this.known_(around[i] + '.' + name) ) return { id: around[i] + '.' + name };
@@ -700,7 +719,10 @@ foam.CLASS({
       var found = ids.find(function(id) { return self.inJava_(id); });
       if ( found ) return { id: found };
       // `static a.Fix.*` brings in the member classes of Fix, the ones it inherits too.
-      found = ! this.JAVA_LANG.has(name) && this.memberClass_(ctx.statics.filter(function(s) { return s.name === '*'; }).map(function(s) { return s.cls; }), name);
+      // Those the class itself inherits come before them; memberClass_ starts at the end.
+      var stars = ctx.statics.filter(function(s) { return s.name === '*'; }).map(function(s) { return s.cls; });
+      var own = ctx.self ? around.slice().reverse() : ctx.u ? ctx.u.types.map(function(t) { return ctx.ids.get(t); }) : [];
+      found = stars.length && ! this.JAVA_LANG.has(name) && this.memberClass_(stars.concat(own), name);
       if ( found ) return { id: found };
       if ( jdk ) return { jdk: name };
       if ( this.inJava_(lang) ) return { id: lang };
