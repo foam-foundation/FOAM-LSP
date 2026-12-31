@@ -899,3 +899,210 @@ section('Go to definition in Java (JavaBinder)');
     test(! threw, 'cut text does not throw: ' + code + ( threw ? ' ' + threw : '' ));
   });
 })();
+
+section('Java the compiler refuses (buildErrors)');
+
+(function() {
+  var checker = foam.parse.lsp.handlers.JavaBlockValidator.create({ index: index });
+  var read    = require('../lib/read/models').read;
+  // The errors of a class with these keys, each as 'text at it -> fix'.
+  var errors = function(keys, opt_call) {
+    var text = "foam." + ( opt_call || 'CLASS' ) + "({ package: 'jn', name: 'Thing',\n" + keys + "\n});";
+    return read(text).models.reduce(function(out, m) { return out.concat(checker.buildErrors(m, text)); }, [])
+      .map(function(e) { return Object.assign({ at: text.substr(e.start, e.length) }, e); });
+  };
+  var none = function(what, keys, opt_call) {
+    var got = errors(keys, opt_call);
+    test(got.length === 0, 'no error: ' + what + ( got.length ? ' (got ' + got[0].message + ')' : '' ));
+  };
+  var one = function(what, at, fix, keys, opt_call) {
+    var got = errors(keys, opt_call);
+    test(got.length === 1 && got[0].at === at && fix.test(got[0].fix), 'error: ' + what + ' (got ' + JSON.stringify(got) + ')');
+  };
+  var code = function(java) { return "methods: [ { name: 'f', javaCode: `" + java + "` } ]"; };
+
+  one('an import of a class that does not exist, with the class of that name', 'foam.dao.Count', /^Use .*foam\.mlang\.sink\.Count/,
+    "javaImports: [ 'foam.dao.DAO', 'foam.dao.Count' ]");
+  one('an import from a package FOAM does not have', 'foam.nowhere.Zz9', /^Fix the class id/, "javaImports: [ 'foam.nowhere.Zz9' ]");
+  one('a static import of a class that does not exist', 'static foam.dao.Zz9.make', /^Fix the class id/, "javaImports: [ 'static foam.dao.Zz9.make' ]");
+  one('a class named in full in the code', 'foam.dao.Count', /foam\.mlang\.sink\.Count/, code(' Object o = new foam.dao.Count(); '));
+  none('classes a model or a .java file declares, a member class, static and whole-package imports',
+    "javaImports: [ 'foam.dao.DAO', 'foam.lang.X', 'foam.util.SafetyUtil', 'foam.dao.DAO.Inner', 'static foam.mlang.MLang.*', 'static foam.mlang.MLang.EQ', 'foam.dao.*' ]");
+  none('a class of the JDK or a jar', "javaImports: [ 'java.util.Zz9', 'org.apache.Zz9', 'com.google.gson.Zz9' ]");
+  none('a name in a comment, a string or behind a dot', code(' // foam.dao.Count\n String s = "foam.dao.Count"; a.foam.dao.Count(); foam.dao.DAO d = null; '));
+  test(errors("javaImports: [ 'foam.nanos.logger.Logger' ]").length === 0, 'a foam.nanos import is left to the check that names the new package');
+  var both = "foam.CLASS({ package: 'foam.jn', name: 'New' });\nfoam.CLASS({ package: 'jn', name: 'Uses', javaImports: [ 'foam.jn.New' ] });";
+  test(read(both).models.every(function(m) { return checker.buildErrors(m, both).length === 0; }), 'no error: a class the same text declares');
+
+  none('what the build makes from an interface or a class', "javaImports: [ 'foam.dao.ProxyDAO', 'foam.dao.ClientDAO', 'foam.dao.DAOSkeleton', 'foam.core.auth.UserId' ]");
+  none('a class whose flags leave Java out', "flags: [ 'js' ], javaImports: [ 'foam.dao.Count' ], " + code('super.f();'));
+  one('a class flagged for Java too', 'foam.dao.Count', /Count/, "flags: [ 'js', 'java' ], javaImports: [ 'foam.dao.Count' ]");
+  none('a class whose name starts in lower case', "javaImports: [ 'foam.core.notification.push.iOSNativePushRegistration' ]");
+  one('no owner for the generated name', 'foam.dao.Zz9Skeleton', /^Fix the class id/, "javaImports: [ 'foam.dao.Zz9Skeleton' ]");
+  var made = "foam.INTERFACE({ package: 'foam.jn', name: 'Svc', skeleton: true });\nfoam.INTERFACE({ package: 'foam.jn', name: 'ClientRow', skeleton: true });\nfoam.CLASS({ package: 'foam.jn', name: 'Out', classes: [ { name: 'Inn' } ] });\n" +
+    "foam.CLASS({ package: 'jn', name: 'Uses', javaImports: [ 'foam.jn.ProxySvc', 'foam.jn.ClientSvc', 'foam.jn.SvcSkeleton', 'foam.jn.ClientRowSkeleton', 'foam.jn.OutId', 'foam.jn.Out.Inn' ] });";
+  test(read(made).models.every(function(m) { return checker.buildErrors(m, made).length === 0; }), 'no error: what the build makes from a class of the same text, and its member class');
+
+  one('a class named in the Java of a static method', 'foam.dao.Zz9', /^Fix the class id/, "static: [ { name: 'f', javaCode: `foam.dao.Zz9 z = null;` } ]");
+  one('a class named in the Java of javaSetter', 'foam.dao.Zz9', /^Fix the class id/, "properties: [ { class: 'String', name: 'a', javaSetter: 'foam.dao.Zz9.f(val);' } ]");
+  one('super in a class with no parent', 'super.validate', /foam\.lang\.FObject\.super\.validate/, code(' super.validate(x); '));
+  one('super where the class extends FObject by name', 'super.validate', /FObject\.super/, "extends: 'FObject', " + code('super.validate(x);'));
+  one('super in the Java of a property', 'super.setAge', /FObject/, "properties: [ { class: 'Int', name: 'age', javaPreSet: 'super.setAge(val);' } ]");
+  none('super with a parent class', "extends: 'foam.dao.ProxyDAO', " + code('return super.put_(x, obj);'));
+  none('super with a Java parent class', "javaExtends: 'java.lang.Thread', " + code('super.run();'));
+  none('the interface form', code('foam.lang.FObject.super.validate(x);'));
+  none('a method of java.lang.Object', code('return super.toString() + super.hashCode();'));
+  none('super in a class inside the Java', code(' new foam.dao.ProxyDAO(x) { public void f() { if ( a ) { super.removeAll(); } } }; '));
+  none('super in a refinement, whose class may have a parent', "refines: 'foam.dao.ProxyDAO', " + code('super.removeAll();'));
+
+  // The editor asks at each keystroke: the list of all classes is read once a pass, not once a name.
+  (function() {
+    var lists = 0, stub = Object.create(index);
+    stub.getAllClassIds = function() { lists++; return index.getAllClassIds(); };
+    var ck = foam.parse.lsp.handlers.JavaBlockValidator.create({ index: index }); ck.binder;
+    ck.index = stub;
+    var many = "foam.CLASS({ package: 'jn', name: 'Many', javaImports: [ " + new Array(30).fill("'jn.sub.Known', 'com.jcraft.jsch.Session'").join() + ' ] });';
+    ck.buildErrors(read(many).models[0], many);
+    test(lists === 1, 'buildErrors reads the list of classes once for 60 imports (got ' + lists + ')');
+  })();
+
+  // A short name that nothing brings in, for lint.
+  var short = function(keys, opt_pkg) {
+    var text = "foam.CLASS({ package: '" + ( opt_pkg || 'jn' ) + "', name: 'Short',\n" + keys + "\n});";
+    return read(text).models.reduce(function(out, m) { return out.concat(checker.unimported(m, text)); }, [])
+      .map(function(e) { test(text.substr(e.start, e.length) === e.message.split("'")[1], 'the span is the name: ' + e.message); return e.message.split("'")[1] + ' ' + e.fix; });
+  };
+  var names = function(what, want, keys, opt_pkg) {
+    var got = short(keys, opt_pkg);
+    test(got.map(function(g) { return g.split(' ')[0]; }).join() === want, 'unimported: ' + what + ' (got ' + got.join('; ') + ')');
+  };
+  names('a type, a new, a cast and a static call, each once', 'Count,ProxyDAO,SafetyUtil,User',
+    code('Count c = (Count) a; Object o = new ProxyDAO(x); SafetyUtil.isEmpty(s); User u = null; User v = u;'));
+  test(/foam\.util\.SafetyUtil/.test(short(code('SafetyUtil.isEmpty(s);'))[0]), 'unimported: the fix names the class to import');
+  names('the Java of a static method', 'Zork9', "static: [ { name: 'f', javaCode: `Zork9 z = null;` } ]");
+  names('the Java of a value of an enum', 'Zork9', "values: [ { name: 'A', javaCode: `Zork9 z = null;` } ]");
+  names('type parameters at the start, and after an annotation', 'Zork9', 'javaCode: `<Item> Item a(Item i) { return i; } @Override <Row> Row b(Row r) { Zork9 z; return r; }`');
+  (function() {
+    var refines = "foam.CLASS({ package: 'foam.dao', name: 'R', refines: 'foam.core.auth.User', " + code('ProxyDAO d = null;') + ' });';
+    test(checker.unimported(read(refines).models[0], refines).length === 1, 'unimported: the Java of a refinement is in the package of the refined class, not in its own');
+  })();
+  names('a class the build makes beside one of the package', '', code('new DAOSkeleton(); ClientDAO c = null;'), 'foam.dao');
+  names('a class the build makes, its package imported whole', '', "javaImports: [ 'foam.dao.*' ], " + code('new DAOSkeleton();'));
+  names('an import written as an object', '', "javaImports: [ { import: 'foam.dao.DAO' } ], " + code('DAO d = null;'));
+  names('javaImports that is no list', 'DAO', "javaImports: 'foam.dao.DAO', " + code('DAO d = null;'));
+  names('a member class that a static import may bring', '', "javaImports: [ 'static java.util.Map.*' ], " + code('Entry e = null;'));
+  names('a member class that a static import names', '', "javaImports: [ 'static java.util.Map.Entry' ], " + code('Entry e = null;'));
+  names('the Java of javaSetter', 'Zork9', "properties: [ { class: 'String', name: 'a', javaSetter: 'Zork9.f(val);' } ]");
+  [ "'js'", "[ 'js|web' ]" ].forEach(function(flags) { names('a class flagged ' + flags, '', 'flags: ' + flags + ', ' + code('Zork9 z = null;')); });
+  names("a class flagged 'js|java'", 'Zork9', "flags: 'js|java', " + code('Zork9 z = null;'));
+  test(! /foam\.u2\.View/.test(short(code('View v = null;'))[0]), 'unimported: the fix names no class whose file the build keeps from Java (got ' + short(code('View v = null;'))[0] + ')');
+  names('java.util needs an import too', 'List,Date', code('List l = null; Date d = new Date();'));
+  names('a kind of property of foam.lang is no Java class', 'URL', code('URL u = null;'));
+  names('imports, java.lang, foam.lang and the package itself', '',
+    "javaImports: [ 'foam.dao.DAO', 'foam.core.auth.*', 'java.util.List' ], " + code('DAO d = null; User u = null; List l = null; String s = null; X y = x; FObject f = null; Short t = null;'));
+  names('a name nothing has, beside a FOAM package imported whole', 'Zork9', "javaImports: [ 'foam.core.auth.*' ], " + code('User u = null; Zork9 z = null;'));
+  names('java.util imported whole: its classes are in no index', '', "javaImports: [ 'java.util.*' ], " + code('BitSet b = null; List l = null;'));
+  names('type parameters of a class and of a method', 'Zork9', "javaCode: `static class Pair<Key extends Comparable<Key>, Value> { Key k; Value v; Zork9 z; } public static <Item> Item first(Item i) { Item j = i; return j; } `");
+  test(short(code('List l = null; URL u = null;')).join('; ') === 'List Add to javaImports: java.util.List; URL Import it in javaImports, or fix the name',
+    'unimported: the fix names java.util, never a property type of foam.lang (got ' + short(code('List l = null; URL u = null;')).join('; ') + ')');
+  names('a class of the same package', '', code('ProxyDAO d = null;'), 'foam.dao');
+  names('a package of a jar imported whole may have any class', '', "javaImports: [ 'com.jcraft.jsch.*' ], " + code('Session s = null;'));
+  names('a member class, declared here or above', '', "javaCode: `static class Row {} `, " + code('Row r = new Row();'));
+  names('a class that an axiom\'s Java declares', '', "axioms: [ { buildJavaClass: function(c) { c.extras.push('static class Kept {}'); } } ], " + code('Kept k = null;'));
+  names('a constant, a type parameter and an annotation', '', code('LIMIT.add(1); T t = null; @Zz9 int i = 0;'));
+
+  // ProxyDAO is also a class of foam.dao, which the fix would name. The comment after `class`
+  // keeps the check for a class declared in the same text from answering first.
+  (function() {
+    var made = "foam.CLASS({ package: 'jn.st', name: 'Fix', javaCode: `public static class /**/ Teams { public int size() { return 1; } } public static class /**/ ProxyDAO {}` });\n" +
+      "foam.CLASS({ package: 'jn.st', name: 'Kid', extends: 'jn.st.Fix' });\n";
+    var asked = function(imports) {
+      var text = made + "foam.CLASS({ package: 'jn', name: 'Uses', javaImports: [ " + imports + " ], " + code('Teams t = build(); ProxyDAO p = null; Zork9 z = null;') + ' });';
+      return checker.unimported(read(text).models[2], text).map(function(e) { return e.message.split("'")[1]; }).join();
+    };
+    test(asked("'static jn.st.Fix.*'") === 'Zork9', 'unimported: the member classes of a class imported by static .* (got ' + asked("'static jn.st.Fix.*'") + ')');
+    test(asked("'static jn.st.Kid.*'") === 'Zork9', 'unimported: ... those it inherits too (got ' + asked("'static jn.st.Kid.*'") + ')');
+    test(asked("'jn.st.Fix'") === 'Teams,ProxyDAO,Zork9', 'unimported: ... and not where the class itself is imported (got ' + asked("'jn.st.Fix'") + ')');
+    test(asked("'jn.st.Fix.Teams', 'static jn.st.Fix.build'") === 'ProxyDAO,Zork9', 'unimported: ... or one of its static members (got ' + asked("'jn.st.Fix.Teams', 'static jn.st.Fix.build'") + ')');
+    var all = made + "foam.CLASS({ package: 'jn', name: 'Uses', javaImports: [ 'static jn.st.Kid.*' ], " + code('Teams t = build(); t.size();') + ' });';
+    var b = foam.parse.lsp.JavaBinder.create({ index: index }), row = b.at(all, all.lastIndexOf('Teams') + 2, 'x.js');
+    test(row && row.sure && row.symbol.id === 'jn.st.Fix.Teams', 'at: a member class that static .* brings in (got ' + JSON.stringify(row) + ')');
+    var isAt = function(what, id, src, path, word) {
+      var got;
+      try { got = b.at(src, src.lastIndexOf(word) + 1, path || 'x.js'); } catch ( e ) { got = { symbol: { id: e.message } }; }
+      test(got && got.symbol && got.symbol.id === id, 'at: ' + what + ' (got ' + JSON.stringify(got) + ')');
+    };
+    var par = "foam.CLASS({ package: 'jn.st', name: 'Par', javaCode: `public static class /**/ Teams {}` });\n";
+    isAt('a member class the class inherits comes before one of static .*', 'jn.st.Par.Teams',
+      made + par + "foam.CLASS({ package: 'jn', name: 'Uses', extends: 'jn.st.Par', javaImports: [ 'static jn.st.Fix.*' ], " + code('Teams t = null;') + ' });', null, 'Teams t');
+    isAt('a member class that a static import names comes before one of a package imported whole', 'jn.st.Fix.ProxyDAO',
+      made + "foam.CLASS({ package: 'jn', name: 'Uses', javaImports: [ 'static jn.st.Fix.ProxyDAO', 'foam.dao.*' ], " + code('ProxyDAO t = null;') + ' });', null, 'ProxyDAO t');
+    // Reading the parent of a class that imports its own members asks for the same names again.
+    isAt('a .java file that imports the constants of its own enum', 'Zork9',
+      'package jn.jv;\nimport static jn.jv.Job.State.*;\npublic class Job { enum State implements Gone { OPEN; } void f() { Zork9 z = null; } }', '/nowhere/jn/jv/Job.java', 'Zork9');
+    [ 'java.util.HashMap', 'org.zz.Lib' ].forEach(function(up) {
+      var lib = "foam.CLASS({ package: 'jn.st', name: 'Lib', javaExtends: '" + up + "' });\nfoam.CLASS({ package: 'jn.st', name: 'Kid2', extends: 'jn.st.Lib' });\n" +
+        "foam.CLASS({ package: 'jn', name: 'Uses', javaImports: [ 'static jn.st.Kid2.*' ], " + code('Entry e = null;') + ' });';
+      test(checker.unimported(read(lib).models[2], lib).length === 0, 'unimported: a class above the one of static .* is of ' + up + ', whose member classes are not known');
+    });
+    var loop = "foam.CLASS({ package: 'jn', name: 'Uses', javaImplements: [ 'Gone' ], javaImports: [ 'static jn.Uses.*' ], " + code('Zork9 z = null;') + ' });', threw = null;
+    try { checker.unimported(read(loop).models[0], loop); } catch ( e ) { threw = e.message; }
+    test(! threw, 'unimported: a class that imports its own members ends (got ' + threw + ')');
+    var ring = [ 0, 1, 2, 3, 4, 5, 6, 7 ], all8 = ring.map(function(i) {
+      return "foam.CLASS({ package: 'jn.k', name: 'K" + i + "', javaImplements: [ 'Gone" + i + "' ], javaImports: [ " +
+        ring.filter(function(o) { return o !== i; }).map(function(o) { return "'static jn.k.K" + o + ".*'"; }).join() + ' ], ' + code('Zork9 z = null;') + ' });';
+    }).join('\n'), started = Date.now();
+    checker.unimported(read(all8).models[0], all8);
+    test(Date.now() - started < 5000, 'unimported: eight classes that import each other take no 17 s (got ' + ( Date.now() - started ) + ' ms)');
+  })();
+
+  // Each way Java brings a name in, by each place a member class can be declared.
+  (function() {
+    var where = {
+      'javaCode':          "foam.CLASS({ package: 'jn.g', name: 'Fix', javaCode: `public static class /**/ Teams {}` });",
+      'an interface':      "foam.INTERFACE({ package: 'jn.g', name: 'Fix', javaCode: `interface /**/ Teams {}` });",
+      'an enum':           "foam.ENUM({ package: 'jn.g', name: 'Fix', values: [ 'A' ], javaCode: `public enum /**/ Teams { X }` });",
+      'classes:':          "foam.CLASS({ package: 'jn.g', name: 'Fix', classes: [ { name: 'Teams' } ] });",
+      'a refinement':      "foam.CLASS({ package: 'jn.g', name: 'Fix' }); foam.CLASS({ package: 'jn.g', name: 'FixRefine', refines: 'jn.g.Fix', javaCode: `public static class /**/ Teams {}` });",
+      'the parent':        "foam.CLASS({ package: 'jn.g', name: 'Up', javaCode: `public static class /**/ Teams {}` }); foam.CLASS({ package: 'jn.g', name: 'Fix', extends: 'jn.g.Up' });",
+      'an interface of it': "foam.INTERFACE({ package: 'jn.g', name: 'Up', javaCode: `class /**/ Teams {}` }); foam.CLASS({ package: 'jn.g', name: 'Fix', implements: [ 'jn.g.Up' ] });"
+    };
+    // No loaded class is in jn.g, so `jn.g.*` may bring in any class: no error.
+    var ways = { 'jn.g.Fix': 1, 'jn.g.*': 0, 'jn.g.Fix.Teams': 0, 'static jn.g.Fix.Teams': 0, 'static jn.g.Fix.*': 0, 'static jn.g.Fix.make': 1 };
+    var count = function(text) {
+      var ms = read(text).models, m = ms[ms.length - 1];
+      return checker.unimported(m, text).filter(function(e) { return /'Teams'/.test(e.message); }).length + checker.buildErrors(m, text).length;
+    };
+    Object.keys(where).forEach(function(w) {
+      var got = Object.keys(ways).filter(function(i) {
+        return count(where[w] + "\nfoam.CLASS({ package: 'jn', name: 'Uses', javaImports: [ '" + i + "' ], " + code('Teams t = null;') + ' });') !== ways[i];
+      });
+      test(got.length === 0, 'unimported: a member class of ' + w + ', by each import (wrong: ' + got.join(', ') + ')');
+      test(count(where[w] + "\nfoam.CLASS({ package: 'jn', name: 'Uses', extends: 'jn.g.Fix', " + code('Teams t = null;') + ' });') === 0, 'unimported: ... and in a subclass');
+    });
+    names('a member class of a .java file, by static .*', '', "javaImports: [ 'static foam.dao.MDAO.*' ], " + code('WhenCmd w = null;'));
+    names('... not by an import of the class around it', 'WhenCmd', "javaImports: [ 'foam.dao.MDAO' ], " + code('WhenCmd w = null;'));
+  })();
+
+  // A mixin gives the class its javaImports.
+  (function() {
+    var made = "foam.CLASS({ package: 'jn', name: 'Mix', javaImports: [ 'foam.dao.DAO' ] });\nfoam.CLASS({ package: 'jn', name: 'Mixed', mixins: [ 'jn.Mix' ], " + code('DAO d = null;') + " });";
+    var got = read(made).models.reduce(function(out, m) { return out.concat(checker.unimported(m, made)); }, []);
+    test(got.length === 0, 'unimported: a mixin brings its javaImports (got ' + JSON.stringify(got) + ')');
+  })();
+
+  // The classes of a foam.OpenAPI spec are made by the build.
+  (function() {
+    var dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'foam-spec-')), at = path.join(dir, 'Uses.js');
+    var text = "foam.CLASS({ package: 'jn', name: 'Uses', " + code('Made m = null;') + " });";
+    var got = function() { return checker.unimported(read(text).models[0], text, at).length; };
+    var before = got();
+    fs.writeFileSync(path.join(dir, 'Spec.js'), 'foam.OpenAPI({ "package": "jn" });\n');
+    test(before === 1 && got() === 0, 'unimported: silent beside an OpenAPI spec (got ' + before + ', ' + got() + ')');
+    fs.rmSync(dir, { recursive: true });
+  })();
+
+  var shown = diagHandler.handle("foam.CLASS({ package: 'jn', name: 'Shown',\n  javaImports: [ 'foam.dao.Count' ] });")
+    .filter(function(d) { return /does not exist/.test(d.message); });
+  test(shown.length === 1 && shown[0].severity === 1 && shown[0].range.start.line === 1, 'the editor shows it as an error on its line');
+})();

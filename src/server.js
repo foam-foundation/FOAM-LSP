@@ -1230,6 +1230,7 @@ function start(opts) {
         // { scope?: 'all'|'paths', paths?, checks?, strategyTargets? }.
         // Non-blocking: lint yields between its checks, so hover/completion
         // keep responding while it runs.
+        index.refreshDeclarations();   // a .java file written since the last lint is no save
         lintHandler.lint(params).then(function(result) {
           respond(id, result);
         }, function(e) {

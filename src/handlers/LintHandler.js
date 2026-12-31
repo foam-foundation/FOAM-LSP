@@ -27,6 +27,7 @@ foam.CLASS({
     'foam.parse.lsp.FoamIndex',
     'foam.parse.lsp.JrlLoader',
     'foam.parse.lsp.FileClassifier',
+    'foam.parse.lsp.handlers.JavaBlockValidator',
     'foam.parse.lsp.handlers.JrlHandler',
     'foam.parse.lsp.handlers.TypingChecker'
   ],
@@ -81,12 +82,13 @@ foam.CLASS({
   ],
 
   methods: [
-    function projectFiles_(ext, opt_paths) {
+    function projectFiles_(ext, opt_paths, opt_foam3) {
       /**
        * The files a per-file check reads: the given paths with this
        * extension (a --diff run), else every such file under the root. The
        * foam3 a project builds with is not the project's: its files are left
-       * out unless foam3 is the root itself.
+       * out unless foam3 is the root itself, or `opt_foam3` keeps those among
+       * the given paths.
        */
       var path = require('path'), fs = require('fs'), self = this;
       var foam3 = globalThis.__foamLSPRoots__ && globalThis.__foamLSPRoots__.foam3;
@@ -95,7 +97,7 @@ foam.CLASS({
       };
       if ( opt_paths ) {
         return opt_paths.map(function(p) { return path.resolve(self.root, p); }).filter(function(f) {
-          return f.slice(-ext.length) === ext && own(f) && fs.existsSync(f);
+          return f.slice(-ext.length) === ext && ( opt_foam3 || own(f) ) && fs.existsSync(f);
         });
       }
       if ( ext === '.jrl' ) return ( this.index || this.FoamIndex.create() ).findWorkspaceJrlFiles_(this.root).filter(own);
@@ -114,27 +116,45 @@ foam.CLASS({
       return out;
     },
 
-    function checkTyping_(opt_paths) {
-      /** TypingChecker's rules over the project's model files, as warnings. */
+    function eachModel_(opt_paths, f, opt_foam3) {
+      /** Calls f(model, text, file) for every model of the files projectFiles_ gives. */
       var fs = require('fs');
-      var self = this, findings = [];
       var classifier = this.FileClassifier.create();
-      var checker    = this.TypingChecker.create({ index: this.index });
       var read       = require('../../lib/read/models').read;
-      this.projectFiles_('.js', opt_paths).forEach(function(file) {
+      this.projectFiles_('.js', opt_paths, opt_foam3).forEach(function(file) {
         var text;
         try { text = fs.readFileSync(file, 'utf8'); }
         catch (e) { require('../logError').logLspError('lint: read ' + file, e); return; }
         if ( classifier.classify('file://' + file, text) !== 'class' ) return;
-        read(text).models.forEach(function(m) {
-          checker.check(m, text).forEach(function(f) {
-            var r = checker.RULES[f.code];
-            findings.push(self.finding_('typing', 'warn', file, text.slice(0, f.start).split('\n').length,
-              r.message.replace('%s', f.name),
-              f.fixes.length > 1 ? checker.NUMBER_FIX : f.fixes.length ? f.fixes[0].title.replace(/ \(from its value\)$/, '') : r.fix));
-          });
+        read(text).models.forEach(function(m) { f(m, text, file); });
+      });
+    },
+
+    function checkTyping_(opt_paths) {
+      /** TypingChecker's rules over the project's model files, as warnings. */
+      var self = this, findings = [];
+      var checker = this.TypingChecker.create({ index: this.index });
+      this.eachModel_(opt_paths, function(m, text, file) {
+        checker.check(m, text).forEach(function(f) {
+          var r = checker.RULES[f.code];
+          findings.push(self.finding_('typing', 'warn', file, text.slice(0, f.start).split('\n').length,
+            r.message.replace('%s', f.name),
+            f.fixes.length > 1 ? checker.NUMBER_FIX : f.fixes.length ? f.fixes[0].title.replace(/ \(from its value\)$/, '') : r.fix));
         });
       });
+      return findings;
+    },
+
+    function checkJavaNames_(opt_paths) {
+      /** JavaBlockValidator's build errors and unimported names over the project's model files. */
+      var self = this, findings = [];
+      var checker = this.JavaBlockValidator.create({ index: this.index || this.FoamIndex.create() });
+      this.eachModel_(opt_paths, function(m, text, file) {
+        if ( m.type_ === 'LIB' ) return;
+        checker.buildErrors(m, text).concat(checker.unimported(m, text, file)).forEach(function(e) {
+          findings.push(self.finding_('java-names', 'error', file, text.slice(0, e.start).split('\n').length, e.message, e.fix));
+        });
+      }, true);   // a foam3 file that was changed breaks the project's build as well
       return findings;
     },
 
@@ -400,7 +420,9 @@ foam.CLASS({
 
     async function lint(params) {
       params = params || {};
-      var checks = ( params.checks && params.checks.length ) ? params.checks : this.ALL_CHECKS.DEFAULT;
+      var only   = params.scope === 'paths' && Array.isArray(params.paths) ? params.paths : null;
+      var checks = ( params.checks && params.checks.length ) ? params.checks :
+        this.ALL_CHECKS.DEFAULT.concat(only ? this.ALL_CHECKS.PATHS : []);
       var allChecks = this.ALL_CHECKS;
       var unknown = checks.filter(function(c) { return allChecks.indexOf(c) === -1; });
       if ( unknown.length ) {
@@ -429,7 +451,6 @@ foam.CLASS({
       }
 
       // Per-file checks: a 'paths' run reads only those files.
-      var only = params.scope === 'paths' && Array.isArray(params.paths) ? params.paths : null;
       if ( checks.indexOf('typing') !== -1 ) {
         await this.yield_();
         findings = findings.concat(this.checkTyping_(only));
@@ -438,10 +459,12 @@ foam.CLASS({
         await this.yield_();
         findings = findings.concat(this.checkJournalRows_(only));
       }
-
-      if ( params.scope === 'paths' && Array.isArray(params.paths) ) {
-        findings = this.scopeToPaths_(findings, params.paths);
+      if ( checks.indexOf('java-names') !== -1 ) {
+        await this.yield_();
+        findings = findings.concat(this.checkJavaNames_(only));
       }
+
+      if ( only ) findings = this.scopeToPaths_(findings, only);
       return { findings: findings };
     }
   ]

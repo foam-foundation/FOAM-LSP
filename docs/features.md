@@ -42,6 +42,7 @@
 - Unknown class in `extends:` / `requires:` / `implements:` / `of:` / `class:` (checks runtime, file index and every `.js` / `.java` under `src/`)
 - Unknown property type (both short and full names)
 - Wrong Java imports (`foam.nanos.*` → suggests correct package)
+- Java classes that do not exist, in `javaImports` or named in full in the code, and `super.x()` in a class with no parent: the build would fail
 - Invalid getter/setter in `javaCode` (bare calls on `this`)
 - `css:` blocks, read through the CSS grammar (comments and strings are skipped): unknown `$tokens`, raw colours, unused `^classes`, and syntax errors such as a missing `;` or a `//` line
 - Flag-aware: test/swift/node classes known but not flagged
@@ -114,7 +115,7 @@ Names are a class's short name and the member name, lowercased: the object's cla
 - Refuses to scaffold outside the workspace root the client opened
 
 ## Registration Lint
-- `foam/lint` reports the registration a new class still needs in another file: a `pom.js` entry, the `ruleGroups.jrl` group its rule names, a `StrategyReference` entry
+- `foam/lint` reports the registration a new class still needs in another file: a `pom.js` entry, the `ruleGroups.jrl` group its rule names, a `StrategyReference` entry. For the files it is given it also reports Java the build would refuse
 - Runs only when asked (VS Code **FOAM: Lint Registrations** and on save, MCP `foam_lint`, `lint-cli.js`), so it has no `foam.features.*` flag; VS Code has its own `foam.lint.*` settings
 - See [lint.md](lint.md)
 

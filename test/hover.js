@@ -658,6 +658,13 @@ var byNameHoverDone = h.withServerLane(async function() {
     test(relWhy.indexOf('is no class that FOAM built') !== -1,
       'byName permissions on a relationship says it is no class: ' + relWhy);
 
+    // A .java file written since the last lint is no save: lint looks at the disk again.
+    var live = globalThis.__foamLSPIndex__, refreshed = 0, realRefresh = live.refreshDeclarations;
+    live.refreshDeclarations = function() { refreshed++; return realRefresh.apply(live, arguments); };
+    var lintRes = await request('foam/lint', { scope: 'paths', paths: [], checks: [ 'java-names' ] }, 'foam/lint');
+    live.refreshDeclarations = realRefresh;
+    test(lintRes && lintRes.result && refreshed === 1, 'foam/lint reads the .java files again: ' + refreshed + ' ' + JSON.stringify(lintRes).slice(0, 200));
+
     // Non-regression: a class with no member still gets the class hover.
     var clsRes = await request('foam/byName',
       { name: 'foam.core.auth.User', op: 'hover' }, 'byName class hover');

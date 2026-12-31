@@ -32,6 +32,22 @@ foam.CLASS({
       'Objects LinkedList TreeMap TreeSet Queue Deque ArrayDeque Collection Comparator Locale Random TimeZone ' +
       'Currency Timer Base64 Properties Scanner StringTokenizer NoSuchElementException ' +
       'ConcurrentModificationException').split(' '),
+    // What java.lang gives every class with no import.
+    JAVA_LANG: new Set(('Appendable AutoCloseable CharSequence Cloneable Comparable Iterable ProcessHandle Readable Runnable ' +
+      'Boolean Byte Character Class ClassLoader ClassValue Double Enum Float InheritableThreadLocal Integer Long Math Module ' +
+      'ModuleLayer Number Object Package Process ProcessBuilder Record Runtime RuntimePermission ScopedValue Short StackTraceElement ' +
+      'StackWalker StrictMath String StringBuffer StringBuilder StringTemplate System Thread ThreadGroup ThreadLocal Throwable Void ' +
+      'ArithmeticException ArrayIndexOutOfBoundsException ArrayStoreException ClassCastException ClassNotFoundException ' +
+      'CloneNotSupportedException EnumConstantNotPresentException Exception IllegalAccessException IllegalArgumentException ' +
+      'IllegalCallerException IllegalMonitorStateException IllegalStateException IllegalThreadStateException ' +
+      'IndexOutOfBoundsException InstantiationException InterruptedException LayerInstantiationException MatchException ' +
+      'NegativeArraySizeException NoSuchFieldException NoSuchMethodException NullPointerException NumberFormatException ' +
+      'ReflectiveOperationException RuntimeException SecurityException SecurityManager StringIndexOutOfBoundsException TypeNotPresentException ' +
+      'UnsupportedOperationException WrongThreadException AbstractMethodError AssertionError BootstrapMethodError ClassCircularityError ClassFormatError ' +
+      'Error ExceptionInInitializerError IllegalAccessError IncompatibleClassChangeError InstantiationError InternalError ' +
+      'LinkageError NoClassDefFoundError NoSuchFieldError NoSuchMethodError OutOfMemoryError StackOverflowError ThreadDeath ' +
+      'UnknownError UnsatisfiedLinkError UnsupportedClassVersionError VerifyError VirtualMachineError ' +
+      'Deprecated FunctionalInterface Override SafeVarargs SuppressWarnings').split(' ')),
     // Methods a property gets in Java.
     ACCESSOR: /^(get|set|is|has|clear)([A-Z]\w*)$/
   },
@@ -79,11 +95,111 @@ foam.CLASS({
       return this.resolve_(ctx, found);
     },
 
+    function unimportedTypes(text, offset, path, owns) {
+      /**
+       * The short class names in the Java at `offset` that no import, package or class
+       * brings in: [ { name, start, end } ]. Empty where that can not be known: `owns(pkg)`
+       * says whether the index has all classes of a package imported whole, java.util's too.
+       */
+      var ctx = this.ctxAt_(text, offset, path);
+      if ( ! ctx || ! ctx.wild.every(owns) ) return [];
+      // `static java.util.Map.*` brings in the member classes of a class no model or file has.
+      if ( ctx.statics.some(function(s) { return s.name === '*' && ( ! this.known_(s.cls) || this.hasUnreadParent_(s.cls, new Set()) ); }, this) ) return [];
+      var toks = ctx.u.toks, out = [], params = this.typeParams_(toks);
+      ctx.statics.forEach(function(s) { params.add(s.name); });   // `static a.Outer.Inner` names a member class too
+      for ( var i = 0 ; i < toks.length ; i++ ) {
+        var name = toks[i].v, prev = i ? toks[i - 1].v : '', next = toks[i + 1] ? toks[i + 1].v : '';
+        // One capital is a type parameter, X apart.
+        if ( ! toks[i].word || ! /^[A-Z]\w/.test(name) || /^(\.|::|@)$/.test(prev) ) continue;
+        // `NAME.x` reads a constant; `Name.x` a class, unless a variable has the name.
+        var type = prev === 'new' || this.typePosition_(ctx, i) || ( next === '.' || next === '::' ) && /[a-z]/.test(name);
+        if ( ! type || this.JAVA_LANG.has(name) || params.has(name) || ctx.one[name] || this.variable_(ctx, i, name) || this.resolvesInside_(ctx, i, name) ) continue;
+        var hit = this.resolveName_(ctx, name);
+        // JDK_NAMES also has java.util's, which need an import. foam.lang.URL is a kind of
+        // property, with no Java class.
+        if ( hit && ! hit.jdk && ! this.isPropertyType(hit.id) ) continue;
+        out.push({ name: name, start: ctx.base + toks[i].s, end: ctx.base + toks[i].e });
+      }
+      return out;
+    },
+
+    function typeParams_(toks) {
+      /** The type parameters the Java declares: `class Pair<Key, Value>`, `static <Item> Item f()`. */
+      var out = new Set();
+      for ( var i = 0 ; i < toks.length ; i++ ) {
+        if ( toks[i].v !== '<' ) continue;
+        var ofClass = i > 1 && /^(class|interface|record)$/.test(toks[i - 2].v);
+        // At the start of the text, or after an annotation: `@Override <Item> Item f()`.
+        var first = i === 0 || i > 1 && toks[i - 2].v === '@';
+        if ( ! ofClass && ! first && ! /^(public|protected|private|static|final|abstract|synchronized|default|[{};])$/.test(toks[i - 1].v) ) continue;
+        // `<K extends Comparable<K>, V>`: the names straight inside, each after `<` or `,`.
+        for ( var depth = 1, j = i + 1 ; j < toks.length && depth > 0 ; j++ ) {
+          if ( toks[j].v === '<' ) depth++;
+          else if ( /^>+$/.test(toks[j].v) ) depth -= toks[j].v.length;
+          else if ( depth === 1 && toks[j].word && ( j === i + 1 || toks[j - 1].v === ',' ) ) out.add(toks[j].v);
+        }
+      }
+      return out;
+    },
+
+    function inJavaUtil(name) {
+      /** Whether JDK_NAMES has the name for java.util: the rest of it is java.lang's. */
+      return this.JDK_NAMES.indexOf(name) !== -1 && ! this.JAVA_LANG.has(name);
+    },
+
+    function keptFromJava(id) {
+      /** Whether the poms keep the class's file out of the Java build. */
+      return this.javaPaths_().jsOnly.has(this.index.getFilePath(id));
+    },
+
+    function isPropertyType(id) {
+      /** Whether the class is one of foam.lang's property types, which only JavaScript has. */
+      var cls = /^foam\.lang\.\w+$/.test(id) && this.index.classExists(id) && this.index.getClass(id);
+      return !! cls && foam.lang.Property.isSubClass(cls);
+    },
+
+    function resolvesInside_(ctx, i, name) {
+      /** Whether the name is a member class of a class around token `i`, or of one that class inherits from. */
+      return !! this.memberClass_(this.enclosing_(ctx, i).map(function(t) { return ctx.ids.get(t); }).concat(ctx.self || [], ctx.outers || []), name);
+    },
+
+    function memberClass_(ids, name) {
+      /** The id of the member class `name` that the classes `ids` have or inherit, or null. */
+      var self = this;
+      for ( var seen = new Set() ; ids.length ; ) {
+        var id = ids.pop();
+        if ( seen.has(id) ) continue;
+        seen.add(id);
+        // The classes in a model's javaCode are known once that is read.
+        this.world.modelsOf(id).forEach(function(d) { if ( d.model.javaCode !== undefined ) self.classCode_(id, d); });
+        if ( this.known_(id + '.' + name) ) return id + '.' + name;
+        // Reading what a class extends asks for names, which a class that imports itself has here again.
+        var walking = this.req_.walking;
+        // Classes that import each other would be tried in every order: 8 of them take 17 s without a limit.
+        if ( walking.has(id) || walking.size > 3 ) continue;
+        walking.add(id);
+        try { ids = ids.concat(this.supersOf_(id)); } finally { walking.delete(id); }
+      }
+      return null;
+    },
+
+    function hasUnreadParent_(id, seen) {
+      /** Whether the class inherits from a class of the JDK or a jar, whose member classes nothing here tells; java.lang's by short name have none to name. */
+      if ( seen.has(id) ) return false;
+      seen.add(id);
+      var self = this, java = this.javaFile_(id);
+      var unread = function(t) { return ! t || ! t.id && ! self.JAVA_LANG.has(t.jdk); };
+      return !! java && java.type.supers.some(function(r) { return unread(self.typeFromTokens_(java.ctx, r[0], r[1])); }) ||
+        this.world.modelsOf(id).some(function(d) {
+          return ( d.model.javaSupers || [] ).some(function(n) { return unread(self.typeFromString_(self.modelCtx_(id), n)); });
+        }) || this.supersOf_(id).some(function(up) { return self.hasUnreadParent_(up, seen); });
+    },
+
     function ctxAt_(text, offset, path) {
       /** Starts a request: the ctx of the Java that holds `offset`, else null. */
       path = path || '(open file)';
       // Lasts one request: the classes of the text being asked about, and the file paths.
-      this.req_ = { open: new Map(), paths: null, names: new Map(), code: new Map() };
+      this.req_ = { open: new Map(), paths: null, names: new Map(), code: new Map(), walking: new Set() };
       if ( ! /\.java$/.test(path) ) return this.blockCtx_(text, offset, path);
       this.world.opened = null;
       if ( ! this.open_ || this.open_.text !== text || this.open_.path !== path ) this.open_ = this.fileCtx_(text, path);
@@ -356,9 +472,18 @@ foam.CLASS({
         { u: null, pkg: id.slice(0, id.lastIndexOf('.')), one: Object.create(null), wild: [], statics: [], params: Object.create(null), outers: [] };
       if ( inner ) ctx.outers.push(inner.model.outer);
       ctx.self = id;
-      models.forEach(function(d) {
+      // A mixin's axioms are copied into the class, its javaImports among them.
+      var seen = new Set([ id ]);
+      var add = function(d) {
         ( d.model.javaImports || [] ).forEach(function(j) { self.addImport_(ctx, j); });
-      });
+        ( d.model.mixins || [] ).forEach(function(m) {
+          var mixin = self.world.classId(m);
+          if ( ! mixin || seen.has(mixin) ) return;
+          seen.add(mixin);
+          self.world.modelsOf(mixin).forEach(add);
+        });
+      };
+      models.forEach(add);
       return ctx;
     },
 
@@ -579,6 +704,9 @@ foam.CLASS({
       }
       var full = ctx.one[name];
       if ( full ) return this.resolveFull_(full);
+      // `static a.Fix.Teams`: a member class, unless Fix has only a field or a method of the name.
+      var single = this.memberClass_(ctx.statics.filter(function(s) { return s.name === name; }).map(function(s) { return s.cls; }), name);
+      if ( single ) return { id: single };
       var around = ( ctx.self ? [ ctx.self ] : [] ).concat(ctx.outers || []);
       for ( var i = 0 ; i < around.length ; i++ ) {
         if ( this.known_(around[i] + '.' + name) ) return { id: around[i] + '.' + name };
@@ -590,6 +718,12 @@ foam.CLASS({
       var ids = from.map(function(p) { return p + '.' + name; });
       var lang = 'foam.lang.' + name, self = this;
       var found = ids.find(function(id) { return self.inJava_(id); });
+      if ( found ) return { id: found };
+      // `static a.Fix.*` brings in the member classes of Fix, the ones it inherits too.
+      // Those the class itself inherits come before them; memberClass_ starts at the end.
+      var stars = ctx.statics.filter(function(s) { return s.name === '*'; }).map(function(s) { return s.cls; });
+      var own = ctx.self ? around.slice().reverse() : ctx.u ? ctx.u.types.map(function(t) { return ctx.ids.get(t); }) : [];
+      found = stars.length && ! this.JAVA_LANG.has(name) && this.memberClass_(stars.concat(own), name);
       if ( found ) return { id: found };
       if ( jdk ) return { jdk: name };
       if ( this.inJava_(lang) ) return { id: lang };

@@ -14,6 +14,7 @@ cross-file checks the per-file diagnostics above can't see (`LintHandler.js`).
 | `rule-group` | ERROR (WARN if the group is defined only in a *different* deployment dir) | `rules.jrl` entry's `ruleGroup` isn't defined in a reachable `ruleGroups.jrl` — the rule never runs, and the server only logs `RuleGroup not found` at startup. A rule with no `ruleGroup` takes `default` and is not flagged |
 | `typing` (only when named) | WARN | A property with no class, a method argument with no type, an import with no type, a DAO import with no `of` (`TypingChecker`, the same rules as the `diagnostics.typing` warnings). The fix names a class when the property's value says it |
 | `journal-rows` (only when named) | ERROR where the row is lost, WARN otherwise | The journal diagnostics (`JrlHandler`): a row FOAM's reader cannot use (split over lines, not a row, does not parse, text after its `}`, rows with no id), an unknown class, an unknown key. Journals over 2 MB are skipped |
+| `java-names` (when named, or when the run names its files) | ERROR | Java the compiler refuses, found without a build (`JavaBlockValidator`): a `javaImports` entry or a full class name in the Java that no model or `.java` file declares, `super.x()` in a class that extends nothing, and a short class name that nothing imports. Only packages FOAM or the project owns are checked, since a class of a jar is in no index: with `org.x.*` or `java.util.*` imported whole, the short names of that model are not checked. The Java of a class under `classes:` is not read. The editor shows all but the last, which a half-typed name would set off |
 | `strategy-ref` | ERROR for a jrl entry pointing at a class in no pom at all; WARN for an entry pointing at a class that is registered but flag-gated (e.g. `js&test` — not loaded under current flags); WARN for a strategy implementor with no `StrategyReference` entry | ERROR case is a stale/typo'd entry; flag-gated WARN is usually expected for test-only strategies; no-entry WARN makes the class invisible in the Rule-creation UI (often intentional for jrl-only actions) |
 
 ## `foam/lint` request
@@ -37,7 +38,8 @@ foam/lint  { scope?: 'all' | 'paths', paths?: string[], checks?: string[],
   every orphan finding, so adding a class with its entry reports nothing
   about other orphans; an entry removed from a pom shows on a full run.
 - `checks` restricts which checks run (default: the three registration
-  checks; `typing` and `journal-rows` run only when named).
+  checks, and `java-names` in a `paths` run, foam3's files included;
+  `typing` and `journal-rows` run only when named).
   Unrecognized check names throw rather than silently returning clean.
 - `strategyTargets` extends the `strategy-ref` implementor scan beyond the
   default `['foam.core.ruler.RuleAction']`.
