@@ -107,8 +107,55 @@ var test = function(ok, message) { fs.writeSync(3, JSON.stringify([ !! ok, messa
   saveLang('Slot');
   test(! foam.lang.PromiseSlot.getAxiomByName('lspSaved'), 'and loses it with the next save');
 
-  // Every file of a class the LSP runs on, saved as it is: no class loses an axiom, and each axiom is an instance
-  // of the class its type names now. Import and FObjectArray do not build again (see replaceRunning_).
+  var langClass = function(name, extra) { return "foam.CLASS({ package: 'foam.lang', name: '" + name + "', " + extra + " });\n"; };
+  save('Above', langClass('LspUser', "implements: [ 'foam.lang.LspFace' ], properties: [ { class: 'foam.lang.LspType', name: 'x' } ]") +
+    "foam.INTERFACE({ package: 'foam.lang', name: 'LspFace', properties: [ 'one' ] });\n" + langClass('LspType', "extends: 'foam.lang.String', properties: [ [ 'value', 'one' ] ]"));
+  var user = foam.maybeLookup('foam.lang.LspUser');
+  test(!! user && !! user.getAxiomByName('one') && user.create().x === 'one', 'a class declared above its interface and above the type of its property is built');
+
+  // A property that names its class merges with its parent's while the two are of one class.
+  saveLang('types');
+  saveLang('types');
+  save('Over', model('Over', "properties: [ { class: 'String', name: 's', label: 'L', value: 'dflt' } ]") +
+    model('OverChild', "extends: 'lsp.rebuild.Over', properties: [ { class: 'String', name: 's', help: 'h' } ]"));
+  foam.lookup('lsp.rebuild.Over');
+  saveLang('types');
+  save('OverLater', model('OverLater', "extends: 'lsp.rebuild.Over', properties: [ { class: 'String', name: 's', help: 'h' } ]"));
+  test([ 'OverChild', 'OverLater' ].every(function(n) { var s = foam.lookup('lsp.rebuild.' + n).getAxiomByName('s'); return s.label === 'L' && s.value === 'dflt' && s.help === 'h'; }),
+    'an override keeps what it inherits after three saves of its type');
+
+  // The parent of a type of axiom has no axioms of its own.
+  save('AxP', model('AxP', "properties: [ 'name' ], methods: [ function installInClass() {} ]"));
+  save('AxB', model('AxB', "extends: 'lsp.rebuild.AxP'"));
+  save('AxHolder', model('AxHolder', "axioms: [ { class: 'lsp.rebuild.AxB', name: 'ax1' } ]"));
+  foam.lookup('lsp.rebuild.AxHolder');
+  for ( var i = 0 ; i < 2 ; i++ ) save('AxP', model('AxP', "properties: [ 'name' ], methods: [ function installInClass() {} ]"));
+  test(foam.lookup('lsp.rebuild.AxP').isInstance(foam.lookup('lsp.rebuild.AxHolder').getAxiomByName('ax1')) &&
+    foam.lookup('lsp.rebuild.AxP').isInstance(foam.lookup('lsp.rebuild.AxB').create()), 'an axiom is an instance of its type\'s parent, saved twice');
+
+  // Two refinements of one id in one file, which is then broken on disk with no save.
+  var two = function(name) { return "foam.CLASS({ package: 'lsp.rebuild', name: 'TwoRefine', refines: 'lsp.rebuild.Two', properties: [ '" + name + "' ] });\n"; };
+  // A file under no pom has no row in the index.
+  fs.writeFileSync(path.join(tmpDir, 'pom.js'), 'foam.POM({ files: [] });\n');
+  save('Two', model('Two', "properties: [ 'a' ]"));
+  save('TwoRefine', two('b') + two('c'));
+  save('Two', model('Two', "properties: [ 'a' ]"));
+  var has = function() { var cls = foam.lookup('lsp.rebuild.Two'); return [ 'a', 'b', 'c' ].filter(function(n) { return cls.getAxiomByName(n); }).join(''); };
+  test(has() === 'abc', 'two refinements of one id in a file are both there after a save of their class (got ' + has() + ')');
+  fs.writeFileSync(path.join(tmpDir, 'TwoRefine.js'), '<<<<<<< HEAD\n' + two('b'));
+  console.error = function() {};
+  save('Two', model('Two', "properties: [ 'a' ]"));
+  console.error = logged;
+  test(/b|c/.test(has()), 'a file broken on disk keeps the refinement that is held (got ' + has() + ')');
+
+  index.snapshotRegistered();
+  var filters = path.join(h.roots.foam3, 'src/foam/u2/filter/FilterRefinements.js'), heldFile = index.holdsFile(filters);
+  saveLang('types');
+  index.reregisterModels(index.runModels_(fs.readFileSync(index.getFilePath('foam.lang.Reference'), 'utf8')), index.getFilePath('foam.lang.Reference'));
+  test(heldFile && index.holdsFile(filters), 'a file with two refinements of one id still counts as registered after a save of a class it refines (got ' + heldFile + ')');
+
+  // Every file of a class the LSP runs on, saved as it is, twice: no class loses an axiom, and the class of each axiom
+  // is the one registered now. Import and FObjectArray do not build again (see replaceRunning_).
   var keeps = index.lspRuns_(), cache = foam.__context__.__cache__;
   var built = Object.keys(cache).filter(function(id) { return ! foam.Function.isInstance(cache[id]); });
   var held = function() {
@@ -117,7 +164,7 @@ var test = function(ok, message) { fs.writeSync(3, JSON.stringify([ !! ok, messa
       var map = ( foam.maybeLookup(id) || {} ).axiomMap_;
       for ( var name in map ) {
         var type = map[name].cls_ && map[name].cls_.id, cls = type && foam.maybeLookup(type);
-        out.set(id + '.' + name, type + ( cls && cls.isInstance && ! cls.isInstance(map[name]) ? ', no instance of it' : '' ));
+        out.set(id + '.' + name, type + ( cls && ( cls !== map[name].cls_ || ! cls.isInstance(map[name]) ) ? ', an older one' : '' ));
       }
     });
     return out;
@@ -129,7 +176,7 @@ var test = function(ok, message) { fs.writeSync(3, JSON.stringify([ !! ok, messa
     .map(function(id) { return index.getFilePath(id); }).filter(Boolean));
   var was = held(), differ = [];
   console.error = function() {};
-  sources.forEach(function(p) { index.reregisterModels(index.runModels_(fs.readFileSync(p, 'utf8')), p); });
+  for ( var round = 0 ; round < 2 ; round++ ) sources.forEach(function(p) { index.reregisterModels(index.runModels_(fs.readFileSync(p, 'utf8')), p); });
   console.error = logged;
   var now = held();
   was.forEach(function(type, key) { if ( now.get(key) !== type ) differ.push(key + ': ' + type + ' / ' + now.get(key)); });
