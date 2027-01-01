@@ -1027,6 +1027,9 @@ var srvDone = (async function() {
     var dryDe = await i18nSrv.dryRunTranslateStrings('file:///t/HasMsgs.js', MSGS, undefined, ['de']);
     test(Object.keys(dryDe.strings).sort().join() === 'DONE,PART,SAVED',
       'dryRunTranslateStrings: without messageName it looks for the languages asked, not the configured ones (got ' + Object.keys(dryDe.strings) + ')');
+    var drySource = await i18nSrv.dryRunTranslateStrings('file:///t/HasMsgs.js', MSGS, undefined, ['en']);
+    test(Object.keys(drySource.strings).indexOf('DONE') === -1,
+      'dryRunTranslateStrings: an entry with no messageMap has the source language (got ' + Object.keys(drySource.strings) + ')');
     var i18nNone = foam.parse.lsp.handlers.I18nHandler.create({ index: index, cache: cache, translationReady: true, activeModel: 'stub' });
     i18nNone.provider = stubProvider2;
     var allDe = await i18nNone.translateMessages('file:///t/HasMsgs.js', MSGS, undefined, ['de']);
@@ -1167,7 +1170,8 @@ var mcpDone = (async function() {
         test(/configures no languages/.test(outNone) && askedFor.length === 0,
           'no languages configured or asked: the answer says so, provider ' + ( upDown ? 'up' : 'down' ) + ' (got ' + outNone + ')');
         await mcp.callTool(lspNone, os2.tmpdir(), 'foam_i18n_translate', { file: tmpFile, languages: [ 'de' ] });
-        test(askedFor.length === 1 && askedFor[0][0] === 'de', 'no languages configured, de asked: the server is asked for de, provider ' + ( upDown ? 'up' : 'down' ));
+        await mcp.callTool(lspNone, os2.tmpdir(), 'foam_i18n_translate', { file: tmpFile, languages: 'de' });
+        test(JSON.stringify(askedFor) === '[["de"],["de"]]', 'no languages configured, de asked, in a list or alone: the server is asked for de, provider ' + ( upDown ? 'up' : 'down' ));
       }
 
       // Phase 2: apply writes disk via the returned edit. The insertion

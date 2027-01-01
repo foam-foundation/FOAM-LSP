@@ -375,13 +375,13 @@ function toolSchemas() {
     },
     {
       name:        'foam_i18n_translate',
-      description: 'Translate FOAM messages: entries missing configured languages. With a local model running (Ollama/LM Studio), translates and applies the edit directly. Without one, returns a needs-translations payload — translate the strings yourself (preserve ${...}, {0}, HTML tags exactly) and call foam_i18n_apply. Without messageName, entries are found by the project\'s configured languages (foam-lsp.json i18n.languages or journals/locales.jrl): with none, the answer is nothing-to-translate.',
+      description: 'Translate the FOAM messages: entries of a file that lack one of the languages. With a local model running (Ollama/LM Studio), translates and applies the edit directly. Without one, returns a needs-translations payload — translate the strings yourself (preserve ${...}, {0}, HTML tags exactly) and call foam_i18n_apply. The languages are those given, else the project\'s (foam-lsp.json i18n.languages or journals/locales.jrl); with neither, the answer asks for them.',
       inputSchema: {
         type:     'object',
         required: ['file'],
         properties: {
           file:        { type: 'string', description: 'Absolute path or project-relative path to the FOAM model file' },
-          messageName: { type: 'string', description: 'Optional — translate only this messages: entry name. Omit to translate every entry in the file missing a configured language.' },
+          messageName: { type: 'string', description: 'Optional — translate only this messages: entry name. Omit to translate every entry in the file that lacks one of the languages.' },
           languages:   { type: 'array', items: { type: 'string' }, description: 'Optional — target language codes (e.g. ["fr","de"]). Omit to use the workspace-configured target languages.' }
         }
       }
@@ -1077,8 +1077,8 @@ async function callTool(lsp, projectRoot, name, args) {
       const uri = normalizeUri(args.file, projectRoot);
       await lsp.ensureOpen(uri);
       const status = await lsp.request('foam/i18nStatus', {});
-      const asked  = ( args.languages && args.languages.length ) ? args.languages :
-        ( status && status.targetLanguages ) || [];
+      const given  = [].concat(args.languages || []).filter(Boolean);
+      const asked  = given.length ? given : ( status && status.targetLanguages ) || [];
       if ( ! asked.length ) return 'Nothing was checked: the project configures no languages. Pass languages, e.g. ["fr"].';
       if ( ! status || ! status.available ) {
         // No local model reachable — hand the agent the source strings and
@@ -1086,7 +1086,7 @@ async function callTool(lsp, projectRoot, name, args) {
         // then come back through foam_i18n_apply. dryRun:true skips the
         // provider round trip entirely on the LSP side.
         const dry = await lsp.request('foam/i18nTranslate', {
-          uri: uri, messageName: args.messageName, languages: args.languages, dryRun: true
+          uri: uri, messageName: args.messageName, languages: asked, dryRun: true
         });
         const strings = ( dry && dry.strings ) || {};
         // Nothing needs translating (every target language is already
@@ -1108,7 +1108,7 @@ async function callTool(lsp, projectRoot, name, args) {
         });
       }
       const res = await lsp.request('foam/i18nTranslate', {
-        uri: uri, messageName: args.messageName, languages: args.languages
+        uri: uri, messageName: args.messageName, languages: asked
       });
       // Count EDITS actually produced, not Object.keys(res.translated) — a
       // message whose requested languages were all already present gets no

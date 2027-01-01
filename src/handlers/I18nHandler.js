@@ -196,10 +196,12 @@ foam.CLASS({
       return out;
     },
 
-    function missingIn_(map, langs) {
+    function missingIn_(opt_map, langs) {
       /** The languages a read messageMap does not write. A written key counts,
-       *  whatever its value: the translate action adds keys and changes none. */
-      return langs.filter(function(l) { return ! ( l in map ); });
+       *  whatever its value: the translate action adds keys and changes none.
+       *  With no map, `message:` itself is the text in sourceLanguage. */
+      var source = this.sourceLanguage;
+      return langs.filter(function(l) { return opt_map ? ! ( l in opt_map ) : l !== source; });
     },
 
     function missingLanguagesFor_(uri, text, messageName, languages) {
@@ -218,7 +220,7 @@ foam.CLASS({
           if ( ! msgs[i] || msgs[i].name !== messageName ) continue;
           var map = msgs[i].messageMap || {};
           return ( 'messageMap' in msgs[i] || msgs[i].open_ ) && ! msgs[i].messageMap || map.open_ ? [] :
-            this.missingIn_(map, langs);
+            this.missingIn_(msgs[i].messageMap, langs);
         }
       }
       return [];
@@ -611,7 +613,7 @@ foam.CLASS({
           if ( ( 'messageMap' in msg || msg.open_ ) && ! msg.messageMap ) continue;
           var map = msg.messageMap || {};
           if ( map.open_ ) continue;
-          var missing = this.missingIn_(map, langs);
+          var missing = this.missingIn_(msg.messageMap, langs);
           if ( ! missing.length ) continue;
           if ( ! this.messageMapEditable_(text, msg.name) ) continue;
           // The `name: '...'` of this entry.
