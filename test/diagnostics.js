@@ -1495,9 +1495,7 @@ module.exports.done = Promise.all([ module.exports.done, h.withServerLane(async 
       console.error = function(line) {
         if ( ! /affected reanalyze/.test(line) ) return realError.apply(console, arguments);
         ends.push(line);
-        clearTimeout(limit);
         setImmediate(function() { send({ id: 79, method: 'foam/affectedChecked', params: {} }); });
-        setTimeout(resolve, 100);
       };
       analyzer.analyzeFiles = function(batch) {
         events.push(batch.map(function(p) { return path.basename(p, '.js'); }).join('+'));
@@ -1516,6 +1514,7 @@ module.exports.done = Promise.all([ module.exports.done, h.withServerLane(async 
         [ 78, 79 ].forEach(function(id) {
           if ( ! ( id in seen ) && new RegExp('"id":' + id + '\\b').test(got) ) seen[id] = got.indexOf('"uri":"file://' + paths[5] + '"') !== -1;
         });
+        if ( 79 in seen ) { clearTimeout(limit); resolve(); }
       });
       server = require('../src/server').start({ input: input, output: output, quit: function() {} });
       send({ id: 1, method: 'initialize', params: { rootUri: 'file://' + dir, capabilities: {} } });

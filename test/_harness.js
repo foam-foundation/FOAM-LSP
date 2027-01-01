@@ -150,6 +150,15 @@ function withServerLane(fn) {
   return run;
 }
 
+// The groups that change the cache variables of this process (FOAM_LSP_CACHE_DIR), one after
+// the other: each leaves them as they were.
+var cacheQueue_ = Promise.resolve();
+function withCacheDir(fn) {
+  var run = cacheQueue_.then(fn);
+  cacheQueue_ = run.then(function() {}, function() {});
+  return run;
+}
+
 // Shared sample files used by several categories (real-file
 // coverage, workspace analyzer).
 var TEST_FILES = [
@@ -187,6 +196,7 @@ module.exports = {
   test:              test,
   section:           section,
   withServerLane:    withServerLane,
+  withCacheDir:      withCacheDir,
   path:              path,
   fs:                fs,
   Q:                 String.fromCharCode(39),

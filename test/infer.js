@@ -760,11 +760,6 @@ function is_(answer, expected, message) {
 }
 
 async function childCases() {
-  // These change the cache variables while their own cases run.
-  for ( var other of [ './cli', './textStore' ] ) {
-    var loaded = require.cache[require.resolve(other)];
-    if ( loaded && loaded.exports.done ) await loaded.exports.done;
-  }
   var before = process.env.FOAM_LSP_CACHE_DIR, noCache = process.env.FOAM_LSP_NO_CACHE;
   var foamWas = process.env.FOAM3_ROOT;
   delete process.env.FOAM_LSP_NO_CACHE;
@@ -782,6 +777,16 @@ async function childCases() {
   };
   // Node may exit while only an unref'd child is left to wait for.
   var alive = setInterval(function() {}, 1000);
+  // The wait for quiet of a client with `quietMs: QUIET` ends with quietOver(), not by the clock: a busy machine may
+  // need longer between two saves than any wait that a test can sit out.
+  var QUIET = 599999, waits = [], setTimeout_ = global.setTimeout;
+  global.setTimeout = function(fn, ms) {
+    var timer = setTimeout_.apply(this, arguments);
+    if ( ms === QUIET ) waits.push({ fn: fn, timer: timer });
+    return timer;
+  };
+  var waiting = function() { return waits.filter(function(w) { return ! w.timer._destroyed; }); };
+  var quietOver = function() { waiting().forEach(function(w) { clearTimeout(w.timer); w.fn(); }); };
 
   try {
     section('infer — a run, and what a second start does');
@@ -951,14 +956,14 @@ async function childCases() {
     };
     c = await broken('console.error("boom"); process.exit(1);');
     test(/run exited 1\nboom/.test(logs.join()) && ask(c, root) === null, 'a child that dies leaves a log line and no answer');
-    c = await broken('process.exit(1);', { quietMs: 4000 });
+    c = await broken('process.exit(1);', { quietMs: QUIET });
     var failedRuns = c.runs();
     for ( var i = 0 ; i < 3 ; i++ ) {
       write(root, 'src/more.js', '// ' + i);
       await c.changed(path.join(root, 'src/more.js'));
-      await new Promise(function(done) { setTimeout(done, 300); });
     }
-    test(c.runs() === failedRuns, 'saves after a failed run start none at once: ' + ( c.runs() - failedRuns ));
+    test(c.runs() === failedRuns && waiting().length === 1, 'saves after a failed run start none at once: ' + ( c.runs() - failedRuns ) + ', ' + waiting().length + ' waiting');
+    quietOver();
     await c.idle();
     test(c.runs() === failedRuns + 1, 'and one for all of them later');
     fs.rmSync(path.join(root, 'src/more.js'));
@@ -1229,20 +1234,21 @@ async function childCases() {
 
     section('infer — which saves ask for a run');
     root = project_();
-    c = start(root, { idleMs: 300 });
+    c = start(root);
     await c.start();
     await c.idle();
     write(root, 'src/caller.js', caller(CALL) + '\n// below');
     await c.changed(path.join(root, 'src/caller.js'));
     await c.idle();
-    test(c.runs() === 1 && c.stale.size === 0, 'none for a save that changes no class and no fact');
+    test(c.runs() === 1 && c.stale.size === 0, 'none for a save that changes no class and no fact (runs ' + c.runs() + ', stale ' + c.stale.size + ', ' + logs.join().slice(-200) + ')');
     c.stop();
-    c = start(root, { idleMs: 300, quietMs: 600000 });
+    c = start(root, { quietMs: QUIET });
     await c.start();
     await c.idle();
     var before_ = c.runs();
     write(root, 'src/n.js', "foam.CLASS({ package: 't', name: 'N', properties: [ 'nName' ] });");
     await c.changed(path.join(root, 'src/n.js'));
+    process.kill(c.helperPid(), 'SIGKILL');
     await upTo(function() { return c.helperPid() === null; });
     var uses = "foam.CLASS({ package: 't', name: 'H', requires: [ 't.N' ], methods: [ function helper() { var q = this.N.create(); q.nName; } ] });";
     write(root, 'src/helper.js', uses);
@@ -1252,17 +1258,17 @@ async function childCases() {
     c.stop();
 
     root = project_();
-    c = start(root, { quietMs: 4000 });
+    c = start(root, { quietMs: QUIET });
     await c.start();
     await c.idle();
     var at = c.runs();
     write(root, 'src/caller.js', caller(''));
     await c.changed(path.join(root, 'src/caller.js'));
-    await sleep(2500);
+    var first = waiting()[0];
     write(root, 'src/caller.js', caller('this.H.create().helper(this.B.create().next);'));
     await c.changed(path.join(root, 'src/caller.js'));
-    await sleep(2500);
-    test(c.runs() === at, 'no run while such saves go on');
+    test(c.runs() === at && !! first && first.timer._destroyed && waiting().length === 1, 'no run while such saves go on: each starts the wait again');
+    quietOver();
     await c.idle();
     test(c.runs() === at + 1, 'one after they stop');
 
@@ -1545,6 +1551,7 @@ async function childCases() {
     store.unlock();
   } finally {
     clearInterval(alive);
+    global.setTimeout = setTimeout_;
     clients.forEach(function(c) { c.stop(); });
     roots.forEach(function(r) { fs.rmSync(r, { recursive: true, force: true }); });
     if ( before === undefined ) delete process.env.FOAM_LSP_CACHE_DIR; else process.env.FOAM_LSP_CACHE_DIR = before;
@@ -1596,4 +1603,4 @@ function definitionCases() {
 
 definitionCases();
 
-module.exports = { done: childCases() };
+module.exports = { done: h.withCacheDir(childCases) };

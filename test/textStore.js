@@ -52,6 +52,16 @@ function sneak(p, text) {
 }
 // Nothing served, or exactly what the disk holds.
 function truth(store, p) { var b = store.text(p); return b === null || b.equals(fs.readFileSync(p)); }
+// What open answers, 'null' or not, in a process whose PATH is `dirs`: this process's own holds for every git that
+// another group starts. It ends when the store is written, or with `quit` as soon as open answers.
+function openWith(dirs, r, opt_ms, opt_quit) {
+  return new Promise(function(resolve) {
+    cp.execFile(process.execPath, [ '-e', 'require(process.argv[1]).open(JSON.parse(process.argv[2]), +process.argv[3] || undefined)' +
+      '.then(function(s) { require("fs").writeSync(1, String(s)); if ( process.argv[4] ) process.exit(0); });',
+      path.join(__dirname, '..', 'lib', 'textStore.js'), JSON.stringify(roots(r)), String(opt_ms || ''), opt_quit ? '1' : '' ],
+      { env: Object.assign({}, process.env, { PATH: dirs }) }, function(e, out, err) { resolve(out || String(e) + err); });
+  });
+}
 function open(r) { return settle().then(function() { return textStore.open(roots(r)); }); }
 
 function isPrivate(p) { return process.platform === 'win32' || ( fs.statSync(p).mode & 0o77 ) === 0; }
@@ -61,9 +71,6 @@ var FILES = { 'src/a.js': 'var a = 1;\n', 'src/b.js': 'var b = 1;\n', 'src/c.js'
   'src/d.js': 'var d = 1;\n', 'src/e.java': 'class E {}\n', 'src/services.jrl': 'p({"a":1})\n' };
 
 async function run() {
-  // cli.js changes the cache variables while its own cases run.
-  var cli = require.cache[require.resolve('./cli')];
-  if ( cli ) await cli.exports.done;
   process.env.FOAM_LSP_CACHE_DIR = tmp();
   delete process.env.FOAM_LSP_NO_CACHE;
 
@@ -82,7 +89,9 @@ async function run() {
   test(fs.readFileSync === read, '... and is as it was afterwards');
   await s.close();
   var file = textStore.storeFile(path.join((await manifest.owner(r)).common, ''));
-  test(fs.existsSync(file) && fs.readdirSync(path.dirname(file)).length === 1, 'one store file, no leftover');
+  // Other groups of this process may keep their own stores in this folder.
+  var kept = fs.readdirSync(path.dirname(file)).filter(function(n) { return n.indexOf(path.basename(file)) === 0; });
+  test(kept.length === 1 && kept[0] === path.basename(file), 'one store file, no leftover (got ' + kept.join() + ')');
   test(isPrivate(file), 'only its owner may read the store');
 
   s = await open(r);
@@ -264,13 +273,8 @@ async function run() {
   var slow = tmp(), real = cp.execFileSync('which', [ 'git' ]).toString().trim();
   fs.writeFileSync(path.join(slow, 'git'), '#!/bin/sh\ncase "$*" in *cat-file*) sleep 1;; esac\nexec ' + real + ' "$@"\n', { mode: 0o755 });
   fs.unlinkSync(qfile);
-  var was = process.env.PATH, got;
-  process.env.PATH = slow + path.delimiter + was;
-  try {
-    got = await textStore.open(roots(quick), 200);
-    for ( var t = 0 ; t < 300 && ! fs.existsSync(qfile) ; t++ ) await new Promise(function(r) { setTimeout(r, 100); });
-  } finally { process.env.PATH = was; }
-  test(got === null && fs.existsSync(qfile), 'texts that arrive after the limit are still written');
+  got = await openWith(slow + path.delimiter + process.env.PATH, quick, 200);
+  test(got === 'null' && fs.existsSync(qfile), 'texts that arrive after the limit are still written (got ' + got + ')');
 
   section('text store - a damaged or contested store');
   var d = makeRepo(FILES), dfile = textStore.storeFile(path.join((await manifest.owner(d)).common, ''));
@@ -311,16 +315,12 @@ async function run() {
   test(all && ! fs.existsSync(dfile), 'FOAM_LSP_NO_CACHE: nothing is written');
   delete process.env.FOAM_LSP_NO_CACHE;
 
-  var PATH = process.env.PATH;
-  process.env.PATH = '';
-  var none;
-  try { none = await textStore.open(roots(d)); } finally { process.env.PATH = PATH; }
-  test(none === null, 'no git on the machine');
+  var none = await openWith('', d);
+  test(none === 'null', 'no git on the machine (got ' + none + ')');
   var stuck = tmp(), from = Date.now();
-  fs.writeFileSync(path.join(stuck, 'git'), '#!/bin/sh\nexec sleep 8\n', { mode: 0o755 });
-  process.env.PATH = stuck + path.delimiter + PATH;
-  try { none = await textStore.open(roots(d), 200); } finally { process.env.PATH = PATH; }
-  test(none === null && Date.now() - from < 6000, 'a git that does not answer does not hold up the start');
+  fs.writeFileSync(path.join(stuck, 'git'), '#!/bin/sh\nexec sleep 60\n', { mode: 0o755 });
+  none = await openWith(stuck + path.delimiter + process.env.PATH, d, 200, true);
+  test(none === 'null' && Date.now() - from < 50000, 'a git that does not answer does not hold up the start');
   var plain = tmp(); write(plain, 'src/a.js', 'var a;\n');
   test(await textStore.open({ project: plain, foam3: plain }) === null, 'not a git checkout');
 }
@@ -430,8 +430,10 @@ function sharedModels() {
 }
 
 module.exports = {
-  done: run().then(sharedModels).finally(function() {
-    if ( cacheBefore === undefined ) delete process.env.FOAM_LSP_CACHE_DIR; else process.env.FOAM_LSP_CACHE_DIR = cacheBefore;
-    if ( noCache !== undefined ) process.env.FOAM_LSP_NO_CACHE = noCache;
+  done: h.withCacheDir(function() {
+    return run().then(sharedModels).finally(function() {
+      if ( cacheBefore === undefined ) delete process.env.FOAM_LSP_CACHE_DIR; else process.env.FOAM_LSP_CACHE_DIR = cacheBefore;
+      if ( noCache !== undefined ) process.env.FOAM_LSP_NO_CACHE = noCache;
+    });
   })
 };

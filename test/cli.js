@@ -396,7 +396,7 @@ fs.unlinkSync(path.join(repo, 'src/a/Iface.js'));
 write(repo, 'src/a/Child.js', BASE[1] + '// staged\n');
 git(repo, [ 'add', 'src/a/Child.js' ]);
 var cacheWas = process.env.FOAM_LSP_CACHE_DIR;
-var done = manifestLib.manifest(roots).then(function(files) {
+var done = h.withCacheDir(function() { return manifestLib.manifest(roots).then(function(files) {
   var by = {}; files.forEach(function(f) { by[f.path] = f; });
   test(by['src/foam.js'] && ! by['src/foam.js'].dirty, 'a clean file takes git\'s blob sha');
   test(by['src/foam.js'].sha === git(repo, [ 'hash-object', 'src/foam.js' ]).trim(), '... which is the file\'s blob hash');
@@ -963,7 +963,7 @@ var done = manifestLib.manifest(roots).then(function(files) {
   test(false, 'cli tests threw - ' + ( e && e.stack ? e.stack : e ));
 }).then(function() {
   if ( cacheWas === undefined ) delete process.env.FOAM_LSP_CACHE_DIR; else process.env.FOAM_LSP_CACHE_DIR = cacheWas;
-});
+}); });
 
 // The install check's advice for a clone that is not auto-updated, run on a copy of it.
 (function() {
