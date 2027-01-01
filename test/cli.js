@@ -396,7 +396,7 @@ fs.unlinkSync(path.join(repo, 'src/a/Iface.js'));
 write(repo, 'src/a/Child.js', BASE[1] + '// staged\n');
 git(repo, [ 'add', 'src/a/Child.js' ]);
 var cacheWas = process.env.FOAM_LSP_CACHE_DIR;
-var done = h.withCacheDir(function() { return manifestLib.manifest(roots).then(function(files) {
+var done = h.withCacheDir(function() { delete process.env.FOAM3_ROOT; return manifestLib.manifest(roots).then(function(files) {
   var by = {}; files.forEach(function(f) { by[f.path] = f; });
   test(by['src/foam.js'] && ! by['src/foam.js'].dirty, 'a clean file takes git\'s blob sha');
   test(by['src/foam.js'].sha === git(repo, [ 'hash-object', 'src/foam.js' ]).trim(), '... which is the file\'s blob hash');
@@ -1274,6 +1274,9 @@ section('CLI - context names, the limit of refs, a folder with no git');
   test(r.out.references.length === 200 && r.out.more.references.all === all.out.references.length && all.out.references.length > 205 && ! all.out.more,
     'refs stops at 200 by itself, and --limit 0 gives all: ' + r.out.references.length + ' of ' + all.out.references.length);
 })();
+
+// For the groups that load next; `done` takes it out again while it runs.
+if ( foamWas !== undefined ) process.env.FOAM3_ROOT = foamWas;
 
 // In the queue right after `done`, so that the next group finds FOAM3_ROOT as it was.
 module.exports = { done: h.withCacheDir(function() {
