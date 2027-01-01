@@ -1077,6 +1077,9 @@ async function callTool(lsp, projectRoot, name, args) {
       const uri = normalizeUri(args.file, projectRoot);
       await lsp.ensureOpen(uri);
       const status = await lsp.request('foam/i18nStatus', {});
+      const asked  = ( args.languages && args.languages.length ) ? args.languages :
+        ( status && status.targetLanguages ) || [];
+      if ( ! asked.length ) return 'Nothing was checked: the project configures no languages. Pass languages, e.g. ["fr"].';
       if ( ! status || ! status.available ) {
         // No local model reachable — hand the agent the source strings and
         // let IT translate (any coding agent already speaks translation),
@@ -1115,7 +1118,6 @@ async function callTool(lsp, projectRoot, name, args) {
       // foam_i18n_apply below — instead of rewriting identical bytes and
       // bumping the file's mtime.
       const edits = ( res && res.edit && res.edit.changes && res.edit.changes[uri] ) || [];
-      const langs = ( args.languages && args.languages.length ) ? args.languages : ( status.targetLanguages || [] );
       const warn  = ( res.warnings && res.warnings.length ) ? res.warnings.join('; ') : 'none';
       if ( edits.length === 0 ) {
         return relPath(uri, projectRoot) + ': nothing to write — requested languages already ' +
@@ -1123,7 +1125,7 @@ async function callTool(lsp, projectRoot, name, args) {
       }
       applyWorkspaceEdit(res.edit);
       return relPath(uri, projectRoot) + ': ' + edits.length + ' messages translated to ' +
-        langs.join(', ') + ' via ' + status.model + '. Warnings: ' + warn;
+        asked.join(', ') + ' via ' + status.model + '. Warnings: ' + warn;
     }
     case 'foam_i18n_apply': {
       const uri = normalizeUri(args.file, projectRoot);

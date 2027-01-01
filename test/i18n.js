@@ -1023,6 +1023,16 @@ var srvDone = (async function() {
     test(dry.targetLanguages.length === 1 && dry.targetLanguages[0] === 'fr',
       'dryRunTranslateStrings: falls back to targetLanguages when languages arg is omitted');
 
+    // SAVED has fr, the configured language, and no de.
+    var dryDe = await i18nSrv.dryRunTranslateStrings('file:///t/HasMsgs.js', MSGS, undefined, ['de']);
+    test(Object.keys(dryDe.strings).sort().join() === 'DONE,PART,SAVED',
+      'dryRunTranslateStrings: without messageName it looks for the languages asked, not the configured ones (got ' + Object.keys(dryDe.strings) + ')');
+    var i18nNone = foam.parse.lsp.handlers.I18nHandler.create({ index: index, cache: cache, translationReady: true, activeModel: 'stub' });
+    i18nNone.provider = stubProvider2;
+    var allDe = await i18nNone.translateMessages('file:///t/HasMsgs.js', MSGS, undefined, ['de']);
+    test(Object.keys(allDe.translated).sort().join() === 'DONE,PART,SAVED',
+      'translateMessages: the languages asked are enough, with none configured (got ' + Object.keys(allDe.translated) + ')');
+
     var dryOne = await i18nSrv.dryRunTranslateStrings('file:///t/HasMsgs.js', MSGS, 'DONE', ['de']);
     test(Object.keys(dryOne.strings).length === 1 && dryOne.strings.DONE === 'Done' &&
       dryOne.targetLanguages[0] === 'de',
@@ -1144,6 +1154,21 @@ var mcpDone = (async function() {
         'provider down + nothing to translate → nothing-to-translate status, not an empty needs-translations payload');
       test(Object.keys(payloadEmpty).length === 1,
         'nothing-to-translate payload carries no leftover empty strings/instructions fields');
+
+      for ( var upDown of [ true, false ] ) {
+        var askedFor = [];
+        var lspNone = { ensureOpen: async function() {},
+          request: async function(method, params) {
+            if ( method === 'foam/i18nStatus' ) return { available: upDown, model: 'stub', targetLanguages: [] };
+            askedFor.push(params.languages);
+            return { strings: {}, edit: { changes: {} }, warnings: [] };
+          } };
+        var outNone = await mcp.callTool(lspNone, os2.tmpdir(), 'foam_i18n_translate', { file: tmpFile });
+        test(/configures no languages/.test(outNone) && askedFor.length === 0,
+          'no languages configured or asked: the answer says so, provider ' + ( upDown ? 'up' : 'down' ) + ' (got ' + outNone + ')');
+        await mcp.callTool(lspNone, os2.tmpdir(), 'foam_i18n_translate', { file: tmpFile, languages: [ 'de' ] });
+        test(askedFor.length === 1 && askedFor[0][0] === 'de', 'no languages configured, de asked: the server is asked for de, provider ' + ( upDown ? 'up' : 'down' ));
+      }
 
       // Phase 2: apply writes disk via the returned edit. The insertion
       // position is computed programmatically (right after `message: 'Done'`

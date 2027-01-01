@@ -228,7 +228,7 @@ foam.CLASS({
       /** Message names foam/i18nTranslate should act on: the one named
        *  message when given AND still missing at least one of the requested
        *  languages, else every messages: entry in the file currently missing
-       *  a targetLanguages translation. Goes through the
+       *  one of them. Goes through the
        *  UNGATED scanMissingLanguages_, not the translationReady-gated
        *  scanMissingLanguages — an explicit foam/i18nTranslate call
        *  (dry-run or real) is not the unsolicited diagnostic/code-action
@@ -248,7 +248,7 @@ foam.CLASS({
         return this.missingLanguagesFor_(uri, text, opt_messageName, opt_languages).length ?
           [ opt_messageName ] : [];
       }
-      return this.scanMissingLanguages_(uri, text).map(function(s) { return s.name; });
+      return this.scanMissingLanguages_(uri, text, opt_languages).map(function(s) { return s.name; });
     },
 
     async function dryRunTranslateStrings(uri, text, opt_messageName, opt_languages) {
@@ -576,17 +576,17 @@ foam.CLASS({
       return this.scanMissingLanguages_(uri, text);
     },
 
-    function scanMissingLanguages_(uri, text) {
+    function scanMissingLanguages_(uri, text, opt_languages) {
       /**
        * Find every `messages:` entry in `text` missing a translation for one
-       * of `targetLanguages`. Reads the model objects (not regex) for the
+       * of `opt_languages`, or of `targetLanguages` when none are given.
+       * Reads the model objects (not regex) for the
        * truth about what's already in messageMap — text is only used to
        * locate the `name:` literal's position for the diagnostic range.
        * UNGATED on translationReady (see scanMissingLanguages above for the
        * gated entry point diagnostics/code actions use) — still gated on a
-       * non-empty targetLanguages, which has nothing to do with provider
-       * availability: no target languages configured means there is
-       * nothing to scan for, regardless of caller. Returns
+       * non-empty list of languages, which has nothing to do with provider
+       * availability: with none there is nothing to scan for. Returns
        * [{ name, missing: [lang, ...], range }] — never null.
        *
        * Whole-file guard (isMultiModelFile_): a multi-model file offers no
@@ -597,7 +597,7 @@ foam.CLASS({
        * then refused, a dead end either way (foam3#5283 review finding B).
        */
       if ( this.isMultiModelFile_(text) ) return [];
-      var langs = this.targetLanguages || [];
+      var langs = opt_languages || this.targetLanguages || [];
       if ( ! langs.length ) return [];
       var out = [];
       var models = require('../../lib/read/models').read(text).models;
