@@ -3424,9 +3424,22 @@ foam.CLASS({
     },
 
     function refineAgain_(m) {
-      /** registerAgain_ that keeps the place of m among all refinements: a later save can point one of another class here. */
-      var order = m.order;
-      this.registerAgain_(m);
+      /**
+       * registerAgain_ that keeps the place of m among all refinements: a later save can point one of another class here.
+       * FOAM fixes a constant on a built class, and some versions a message. Put there again it throws, and the rest of
+       * the refinement is lost, so the class keeps that one's old value until a restart.
+       */
+      var order = m.order, define = Object.defineProperty;
+      Object.defineProperty = function(o, name, desc) {
+        try { return define(o, name, desc); }
+        catch ( e ) {
+          var was = Object.getOwnPropertyDescriptor(o, name);
+          if ( ! was || was.configurable ) throw e;
+          return o;
+        }
+      };
+      try { this.registerAgain_(m); }
+      finally { Object.defineProperty = define; }
       if ( order !== Infinity ) m.order = order;
     },
 
