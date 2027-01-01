@@ -610,6 +610,28 @@ var done = h.withCacheDir(function() { delete process.env.FOAM3_ROOT; return man
     test(at('k.Lim.dao') === '', 'member refs: DAO is the class, not the constant of a property dao: ' + at('k.Lim.dao'));
   });
 }).then(function() {
+  section('CLI - constants through data, and names that Java keeps apart');
+  var r = makeRepo();
+  write(r, 'src/k/Lim.js', "foam.CLASS({\n  package: 'k',\n  name: 'Lim',\n  properties: [ 'count', 'open' ],\n  constants: [ { name: 'MAX_ROWS', type: 'Integer', value: 3 } ]\n});\n");
+  write(r, 'src/k/Mode.js', "foam.ENUM({ package: 'k', name: 'Mode', values: [ 'ON', 'OFF' ] });\n");
+  write(r, 'src/k/Under.java', "package k;\nclass Under extends Lim {\n  Object a = COUNT;\n  Object b = COUNT();\n  int c(Object m) { switch ( m ) {\n    case OPEN: return 1;\n    case SHUT, OPEN: return 2;\n  } }\n  Object d = OPEN;\n}\n");
+  write(r, 'src/k/Inner.java', "package k;\nclass Inner extends Lim {\n  int f() { return MAX_ROWS; }\n  int MAX_ROWS() { return MAX_ROWS; }\n  static class In {\n    int MAX_ROWS = 1;\n    int g() { return MAX_ROWS; }\n  }\n  int h() { return MAX_ROWS; }\n}\n");
+  write(r, 'src/k/Holds.java', "package k;\nclass Holds extends Lim {\n  int MAX_ROWS = 1;\n  int f() { return MAX_ROWS; }\n}\n");
+  write(r, 'src/m/Whole.java', "package m;\nimport k.*;\nclass Whole { int n = Lim.MAX_ROWS; Object o = Mode.ON; }\n");
+  write(r, 'src/m/WholeJs.js', "foam.CLASS({ package: 'm', name: 'WholeJs', javaImports: [ 'k.*' ],\n  javaCode: 'int n = Lim.MAX_ROWS;' });\n");
+  write(r, 'src/m/Lim.js', "foam.CLASS({ package: 'm', name: 'Lim' });\n");
+  write(r, 'src/n/Whole.java', "package n;\nimport k.*;\nclass Whole { int n = Lim.MAX_ROWS; }\n");
+  write(r, 'src/d/View.js', "foam.CLASS({ package: 'd', name: 'View', requires: [ 'k.Mode', 'k.Lim as Most', 'z.data.Mode' ],\n  properties: [ { name: 'p', view: function(_, X) { return [\n    X.data.Mode.ON,\n    X.data.Most.MAX_ROWS,\n    this.data.Mode.ON,\n    X.data.Nope.ON,\n    X.info.Mode.ON,\n    z.data.Mode.ON,\n    X.data.Most.COUNT,\n    X.a.data.Mode.ON\n  ]; } } ] });\n");
+  write(r, 'src/z/Mode.js', "foam.ENUM({ package: 'z.data', name: 'Mode', values: [ 'ON' ] });\n");
+  return WorktreeIndex.open(r).then(function(idx) {
+    var at = function(s) { return idx.memberReferences(s).references.map(function(x) { return x.path.slice(4) + ':' + x.line; }).join(); };
+    test(at('k.Mode.ON') === 'd/View.js:3,d/View.js:5,m/Whole.java:3', 'member refs: X.data.Mode.ON is a use of a required enum; behind another name, or as the full id of another class, it is not: ' + at('k.Mode.ON'));
+    test(at('k.Lim.MAX_ROWS') === 'd/View.js:4,k/Inner.java:3,k/Inner.java:4,k/Inner.java:9,n/Whole.java:3',
+      'member refs: an alias through data; a field hides the constant in its own class only, a method of its name does not; a class of the own package comes before one imported whole: ' + at('k.Lim.MAX_ROWS'));
+    test(at('k.Lim.count') === 'd/View.js:9,k/Under.java:3', 'member refs: COUNT() is a method, not the constant of a property count: ' + at('k.Lim.count'));
+    test(at('k.Lim.open') === 'k/Under.java:9', 'member refs: case OPEN is not the constant of a property open: ' + at('k.Lim.open'));
+  });
+}).then(function() {
   section('CLI - constants that a static import brings in');
   var r = makeRepo();
   write(r, 'src/k/Lim.js', "foam.CLASS({\n  package: 'k',\n  name: 'Lim',\n  properties: [ 'size' ],\n  constants: [ { name: 'MAX_ROWS', type: 'Integer', value: 3 }, { name: 'MIN', type: 'Integer', value: 1 } ]\n});\n");
