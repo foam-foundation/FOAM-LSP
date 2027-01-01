@@ -2344,7 +2344,7 @@ foam.CLASS({
       var targets = this.refinedBy_ && this.refinedBy_[filePath];
       if ( ! targets ) return;
       delete this.refinedBy_[filePath];
-      var idx = this.refinementIndex_ || {};
+      var idx = this.refinementIndex_ || Object.create(null);
       for ( var i = 0 ; i < targets.length ; i++ ) {
         var rows = idx[targets[i]];
         if ( ! rows ) continue;
@@ -3042,7 +3042,7 @@ foam.CLASS({
        * is tried alone, so one bad block does not skip the rest. Returns the ids
        * whose answer changed in these files: the ones registered and the ones dropped.
        */
-      var asked = this.registeredModels_, keeps = this.lspRuns_(), files = this.fileIndex_ || {}, self = this;
+      var asked = this.registeredModels_, keeps = this.lspRuns_(), files = this.fileIndex_ || Object.create(null), self = this;
       var touched = Object.create(null), gone = Object.create(null), ids = [], refined = [];
       var idOf = function(m) { return ( m.package ? m.package + '.' : '' ) + m.name; };
       this.noteUnbuilt_();
@@ -3096,7 +3096,7 @@ foam.CLASS({
           var old = before[id], now = own[id];
           if ( ! old || old.source !== filePath || ( ! now && models.partial ) ) return;
           // The index keeps one path of an id that two files declare: declaredIn_ has both.
-          var declares = ( files[id] && files[id].path === filePath ) || ( ( self.declaredIn_ || {} )[id] || {} )[filePath];
+          var declares = ( files[id] && files[id].path === filePath ) || ( ( self.declaredIn_ || Object.create(null) )[id] || {} )[filePath];
           if ( ! now && ! old.type_ && ! declares ) return;
           // The junction of a relationship in this file: its row is that of the block refining it.
           if ( ! now && ! old.type_ && saved.some(function(m) { return m.refines === id; }) ) return;
@@ -3169,8 +3169,8 @@ foam.CLASS({
        * The class as another file declares it: one saved in this session (shadows_),
        * or one the index read with flags the boot loads.
        */
-      var shadow = ( this.shadows_ || {} )[id], self = this;
-      var paths = Object.keys(( this.declaredIn_ || {} )[id] || {}).filter(function(p) {
+      var shadow = ( this.shadows_ || Object.create(null) )[id], self = this;
+      var paths = Object.keys(( this.declaredIn_ || Object.create(null) )[id] || {}).filter(function(p) {
         var row = self.pathIndex_ && self.pathIndex_[p];
         return row && foam.checkFlags(foam.adaptFlags(row.flags.join('|')));
       });
@@ -3198,7 +3198,7 @@ foam.CLASS({
     function forgetModel_(id, filePath) {
       /** Drops the model of a class or refinement its file no longer has. */
       [ foam.USED, foam.UNUSED, this.registeredModels_ ].forEach(function(table) { delete table[id]; });
-      var row = ( this.fileIndex_ || {} )[id];
+      var row = ( this.fileIndex_ || Object.create(null) )[id];
       if ( row && row.path === filePath ) delete this.fileIndex_[id];
     },
 
@@ -3540,7 +3540,7 @@ foam.CLASS({
         filter(function(m) { return m.refines && set[m.refines] && ! m.removed_; });
       var fs_ = require('fs'), unread = {};
       for ( var target in set ) {
-        ( ( this.refinementIndex_ || {} )[target] || [] ).forEach(function(r) {
+        ( ( this.refinementIndex_ || Object.create(null) )[target] || [] ).forEach(function(r) {
           if ( ! found.some(function(m) { return m.refines === target && m.source === r.path; }) ) {
             ( unread[r.path] || ( unread[r.path] = Object.create(null) ) )[target] = true;
           }
@@ -3609,7 +3609,7 @@ foam.CLASS({
         var s = stamp(p);
         if ( s ) { snap[p] = s; ids[p] = []; }
       }
-      for ( var id in this.fileIndex_ || {} ) {
+      for ( var id in this.fileIndex_ || Object.create(null) ) {
         if ( ids[this.fileIndex_[id].path] ) ids[this.fileIndex_[id].path].push(id);
       }
       var poms = this.registeredPoms_ = {};
@@ -3880,7 +3880,7 @@ foam.CLASS({
 
     function hasClassesFrom(filePath) {
       /** Whether the index holds a class or refinement of this file. */
-      var files = this.fileIndex_ || {};
+      var files = this.fileIndex_ || Object.create(null);
       return Object.keys(files).some(function(id) { return files[id].path === filePath; });
     },
 
@@ -4329,7 +4329,7 @@ foam.CLASS({
        * JournalEntryIndex.findJournalFiles_ reads.
        */
       var path_ = require('path');
-      var fileIndex = this.fileIndex_ || {};
+      var fileIndex = this.fileIndex_ || Object.create(null);
       var seen = {};
       var dirs = [];
       for ( var id in fileIndex ) {

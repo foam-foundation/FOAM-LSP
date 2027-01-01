@@ -268,6 +268,8 @@ module.exports.done = (async function() {
       var sub = pathR.join(outer, 'sub');
       fsR.mkdirSync(sub);
       gitIn(outer, [ 'init', '-q' ]);
+      // A developer's own git may ignore build/.
+      gitIn(outer, [ 'config', 'core.excludesFile', '/dev/null' ]);
       gitIn(sub, [ 'init', '-q' ]);
       fsR.writeFileSync(pathR.join(sub, 'inside.js'), 'a.walrus();\n');
       fsR.writeFileSync(pathR.join(sub, '.gitignore'), 'hidden.js\n');
@@ -306,8 +308,7 @@ module.exports.done = (async function() {
 
       fsR.mkdirSync(pathR.join(outer, 'build'));
       fsR.writeFileSync(pathR.join(outer, 'build/made.js'), 'a.walrus();\n');
-      // A developer's own git may ignore build/.
-      gitIn(outer, [ 'add', '-f', 'build' ]);
+      gitIn(outer, [ 'add', 'build' ]);
       // Where git may not be read the folder is walked. A new time of the index has its submodules listed again.
       var loops = pathR.join(outer, 'loops');
       fsR.mkdirSync(loops);
