@@ -7,7 +7,8 @@
 // Names that every plain object answers for, as `constructor`. A map keyed by a name from
 // source must not take Object's own member for an entry, so each handler is asked about a
 // file with such a name and about the same file with a made-up name: the answers must match.
-// A new map made with `{}` fails here; Object.create(null) or a Map does not.
+// A file that extends such a name is saved too. A map made with `{}` on the way to one of
+// these answers fails here; Object.create(null) or a Map does not.
 
 var h = require('./_harness');
 var test = h.test, section = h.section, index = h.index, cache = h.cache;
@@ -84,6 +85,30 @@ async function answer(f) {
 }
 
 section('Names that Object answers for');
+
+// Saved as it is typed: the class extends the name, then a real class, then is gone.
+NAMES.forEach(function([ odd ]) {
+  var index = foam.parse.lsp.FoamIndex.create(), file = '/odd/Saved.js', keys = function() { var all = []; for ( var k in {} ) all.push(k); return all.join(); };
+  var save = function(text) { index.reregisterModels(cache.parseFileModels(text), file); };
+  var write = function(parent) { return `foam.CLASS({ package: 'odd.t', name: 'Saved', extends: '${parent}', properties: [ { class: 'odd.${odd}', name: 'a' }, { class: 'Int', name: 'b' } ] });`; };
+  var logged = [], error = console.error, after, fixed;
+  console.error = function(text) { if ( /odd\b|refinements from/.test(text) ) logged.push(String(text).split('\n')[0]); else error.apply(console, arguments); };
+  try {
+    save(write(odd));
+    after = keys();
+    save(write('foam.lang.FObject').replace(/\{ class: 'odd[^}]*\}, /, ''));
+    var cls = index.getClass('odd.t.Saved');
+    fixed = !! ( cls && cls.getAxiomByName('b') );
+    save('');
+  } catch ( e ) { logged.push('threw ' + e.message); }
+  finally {
+    console.error = error;
+    for ( var k in {} ) delete Object.prototype[k];
+  }
+  test(after === '' && fixed && ! index.latestModel_('odd.t.Saved') && ! logged.length,
+    'a saved class that extends ' + odd + ' is registered once it extends a real class (got ' + [ after, fixed, logged.join(' | ') ].join(' / ') + ')');
+});
+
 module.exports = { done: (async function() {
   for ( var [ odd, plain ] of NAMES ) {
     var differ = [], asked = 0;

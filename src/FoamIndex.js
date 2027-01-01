@@ -3043,7 +3043,7 @@ foam.CLASS({
        * whose answer changed in these files: the ones registered and the ones dropped.
        */
       var asked = this.registeredModels_, keeps = this.lspRuns_(), files = this.fileIndex_ || {}, self = this;
-      var touched = {}, gone = {}, ids = [], refined = [];
+      var touched = Object.create(null), gone = Object.create(null), ids = [], refined = [];
       var idOf = function(m) { return ( m.package ? m.package + '.' : '' ) + m.name; };
       this.noteUnbuilt_();
       // What the files declared before, kept current from one file to the next.
@@ -3060,11 +3060,11 @@ foam.CLASS({
       var shadows = this.shadows_ || ( this.shadows_ = Object.create(null) );
       var booted = this.bootSources_;
       if ( ! booted ) {
-        booted = this.bootSources_ = {};
+        booted = this.bootSources_ = Object.create(null);
         for ( var b in before ) booted[b] = before[b].source;
       }
       var note = function(save) {
-        var models = save.models, filePath = save.filePath, own = {};
+        var models = save.models, filePath = save.filePath, own = Object.create(null);
         var saved = models.filter(function(m) {
           if ( ! m.name || /^(LIB|RELATIONSHIP)$/.test(m.type_) ) return false;
           if ( m.refines || ! self.isBootClass_(idOf(m)) ) return true;
@@ -3142,7 +3142,7 @@ foam.CLASS({
           ids.push(idOf(m));
           self.invalidate(idOf(m));
         });
-        var whole = {};
+        var whole = Object.create(null);
         saved.forEach(function(m) {
           if ( m.refines ) refined.push(m.refines);
           // A class replaced above has all its refinements, one of this file too.
@@ -3192,7 +3192,7 @@ foam.CLASS({
 
     function latestModels_() {
       /** Id → latestModel_, for every id. */
-      return Object.assign({}, foam.USED, foam.UNUSED, this.registeredModels_);
+      return Object.assign(Object.create(null), foam.USED, foam.UNUSED, this.registeredModels_);
     },
 
     function forgetModel_(id, filePath) {
@@ -3289,8 +3289,8 @@ foam.CLASS({
        * the class it replaced. Models it has not built hold such values, and so do the axioms of
        * built classes, which a subclass clones.
        */
-      var cache = foam.__context__.__cache__, latest = this.latestModels_(), now = {}, self = this;
-      var replaced = {};
+      var cache = foam.__context__.__cache__, latest = this.latestModels_(), now = Object.create(null), self = this;
+      var replaced = Object.create(null);
       ids.forEach(function(id) { replaced[id] = true; });
       // An enum's own values may hold values of another, so its model is walked before it is built.
       var current = function(id) {
@@ -3412,9 +3412,10 @@ foam.CLASS({
        * subclasses in a new process.
        */
       var keeps = this.lspRuns_(), self = this;
-      var set = {}, queue = Object.keys(touched).filter(function(id) { return ! keeps(id); });
-      var children = {};
-      var add = function(parent, child) { if ( parent ) ( children[parent] || ( children[parent] = {} ) )[child] = true; };
+      var set = Object.create(null), queue = Object.keys(touched).filter(function(id) { return ! keeps(id); });
+      var children = Object.create(null);
+      // With a plain object, a parent named __proto__ would be Object.prototype, and written to.
+      var add = function(parent, child) { if ( parent ) ( children[parent] || ( children[parent] = Object.create(null) ) )[child] = true; };
       var addUses = function(m, child, outer) {
         add(m.extends, child);
         ( m.implements || [] ).forEach(function(i) { add(i.path || i, child); });
@@ -3541,7 +3542,7 @@ foam.CLASS({
       for ( var target in set ) {
         ( ( this.refinementIndex_ || {} )[target] || [] ).forEach(function(r) {
           if ( ! found.some(function(m) { return m.refines === target && m.source === r.path; }) ) {
-            ( unread[r.path] || ( unread[r.path] = {} ) )[target] = true;
+            ( unread[r.path] || ( unread[r.path] = Object.create(null) ) )[target] = true;
           }
         });
       }
