@@ -306,8 +306,19 @@ module.exports.done = (async function() {
 
       fsR.mkdirSync(pathR.join(outer, 'build'));
       fsR.writeFileSync(pathR.join(outer, 'build/made.js'), 'a.walrus();\n');
-      gitIn(outer, [ 'add', 'build' ]);
+      // A developer's own git may ignore build/.
+      gitIn(outer, [ 'add', '-f', 'build' ]);
       // Where git may not be read the folder is walked. A new time of the index has its submodules listed again.
+      var loops = pathR.join(outer, 'loops');
+      fsR.mkdirSync(loops);
+      fsR.symlinkSync('.git', pathR.join(loops, '.git'));
+      fsR.writeFileSync(pathR.join(loops, 'looped.js'), 'a.walrus();\n');
+      console.error = function(text) { if ( String(text).indexOf(loops) === -1 ) loggedS.apply(console, arguments); };
+      var looped;
+      try { looped = ( await words.find([ loops ], [ 'walrus' ]) ).map(function(f) { return pathR.basename(f); }).join(); }
+      catch ( e ) { looped = 'threw ' + e.code; }
+      finally { console.error = loggedS; }
+      test(looped === 'looped.js', 'candidates: a folder whose .git links to itself is searched (got ' + looped + ')');
       for ( var shutGit of [ '.git', '.git/index', 'sub/.git', 'sub/.git/index' ] ) {
         var shutPath = pathR.join(outer, shutGit), modeG = fsR.statSync(shutPath).mode, logged = [], answers = [];
         if ( /index$/.test(shutGit) ) fsR.utimesSync(shutPath, new Date(), new Date());

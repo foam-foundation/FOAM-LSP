@@ -7,8 +7,8 @@
 // Names that every plain object answers for, as `constructor`. A map keyed by a name from
 // source must not take Object's own member for an entry, so each handler is asked about a
 // file with such a name and about the same file with a made-up name: the answers must match.
-// A file that extends such a name is saved too. A map made with `{}` on the way to one of
-// these answers fails here; Object.create(null) or a Map does not.
+// A file that extends such a name is saved too. Make such a map with Object.create(null),
+// or use a Map.
 
 var h = require('./_harness');
 var test = h.test, section = h.section, index = h.index, cache = h.cache;
@@ -88,25 +88,31 @@ section('Names that Object answers for');
 
 // Saved as it is typed: the class extends the name, then a real class, then is gone.
 NAMES.forEach(function([ odd ]) {
-  var index = foam.parse.lsp.FoamIndex.create(), file = '/odd/Saved.js', keys = function() { var all = []; for ( var k in {} ) all.push(k); return all.join(); };
+  var index = foam.parse.lsp.FoamIndex.create(), file = '/odd/Saved.js', shared = [ Object.prototype, Object, Object.prototype.valueOf ];
+  var had  = shared.map(function(o) { return Object.keys(o); });
+  var keys = function() { return shared.map(function(o, i) { return Object.keys(o).filter(function(k) { return had[i].indexOf(k) === -1; }); }); };
   var save = function(text) { index.reregisterModels(cache.parseFileModels(text), file); };
   var write = function(parent) { return `foam.CLASS({ package: 'odd.t', name: 'Saved', extends: '${parent}', properties: [ { class: 'odd.${odd}', name: 'a' }, { class: 'Int', name: 'b' } ] });`; };
   var logged = [], error = console.error, after, fixed;
   console.error = function(text) { if ( /odd\b|refinements from/.test(text) ) logged.push(String(text).split('\n')[0]); else error.apply(console, arguments); };
   try {
     save(write(odd));
-    after = keys();
+    after = keys().flat().join();
     save(write('foam.lang.FObject').replace(/\{ class: 'odd[^}]*\}, /, ''));
     var cls = index.getClass('odd.t.Saved');
     fixed = !! ( cls && cls.getAxiomByName('b') );
     save('');
+    save(`foam.CLASS({ package: 'odd.t', name: 'Refines', refines: '${odd}', properties: [ { class: 'Int', name: 'c' } ] });`);
+    save('');
   } catch ( e ) { logged.push('threw ' + e.message); }
   finally {
     console.error = error;
-    for ( var k in {} ) delete Object.prototype[k];
+    keys().forEach(function(added, i) { added.forEach(function(k) { delete shared[i][k]; }); });
   }
-  test(after === '' && fixed && ! index.latestModel_('odd.t.Saved') && ! logged.length,
-    'a saved class that extends ' + odd + ' is registered once it extends a real class (got ' + [ after, fixed, logged.join(' | ') ].join(' / ') + ')');
+  test(after === '' && fixed && ! index.latestModel_('odd.t.Saved') && ! index.latestModel_('odd.t.Refines') &&
+    // FOAM itself finds something under __proto__ and cannot refine it.
+    ! logged.filter(function(l) { return l.indexOf('re-register failed for odd.t.Refines: ') === -1; }).length,
+    'a class that extends ' + odd + ' is saved, corrected and removed, and a refinement of it removed (got ' + [ after, fixed, logged.join(' | ') ].join(' / ') + ')');
 });
 
 module.exports = { done: (async function() {

@@ -3211,7 +3211,7 @@ foam.CLASS({
     function ownAxioms_(id) {
       /** The axioms that a built class adds to its parent's. */
       var cls = foam.__context__.__cache__[id];
-      if ( ! cls || foam.Function.isInstance(cls) ) return [];   // not built: nothing installed yet
+      if ( ! cls || ! cls.axiomMap_ ) return [];   // not built (a function), or no class: nothing installed yet
       // Not getOwnAxioms, which lists the inherited ones too: 0.1 ms a class, on 1,300 of them.
       return Object.keys(cls.axiomMap_).map(function(name) { return cls.axiomMap_[name]; });
     },
@@ -3324,7 +3324,7 @@ foam.CLASS({
        * itself runs on this registry: foam.lang, the LSP's own classes and every
        * class they extend or implement.
        */
-      var kept = {}, self = this;
+      var kept = Object.create(null), self = this;
       var keep = function(id) {
         if ( ! id || kept[id] ) return;
         kept[id] = true;
@@ -3362,7 +3362,7 @@ foam.CLASS({
       this.registerAgain_(m, true);
       if ( this.build_(m.id) ) {
         this.unrelay_(old);
-        var only = {};
+        var only = Object.create(null);
         only[m.id] = true;
         var others = this.refinementsOf_(only, this.latestModels_()).filter(function(r) { return r.id !== m.id || r.source !== m.source; });
         named.concat(others).forEach(this.refineAgain_.bind(this));
