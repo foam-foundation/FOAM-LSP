@@ -119,11 +119,21 @@ var test = function(ok, message) { fs.writeSync(3, JSON.stringify([ !! ok, messa
   console.error = function(t) { said.push(String(t)); };
   save('Fixed', fixed("'lspOne', 'lspTwo'", 3));
   var edits = said.join('\n');
-  save('Clash', "foam.CLASS({ package: 'lsp.rebuild', name: 'Clash', refines: 'foam.lang.Currency', constants: { LSP_FIXED: 9 }, methods: [ function lspClash() {} ] });\n");
+  var clash = "foam.CLASS({ package: 'lsp.rebuild', name: 'Clash', refines: 'foam.lang.Currency', constants: { LSP_FIXED: 9 }, methods: [ function lspClash() {} ] });\n";
+  save('Clash', clash);
+  said.length = 0;
+  save('Clash', clash);
+  var held = index.holdsFile(path.join(tmpDir, 'Clash.js'));
+  save('Clash', '');
+  said.push('|');
+  save('Fixed', '');
+  save('Moved', fixed("'lspOne', 'lspTwo', 'lspThree'", 4));
+  saveLang('Validation');
   console.error = logged;
   test(/Fixed: .*LSP_FIXED.* after a restart/.test(edits), 'an edit of its constant says that it needs a restart (got ' + edits + ')');
-  test(/Clash: Cannot redefine property: LSP_FIXED/.test(said.join('\n')) && ! index.holdsFile(path.join(tmpDir, 'Clash.js')), 'a constant that another refinement gave the class is still refused');
-  save('Clash', '');
+  test(/Clash: Cannot redefine property: LSP_FIXED/.test(said.join('\n')) && ! held, 'a constant that another refinement gave the class is refused, at a second save too');
+  test(!! foam.lang.Currency.getAxiomByName('lspThree') && ! /redefine/.test(said.join('\n').split('|')[1]), 'a refinement that moved to another file, and one with a constant from a mixin, are not (got ' + said.join(' ').split('|')[1] + ')');
+  save('Moved', '');
   save('Fixed', '');
 
   var langClass = function(name, extra) { return "foam.CLASS({ package: 'foam.lang', name: '" + name + "', " + extra + " });\n"; };
