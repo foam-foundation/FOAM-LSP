@@ -10,7 +10,7 @@ node <FOAM-LSP>/test/run.js foamTests  # the FOAM JSTests in src/test/, opt-in, 
 node <FOAM-LSP>/test/run.js --jobs=4
 ```
 
-The groups, in run order: `config`, `roots`, `foamIndex`, `utilities`, `completion`, `hover`, `diagnostics`, `i18n`, `codelens`, `scaffold`, `pom`, `navigation`, `java`, `jrl`, `lint`, `lintCli`, `vscodeLint`, `bareCatch`, `editorFeatures`, `typeHierarchy`, `usageIndex`, `callHierarchy`, `pomValidation`, `pomNavigation`, `mcp`, `dispatch`, `startEdits`, `classify`, `typing`, `ftypechecks`, `cli`, `textStore`, `infer`, `inferServer`, `guides`, `runner`, `record`. The list is `CATEGORIES` in `test/run.js`.
+The groups, in run order: `config`, `roots`, `foamIndex`, `utilities`, `completion`, `hover`, `diagnostics`, `i18n`, `codelens`, `scaffold`, `pom`, `navigation`, `java`, `jrl`, `lint`, `lintCli`, `vscodeLint`, `bareCatch`, `oddNames`, `editorFeatures`, `typeHierarchy`, `usageIndex`, `callHierarchy`, `pomValidation`, `pomNavigation`, `mcp`, `dispatch`, `startEdits`, `classify`, `typing`, `ftypechecks`, `cli`, `textStore`, `infer`, `inferServer`, `guides`, `runner`, `record`. The list is `CATEGORIES` in `test/run.js`.
 
 - A healthy run ends with a `SUMMARY` section and `N passed, M failed`. A run with no `SUMMARY` line failed to boot.
 - The run stops itself when no test has finished for 240 s; one wait in a test may take `h.WAIT_MS` (150 s). Each run has its own temp folder, so two runs at once share no files. On a busy machine run fewer groups, and run a failed group again alone before you read it as a bug: the worker, dispatch and provider timeouts trip under load.

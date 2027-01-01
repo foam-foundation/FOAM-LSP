@@ -1479,9 +1479,10 @@ foam.CLASS({
        */
       // The disk caches' source hash, taken at boot (sourceKey_).
       this.sourceKey_();
-      this.fileIndex_ = {};
-      this.libIndex_ = {};
-      this.refinementIndex_ = {};
+      // By names from source, which may be `constructor` or `toString`.
+      this.fileIndex_ = Object.create(null);
+      this.libIndex_ = Object.create(null);
+      this.refinementIndex_ = Object.create(null);
       this.refinedBy_ = {};
       this.pomProjectFlags_ = {};
       this.pathIndex_ = {};
@@ -1518,7 +1519,7 @@ foam.CLASS({
           disk.merge(got);
           this.fileModelReads_ = ( this.fileModelReads_ || 0 ) + Object.keys(got).length;
         }
-        this.fileIndex_ = {}; this.libIndex_ = {}; this.refinementIndex_ = {};
+        this.fileIndex_ = Object.create(null); this.libIndex_ = Object.create(null); this.refinementIndex_ = Object.create(null);
         this.refinedBy_ = {}; this.pomProjectFlags_ = {}; this.pathIndex_ = {};
       }
       walk();
@@ -1603,9 +1604,9 @@ foam.CLASS({
         if ( this.collectedFiles_ ) { this.collectedFiles_.push(filePath); return; }
         if ( ! this.pomFiles_ ) this.pomFiles_ = {};
         this.pomFiles_[filePath] = { flags: fileFlags, pomFile: pomFile, pomEntryName: pomEntryName };
-        if ( ! this.libIndex_ ) this.libIndex_ = {};
+        if ( ! this.libIndex_ ) this.libIndex_ = Object.create(null);
         var models = this.fileModelSummary_(filePath, fs_);
-        if ( ! this.refinementIndex_ ) this.refinementIndex_ = {};
+        if ( ! this.refinementIndex_ ) this.refinementIndex_ = Object.create(null);
         // The first row THIS pass writes owns the path. Without the drop the
         // boot row answers findOwnerEntry_ forever, so a pom save that
         // changes an entry's flags is undone by the next save of the file.
@@ -1674,7 +1675,7 @@ foam.CLASS({
           if ( ownId ) this.fileIndex_[ownId] = this.indexEntry_(
             filePath, m.sourceLine_ || 0, fileFlags, pomFile, pomEntryName);
           if ( ownId && ! m.refines ) {
-            var declared = this.declaredIn_ || ( this.declaredIn_ = {} );
+            var declared = this.declaredIn_ || ( this.declaredIn_ = Object.create(null) );
             ( declared[ownId] || ( declared[ownId] = {} ) )[filePath] = true;
           }
         }
@@ -3056,7 +3057,7 @@ foam.CLASS({
       Object.keys(before).forEach(declare);
       // Two files can declare one id (foam.u2.Router): the one the boot took keeps winning while its
       // file has it, and the other is remembered for when it no longer does.
-      var shadows = this.shadows_ || ( this.shadows_ = {} );
+      var shadows = this.shadows_ || ( this.shadows_ = Object.create(null) );
       var booted = this.bootSources_;
       if ( ! booted ) {
         booted = this.bootSources_ = {};
@@ -3185,7 +3186,8 @@ foam.CLASS({
        * The model of an id as its file has it now, also when FOAM refused it (then
        * it is in neither of FOAM's tables). Undefined for an id FOAM was never given.
        */
-      return this.registeredModels_[id] || foam.UNUSED[id] || foam.USED[id];
+      var table = [ this.registeredModels_, foam.UNUSED, foam.USED ].find(function(t) { return Object.hasOwn(t, id) && t[id]; });
+      return table && table[id];
     },
 
     function latestModels_() {
@@ -3768,7 +3770,7 @@ foam.CLASS({
           var ids = Object.keys(self.fileIndex_).filter(function(id) { return self.fileIndex_[id].path === p; }).concat(had);
           // A script or a relationship makes classes that are not in its text.
           if ( c.deleted || ! /foam\.(SCRIPT|RELATIONSHIP)\b/.test(require('fs').readFileSync(p, 'utf8')) ) {
-            var declared = self.declaredIn_ || ( self.declaredIn_ = {} );
+            var declared = self.declaredIn_ || ( self.declaredIn_ = Object.create(null) );
             had.forEach(function(id) { ( declared[id] || ( declared[id] = {} ) )[p] = true; });
           }
           var listed = ( self.pomFiles_ || {} )[p];
@@ -4045,7 +4047,7 @@ foam.CLASS({
 
     function buildJrlUsageIndex_(opt_files) {
       var fs_      = require('fs');
-      var byTarget = {};
+      var byTarget = Object.create(null);
       var files    = opt_files || this.findWorkspaceJrlFiles_();
 
       var disk = this.diskCache_('jrl-refs', 'usageCacheKey_');
@@ -4488,9 +4490,9 @@ foam.CLASS({
        * whole; a name that is none of these (java.lang's) is left out.
        * `Outer.Member` is resolved by `Outer`.
        */
-      var byTarget = {};
+      var byTarget = Object.create(null);
       var self     = this;
-      var scanned  = {};   // a file's second type has no file of its name for classDeclared to find
+      var scanned  = Object.create(null);   // a file's second type has no file of its name for classDeclared to find
 
       function known(id) { return scanned[id] || self.classDeclared(id); }
 
