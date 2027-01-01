@@ -120,18 +120,36 @@ var test = function(ok, message) { fs.writeSync(3, JSON.stringify([ !! ok, messa
     model('OverChild', "extends: 'lsp.rebuild.Over', properties: [ { class: 'String', name: 's', help: 'h' } ]"));
   foam.lookup('lsp.rebuild.Over');
   saveLang('types');
+  saveLang('types');
   save('OverLater', model('OverLater', "extends: 'lsp.rebuild.Over', properties: [ { class: 'String', name: 's', help: 'h' } ]"));
   test([ 'OverChild', 'OverLater' ].every(function(n) { var s = foam.lookup('lsp.rebuild.' + n).getAxiomByName('s'); return s.label === 'L' && s.value === 'dflt' && s.help === 'h'; }),
-    'an override keeps what it inherits after three saves of its type');
+    'an override keeps what it inherits after two saves of its type');
 
   // The parent of a type of axiom has no axioms of its own.
-  save('AxP', model('AxP', "properties: [ 'name' ], methods: [ function installInClass() {} ]"));
+  var axP = function(extra) { save('AxP', model('AxP', ( extra || '' ) + "properties: [ 'name' ], methods: [ function installInClass() {} ]")); };
+  axP();
   save('AxB', model('AxB', "extends: 'lsp.rebuild.AxP'"));
   save('AxHolder', model('AxHolder', "axioms: [ { class: 'lsp.rebuild.AxB', name: 'ax1' } ]"));
   foam.lookup('lsp.rebuild.AxHolder');
-  for ( var i = 0 ; i < 2 ; i++ ) save('AxP', model('AxP', "properties: [ 'name' ], methods: [ function installInClass() {} ]"));
-  test(foam.lookup('lsp.rebuild.AxP').isInstance(foam.lookup('lsp.rebuild.AxHolder').getAxiomByName('ax1')) &&
-    foam.lookup('lsp.rebuild.AxP').isInstance(foam.lookup('lsp.rebuild.AxB').create()), 'an axiom is an instance of its type\'s parent, saved twice');
+  var isAx = function() {
+    var held = foam.lookup('lsp.rebuild.AxHolder').getAxiomByName('ax1');
+    return [ 'AxP', 'AxB' ].every(function(n) { return foam.lookup('lsp.rebuild.' + n).isInstance(held); }) && foam.lookup('lsp.rebuild.AxP').isInstance(foam.lookup('lsp.rebuild.AxB').create());
+  };
+  axP();
+  axP();
+  test(isAx(), 'an axiom is an instance of its type\'s parent, saved twice');
+  console.error = function() {};
+  axP("implements: [ 'lsp.rebuild.Typo' ], ");
+  axP("implements: [ 'lsp.rebuild.Typo' ], ");
+  console.error = logged;
+  axP();
+  test(isAx(), 'and after saves with a typo, then without');
+  console.error = function() {};
+  var ownType = function(extra) { save('AxB', model('AxB', ( extra || '' ) + "extends: 'lsp.rebuild.AxP'")); };
+  ownType("mixins: [ 'lsp.rebuild.Typo' ], ");
+  console.error = logged;
+  ownType();
+  test(isAx(), 'so is one whose own type had the typo');
 
   // Two refinements of one id in one file, which is then broken on disk with no save.
   var two = function(name) { return "foam.CLASS({ package: 'lsp.rebuild', name: 'TwoRefine', refines: 'lsp.rebuild.Two', properties: [ '" + name + "' ] });\n"; };
@@ -142,13 +160,31 @@ var test = function(ok, message) { fs.writeSync(3, JSON.stringify([ !! ok, messa
   save('Two', model('Two', "properties: [ 'a' ]"));
   var has = function() { var cls = foam.lookup('lsp.rebuild.Two'); return [ 'a', 'b', 'c' ].filter(function(n) { return cls.getAxiomByName(n); }).join(''); };
   test(has() === 'abc', 'two refinements of one id in a file are both there after a save of their class (got ' + has() + ')');
-  fs.writeFileSync(path.join(tmpDir, 'TwoRefine.js'), '<<<<<<< HEAD\n' + two('b'));
+  fs.writeFileSync(path.join(tmpDir, 'TwoRefine.js'), '<<<<');
   console.error = function() {};
   save('Two', model('Two', "properties: [ 'a' ]"));
   console.error = logged;
   test(/b|c/.test(has()), 'a file broken on disk keeps the refinement that is held (got ' + has() + ')');
 
+  // A class and a refinement of its own name in one file.
+  var same = function(n) { return model(n, "extends: 'lsp.rebuild.SameP', properties: [ 'a' ]") + "foam.CLASS({ package: 'lsp.rebuild', name: '" + n + "', refines: 'lsp.rebuild." + n + "', properties: [ 'b' ] });\n"; };
+  save('SameP', model('SameP', "properties: [ 'p0' ]"));
+  save('Same', same('Same'));
+  var hasSame = function() { var cls = foam.maybeLookup('lsp.rebuild.Same'); return [ 'a', 'b', 'p0', 'p1', 'p2' ].filter(function(n) { return cls && cls.getAxiomByName(n); }).join(); };
+  var seen = [ 'p1', 'p2' ].map(function(n) { save('SameP', model('SameP', "properties: [ '" + n + "' ]")); return hasSame(); });
+  test(seen.join(' ') === 'a,b,p1 a,b,p2', 'a class refined under its own name in its file follows each save of its parent (got ' + seen.join(' ') + ')');
+  save('Same', same('Other'));
+  test(! foam.maybeLookup('lsp.rebuild.Same') && !! foam.maybeLookup('lsp.rebuild.Other'), 'and is gone once renamed');
+
   index.snapshotRegistered();
+  save('Two', model('Two', "properties: [ 'a' ]"));
+  save('TwoRefine', two('b') + two('c'));
+  index.registeredIds_[path.join(tmpDir, 'TwoRefine.js')] = [ 'lsp.rebuild.TwoRefine' ];
+  var holds = [ index.holdsFile(path.join(tmpDir, 'TwoRefine.js')) ];
+  save('Two', model('Two', "properties: [ 'a' ]"));
+  holds.push(index.holdsFile(path.join(tmpDir, 'TwoRefine.js')));
+  test(holds.join() === 'true,true', 'a file with two refinements of one id of an ordinary class counts as registered, saved itself and after its class (got ' + holds + ')');
+
   var filters = path.join(h.roots.foam3, 'src/foam/u2/filter/FilterRefinements.js'), heldFile = index.holdsFile(filters);
   saveLang('types');
   index.reregisterModels(index.runModels_(fs.readFileSync(index.getFilePath('foam.lang.Reference'), 'utf8')), index.getFilePath('foam.lang.Reference'));

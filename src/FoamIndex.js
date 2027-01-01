@@ -3409,6 +3409,7 @@ foam.CLASS({
         only[m.id] = true;
         var others = this.refinementsOf_(only, this.latestModels_()).filter(function(r) { return r.id !== m.id || r.source !== m.source; });
         named.concat(others).forEach(this.refineAgain_.bind(this));
+        this.noteUsed_(others);
         this.relateAgain_(ends);
         return true;
       }
@@ -3427,6 +3428,18 @@ foam.CLASS({
       var order = m.order;
       this.registerAgain_(m);
       if ( order !== Infinity ) m.order = order;
+    },
+
+    function noteUsed_(refinements) {
+      /**
+       * Of two refinements of one id in a file FOAM keeps the last it applied, which holdsFile asks for: the
+       * first of them when they waited for their class. The model of a class with that id stays.
+       */
+      var asked = this.registeredModels_;
+      refinements.forEach(function(m) {
+        var was = asked[m.id];
+        if ( was && was.refines && was.source === m.source && foam.USED[m.id] === m ) asked[m.id] = m;
+      });
     },
 
     function isBootClass_(id) {
@@ -3505,9 +3518,12 @@ foam.CLASS({
       });
       // Other classes hold instances of the types of axioms, so those are built again at once.
       var types  = rebuilt.length ? this.axiomTypes_().filter(function(id) { return set[id] && ! gone[id]; }) : [];
-      var before = rebuilt.map(function(id) { return foam.__context__.__cache__[id]; }).filter(function(cls) {
-        return cls && cls.axiomMap_ && ! cls.VALUES;
-      });
+      // A class that did not build (a save with a typo) has none in the cache: the last one that did counts.
+      var unbuilt = this.unbuilt_ || ( this.unbuilt_ = Object.create(null) );
+      var before = rebuilt.map(function(id) {
+        var cls = foam.__context__.__cache__[id];
+        return cls && cls.axiomMap_ ? cls : unbuilt[id] && unbuilt[id].deref();
+      }).filter(function(cls) { return cls && ! cls.VALUES; });
       // Registering a class drops its relationships, so they are noted first.
       rebuilt.forEach(function(id) { related.push.apply(related, self.relationshipsOn_(id)); });
       rebuilt.forEach(function(id) {
@@ -3520,12 +3536,15 @@ foam.CLASS({
       refinements.forEach(function(m) { self.refineAgain_(m); });
       if ( enums.length ) this.freshEnums_(enums);
       refinements.forEach(function(m) { self.build_(m.refines); });
+      this.noteUsed_(refinements);
       // An inner class is registered only once its outer class is built.
       outers.forEach(function(id) { self.build_(id); });
       types.forEach(function(id) { self.build_(id); });
       before.forEach(function(old) {
         var cls = foam.__context__.__cache__[old.id];
-        if ( cls && cls !== old && cls.axiomMap_ ) self.takeOver_(cls, old);
+        if ( ! cls || ! cls.axiomMap_ ) { unbuilt[old.id] = new WeakRef(old); return; }
+        if ( cls !== old ) self.takeOver_(cls, old);
+        delete unbuilt[old.id];
       });
       this.relateAgain_(related);
       return rebuilt;
@@ -3639,8 +3658,6 @@ foam.CLASS({
           var held = found.filter(function(m) { return m.refines === target && m.source === p; });
           if ( read.length < held.length || ! read.length ) return;
           found = found.filter(function(m) { return held.indexOf(m) === -1; }).concat(read);
-          // The last of an id is the one FOAM keeps (holdsFile).
-          read.forEach(function(m) { if ( latest[m.id].source === p ) self.registeredModels_[m.id] = m; });
         });
       }
       return found.sort(function(a, b) { return ( a.order || 0 ) - ( b.order || 0 ); });
