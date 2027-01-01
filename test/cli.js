@@ -614,7 +614,7 @@ var done = h.withCacheDir(function() { delete process.env.FOAM3_ROOT; return man
   var r = makeRepo();
   write(r, 'src/k/Lim.js', "foam.CLASS({\n  package: 'k',\n  name: 'Lim',\n  properties: [ 'count', 'open' ],\n  constants: [ { name: 'MAX_ROWS', type: 'Integer', value: 3 } ]\n});\n");
   write(r, 'src/k/Mode.js', "foam.ENUM({ package: 'k', name: 'Mode', values: [ 'ON', 'OFF' ] });\n");
-  write(r, 'src/k/Under.java', "package k;\nclass Under extends Lim {\n  Object a = COUNT;\n  Object b = COUNT();\n  int c(Object m) { switch ( m ) {\n    case OPEN: return 1;\n    case SHUT, OPEN: return 2;\n  } }\n  Object d = OPEN;\n  // the usual case\n  Object e = COUNT;\n  Object f = g(this::COUNT);\n}\n");
+  write(r, 'src/k/Under.java', "package k;\nclass Under extends Lim {\n  Object a = COUNT;\n  Object b = COUNT();\n  int c(Object m) { switch ( m ) {\n    case OPEN: return 1;\n    case SHUT, OPEN: return 2;\n  } }\n  Object d = OPEN;\n  // the usual case\n  Object e = COUNT;\n  Object f = g(this::COUNT);\n  int h(Object o) { return switch ( o ) { case Lim l when g(COUNT) -> 1; default -> 2; }; }\n}\n");
   write(r, 'src/k/Nested.java', "package k;\nclass Nested extends Lim {\n  enum E { MAX_ROWS, B }\n  int f(E e) { switch ( e ) { case B, MAX_ROWS: return 1; } }\n}\n");
 
   write(r, 'src/k/Inner.java', "package k;\nclass Inner extends Lim {\n  int f() { return MAX_ROWS; }\n  int MAX_ROWS() { return MAX_ROWS; }\n  static class In {\n    int MAX_ROWS = 1;\n    int g() { return MAX_ROWS; }\n  }\n  int h() { return MAX_ROWS; }\n}\n");
@@ -630,7 +630,7 @@ var done = h.withCacheDir(function() { delete process.env.FOAM3_ROOT; return man
     test(at('k.Mode.ON') === 'd/View.js:3,d/View.js:5,m/Whole.java:3', 'member refs: X.data.Mode.ON is a use of a required enum; behind another name, or as the full id of another class, it is not: ' + at('k.Mode.ON'));
     test(at('k.Lim.MAX_ROWS') === 'd/View.js:4,k/Inner.java:3,k/Inner.java:4,k/Inner.java:9,n/Whole.java:3',
       'member refs: an alias through data; a field hides the constant in its own class only, a method of its name does not; a class of the own package comes before one imported whole; in a case, the value of an enum beside it: ' + at('k.Lim.MAX_ROWS'));
-    test(at('k.Lim.count') === 'd/View.js:9,k/Under.java:3,k/Under.java:11', 'member refs: COUNT() and this::COUNT are a method, not the constant of a property count: ' + at('k.Lim.count'));
+    test(at('k.Lim.count') === 'd/View.js:9,k/Under.java:3,k/Under.java:11,k/Under.java:13', 'member refs: COUNT() and this::COUNT are a method, not the constant of a property count: ' + at('k.Lim.count'));
     test(at('k.Lim.open') === 'k/Under.java:9', 'member refs: case OPEN is not the constant of a property open: ' + at('k.Lim.open'));
   });
 }).then(function() {
