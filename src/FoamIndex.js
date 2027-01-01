@@ -3149,7 +3149,6 @@ foam.CLASS({
         Object.keys(own).forEach(function(id) {
           // An edit keeps its place among the refinements of its class; a new one goes last.
           own[id].order = ( before[id] || { order: Infinity } ).order;
-          if ( own[id].refines ) own[id].onClass_ = self.onClass_(before[id], own[id]);
           asked[id] = before[id] = own[id];
           declare(id);
           // Moved here from a file noted before this one.
@@ -3480,15 +3479,15 @@ foam.CLASS({
       /**
        * refineAgain_ on a class that may have what the earlier text of m gave it. FOAM fixes a constant on a built
        * class, and some versions a message: put there again it throws, and the rest of the refinement is lost. So
-       * the class keeps that one's old value until a restart. One that m did not give it is a clash, and throws.
+       * the class keeps that one's old value until a restart. One that something else gives it is a clash, and throws.
        */
-      var define = Object.defineProperty, mine = m.onClass_, old = new Set();
+      var define = Object.defineProperty, others, old = new Set(), self = this;
       var same = function(a, b) { return foam.Function.isInstance(a) ? String(a) === String(b) : foam.util.equals(a, b); };
       Object.defineProperty = function(o, name, desc) {
         try { return define(o, name, desc); }
         catch ( e ) {
           var was = Object.getOwnPropertyDescriptor(o, name);
-          if ( ! was || was.configurable || ! mine || ! mine[name] ) throw e;
+          if ( ! was || was.configurable || ( others || ( others = self.namesBeside_(m) ) )[name] ) throw e;
           if ( 'value' in desc && ! same(desc.value, was.value) ) old.add(name);
           return o;
         }
@@ -3498,14 +3497,26 @@ foam.CLASS({
       if ( old.size ) console.error('[LSP] ' + m.id + ': FOAM fixes ' + Array.from(old).join(', ') + ' on ' + m.refines + ', so an edit shows after a restart');
     },
 
-    function onClass_(old, m) {
-      /** The names that the earlier texts of refinement m declared, if they refined the same class. */
-      if ( ! old || old.refines !== m.refines || old.source !== m.source ) return null;
-      var names = Object.assign(Object.create(null), old.onClass_), add = function(name) {
+    function namesBeside_(m) {
+      /** The names that the class refinement m refines has from its own model and its other refinements. */
+      var names = Object.create(null), seen = Object.create(null), set = Object.create(null), self = this;
+      var add = function(name) {
         if ( typeof name === 'string' ) names[name] = names[foam.String.constantize(name)] = true;
       };
-      for ( var k in old ) if ( Array.isArray(old[k]) ) old[k].forEach(function(a) { add(a && a.name || a); });
-      if ( foam.Object.isInstance(old.constants) ) Object.keys(old.constants).forEach(add);
+      var read = function(model) {
+        if ( ! model ) return;
+        for ( var k in model ) if ( Array.isArray(model[k]) ) model[k].forEach(function(a) { add(a && a.name || a); });
+        if ( foam.Object.isInstance(model.constants) ) Object.keys(model.constants).forEach(add);
+        self.list_(model.mixins).concat(self.list_(model.implements)).forEach(function(i) {
+          var id = self.langId_(i && i.path || i);
+          if ( typeof id !== 'string' || seen[id] ) return;
+          seen[id] = true;
+          read(self.latestModel_(id));
+        });
+      };
+      set[m.refines] = true;
+      read(this.latestModel_(m.refines));
+      this.refinementsOf_(set, this.latestModels_()).forEach(function(r) { if ( r.id !== m.id ) read(r); });
       return names;
     },
 
