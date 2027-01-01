@@ -130,7 +130,7 @@ foam.CLASS({
       var self = this, out = [], seen = Object.create(null);
       var pkgs = [ this.javaPackage_(model) ].concat(this.importsOf_(model)
         .filter(function(i) { return /^[\w.]+\.\*$/.test(i); }).map(function(i) { return i.slice(0, -2); }));
-      var owns = function(pkg) { return self.ownPackage_(pkg + '.X'); };
+      var owns = function(pkg) { return self.ownPackage_(pkg + '.X') || self.binder.inJdk(pkg); };
       this.javaStrings_(model, [ 'static', 'values' ], true).forEach(function(node) {
         if ( ! self.namesUnsettled_(model, fullText.slice(node.start + 1, node.end - 1)) ) return;
         self.binder.unimportedTypes(fullText, node.start + 1, opt_path, owns).forEach(function(t) {
@@ -140,7 +140,11 @@ foam.CLASS({
           // Declared by Java that an axiom of the model writes, which the binder does not read.
           if ( new RegExp('\\b(class|interface|enum|record)\\s+' + t.name + '\\b').test(fullText) || self.madeFromSpec_(opt_path) ) return;
           // SvcSkeleton, ClientSvc and the like: the build makes them beside Svc.
-          if ( pkgs.some(function(p) { return self.javaClassExists_(p + '.' + t.name, fullText); }) ) return;
+          // foam.lang.Date is a kind of property, with no Java class.
+          if ( pkgs.some(function(p) {
+            var id = p + '.' + t.name;
+            return ! self.binder.isPropertyType(id) && self.javaClassExists_(id, fullText);
+          }) ) return;
           // A Java class above a FOAM parent has member classes too.
           var id = model.refines || ( model.package ? model.package + '.' : '' ) + model.name;
           if ( self.index.memberSources(id, model).some(function(c) {
@@ -151,7 +155,10 @@ foam.CLASS({
           out.push({
             start: t.start, length: t.name.length,
             message: "Java does not know '" + t.name + "' here, so the build fails",
-            fix: same.length ? 'Add to javaImports: ' + same.join(' or ') : 'Import it in javaImports, or fix the name'
+            fix: ( same.length ? 'Add to javaImports: ' + same.join(' or ') : 'Import it in javaImports, or fix the name' ) +
+              // A class of a newer Java than the list is not known: say so, and what ends the error.
+              ( t.jdk.length && ! self.binder.jdkIds(t.name).length ? '. Up to Java ' + self.binder.JDK.java + ', ' + t.jdk.join('.* and ') + '.* has no ' + t.name +
+                ': import a class of a newer Java by its full name' : '' )
           });
         });
       });
@@ -180,8 +187,7 @@ foam.CLASS({
       this.importsOf_(model).forEach(function(i) { known[i.slice(i.lastIndexOf('.') + 1)] = true; });
       return require('../../lib/javaScan').scan(java, false, true).toks.some(function(t, i, toks) {
         return t.word && /^[A-Z]\w/.test(t.v) && ! ( i && toks[i - 1].v === '.' ) && ! known[t.v] && ! lang.has(t.v) &&
-          ! index.classExists(pkg + '.' + t.v) &&
-          ! ( index.classExists('foam.lang.' + t.v) && ! binder.isPropertyType('foam.lang.' + t.v) );
+          ! [ pkg + '.', 'foam.lang.' ].some(function(p) { return index.classExists(p + t.v) && ! binder.isPropertyType(p + t.v); });
       });
     },
 
@@ -248,12 +254,15 @@ foam.CLASS({
     },
 
     function sameName_(id) {
-      /** Up to three classes that Java can import with the simple name of `id`. */
+      /**
+       * Up to three classes that Java can import with the simple name of `id`: java.util's,
+       * then FOAM's, then the rest of Java's. javax.security.auth.Subject is seldom meant.
+       */
       var tail = id.slice(id.lastIndexOf('.')), binder = this.binder;
       var ids  = this.index.getAllClassIds().filter(function(c) { return c.endsWith(tail) && ! binder.isPropertyType(c) && ! binder.keptFromJava(c); });
-      if ( binder.inJavaUtil(tail.slice(1)) ) ids.unshift('java.util' + tail);
       this.index.findJavaOnlyTypes(tail.slice(1)).forEach(function(t) { ids.push(t.id); });
-      return Array.from(new Set(ids)).slice(0, 3);
+      var java = binder.jdkIds(tail.slice(1)), util = java.filter(function(j) { return j === 'java.util' + tail; });
+      return Array.from(new Set(util.concat(ids, java))).slice(0, 3);
     },
 
     function parentlessSupers_(model, fullText) {
