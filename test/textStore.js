@@ -57,7 +57,7 @@ function truth(store, p) { var b = store.text(p); return b === null || b.equals(
 function openWith(env, r, opt_ms, opt_quit) {
   return new Promise(function(resolve) {
     cp.execFile(process.execPath, [ '-e', 'require(process.argv[1]).open(JSON.parse(process.argv[2]), +process.argv[3] || undefined)' +
-      '.then(function(s) { require("fs").writeSync(1, String(s && s.text(process.argv[5]))); if ( process.argv[4] ) process.exit(0); });',
+      '.then(function(s) { require("fs").writeSync(1, String(s && ( s.text(process.argv[5]) || "a store without it" ))); if ( process.argv[4] ) process.exit(0); });',
       path.join(__dirname, '..', 'lib', 'textStore.js'), JSON.stringify(roots(r)), String(opt_ms || ''), opt_quit ? '1' : '', path.join(r, 'src/a.js') ],
       { env: Object.assign({}, process.env, env) }, function(e, out, err) { resolve(out || String(e) + err); });
   });

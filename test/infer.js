@@ -788,6 +788,11 @@ async function childCases() {
     return timer;
   };
   var waiting = function() { return waits.filter(function(w) { return ! w.timer._destroyed; }); };
+  var sleep = function(ms) { return new Promise(function(done) { setTimeout(done, ms); }); };
+  var upTo = async function(done) {
+    var end = Date.now() + h.WAIT_MS;
+    while ( ! done() && Date.now() < end ) await sleep(50);
+  };
   var quietOver = function() { waiting().forEach(function(w) { clearTimeout(w.timer); w.fn(); }); };
 
   try {
@@ -921,7 +926,7 @@ async function childCases() {
     var was = written();
     write(root, 'src/caller.js', caller(CALL));
     await third.changed(path.join(root, 'src/caller.js'));
-    while ( written() === was ) await new Promise(function(done) { setTimeout(done, 100); });
+    await upTo(function() { return written() !== was; });
     write(root, 'src/caller.js', caller(''));
     await third.changed(path.join(root, 'src/caller.js'));
     await third.idle();
@@ -1003,7 +1008,7 @@ async function childCases() {
 
     section('infer — the helper for an edited file');
     root = project_();
-    c = start(root, { idleMs: 500 });
+    c = start(root, { idleMs: 2000 });
     await c.start();
     await c.idle();
     test(c.helperPid() === null, 'nothing edited, no helper');
@@ -1025,7 +1030,7 @@ async function childCases() {
     is_(ask(c, root, '// above\n' + two), 't.B', 'and a row moves with a line added above it');
     is_(ask(c, root, two.replace('p.bName', 'p.nope; p.bName')), 'still computing: ', 'not one on the changed line');
     await c.idle();
-    while ( c.helperPid() === pid ) await new Promise(function(done) { setTimeout(done, 100); });
+    await upTo(function() { return c.helperPid() === null; });
     test(c.helperPid() === null, 'it leaves when nothing is asked');
     logs.length = 0;
     ask(c, root, two + '\n// more');
@@ -1181,11 +1186,6 @@ async function childCases() {
     is_(ask(c, root), 'a guess: t.B', 'and its result is read');
 
     section('infer — sessions waiting for the machine lock');
-    var sleep = function(ms) { return new Promise(function(done) { setTimeout(done, ms); }); };
-    var upTo = async function(done) {
-      var end = Date.now() + 30000;
-      while ( ! done() && Date.now() < end ) await sleep(50);
-    };
     var scripts = tmp();
     roots.push(scripts);
     var script_ = function(name, body) {
@@ -1223,11 +1223,15 @@ async function childCases() {
 
     write(root, 'src/caller.js', caller(CALL));
     store.lock(60000, 'compare');
-    c = start(root);
+    // Each time this child asks for the lock and does not get it, it notes that.
+    var refused = path.join(scripts, 'refused');
+    fs.writeFileSync(refused, '');
+    c = start(root, { child: script_('asking.js', 'var s = ' + req('store') + ', lock = s.lock; s.lock = function(ms, name) {' +
+      ' var got = lock.apply(s, arguments); if ( name === "compare" && ! got ) require("fs").appendFileSync(' + JSON.stringify(refused) + ', "x"); return got; };' + req('child') + ';') });
     c.start();
-    await upTo(function() { return c.running(); });
-    await sleep(2000);
-    test(c.running() && ! c.compared(), 'one process of the machine compares at a time');
+    var asked = function() { return fs.statSync(refused).size; };
+    await upTo(function() { return asked() > 1 || c.compared(); });
+    test(asked() > 1 && c.running() && ! c.compared(), 'one process of the machine compares at a time (asked ' + asked() + ' times)');
     store.unlock('compare');
     await upTo(function() { return c.compared(); });
     test(c.compared(), 'the next one after it');
