@@ -190,6 +190,71 @@ var test = function(ok, message) { fs.writeSync(3, JSON.stringify([ !! ok, messa
   index.reregisterModels(index.runModels_(fs.readFileSync(index.getFilePath('foam.lang.Reference'), 'utf8')), index.getFilePath('foam.lang.Reference'));
   test(heldFile && index.holdsFile(filters), 'a file with two refinements of one id still counts as registered after a save of a class it refines (got ' + heldFile + ')');
 
+  // A class the LSP runs on, saved before the class it names.
+  var laterCurrency = function(rest) { saveLang('Currency', function(t) { return t.replace("extends: 'foam.lang.Unit'", "extends: 'foam.lang.Unit', implements: [ 'lsp.rebuild.Later' ]").replace('constants: {', 'constants: { ' + ( rest || '' )); }); };
+  var later = function(extra) { save('Later', "foam.INTERFACE({ package: 'lsp.rebuild', name: 'Later', " + extra + "properties: [ 'lspLater' ] });\n"); };
+  var hasLater = function() { return !! foam.lookup('foam.lang.Currency').getAxiomByName('lspLater'); };
+  console.error = function() {};
+  laterCurrency();
+  later("implements: [ 'lsp.rebuild.Typo' ], ");
+  var early = hasLater();
+  later('');
+  console.error = logged;
+  test(! early && hasLater() && foam.lang.Currency === foam.lookup('foam.lang.Currency'), 'a core class that names a class saved after it, with a typo first, is replaced once that one builds');
+  save('Later', '');
+  saveLang('Currency');
+  console.error = function() {};
+  laterCurrency();
+  saveLang('Currency');
+  later('');
+  console.error = logged;
+  test(! hasLater(), 'and is not when its file was saved without the name meanwhile');
+
+  // An enum with a typo, then without: what holds a value has one of the enum as it is.
+  var mode = function(extra) { save('Mode', "foam.ENUM({ package: 'lsp.rebuild', name: 'Mode', " + extra + "values: [ 'ON', 'OFF' ] });\n"); };
+  mode('');
+  save('Lamp', model('Lamp', "properties: [ { class: 'Enum', of: 'lsp.rebuild.Mode', name: 'mode', value: 'ON' } ]"));
+  foam.lookup('lsp.rebuild.Lamp');
+  console.error = function() {};
+  mode("implements: [ 'lsp.rebuild.Typo' ], ");
+  console.error = logged;
+  mode('');
+  test(foam.lookup('lsp.rebuild.Lamp').getAxiomByName('mode').value === foam.lookup('lsp.rebuild.Mode').ON, 'a property has the value of an enum that was saved with a typo, then without');
+
+  // An inner class, by the same road.
+  var outer = function(extra) { save('Outer', model('Outer', extra + "classes: [ { name: 'In', properties: [ 'a' ] } ]")); };
+  outer('');
+  foam.lookup('lsp.rebuild.Outer');
+  console.error = function() {};
+  outer("implements: [ 'lsp.rebuild.Typo' ], ");
+  outer("implements: [ 'lsp.rebuild.Typo' ], ");
+  console.error = logged;
+  outer('');
+  test(!! foam.maybeLookup('lsp.rebuild.Outer.In'), 'an inner class is known after its outer class was saved with a typo, then without');
+
+  // A class that cannot be dropped.
+  save('Stuck', model('Stuck', "properties: [ 'a' ]"));
+  foam.lookup('lsp.rebuild.Stuck');
+  save('Free', model('Free', "extends: 'lsp.rebuild.Stuck'"));
+  var drop = index.dropClass_, told2 = [];
+  index.dropClass_ = function(id) { if ( id === 'lsp.rebuild.Stuck' ) throw new Error('stuck'); return drop.apply(index, arguments); };
+  console.error = function(t) { told2.push(String(t)); };
+  save('Free', model('Free', "extends: 'lsp.rebuild.Stuck', properties: [ 'b' ]"));
+  save('Stuck', model('Stuck', "properties: [ 'c' ]"));
+  save('Free', model('Free', "extends: 'lsp.rebuild.Stuck', properties: [ 'd' ]"));
+  console.error = logged;
+  index.dropClass_ = drop;
+  test(!! foam.lookup('lsp.rebuild.Free').getAxiomByName('d') && told2.some(function(t) { return /Stuck.*stuck/.test(t); }), 'a class that cannot be dropped is named in the log and does not stop the next');
+  save('Stuck', '');
+  save('Free', '');
+
+  // A refinement of a core class that requires another, taken out of its file.
+  save('Uses', "foam.CLASS({ package: 'lsp.rebuild', name: 'CurrencyUses', refines: 'foam.lang.Currency', requires: [ 'lsp.rebuild.Lamp' ] });\n");
+  var uses = function() { return index.getRequirers('lsp.rebuild.Lamp').join(); };
+  var used = uses();
+  save('Uses', '');
+  test(used === 'lsp.rebuild.CurrencyUses' && uses() === '', 'a refinement taken out of its file requires nothing more (got ' + used + ' / ' + uses() + ')');
+
   // Every file of a class the LSP runs on, saved as it is, twice: no class loses an axiom, and the class of each axiom
   // is the one registered now. Import and FObjectArray do not build again (see replaceRunning_).
   var keeps = index.lspRuns_(), cache = foam.__context__.__cache__;
