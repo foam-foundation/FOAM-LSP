@@ -330,24 +330,43 @@ var test = function(ok, message) { fs.writeSync(3, JSON.stringify([ !! ok, messa
   mode('');
   outer('');
   foam.lookup('lsp.rebuild.Lamp');
-  foam.lookup('lsp.rebuild.Outer.In');
+  foam.lookup('lsp.rebuild.Outer');
   console.error = function() {};
   save('Here', inLang('LspWaits', "properties: [ 'lspOne' ]"));
   foam.lookup('foam.lang.LspWaits');
   save('Here', inLang('LspWaits', "implements: [ 'lsp.rebuild.Later' ], properties: [ 'lspTwo' ]"));
-  save('Later', "foam.CLASS({ package: 'lsp.rebuild', name: 'Later', properties: [ { class: 'foam.lang.LspType', name: 'lspLater' } ] });\n");
-  mode("properties: [ { class: 'foam.lang.LspType', name: 'lspOfMode' } ], ");
-  outer("extends: 'foam.lang.LspType', ");
+  save('Later', "foam.CLASS({ package: 'lsp.rebuild', name: 'Later', properties: [ { class: 'foam.lang.LspArrives', name: 'lspLater' } ] });\n");
+  mode("properties: [ { class: 'foam.lang.LspArrives', name: 'lspOfMode' } ], ");
+  outer("extends: 'foam.lang.LspArrives', ");
   save('Other2', model('Other2', "properties: [ 'y' ]"));
-  save('There', inLang('LspType', "extends: 'foam.lang.String'"));
+  save('There', inLang('LspArrives', "extends: 'foam.lang.String'"));
   console.error = logged;
   var arrived = [ props('foam.lang.LspWaits') === 'lspLater,lspTwo', foam.lookup('lsp.rebuild.Lamp').getAxiomByName('mode').value === foam.lookup('lsp.rebuild.Mode').ON, !! foam.maybeLookup('lsp.rebuild.Outer.In') ];
   test(arrived.join() === 'true,true,true', 'all three are as they should be once that type is saved (got ' + arrived + ')');
   mode('');
   outer('');
+
+  // What another class is refused for is in a type that is there: one of foam.lang, then an ordinary one.
+  var mended = [ 'foam.lang', 'lsp.rebuild' ].map(function(pkg, i) {
+    var name = 'LspMended' + i, type = function(bug) {
+      return "foam.CLASS({ package: '" + pkg + "', name: '" + name + "', extends: 'foam.lang.String', methods: [ function installInClass(c) { " + bug + " } ] });\n";
+    };
+    console.error = function() {};
+    save('There', type("throw new Error('bug');"));
+    save('Here', inLang('LspNeeds' + i, "properties: [ 'lspOne' ]"));
+    foam.lookup('foam.lang.LspNeeds' + i);
+    save('Here', inLang('LspNeeds' + i, "implements: [ 'lsp.rebuild.Later' ], properties: [ 'lspTwo' ]"));
+    save('Later', "foam.INTERFACE({ package: 'lsp.rebuild', name: 'Later', properties: [ { class: '" + pkg + '.' + name + "', name: 'lspLater' } ] });\n");
+    var early = props('foam.lang.LspNeeds' + i);
+    save('There', type(''));
+    console.error = logged;
+    var late = props('foam.lang.LspNeeds' + i);
+    save('Later', '');
+    return early + ' ' + late;
+  });
+  test(mended.join() === 'lspOne lspLater,lspTwo,lspOne lspLater,lspTwo', 'a waiting class is replaced once the bug in a type it needs is fixed (got ' + mended + ')');
   save('Here', '');
   save('There', '');
-  save('Later', '');
 
   // Every file of a class the LSP runs on, saved as it is, twice: no class loses an axiom, and the class of each axiom
   // is the one registered now. Import and FObjectArray do not build again (see replaceRunning_).
