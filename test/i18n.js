@@ -738,7 +738,10 @@ var done = (async function() {
     var negDet2 = await negProv.detect();
     test(negDet2.available === false && negRequestCount === 1,
       'negative cache: re-detect() inside the TTL window makes zero new requests');
-    negProv.lastProbe_ -= TTL;
+    negProv.lastProbe_ -= TTL / 2;   // past the default of 60 s
+    await negProv.detect();
+    test(negRequestCount === 1, 'negative cache: the provider\'s own TTL holds, not the default');
+    negProv.lastProbe_ -= TTL / 2;
     var negDet3 = await negProv.detect();
     test(negDet3.available === true && negRequestCount === 2,
       'negative cache: re-detect() after the TTL window re-probes and picks up the now-listed model');

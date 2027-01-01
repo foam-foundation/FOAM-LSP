@@ -1275,7 +1275,10 @@ section('CLI - context names, the limit of refs, a folder with no git');
     'refs stops at 200 by itself, and --limit 0 gives all: ' + r.out.references.length + ' of ' + all.out.references.length);
 })();
 
-module.exports = { done: Promise.all([ done, Promise.all([ took, mixed ]).catch(function(e) { test(false, 'cli tests threw - ' + ( e && e.stack ? e.stack : e )); }) ]).finally(function() {
-  if ( foamWas !== undefined ) process.env.FOAM3_ROOT = foamWas;
+// In the queue right after `done`, so that the next group finds FOAM3_ROOT as it was.
+module.exports = { done: h.withCacheDir(function() {
+  return Promise.all([ took, mixed ]).catch(function(e) { test(false, 'cli tests threw - ' + ( e && e.stack ? e.stack : e )); }).finally(function() {
+    if ( foamWas !== undefined ) process.env.FOAM3_ROOT = foamWas;
+  });
 }) };
 

@@ -761,7 +761,9 @@ function is_(answer, expected, message) {
 
 async function childCases() {
   var before = process.env.FOAM_LSP_CACHE_DIR, noCache = process.env.FOAM_LSP_NO_CACHE;
+  // Every project here has a foam3 of its own, which an exported FOAM3_ROOT would replace.
   var foamWas = process.env.FOAM3_ROOT;
+  delete process.env.FOAM3_ROOT;
   delete process.env.FOAM_LSP_NO_CACHE;
   var clients = [], logs = [], roots = [];
   var start = function(root, opt) {
@@ -847,7 +849,6 @@ async function childCases() {
 
     // An app with its foam3 in a folder of its own.
     var cacheWas = process.env.FOAM_LSP_CACHE_DIR;
-    delete process.env.FOAM3_ROOT;
     var app = project_(), saved = {};
     write(app, 'foam3/src/foam.js', '');
     var nested = start(app);
@@ -900,7 +901,6 @@ async function childCases() {
     } catch ( e ) { kept = e.message; }
     test(kept === '', 'a client made while it is gone, told the folders, runs once git brings it back (got ' + kept + ' ' + logs.join().slice(0, 200) + ')');
     process.env.FOAM_LSP_CACHE_DIR = cacheWas;
-    if ( foamWas !== undefined ) process.env.FOAM3_ROOT = foamWas;
     fs.rmSync(path.join(root, 'src/more.js'));
     await second.changed(path.join(root, 'src/more.js'));
     await second.idle();
@@ -1225,6 +1225,7 @@ async function childCases() {
     store.lock(60000, 'compare');
     c = start(root);
     c.start();
+    await upTo(function() { return c.running(); });
     await sleep(2000);
     test(c.running() && ! c.compared(), 'one process of the machine compares at a time');
     store.unlock('compare');
@@ -1248,7 +1249,9 @@ async function childCases() {
     var before_ = c.runs();
     write(root, 'src/n.js', "foam.CLASS({ package: 't', name: 'N', properties: [ 'nName' ] });");
     await c.changed(path.join(root, 'src/n.js'));
-    process.kill(c.helperPid(), 'SIGKILL');
+    var helper_ = c.helperPid();
+    test(helper_ > 0, 'the save started a helper');
+    if ( helper_ ) process.kill(helper_, 'SIGKILL');
     await upTo(function() { return c.helperPid() === null; });
     var uses = "foam.CLASS({ package: 't', name: 'H', requires: [ 't.N' ], methods: [ function helper() { var q = this.N.create(); q.nName; } ] });";
     write(root, 'src/helper.js', uses);

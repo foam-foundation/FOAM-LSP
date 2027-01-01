@@ -52,14 +52,14 @@ function sneak(p, text) {
 }
 // Nothing served, or exactly what the disk holds.
 function truth(store, p) { var b = store.text(p); return b === null || b.equals(fs.readFileSync(p)); }
-// What open answers, 'null' or not, in a process whose PATH is `dirs`: this process's own holds for every git that
-// another group starts. It ends when the store is written, or with `quit` as soon as open answers.
-function openWith(dirs, r, opt_ms, opt_quit) {
+// What open answers in a process with `env`, which here would hold for every git that another group starts: 'null',
+// or the text of src/a.js. The process ends when the store is written, or with `quit` as soon as open answers.
+function openWith(env, r, opt_ms, opt_quit) {
   return new Promise(function(resolve) {
     cp.execFile(process.execPath, [ '-e', 'require(process.argv[1]).open(JSON.parse(process.argv[2]), +process.argv[3] || undefined)' +
-      '.then(function(s) { require("fs").writeSync(1, String(s)); if ( process.argv[4] ) process.exit(0); });',
-      path.join(__dirname, '..', 'lib', 'textStore.js'), JSON.stringify(roots(r)), String(opt_ms || ''), opt_quit ? '1' : '' ],
-      { env: Object.assign({}, process.env, { PATH: dirs }) }, function(e, out, err) { resolve(out || String(e) + err); });
+      '.then(function(s) { require("fs").writeSync(1, String(s && s.text(process.argv[5]))); if ( process.argv[4] ) process.exit(0); });',
+      path.join(__dirname, '..', 'lib', 'textStore.js'), JSON.stringify(roots(r)), String(opt_ms || ''), opt_quit ? '1' : '', path.join(r, 'src/a.js') ],
+      { env: Object.assign({}, process.env, env) }, function(e, out, err) { resolve(out || String(e) + err); });
   });
 }
 function open(r) { return settle().then(function() { return textStore.open(roots(r)); }); }
@@ -199,10 +199,9 @@ async function run() {
   test(truth(s, path.join(g, 'src/a.js')) && s.text(path.join(g, 'src/b.js')) !== null, 'an object that `git replace` swaps for another');
 
   var other = makeRepo({ 'src/z.js': 'z;\n' });
-  process.env.GIT_DIR = path.join(other, '.git');
-  process.env.GIT_WORK_TREE = other;
-  try { s = await open(k); } finally { delete process.env.GIT_DIR; delete process.env.GIT_WORK_TREE; }
-  test(s.text(path.join(k, 'src/a.js')) !== null, 'GIT_DIR in the environment, as a hook sets it');
+  await settle();
+  var hooked = await openWith({ GIT_DIR: path.join(other, '.git'), GIT_WORK_TREE: other }, k);
+  test(hooked === FILES['src/a.js'], 'GIT_DIR in the environment, as a hook sets it (got ' + hooked + ')');
 
   var kept = fs.readFileSync;
   s = await open(k);
@@ -273,7 +272,7 @@ async function run() {
   var slow = tmp(), real = cp.execFileSync('which', [ 'git' ]).toString().trim();
   fs.writeFileSync(path.join(slow, 'git'), '#!/bin/sh\ncase "$*" in *cat-file*) sleep 1;; esac\nexec ' + real + ' "$@"\n', { mode: 0o755 });
   fs.unlinkSync(qfile);
-  got = await openWith(slow + path.delimiter + process.env.PATH, quick, 200);
+  got = await openWith({ PATH: slow + path.delimiter + process.env.PATH }, quick, 200);
   test(got === 'null' && fs.existsSync(qfile), 'texts that arrive after the limit are still written (got ' + got + ')');
 
   section('text store - a damaged or contested store');
@@ -315,11 +314,11 @@ async function run() {
   test(all && ! fs.existsSync(dfile), 'FOAM_LSP_NO_CACHE: nothing is written');
   delete process.env.FOAM_LSP_NO_CACHE;
 
-  var none = await openWith('', d);
+  var none = await openWith({ PATH: '' }, d);
   test(none === 'null', 'no git on the machine (got ' + none + ')');
   var stuck = tmp(), from = Date.now();
   fs.writeFileSync(path.join(stuck, 'git'), '#!/bin/sh\nexec sleep 60\n', { mode: 0o755 });
-  none = await openWith(stuck + path.delimiter + process.env.PATH, d, 200, true);
+  none = await openWith({ PATH: stuck + path.delimiter + process.env.PATH }, d, 200, true);
   test(none === 'null' && Date.now() - from < 50000, 'a git that does not answer does not hold up the start');
   var plain = tmp(); write(plain, 'src/a.js', 'var a;\n');
   test(await textStore.open({ project: plain, foam3: plain }) === null, 'not a git checkout');
