@@ -3453,25 +3453,29 @@ foam.CLASS({
     },
 
     function namesBeside_(m) {
-      /** The names that the class refinement m refines has from its own model and its other refinements. */
-      var names = Object.create(null), seen = Object.create(null), set = Object.create(null), self = this;
-      var add = function(name) {
-        if ( typeof name === 'string' ) names[name] = names[foam.String.constantize(name)] = true;
-      };
+      /** What the class that refinement m refines has of fixed names without m: from its model, its mixins and interfaces, and their refinements. */
+      var names = Object.create(null), seen = Object.create(null), ids = [ m.refines ], latest = this.latestModels_(), self = this;
       var read = function(model) {
-        if ( ! model ) return;
-        for ( var k in model ) if ( Array.isArray(model[k]) ) model[k].forEach(function(a) { add(a && a.name || a); });
-        if ( foam.Object.isInstance(model.constants) ) Object.keys(model.constants).forEach(add);
+        for ( var k in model ) if ( Array.isArray(model[k]) ) model[k].forEach(function(a) {
+          var name = a && a.name || a;
+          if ( typeof name !== 'string' ) return;
+          names[name] = true;
+          if ( /^(constants|messages|properties)$/.test(k) ) names[foam.String.constantize(name)] = true;
+        });
+        if ( foam.Object.isInstance(model.constants) ) Object.keys(model.constants).forEach(function(n) { names[foam.String.constantize(n)] = true; });
         self.list_(model.mixins).concat(self.list_(model.implements)).forEach(function(i) {
-          var id = self.langId_(i && i.path || i);
-          if ( typeof id !== 'string' || seen[id] ) return;
-          seen[id] = true;
-          read(self.latestModel_(id));
+          i = i && i.path || i;
+          if ( typeof i === 'string' ) ids.push(self.langId_(i));
         });
       };
-      set[m.refines] = true;
-      read(this.latestModel_(m.refines));
-      this.refinementsOf_(set, this.latestModels_()).forEach(function(r) { if ( r.id !== m.id ) read(r); });
+      for ( var i = 0 ; i < ids.length ; i++ ) {
+        if ( seen[ids[i]] ) continue;
+        seen[ids[i]] = true;
+        var set = Object.create(null);
+        set[ids[i]] = true;
+        if ( latest[ids[i]] && ! latest[ids[i]].refines ) read(latest[ids[i]]);
+        this.refinementsOf_(set, latest).forEach(function(r) { if ( r.id !== m.id || r.source !== m.source ) read(r); });
+      }
       return names;
     },
 
