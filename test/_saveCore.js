@@ -265,6 +265,48 @@ var test = function(ok, message) { fs.writeSync(3, JSON.stringify([ !! ok, messa
   save('Uses', '');
   test(used === 'lsp.rebuild.CurrencyUses' && uses() === '', 'a refinement taken out of its file requires nothing more (got ' + used + ' / ' + uses() + ')');
 
+  // While something is refused, a save of another file does not try to build it again, which is slow and logs why each time.
+  var lines = function(ready) {
+    console.error = function() {};
+    ready();
+    save('Other2', model('Other2', "properties: [ 'z' ]"));
+    var count = 0;
+    console.error = function() { count++; };
+    for ( var i = 0 ; i < 4 ; i++ ) save('Other2', model('Other2', "properties: [ 'z" + i + "' ]"));
+    console.error = logged;
+    return count;
+  };
+  var quiet = [
+    lines(function() { mode("implements: [ 'lsp.rebuild.Typo' ], "); }),
+    lines(function() { mode(''); outer("implements: [ 'lsp.rebuild.Typo' ], "); }),
+    lines(function() { outer(''); save('Later', ''); laterCurrency(); later("implements: [ 'lsp.rebuild.Typo' ], "); })
+  ];
+  test(quiet.join() === '0,0,0', 'an enum, a class with an inner class, and a core class that waits for a refused one log nothing at the saves of others (got ' + quiet + ')');
+  save('Typo', "foam.INTERFACE({ package: 'lsp.rebuild', name: 'Typo', properties: [ 'lspTypo' ] });\n");
+  test(hasLater() && !! foam.lang.Currency.getAxiomByName('lspTypo'), 'and the core class is replaced once the name two steps away is there');
+  save('Typo', '');
+  save('Later', '');
+  saveLang('Currency');
+
+  // A waiting class that moved to another file, and one with its child in the same file.
+  var inLang = function(name, extra) { return "foam.CLASS({ package: 'foam.lang', name: '" + name + "', " + extra + " });\n"; };
+  var props = function(id) { return foam.lookup(id).getAxiomsByClass(foam.lang.Property).map(function(a) { return a.name; }).filter(function(n) { return /^lsp/.test(n); }).sort().join(); };
+  save('Here', inLang('LspMoved', "properties: [ 'lspOne' ]") + inLang('LspParent', "properties: [ 'lspOne' ]") + inLang('LspChild', "extends: 'foam.lang.LspParent', properties: [ 'lspMore' ]"));
+  foam.lookup('foam.lang.LspMoved');
+  foam.lookup('foam.lang.LspChild');
+  console.error = function() {};
+  save('Here', inLang('LspMoved', "implements: [ 'lsp.rebuild.Later' ], properties: [ 'lspOld' ]") + inLang('LspParent', "implements: [ 'lsp.rebuild.Later' ], properties: [ 'lspTwo' ]") +
+    inLang('LspChild', "extends: 'foam.lang.LspParent', properties: [ 'lspMore2' ]"));
+  save('There', inLang('LspMoved', "properties: [ 'lspNew' ]"));
+  later('');
+  console.error = logged;
+  test(props('foam.lang.LspMoved') === 'lspNew', 'a core class that moved to another file while its older text waited keeps the new one (got ' + props('foam.lang.LspMoved') + ')');
+  test(props('foam.lang.LspParent') === 'lspLater,lspTwo' && props('foam.lang.LspChild') === 'lspLater,lspMore2,lspTwo',
+    'a child saved while its parent waits follows it (got ' + props('foam.lang.LspParent') + ' / ' + props('foam.lang.LspChild') + ')');
+  save('Here', '');
+  save('There', '');
+  save('Later', '');
+
   // Every file of a class the LSP runs on, saved as it is, twice: no class loses an axiom, and the class of each axiom
   // is the one registered now. Import and FObjectArray do not build again (see replaceRunning_).
   var keeps = index.lspRuns_(), cache = foam.__context__.__cache__;

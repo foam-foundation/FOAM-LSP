@@ -1208,7 +1208,7 @@ section('FoamIndex — a save rebuilds what was built from the saved classes');
     var keeps = index.lspRuns_();
     test(keeps('foam.lang.FObject') && keeps('foam.parse.Grammar') && keeps('foam.parse.lsp.FoamIndex') && ! keeps('foam.u2.View'),
       'the classes the LSP runs on are never rebuilt');
-    index.rebuildDependents_({ 'foam.parse.Grammar': true, 'foam.lang.FObject': true }, {});
+    index.rebuildDependents_({ 'foam.parse.Grammar': true, 'foam.lang.FObject': true }, {}, {});
     test(foam.lookup('foam.parse.Grammar') === grammarBase && foam.lookup('foam.u2.Element') === element, 'asking for one of them rebuilds nothing');
 
     // Saves of FOAM's own files change classes that every group here uses: in a process of their own.
@@ -1681,7 +1681,7 @@ section('FoamIndex — a save takes away nothing the files still declare');
     test(has('Twice', 'loser') && ! has('Twice', 'winner'), 'and the other one answers once the first no longer declares it');
 
     var batch = foam.parse.lsp.FoamIndex.create(), passes = 0, rebuild = batch.rebuildDependents_;
-    batch.rebuildDependents_ = function(a, b) { passes++; return rebuild.call(this, a, b); };
+    batch.rebuildDependents_ = function() { passes++; return rebuild.apply(this, arguments); };
     save('One', model('One', "properties: [ 'a' ]"));
     save('Two', model('Two', "properties: [ 'a' ]"));
     batch.buildFileIndex();
