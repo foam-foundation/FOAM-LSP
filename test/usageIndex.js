@@ -271,6 +271,8 @@ module.exports.done = (async function() {
       var sub = pathR.join(outer, 'sub');
       fsR.mkdirSync(sub);
       gitIn(outer, [ 'init', '-q' ]);
+      // A developer's own git may ignore build/.
+      gitIn(outer, [ 'config', 'core.excludesFile', '/dev/null' ]);
       gitIn(sub, [ 'init', '-q' ]);
       fsR.writeFileSync(pathR.join(sub, 'inside.js'), 'a.walrus();\n');
       fsR.writeFileSync(pathR.join(sub, '.gitignore'), 'hidden.js\n');
@@ -306,6 +308,34 @@ module.exports.done = (async function() {
       try { await inCopy(); } finally { cpS.execFile = runS; console.error = loggedS; }
       var retried = await inCopy();
       test(retried === 'inside.js', 'candidates: a failed list of submodules is not kept (got ' + retried + ')');
+
+      fsR.mkdirSync(pathR.join(outer, 'build'));
+      fsR.writeFileSync(pathR.join(outer, 'build/made.js'), 'a.walrus();\n');
+      gitIn(outer, [ 'add', 'build' ]);
+      // Where git may not be read the folder is walked. A new time of the index has its submodules listed again.
+      var loops = pathR.join(outer, 'loops');
+      fsR.mkdirSync(loops);
+      fsR.symlinkSync('.git', pathR.join(loops, '.git'));
+      fsR.writeFileSync(pathR.join(loops, 'looped.js'), 'a.walrus();\n');
+      console.error = function(text) { if ( String(text).indexOf(loops) === -1 ) loggedS.apply(console, arguments); };
+      var looped;
+      try { looped = ( await words.find([ loops ], [ 'walrus' ]) ).map(function(f) { return pathR.basename(f); }).join(); }
+      catch ( e ) { looped = 'threw ' + e.code; }
+      finally { console.error = loggedS; }
+      test(looped === 'looped.js', 'candidates: a folder whose .git links to itself is searched (got ' + looped + ')');
+      for ( var shutGit of [ '.git', '.git/index', 'sub/.git', 'sub/.git/index' ] ) {
+        var shutPath = pathR.join(outer, shutGit), modeG = fsR.statSync(shutPath).mode, logged = [], answers = [];
+        if ( /index$/.test(shutGit) ) fsR.utimesSync(shutPath, new Date(), new Date());
+        fsR.chmodSync(shutPath, 0);
+        console.error = function(text) { if ( String(text).indexOf(outer) === -1 ) loggedS.apply(console, arguments); else logged.push(text); };
+        try {
+          for ( var turn = 0 ; turn < 2 ; turn++ ) answers.push(( await words.find([ outer ], [ 'walrus' ]) ).map(function(f) { return pathR.basename(f); }).join(' '));
+        } catch ( e ) { answers.push('threw ' + e.message); }
+        finally { console.error = loggedS; fsR.chmodSync(shutPath, modeG); }
+        // root reads any folder
+        if ( process.getuid && process.getuid() !== 0 ) test(answers.length === 2 && answers.every(function(a) { return a.indexOf('inside.js') !== -1 && ( shutGit === '.git' || a.indexOf('made.js') !== -1 ); }) && logged.length === 1,
+          'candidates: a submodule, and a tracked file in build/, are searched with ' + shutGit + ' shut, and the log says so once (got ' + answers.join(' / ') + '; ' + logged.length + ' lines)');
+      }
 
       var listing = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: cache }).references;
       listing.roots = [ outer ];

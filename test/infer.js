@@ -1303,9 +1303,10 @@ async function childCases() {
     };
     test(read('p.val') === 'nothing' && read('create().made') === 'nothing', 'nothing declares the two names yet');
     var T1 = model('T1', ", properties: [ 'val' ]");
-    test(await save('src/t1.js', T1) === 1 && read('p.val') === 't.T1', 'a new member somebody asked for: ' + read('p.val'));
-    test(await save('src/n2.js', model('N2', ", properties: [ 'made' ]")) === 1 && read('create().made') === 't.N2',
-      'a new class somebody asked for: ' + read('create().made'));
+    var took = await save('src/t1.js', T1);
+    test(took === 1 && read('p.val') === 't.T1', 'a new member somebody asked for: ' + read('p.val') + ' after ' + took + ' runs');
+    took = await save('src/n2.js', model('N2', ", properties: [ 'made' ]"));
+    test(took === 1 && read('create().made') === 't.N2', 'a new class somebody asked for: ' + read('create().made') + ' after ' + took + ' runs');
     test(await save('src/t1.js', '// a comment\n' + T1) === 0, 'a comment asks for no run');
     test(await save('src/r.js', reader.replace('p.val;', 'p.val; p.val;')) === 0, 'nor does a save that changes no class, as of a method body');
     await save('src/r.js', reader);

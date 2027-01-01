@@ -1479,9 +1479,10 @@ foam.CLASS({
        */
       // The disk caches' source hash, taken at boot (sourceKey_).
       this.sourceKey_();
-      this.fileIndex_ = {};
-      this.libIndex_ = {};
-      this.refinementIndex_ = {};
+      // By names from source, which may be `constructor` or `toString`.
+      this.fileIndex_ = Object.create(null);
+      this.libIndex_ = Object.create(null);
+      this.refinementIndex_ = Object.create(null);
       this.refinedBy_ = {};
       this.pomProjectFlags_ = {};
       this.pathIndex_ = {};
@@ -1518,7 +1519,7 @@ foam.CLASS({
           disk.merge(got);
           this.fileModelReads_ = ( this.fileModelReads_ || 0 ) + Object.keys(got).length;
         }
-        this.fileIndex_ = {}; this.libIndex_ = {}; this.refinementIndex_ = {};
+        this.fileIndex_ = Object.create(null); this.libIndex_ = Object.create(null); this.refinementIndex_ = Object.create(null);
         this.refinedBy_ = {}; this.pomProjectFlags_ = {}; this.pathIndex_ = {};
       }
       walk();
@@ -1603,9 +1604,9 @@ foam.CLASS({
         if ( this.collectedFiles_ ) { this.collectedFiles_.push(filePath); return; }
         if ( ! this.pomFiles_ ) this.pomFiles_ = {};
         this.pomFiles_[filePath] = { flags: fileFlags, pomFile: pomFile, pomEntryName: pomEntryName };
-        if ( ! this.libIndex_ ) this.libIndex_ = {};
+        if ( ! this.libIndex_ ) this.libIndex_ = Object.create(null);
         var models = this.fileModelSummary_(filePath, fs_);
-        if ( ! this.refinementIndex_ ) this.refinementIndex_ = {};
+        if ( ! this.refinementIndex_ ) this.refinementIndex_ = Object.create(null);
         // The first row THIS pass writes owns the path. Without the drop the
         // boot row answers findOwnerEntry_ forever, so a pom save that
         // changes an entry's flags is undone by the next save of the file.
@@ -1674,7 +1675,7 @@ foam.CLASS({
           if ( ownId ) this.fileIndex_[ownId] = this.indexEntry_(
             filePath, m.sourceLine_ || 0, fileFlags, pomFile, pomEntryName);
           if ( ownId && ! m.refines ) {
-            var declared = this.declaredIn_ || ( this.declaredIn_ = {} );
+            var declared = this.declaredIn_ || ( this.declaredIn_ = Object.create(null) );
             ( declared[ownId] || ( declared[ownId] = {} ) )[filePath] = true;
           }
         }
@@ -2343,7 +2344,7 @@ foam.CLASS({
       var targets = this.refinedBy_ && this.refinedBy_[filePath];
       if ( ! targets ) return;
       delete this.refinedBy_[filePath];
-      var idx = this.refinementIndex_ || {};
+      var idx = this.refinementIndex_ || Object.create(null);
       for ( var i = 0 ; i < targets.length ; i++ ) {
         var rows = idx[targets[i]];
         if ( ! rows ) continue;
@@ -3041,8 +3042,8 @@ foam.CLASS({
        * is tried alone, so one bad block does not skip the rest. Returns the ids
        * whose answer changed in these files: the ones registered and the ones dropped.
        */
-      var asked = this.registeredModels_, keeps = this.lspRuns_(), files = this.fileIndex_ || {}, self = this;
-      var touched = {}, gone = {}, ids = [], refined = [];
+      var asked = this.registeredModels_, keeps = this.lspRuns_(), files = this.fileIndex_ || Object.create(null), self = this;
+      var touched = Object.create(null), gone = Object.create(null), ids = [], refined = [];
       var idOf = function(m) { return ( m.package ? m.package + '.' : '' ) + m.name; };
       this.noteUnbuilt_();
       // What the files declared before, kept current from one file to the next.
@@ -3056,14 +3057,14 @@ foam.CLASS({
       Object.keys(before).forEach(declare);
       // Two files can declare one id (foam.u2.Router): the one the boot took keeps winning while its
       // file has it, and the other is remembered for when it no longer does.
-      var shadows = this.shadows_ || ( this.shadows_ = {} );
+      var shadows = this.shadows_ || ( this.shadows_ = Object.create(null) );
       var booted = this.bootSources_;
       if ( ! booted ) {
-        booted = this.bootSources_ = {};
+        booted = this.bootSources_ = Object.create(null);
         for ( var b in before ) booted[b] = before[b].source;
       }
       var note = function(save) {
-        var models = save.models, filePath = save.filePath, own = {};
+        var models = save.models, filePath = save.filePath, own = Object.create(null);
         var saved = models.filter(function(m) {
           if ( ! m.name || /^(LIB|RELATIONSHIP)$/.test(m.type_) ) return false;
           if ( m.refines || ! self.isBootClass_(idOf(m)) ) return true;
@@ -3095,7 +3096,7 @@ foam.CLASS({
           var old = before[id], now = own[id];
           if ( ! old || old.source !== filePath || ( ! now && models.partial ) ) return;
           // The index keeps one path of an id that two files declare: declaredIn_ has both.
-          var declares = ( files[id] && files[id].path === filePath ) || ( ( self.declaredIn_ || {} )[id] || {} )[filePath];
+          var declares = ( files[id] && files[id].path === filePath ) || ( ( self.declaredIn_ || Object.create(null) )[id] || {} )[filePath];
           if ( ! now && ! old.type_ && ! declares ) return;
           // The junction of a relationship in this file: its row is that of the block refining it.
           if ( ! now && ! old.type_ && saved.some(function(m) { return m.refines === id; }) ) return;
@@ -3141,7 +3142,7 @@ foam.CLASS({
           ids.push(idOf(m));
           self.invalidate(idOf(m));
         });
-        var whole = {};
+        var whole = Object.create(null);
         saved.forEach(function(m) {
           if ( m.refines ) refined.push(m.refines);
           // A class replaced above has all its refinements, one of this file too.
@@ -3168,8 +3169,8 @@ foam.CLASS({
        * The class as another file declares it: one saved in this session (shadows_),
        * or one the index read with flags the boot loads.
        */
-      var shadow = ( this.shadows_ || {} )[id], self = this;
-      var paths = Object.keys(( this.declaredIn_ || {} )[id] || {}).filter(function(p) {
+      var shadow = ( this.shadows_ || Object.create(null) )[id], self = this;
+      var paths = Object.keys(( this.declaredIn_ || Object.create(null) )[id] || {}).filter(function(p) {
         var row = self.pathIndex_ && self.pathIndex_[p];
         return row && foam.checkFlags(foam.adaptFlags(row.flags.join('|')));
       });
@@ -3185,18 +3186,19 @@ foam.CLASS({
        * The model of an id as its file has it now, also when FOAM refused it (then
        * it is in neither of FOAM's tables). Undefined for an id FOAM was never given.
        */
-      return this.registeredModels_[id] || foam.UNUSED[id] || foam.USED[id];
+      var table = [ this.registeredModels_, foam.UNUSED, foam.USED ].find(function(t) { return Object.hasOwn(t, id) && t[id]; });
+      return table && table[id];
     },
 
     function latestModels_() {
       /** Id → latestModel_, for every id. */
-      return Object.assign({}, foam.USED, foam.UNUSED, this.registeredModels_);
+      return Object.assign(Object.create(null), foam.USED, foam.UNUSED, this.registeredModels_);
     },
 
     function forgetModel_(id, filePath) {
       /** Drops the model of a class or refinement its file no longer has. */
       [ foam.USED, foam.UNUSED, this.registeredModels_ ].forEach(function(table) { delete table[id]; });
-      var row = ( this.fileIndex_ || {} )[id];
+      var row = ( this.fileIndex_ || Object.create(null) )[id];
       if ( row && row.path === filePath ) delete this.fileIndex_[id];
     },
 
@@ -3209,7 +3211,7 @@ foam.CLASS({
     function ownAxioms_(id) {
       /** The axioms that a built class adds to its parent's. */
       var cls = foam.__context__.__cache__[id];
-      if ( ! cls || foam.Function.isInstance(cls) ) return [];   // not built: nothing installed yet
+      if ( ! cls || ! cls.axiomMap_ ) return [];   // not built (a function), or no class: nothing installed yet
       // Not getOwnAxioms, which lists the inherited ones too: 0.1 ms a class, on 1,300 of them.
       return Object.keys(cls.axiomMap_).map(function(name) { return cls.axiomMap_[name]; });
     },
@@ -3287,8 +3289,8 @@ foam.CLASS({
        * the class it replaced. Models it has not built hold such values, and so do the axioms of
        * built classes, which a subclass clones.
        */
-      var cache = foam.__context__.__cache__, latest = this.latestModels_(), now = {}, self = this;
-      var replaced = {};
+      var cache = foam.__context__.__cache__, latest = this.latestModels_(), now = Object.create(null), self = this;
+      var replaced = Object.create(null);
       ids.forEach(function(id) { replaced[id] = true; });
       // An enum's own values may hold values of another, so its model is walked before it is built.
       var current = function(id) {
@@ -3322,7 +3324,7 @@ foam.CLASS({
        * itself runs on this registry: foam.lang, the LSP's own classes and every
        * class they extend or implement.
        */
-      var kept = {}, self = this;
+      var kept = Object.create(null), self = this;
       var keep = function(id) {
         if ( ! id || kept[id] ) return;
         kept[id] = true;
@@ -3360,7 +3362,7 @@ foam.CLASS({
       this.registerAgain_(m, true);
       if ( this.build_(m.id) ) {
         this.unrelay_(old);
-        var only = {};
+        var only = Object.create(null);
         only[m.id] = true;
         var others = this.refinementsOf_(only, this.latestModels_()).filter(function(r) { return r.id !== m.id || r.source !== m.source; });
         named.concat(others).forEach(this.refineAgain_.bind(this));
@@ -3410,9 +3412,10 @@ foam.CLASS({
        * subclasses in a new process.
        */
       var keeps = this.lspRuns_(), self = this;
-      var set = {}, queue = Object.keys(touched).filter(function(id) { return ! keeps(id); });
-      var children = {};
-      var add = function(parent, child) { if ( parent ) ( children[parent] || ( children[parent] = {} ) )[child] = true; };
+      var set = Object.create(null), queue = Object.keys(touched).filter(function(id) { return ! keeps(id); });
+      var children = Object.create(null);
+      // With a plain object, a parent named __proto__ would be Object.prototype, and written to.
+      var add = function(parent, child) { if ( parent ) ( children[parent] || ( children[parent] = Object.create(null) ) )[child] = true; };
       var addUses = function(m, child, outer) {
         add(m.extends, child);
         ( m.implements || [] ).forEach(function(i) { add(i.path || i, child); });
@@ -3537,9 +3540,9 @@ foam.CLASS({
         filter(function(m) { return m.refines && set[m.refines] && ! m.removed_; });
       var fs_ = require('fs'), unread = {};
       for ( var target in set ) {
-        ( ( this.refinementIndex_ || {} )[target] || [] ).forEach(function(r) {
+        ( ( this.refinementIndex_ || Object.create(null) )[target] || [] ).forEach(function(r) {
           if ( ! found.some(function(m) { return m.refines === target && m.source === r.path; }) ) {
-            ( unread[r.path] || ( unread[r.path] = {} ) )[target] = true;
+            ( unread[r.path] || ( unread[r.path] = Object.create(null) ) )[target] = true;
           }
         });
       }
@@ -3606,7 +3609,7 @@ foam.CLASS({
         var s = stamp(p);
         if ( s ) { snap[p] = s; ids[p] = []; }
       }
-      for ( var id in this.fileIndex_ || {} ) {
+      for ( var id in this.fileIndex_ || Object.create(null) ) {
         if ( ids[this.fileIndex_[id].path] ) ids[this.fileIndex_[id].path].push(id);
       }
       var poms = this.registeredPoms_ = {};
@@ -3768,7 +3771,7 @@ foam.CLASS({
           var ids = Object.keys(self.fileIndex_).filter(function(id) { return self.fileIndex_[id].path === p; }).concat(had);
           // A script or a relationship makes classes that are not in its text.
           if ( c.deleted || ! /foam\.(SCRIPT|RELATIONSHIP)\b/.test(require('fs').readFileSync(p, 'utf8')) ) {
-            var declared = self.declaredIn_ || ( self.declaredIn_ = {} );
+            var declared = self.declaredIn_ || ( self.declaredIn_ = Object.create(null) );
             had.forEach(function(id) { ( declared[id] || ( declared[id] = {} ) )[p] = true; });
           }
           var listed = ( self.pomFiles_ || {} )[p];
@@ -3877,7 +3880,7 @@ foam.CLASS({
 
     function hasClassesFrom(filePath) {
       /** Whether the index holds a class or refinement of this file. */
-      var files = this.fileIndex_ || {};
+      var files = this.fileIndex_ || Object.create(null);
       return Object.keys(files).some(function(id) { return files[id].path === filePath; });
     },
 
@@ -4045,7 +4048,7 @@ foam.CLASS({
 
     function buildJrlUsageIndex_(opt_files) {
       var fs_      = require('fs');
-      var byTarget = {};
+      var byTarget = Object.create(null);
       var files    = opt_files || this.findWorkspaceJrlFiles_();
 
       var disk = this.diskCache_('jrl-refs', 'usageCacheKey_');
@@ -4326,7 +4329,7 @@ foam.CLASS({
        * JournalEntryIndex.findJournalFiles_ reads.
        */
       var path_ = require('path');
-      var fileIndex = this.fileIndex_ || {};
+      var fileIndex = this.fileIndex_ || Object.create(null);
       var seen = {};
       var dirs = [];
       for ( var id in fileIndex ) {
@@ -4488,9 +4491,9 @@ foam.CLASS({
        * whole; a name that is none of these (java.lang's) is left out.
        * `Outer.Member` is resolved by `Outer`.
        */
-      var byTarget = {};
+      var byTarget = Object.create(null);
       var self     = this;
-      var scanned  = {};   // a file's second type has no file of its name for classDeclared to find
+      var scanned  = Object.create(null);   // a file's second type has no file of its name for classDeclared to find
 
       function known(id) { return scanned[id] || self.classDeclared(id); }
 
