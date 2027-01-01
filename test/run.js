@@ -16,7 +16,7 @@
 // Category files, "building blocks first" so a failure in the index surfaces before
 // the handlers that depend on it. usageIndex (~79s) and navigation (~47s) do
 // full-workspace scans and dominate the run; pass a category list to skip them
-// while iterating on one area. textStore and infer wait for cli, so they come after it:
+// while iterating on one area:
 //   node <FOAM-LSP>/test/run.js                  # all
 //   node <FOAM-LSP>/test/run.js diagnostics      # just diagnostics
 //   node <FOAM-LSP>/test/run.js hover,completion # comma- or space-separated

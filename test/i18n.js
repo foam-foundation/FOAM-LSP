@@ -728,7 +728,7 @@ var done = (async function() {
 
     // (b) Negative cache + TTL re-probe, without a real 60s sleep — the
     // provider's negativeCacheTtlMs is a property just for this.
-    var TTL = 200;
+    var TTL = 600000;   // no busy machine takes this long between two calls
     var negProv = foam.parse.lsp.HttpChatProvider.create({
       endpoints: [ negBase ], model: 'translategemma:4b', negativeCacheTtlMs: TTL
     });
@@ -738,7 +738,10 @@ var done = (async function() {
     var negDet2 = await negProv.detect();
     test(negDet2.available === false && negRequestCount === 1,
       'negative cache: re-detect() inside the TTL window makes zero new requests');
-    await new Promise(function(res) { setTimeout(res, TTL + 100); });
+    negProv.lastProbe_ -= TTL / 2;   // past the default of 60 s
+    await negProv.detect();
+    test(negRequestCount === 1, 'negative cache: the provider\'s own TTL holds, not the default');
+    negProv.lastProbe_ -= TTL / 2;
     var negDet3 = await negProv.detect();
     test(negDet3.available === true && negRequestCount === 2,
       'negative cache: re-detect() after the TTL window re-probes and picks up the now-listed model');

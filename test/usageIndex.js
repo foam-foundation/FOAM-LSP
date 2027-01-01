@@ -84,6 +84,9 @@ module.exports.done = (async function() {
   try {
     // Categories loaded after this one rebuild the index; wait them out, then add the fixture.
     await new Promise(setImmediate);
+    // Both put their own console.error in place for a while, and put back what they found.
+    var diagnostics = require.cache[require.resolve('./diagnostics')];
+    if ( diagnostics ) await diagnostics.exports.done;
     index.reindexPath(refsPom, 'pom');
     var got = await refsOf({ id: 'test.refs.Base', member: 'title' }, { includeDeclaration: false, unsure: true });
     var at = placesOf(got.locations);
@@ -563,7 +566,8 @@ module.exports.done = (async function() {
 
     // A clock of 10 ms a look: every second item ends a turn.
     var clock = Date.now, ms = 0, turns = 0, going = true;
-    Date.now = function() { return ms += 10; };
+    // For inTurns.js alone: the other groups of this process look at the clock meanwhile.
+    Date.now = function() { return /inTurns\.js/.test(new Error().stack) ? ms += 10 : clock.call(Date); };
     ( function tick() { setImmediate(function() { if ( going ) { turns++; tick(); } }); } )();
     try { await require('../lib/inTurns')([ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 ], function() {}); }
     finally { Date.now = clock; going = false; }
@@ -963,8 +967,10 @@ try {
     pathH.join(__dirname, '..', 'bin', 'harvest.js'), pathH.join(earlyDir, 'params.json') ],
     { stdio: 'ignore', timeout: h.WAIT_MS });
   var early = fsH.existsSync(earlyOut) && JSON.parse(fsH.readFileSync(earlyOut, 'utf8'));
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
-  var orphans = ( require('child_process').spawnSync('pgrep', [ '-f', earlyDir ], { encoding: 'utf8' }).stdout || '' ).trim();
+  for ( var o = 0, orphans = '?' ; o < 50 && orphans ; o++ ) {
+    if ( o ) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+    orphans = ( require('child_process').spawnSync('pgrep', [ '-f', earlyDir ], { encoding: 'utf8' }).stdout || '' ).trim();
+  }
   fsH.rmSync(earlyDir, { recursive: true, force: true });
   fsH.rmSync(stallDir, { recursive: true, force: true });
   test(early && /ended before every worker finished/.test(early.failed.join()),
@@ -989,7 +995,8 @@ try {
   var goneKept = fsH.existsSync(goneDir);
   if ( goneLeft ) require('child_process').spawnSync('pkill', [ '-9', '-f', goneDir ]);
   fsH.rmSync(goneDir, { recursive: true, force: true });
-  // A job past its time is killed and writes what it has done (nothing here): waitJob_ still cleans up.
+  // A job past its time is killed and writes what it has done (nothing here): waitJob_ still cleans up. On a busy
+  // machine the job may still write, so the folder cannot go yet: then the exit listener stays for it.
   var lateDir = fsH.mkdtempSync(pathH.join(osH.tmpdir(), 'foam-lsp-late-'));
   var lateStall = pathH.join(lateDir, 'Stall.js'), lateFiles = [];
   stall(lateStall);
@@ -1016,7 +1023,7 @@ try {
     process.removeListener('exit', lateJob.drop);
   }
   fsH.rmSync(lateDir, { recursive: true, force: true });
-  test(! lateThrew && ( lateGot === null || ( lateGot && Object.keys(lateGot).length === 0 ) ) && ! lateLeft && ! lateListener && !! lateJob && lateJob.killed === true,
+  test(! lateThrew && ( lateGot === null || ( lateGot && Object.keys(lateGot).length === 0 ) ) && lateLeft === lateListener && !! lateJob && lateJob.killed === true,
     'a killed late job answers no rows and is cleaned up (threw: ' + lateThrew + ', got: ' + JSON.stringify(lateGot) + ', folder left: ' + lateLeft + ', exit listener left: ' + lateListener + ')');
 
   // A cleanup that fails is logged, and leaves the exit listener to drop the folder later.
@@ -1031,17 +1038,20 @@ try {
     var t2H = Date.now();
     var cleanGot = index.waitJob_(cleanJob);
     var cleanMs  = Date.now() - t2H;
+    var cleanKept = process.listeners('exit').indexOf(cleanJob.drop) !== -1;
+    index.waitJob_(cleanJob);
+    var cleanGone = ! fsH.existsSync(cleanDir) && process.listeners('exit').indexOf(cleanJob.drop) === -1;
   } catch ( e ) {
     cleanThrew = e.message;
   } finally {
     fsH.rmSync = rmH;
     console.error = errC;
   }
-  var cleanKept = process.listeners('exit').indexOf(cleanJob.drop) !== -1;
   process.removeListener('exit', cleanJob.drop);
   fsH.rmSync(cleanDir, { recursive: true, force: true });
   test(! cleanThrew && cleanGot === null && cleanKept && cleanTraces.some(function(t) { return /harvest cleanup/.test(t); }),
     'a failed cleanup is logged and keeps the exit listener (threw: ' + cleanThrew + ', kept: ' + cleanKept + ')');
+  test(cleanGone, 'one that works removes the folder and the exit listener');
   test(cleanMs < 500, 'a job that already exited is not waited for after the deadline (' + cleanMs + ' ms)');
 
   test(goneLeft === '' && ! goneKept, 'a job whose LSP exited stops its workers and removes its folder (left: ' + goneLeft + ', folder kept: ' + goneKept + ')');

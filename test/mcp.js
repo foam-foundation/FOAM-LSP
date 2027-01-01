@@ -537,22 +537,24 @@ var dirDone = loopDone.then(function() {
   var os = require('os'), path = require('path');
   // Under the Mac's default TMPDIR the socket path passes the 104-character limit.
   var tmp = fs.realpathSync(fs.mkdtempSync(path.join(process.platform === 'win32' ? os.tmpdir() : '/tmp', 'lsp-')));
-  var was = process.env.TMPDIR;
-  process.env.TMPDIR = tmp;
-  var sockPath = require('../src/daemon').socketPath(tmp), seen = 0;
+  // Set for one call only: the other groups of this process use the temp folder too.
+  var inTmp = function(fn) {
+    var was = process.env.TMPDIR;
+    process.env.TMPDIR = tmp;
+    try { return fn(); } finally { if ( was === undefined ) delete process.env.TMPDIR; else process.env.TMPDIR = was; }
+  };
+  var sockPath = inTmp(function() { return require('../src/daemon').socketPath(tmp); }), seen = 0;
   fs.mkdirSync(path.dirname(sockPath)); fs.chmodSync(path.dirname(sockPath), 0o755);
   // A socket someone else could have bound in that folder.
   var other = require('net').createServer(function(sock) { seen++; sock.destroy(); });
   return new Promise(function(resolve) {
     other.once('error', function(e) {
-      if ( was === undefined ) delete process.env.TMPDIR; else process.env.TMPDIR = was;
       test(false, 'a socket in an open folder is never connected to (listen failed: ' + e.message + ', ' + sockPath.length + ' characters)');
       fs.rmSync(tmp, { recursive: true, force: true });
       resolve();
     });
     other.listen(sockPath, function() {
-      var child = mcp.connectDaemon(tmp, path.join(tmp, 'never-spawned.js'));
-      if ( was === undefined ) delete process.env.TMPDIR; else process.env.TMPDIR = was;
+      var child = inTmp(function() { return mcp.connectDaemon(tmp, path.join(tmp, 'never-spawned.js')); });
       var timer = setTimeout(function() { child.kill(); }, h.WAIT_MS);
       child.once('exit', function(code) {
         clearTimeout(timer);
@@ -1281,13 +1283,13 @@ var freshDone = resendDone.then(async function() {
     a.save('Kid.js', kid);
     test(/Kid/.test(before) && ! /Kid/.test(after), 'a saved file with its class commented out: no longer listed as a subclass (' + before + ' / ' + after + ')');
 
-    // The journal is renamed outside the editor; the next server was built before that.
-    await sleep(1500);
+    // The journal is renamed outside the editor; the next server was built before that, right after `a` connected.
     put('services.jrl', services('gadgets'));
     put('gadgets.jrl', ROW);
     var b = await connect();
     var gadget = await b.open('gadgets.jrl', ROW);
-    test(gadget.pushed && gadget.pushed.length === 1, 'the next session reads the renamed journal (got ' + JSON.stringify(gadget.pushed) + ')');
+    test(gadget.pushed && gadget.pushed.length === 1, 'the next session reads the renamed journal (got ' + JSON.stringify(gadget.pushed) +
+      ( gadget.pushed && gadget.pushed.length ? '' : ', daemon log: ' + fs.readFileSync(require('../src/daemon').socketPath(root).replace(/\.sock$/, '.log'), 'utf8').slice(-1500) ) + ')');
 
     git('add -A'); git('commit -qm three');
     await sleep(2500);

@@ -396,7 +396,7 @@ fs.unlinkSync(path.join(repo, 'src/a/Iface.js'));
 write(repo, 'src/a/Child.js', BASE[1] + '// staged\n');
 git(repo, [ 'add', 'src/a/Child.js' ]);
 var cacheWas = process.env.FOAM_LSP_CACHE_DIR;
-var done = manifestLib.manifest(roots).then(function(files) {
+var done = h.withCacheDir(function() { return manifestLib.manifest(roots).then(function(files) {
   var by = {}; files.forEach(function(f) { by[f.path] = f; });
   test(by['src/foam.js'] && ! by['src/foam.js'].dirty, 'a clean file takes git\'s blob sha');
   test(by['src/foam.js'].sha === git(repo, [ 'hash-object', 'src/foam.js' ]).trim(), '... which is the file\'s blob hash');
@@ -963,7 +963,7 @@ var done = manifestLib.manifest(roots).then(function(files) {
   test(false, 'cli tests threw - ' + ( e && e.stack ? e.stack : e ));
 }).then(function() {
   if ( cacheWas === undefined ) delete process.env.FOAM_LSP_CACHE_DIR; else process.env.FOAM_LSP_CACHE_DIR = cacheWas;
-});
+}); });
 
 // The install check's advice for a clone that is not auto-updated, run on a copy of it.
 (function() {
@@ -992,7 +992,7 @@ var done = manifestLib.manifest(roots).then(function(files) {
   var doctor = function(more) {
     var r = cp.spawnSync(process.execPath, [ path.join(__dirname, '..', 'bin', 'doctor.js'), '--root', app ].concat(more), {
       // test/mcp.js sets a 200 ms limit while it loads, in this process when both groups run.
-      cwd: other, encoding: 'utf8', timeout: 60000, env: Object.assign({}, process.env, { FOAM3_ROOT: require('../lib/resolveFoam')(process.cwd()).foam3, FOAM_LSP_REQUEST_TIMEOUT_MS: '' }) });
+      cwd: other, encoding: 'utf8', timeout: 60000, env: Object.assign({}, process.env, { FOAM3_ROOT: h.roots.foam3, FOAM_LSP_REQUEST_TIMEOUT_MS: '' }) });
     return r.stdout + r.stderr;
   };
   [ [ app, true ], [ '.', true ], [ '${PWD}', true ], [ other, false ], [ path.join(app, 'gone'), false ] ].forEach(function(c) {
@@ -1016,7 +1016,7 @@ var done = manifestLib.manifest(roots).then(function(files) {
   var app = tmp(), home = tmp(), repo = path.join(__dirname, '..');
   write(app, 'pom.js', "foam.POM({ name: 'app' });\n");
   var server = path.join(repo, 'editors', 'mcp', 'server.js');
-  var env = Object.assign({}, process.env, { HOME: home, FOAM_PROJECT_ROOT: app, FOAM3_ROOT: require('../lib/resolveFoam')(process.cwd()).foam3 });
+  var env = Object.assign({}, process.env, { HOME: home, FOAM_PROJECT_ROOT: app, FOAM3_ROOT: h.roots.foam3 });
   var install = function() {
     return cp.spawnSync('bash', [ path.join(repo, 'editors', 'mcp', 'install.sh') ].concat(Array.from(arguments)), { encoding: 'utf8', timeout: 60000, env: env });
   };
@@ -1275,7 +1275,10 @@ section('CLI - context names, the limit of refs, a folder with no git');
     'refs stops at 200 by itself, and --limit 0 gives all: ' + r.out.references.length + ' of ' + all.out.references.length);
 })();
 
-module.exports = { done: Promise.all([ done, Promise.all([ took, mixed ]).catch(function(e) { test(false, 'cli tests threw - ' + ( e && e.stack ? e.stack : e )); }) ]).finally(function() {
-  if ( foamWas !== undefined ) process.env.FOAM3_ROOT = foamWas;
+// In the queue right after `done`, so that the next group finds FOAM3_ROOT as it was.
+module.exports = { done: h.withCacheDir(function() {
+  return Promise.all([ took, mixed ]).catch(function(e) { test(false, 'cli tests threw - ' + ( e && e.stack ? e.stack : e )); }).finally(function() {
+    if ( foamWas !== undefined ) process.env.FOAM3_ROOT = foamWas;
+  });
 }) };
 
