@@ -326,6 +326,29 @@ var test = function(ok, message) { fs.writeSync(3, JSON.stringify([ !! ok, messa
   save('There', '');
   save('Later', '');
 
+  // What is missing is a type of foam.lang, named by what a core class waits for, by an enum and by an outer class.
+  mode('');
+  outer('');
+  foam.lookup('lsp.rebuild.Lamp');
+  foam.lookup('lsp.rebuild.Outer.In');
+  console.error = function() {};
+  save('Here', inLang('LspWaits', "properties: [ 'lspOne' ]"));
+  foam.lookup('foam.lang.LspWaits');
+  save('Here', inLang('LspWaits', "implements: [ 'lsp.rebuild.Later' ], properties: [ 'lspTwo' ]"));
+  save('Later', "foam.CLASS({ package: 'lsp.rebuild', name: 'Later', properties: [ { class: 'foam.lang.LspType', name: 'lspLater' } ] });\n");
+  mode("properties: [ { class: 'foam.lang.LspType', name: 'lspOfMode' } ], ");
+  outer("extends: 'foam.lang.LspType', ");
+  save('Other2', model('Other2', "properties: [ 'y' ]"));
+  save('There', inLang('LspType', "extends: 'foam.lang.String'"));
+  console.error = logged;
+  var arrived = [ props('foam.lang.LspWaits') === 'lspLater,lspTwo', foam.lookup('lsp.rebuild.Lamp').getAxiomByName('mode').value === foam.lookup('lsp.rebuild.Mode').ON, !! foam.maybeLookup('lsp.rebuild.Outer.In') ];
+  test(arrived.join() === 'true,true,true', 'all three are as they should be once that type is saved (got ' + arrived + ')');
+  mode('');
+  outer('');
+  save('Here', '');
+  save('There', '');
+  save('Later', '');
+
   // Every file of a class the LSP runs on, saved as it is, twice: no class loses an axiom, and the class of each axiom
   // is the one registered now. Import and FObjectArray do not build again (see replaceRunning_).
   var keeps = index.lspRuns_(), cache = foam.__context__.__cache__;

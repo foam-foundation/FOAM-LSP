@@ -1208,7 +1208,7 @@ section('FoamIndex — a save rebuilds what was built from the saved classes');
     var keeps = index.lspRuns_();
     test(keeps('foam.lang.FObject') && keeps('foam.parse.Grammar') && keeps('foam.parse.lsp.FoamIndex') && ! keeps('foam.u2.View'),
       'the classes the LSP runs on are never rebuilt');
-    index.rebuildDependents_({ 'foam.parse.Grammar': true, 'foam.lang.FObject': true }, {}, {});
+    index.rebuildDependents_({ 'foam.parse.Grammar': true, 'foam.lang.FObject': true }, {});
     test(foam.lookup('foam.parse.Grammar') === grammarBase && foam.lookup('foam.u2.Element') === element, 'asking for one of them rebuilds nothing');
 
     // Saves of FOAM's own files change classes that every group here uses: in a process of their own.
