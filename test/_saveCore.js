@@ -108,12 +108,12 @@ var test = function(ok, message) { fs.writeSync(3, JSON.stringify([ !! ok, messa
   test(! foam.lang.PromiseSlot.getAxiomByName('lspSaved'), 'and loses it with the next save');
 
   // FOAM can not define a constant twice on a class.
-  var fixed = function(extra) {
-    return "foam.CLASS({ package: 'lsp.rebuild', name: 'Fixed', refines: 'foam.lang.Currency', constants: { LSP_FIXED: 1 }, messages: [ { name: 'LSP_SAID', message: 'a' } ], properties: [ " + extra + " ] });\n";
+  var fixed = function(extra, value) {
+    return "foam.CLASS({ package: 'lsp.rebuild', name: 'Fixed', refines: 'foam.lang.Currency', constants: { LSP_FIXED: " + value + " }, messages: [ { name: 'LSP_SAID', message: 'a' } ], properties: [ " + extra + " ], methods: [ function lspAfter" + value + "() {} ] });\n";
   };
-  save('Fixed', fixed("'lspOne'"));
-  save('Fixed', fixed("'lspOne', 'lspTwo'"));
-  test(!! foam.lang.Currency.getAxiomByName('lspTwo') && foam.lang.Currency.LSP_FIXED === 1 && index.refused_().indexOf('foam.lang.Currency') === -1,
+  save('Fixed', fixed("'lspOne'", 1));
+  save('Fixed', fixed("'lspOne', 'lspTwo'", 2));
+  test(!! foam.lang.Currency.getAxiomByName('lspTwo') && !! foam.lang.Currency.getAxiomByName('lspAfter2') && foam.lang.Currency.LSP_FIXED === 1 && index.refused_().indexOf('foam.lang.Currency') === -1,
     'a refinement with a constant and a message saved again brings what it adds');
   save('Fixed', '');
 
