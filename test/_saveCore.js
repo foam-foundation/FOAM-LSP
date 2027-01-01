@@ -115,6 +115,15 @@ var test = function(ok, message) { fs.writeSync(3, JSON.stringify([ !! ok, messa
   save('Fixed', fixed("'lspOne', 'lspTwo'", 2));
   test(!! foam.lang.Currency.getAxiomByName('lspTwo') && !! foam.lang.Currency.getAxiomByName('lspAfter2') && foam.lang.Currency.LSP_FIXED === 1 && index.refused_().indexOf('foam.lang.Currency') === -1,
     'a refinement with a constant and a message saved again brings what it adds');
+  var said = [];
+  console.error = function(t) { said.push(String(t)); };
+  save('Fixed', fixed("'lspOne', 'lspTwo'", 3));
+  var edits = said.join('\n');
+  save('Clash', "foam.CLASS({ package: 'lsp.rebuild', name: 'Clash', refines: 'foam.lang.Currency', constants: { LSP_FIXED: 9 }, methods: [ function lspClash() {} ] });\n");
+  console.error = logged;
+  test(/Fixed: .*LSP_FIXED.* after a restart/.test(edits), 'an edit of its constant says that it needs a restart (got ' + edits + ')');
+  test(/Clash: Cannot redefine property: LSP_FIXED/.test(said.join('\n')) && ! index.holdsFile(path.join(tmpDir, 'Clash.js')), 'a constant that another refinement gave the class is still refused');
+  save('Clash', '');
   save('Fixed', '');
 
   var langClass = function(name, extra) { return "foam.CLASS({ package: 'foam.lang', name: '" + name + "', " + extra + " });\n"; };
