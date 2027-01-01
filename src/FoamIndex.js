@@ -1650,7 +1650,7 @@ foam.CLASS({
           if ( m.refines ) {
             // `refines: 'FObject'` must not file the short name as a class of its own.
             // Asked without a lookup, which would build the class here.
-            var refines = this.classExists('foam.lang.' + m.refines) ? 'foam.lang.' + m.refines : m.refines;
+            var refines = this.langId_(m.refines);
             var next    = models[i + 1];
             var endLine = next && typeof next.sourceLine_ === 'number'
               ? next.sourceLine_ : Infinity;
@@ -3029,6 +3029,11 @@ foam.CLASS({
       return models;
     },
 
+    function langId_(name) {
+      /** The full id of a foam.lang class written by its short name (`refines: 'FObject'`), any other name as it is. */
+      return name && name.indexOf('.') === -1 && this.classExists('foam.lang.' + name) ? 'foam.lang.' + name : name;
+    },
+
     function reregisterModels(models, filePath) {
       /** reregisterFiles for one file. */
       return this.reregisterFiles([ { models: models, filePath: filePath } ]);
@@ -3052,6 +3057,7 @@ foam.CLASS({
       var declared = {};
       var declare = function(id) {
         var source = before[id].source;
+        if ( before[id].refines ) before[id].refines = self.langId_(before[id].refines);
         if ( source ) ( declared[source] || ( declared[source] = [] ) ).push(id);
       };
       Object.keys(before).forEach(declare);
@@ -3074,6 +3080,7 @@ foam.CLASS({
         saved.forEach(function(m) {
           m.id     = idOf(m);
           m.source = filePath;
+          if ( m.refines ) m.refines = self.langId_(m.refines);
           // A block can refine the class it is named after, which keeps the slot.
           if ( ! own[m.id] || ! m.refines ) own[m.id] = m;
           touched[m.refines || m.id] = true;
@@ -3142,8 +3149,16 @@ foam.CLASS({
           ids.push(idOf(m));
           self.invalidate(idOf(m));
         });
+        // A parent first: a child built on the one it replaces would miss the edit.
+        var ordered = [], seen = new Set(), place = function(m) {
+          if ( ! m || seen.has(m) ) return;
+          seen.add(m);
+          if ( ! m.refines ) place(saved.find(function(p) { return ! p.refines && p.id === self.langId_(m.extends); }));
+          ordered.push(m);
+        };
+        saved.forEach(place);
         var whole = Object.create(null);
-        saved.forEach(function(m) {
+        ordered.forEach(function(m) {
           if ( m.refines ) refined.push(m.refines);
           // A class replaced above has all its refinements, one of this file too.
           if ( keeps(m.refines || m.id) && ! whole[m.refines] ) {
@@ -3340,6 +3355,16 @@ foam.CLASS({
       return function(id) { return !! kept[id] || String(id).indexOf('foam.lang.') === 0; };
     },
 
+    function takeOver_(cls, old) {
+      /**
+       * Makes the instances of a replaced class those of the new one: each class holds axioms made by the
+       * type they had then. FOAM asks isInstance by cls_, and keeps the answer for a class by its id, which
+       * is the same for both, so the classes built on the old one count too.
+       */
+      old.prototype.cls_ = cls;
+      ( cls.private_.isSubClassCache || ( cls.private_.isSubClassCache = {} ) )[cls.id] = true;
+    },
+
     function replaceRunning_(m, named) {
       /**
        * registerAgain_ for a class the LSP runs on, with its refinements, or for a refinement of one. When the new one
@@ -3355,19 +3380,31 @@ foam.CLASS({
         return false;
       }
       var pkg = foam.package.ensurePackage(globalThis, m.package), held = {}, used = foam.USED[m.id], unused = foam.UNUSED[m.id];
-      var slot = Object.getOwnPropertyDescriptor(pkg, m.name);
+      var slot = Object.getOwnPropertyDescriptor(pkg, m.name), ends = this.relationshipsOn_(m.id);
       // foam.lang classes are registered by their short name too.
       [ m.id ].concat(m.package === 'foam.lang' ? m.name : [], this.ownAxioms_(m.id).map(function(a) { return m.id + '.' + a.name; })).
         forEach(function(k) { if ( k in cache ) held[k] = cache[k]; delete cache[k]; });
       this.registerAgain_(m, true);
-      if ( this.build_(m.id) ) {
+      // FOAM keeps no hold on a class that fails half way, and its parent still would.
+      var halves = [], FObject = foam.lang.FObject, create = FObject.createSubClass_;
+      FObject.createSubClass_ = function() {
+        var c = create.apply(this, arguments);
+        halves.push(c);
+        return c;
+      };
+      try { var cls = this.build_(m.id); }
+      finally { FObject.createSubClass_ = create; }
+      if ( cls ) {
         this.unrelay_(old);
+        this.takeOver_(cls, old);
         var only = Object.create(null);
         only[m.id] = true;
         var others = this.refinementsOf_(only, this.latestModels_()).filter(function(r) { return r.id !== m.id || r.source !== m.source; });
         named.concat(others).forEach(this.refineAgain_.bind(this));
+        this.relateAgain_(ends);
         return true;
       }
+      halves.forEach(function(c) { if ( c.id === m.id ) this.unrelay_(c); }, this);
       Object.assign(cache, held);
       Object.defineProperty(pkg, m.name, slot);
       delete foam.USED[m.id];
@@ -3458,6 +3495,8 @@ foam.CLASS({
         var cls = foam.__context__.__cache__[id];
         return cls && ! foam.Function.isInstance(cls) && cls.VALUES;
       });
+      // Other classes hold instances of these.
+      var types = rebuilt.length ? this.axiomTypes_().filter(function(cls) { return set[cls.id]; }) : [];
       // Registering a class drops its relationships, so they are noted first.
       rebuilt.forEach(function(id) { related.push.apply(related, self.relationshipsOn_(id)); });
       rebuilt.forEach(function(id) {
@@ -3472,7 +3511,28 @@ foam.CLASS({
       refinements.forEach(function(m) { self.build_(m.refines); });
       // An inner class is registered only once its outer class is built.
       outers.forEach(function(id) { self.build_(id); });
-      var ended = {}, waiting = [];
+      types.forEach(function(old) {
+        var cls = ! gone[old.id] && self.build_(old.id);
+        if ( cls ) self.takeOver_(cls, old);
+      });
+      this.relateAgain_(related);
+      return rebuilt;
+    },
+
+    function axiomTypes_() {
+      /** The classes of the axioms that built classes hold, about 120 of them: 3 ms with every class built. */
+      var cache = foam.__context__.__cache__, out = new Set();
+      for ( var id in cache ) {
+        var map = ! foam.Function.isInstance(cache[id]) && cache[id].axiomMap_;
+        // Its own axioms: the map inherits the parent's.
+        if ( map ) Object.keys(map).forEach(function(name) { if ( map[name].cls_ ) out.add(map[name].cls_); });
+      }
+      return Array.from(out);
+    },
+
+    function relateAgain_(related) {
+      /** Puts the relationship ends relationshipsOn_ found back on their classes, and those that waited for one. */
+      var ended = {}, waiting = [], self = this;
       related.concat(this.waitingEnds_ || []).forEach(function(end) {
         var key = end.id + ' ' + end.init + ' ' + end.relationship.id;
         if ( ended[key] ) return;
@@ -3485,7 +3545,6 @@ foam.CLASS({
         catch ( e ) { require('./logError').logLspError('relationship ' + end.relationship.id, e); waiting.push(end); }
       });
       this.waitingEnds_ = waiting;
-      return rebuilt;
     },
 
     function refused_() {
@@ -3534,22 +3593,27 @@ foam.CLASS({
        * The refinement models of the classes in `set`, in the order they were
        * first registered: from `latest`, and read from the file for one
        * refinementIndex_ names that no table holds (two refinements of one id
-       * share a slot). A refinement the boot did not load (a test file's) stays out.
+       * share a slot, in two files or in one). A refinement the boot did not load (a test file's) stays out.
        */
       var found = Object.keys(latest).map(function(id) { return latest[id]; }).
         filter(function(m) { return m.refines && set[m.refines] && ! m.removed_; });
-      var fs_ = require('fs'), unread = {};
+      var fs_ = require('fs'), unread = {}, self = this;
       for ( var target in set ) {
-        ( ( this.refinementIndex_ || Object.create(null) )[target] || [] ).forEach(function(r) {
-          if ( ! found.some(function(m) { return m.refines === target && m.source === r.path; }) ) {
-            ( unread[r.path] || ( unread[r.path] = Object.create(null) ) )[target] = true;
-          }
+        var rows = ( this.refinementIndex_ || Object.create(null) )[target] || [];
+        rows.forEach(function(r) {
+          var held = function(m) { return m.refines === target && m.source === r.path; };
+          if ( found.filter(held).length >= rows.filter(function(o) { return o.path === r.path; }).length ) return;
+          // All are read from the file, the ones a table holds too.
+          found = found.filter(function(m) { return ! held(m); });
+          ( unread[r.path] || ( unread[r.path] = Object.create(null) ) )[target] = true;
         });
       }
       for ( var p in unread ) {
         try {
           this.runModels_(fs_.readFileSync(p, 'utf8')).forEach(function(m) {
-            if ( ! m.refines || ! unread[p][m.refines] || ! m.name ) return;
+            if ( ! m.refines || ! m.name ) return;
+            m.refines = self.langId_(m.refines);
+            if ( ! unread[p][m.refines] ) return;
             var id = ( m.package ? m.package + '.' : '' ) + m.name;
             if ( ! latest[id] ) return;
             m.id = id;
