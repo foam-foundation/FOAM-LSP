@@ -42,6 +42,11 @@ foam.CLASS({
       factory: function() { return Object.create(null); }
     },
     {
+      name: 'waitingRunning_',
+      documentation: 'Class ID → { model, named } of a class the LSP runs on that did not build, as it names a class that is not there yet or has a bug (replaceRunning_).',
+      factory: function() { return Object.create(null); }
+    },
+    {
       name: 'scripts_',
       documentation: 'The ids that the foam.SCRIPT calls of each file read for declarations_ have or register.',
       factory: function() { return Object.create(null); }
@@ -733,7 +738,8 @@ foam.CLASS({
         // Nameless refinements can only occur pre-boot, before EndBoot.js's
         // override (which throws on a missing name) starts populating
         // `foam.USED` — so this is defensive, not reachable today.
-        if ( ! refModel || ! refModel.refines || ! refModel.name ) continue;
+        // A class the LSP runs on keeps the model of a refinement that its file no longer has.
+        if ( ! refModel || ! refModel.refines || ! refModel.name || refModel.removed_ ) continue;
         addRequires(refModel, refId);
       }
 
@@ -3069,8 +3075,12 @@ foam.CLASS({
         booted = this.bootSources_ = Object.create(null);
         for ( var b in before ) booted[b] = before[b].source;
       }
+      var failed = Object.create(null), news = false;
+      Object.keys(asked).forEach(function(id) { if ( ! foam.USED[id] && ! foam.UNUSED[id] ) failed[id] = true; });
       var note = function(save) {
         var models = save.models, filePath = save.filePath, own = Object.create(null);
+        // The text these waited with is an older one now.
+        Object.keys(self.waitingRunning_).forEach(function(id) { if ( self.waitingRunning_[id].model.source === filePath ) delete self.waitingRunning_[id]; });
         var saved = models.filter(function(m) {
           if ( ! m.name || /^(LIB|RELATIONSHIP)$/.test(m.type_) ) return false;
           if ( m.refines || ! self.isBootClass_(idOf(m)) ) return true;
@@ -3110,7 +3120,7 @@ foam.CLASS({
           if ( keeps(old.refines || id) ) {
             // The running class keeps what a removed refinement gave it, until a save of the class.
             // Its model stays: the id may be one that another file declares too.
-            if ( old.refines && ! now ) old.removed_ = true;
+            if ( old.refines && ! now ) { old.removed_ = true; self.invalidate(id); }
             return;
           }
           if ( ! old.refines ) {
@@ -3137,6 +3147,10 @@ foam.CLASS({
           if ( ! now ) { delete before[id]; self.forgetModel_(id, filePath); }
         });
         Object.keys(own).forEach(function(id) {
+          // A change to a class the LSP runs on reaches no other in rebuildDependents_, so that one counts too.
+          if ( ! before[id] || failed[id] || keeps(own[id].refines || id) ) news = true;
+          // Moved here while its older text waits.
+          if ( ! own[id].refines ) delete self.waitingRunning_[id];
           // An edit keeps its place among the refinements of its class; a new one goes last.
           own[id].order = ( before[id] || { order: Infinity } ).order;
           asked[id] = before[id] = own[id];
@@ -3173,8 +3187,12 @@ foam.CLASS({
         catch ( e ) { require('./logError').logLspError('re-register ' + save.filePath, e); }
       });
       // What FOAM refused may have been missing what a save adds (the enum of a property, say).
-      this.refused_().forEach(function(id) { touched[id] = true; });
-      var rebuilt = this.rebuildDependents_(touched, gone);
+      // Only a save that adds or mends a class can change that: each try is slow, and logs why it fails.
+      if ( news ) this.refused_().forEach(function(id) { touched[id] = true; });
+      var rebuilt = this.rebuildDependents_(touched, gone), waiting = this.waitingRunning_;
+      if ( news || Object.keys(waiting).some(function(id) {
+        return self.namesIn_(waiting[id].model).some(function(name) { return rebuilt.indexOf(name) !== -1; });
+      }) ) rebuilt = rebuilt.concat(this.retryRunning_());
       // For a reader that keeps what it derived from the live classes (FTypechecks).
       // A refinement changes the class it refines, so that one is logged too.
       this.registryLog_ = ( this.registryLog_ || [] ).concat(ids, refined, rebuilt);
@@ -3411,6 +3429,8 @@ foam.CLASS({
         named.concat(others).forEach(this.refineAgain_.bind(this));
         this.noteUsed_(others);
         this.relateAgain_(ends);
+        // Built on the old parent, while the one saved waits.
+        if ( this.waitsForParent_(m) ) this.waitingRunning_[m.id] = { model: m, named: named };
         return true;
       }
       halves.forEach(function(c) { if ( c.id === m.id ) this.unrelay_(c); }, this);
@@ -3420,7 +3440,63 @@ foam.CLASS({
       delete foam.UNUSED[m.id];
       if ( used ) foam.USED[m.id] = used;
       else if ( unused ) foam.UNUSED[m.id] = unused;
+      // One that is there can have a bug. Not for foam.lang: Import and FObjectArray would be tried again for ever.
+      if ( this.namesIn_(m).some(function(id) { return id.indexOf('foam.lang.') !== 0; }) || this.unknownNames_(m).length ) {
+        this.waitingRunning_[m.id] = { model: m, named: named };
+      }
       return false;
+    },
+
+    function waitsForParent_(m) {
+      /** Whether a class that m extends, implements or mixes in is in waitingRunning_. */
+      return [ m.extends ].concat(this.list_(m.implements), this.list_(m.mixins)).some(function(p) {
+        p = p && p.path || p;
+        return typeof p === 'string' && !! this.waitingRunning_[this.langId_(p)];
+      }, this);
+    },
+
+    function namesIn_(m) {
+      /** The ids of the classes a model is built from. */
+      var self = this, path = function(x) { return x && x.path || x; };
+      return [ m.extends ].concat(this.list_(m.implements).map(path), this.list_(m.mixins).map(path),
+        this.typesIn_(m)).
+        filter(function(name) { return name && typeof name === 'string'; }).
+        map(function(name) { return self.langId_(name); });
+    },
+
+    function typesIn_(m) {
+      /** The classes that the entries of a model's lists name: properties, axioms, actions and the others. */
+      var out = [];
+      for ( var key in m ) {
+        var list = m[key];
+        if ( ! Array.isArray(list) ) continue;
+        for ( var i = 0 ; i < list.length ; i++ ) {
+          var type = list[i] && list[i].class;
+          if ( typeof type === 'string' ) out.push(type);
+        }
+      }
+      return out;
+    },
+
+    function unknownNames_(m) {
+      /** Those of namesIn_ that are not there, or do not build. */
+      return this.namesIn_(m).filter(function(id) { return ! ( this.classExists(id) && this.build_(id) ); }, this);
+    },
+
+    function retryRunning_() {
+      /** Replaces the running classes that were saved before a class they name was, parents first; returns their ids. */
+      var waiting = this.waitingRunning_, self = this, replaced = [], count;
+      do {
+        count = replaced.length;
+        Object.keys(waiting).forEach(function(id) {
+          var w = waiting[id];
+          if ( self.waitsForParent_(w.model) || self.unknownNames_(w.model).length ) return;
+          delete waiting[id];
+          try { if ( self.replaceRunning_(w.model, w.named) ) replaced.push(id); }
+          catch ( e ) { require('./logError').logLspError('register ' + id + ' again', e); }
+        });
+      } while ( replaced.length > count );
+      return replaced;
     },
 
     function refineAgain_(m) {
@@ -3528,11 +3604,9 @@ foam.CLASS({
         ( m.implements || [] ).forEach(function(i) { add(i.path || i, child); });
         ( m.mixins || [] ).forEach(function(x) { add(x, child); });
         // foam.lang is never rebuilt, and most properties are typed from it.
-        var props = Array.isArray(m.properties) ? m.properties : [];
-        for ( var k = 0 ; k < props.length ; k++ ) {
-          var type = props[k] && props[k].class;
-          if ( type && type.indexOf('.') > 0 && type.indexOf('foam.lang.') !== 0 ) add(type, child);
-        }
+        self.typesIn_(m).forEach(function(type) {
+          if ( type.indexOf('.') > 0 && type.indexOf('foam.lang.') !== 0 ) add(type, child);
+        });
         // An inner class is built with its outer class.
         if ( Array.isArray(m.classes) ) m.classes.forEach(function(c) {
           var inner = c.model || c, path = outer + '.' + inner.name;
@@ -3551,33 +3625,42 @@ foam.CLASS({
           logged.add(model);
         }
       }
-      for ( var q = 0 ; q < queue.length ; q++ ) {
-        var id = queue[q];
-        if ( set[id] || keeps(id) ) continue;
-        set[id] = true;
-        for ( var child in children[id] ) queue.push(child);
+      var q = 0, spread = function() {
+        for ( ; q < queue.length ; q++ ) {
+          var id = queue[q];
+          if ( set[id] || keeps(id) ) continue;
+          set[id] = true;
+          for ( var child in children[id] ) queue.push(child);
+        }
+      };
+      spread();
+      // FOAM makes some axioms itself (`css:` gives a foam.u2.CSS), so a class it refused can be missing one that it does not name.
+      var refused = queue.length ? this.refused_() : [], axiomTypes = queue.length ? this.axiomTypes_() : [];
+      if ( refused.length && axiomTypes.some(function(id) { return set[id]; }) ) {
+        queue.push.apply(queue, refused);
+        spread();
       }
 
       var rebuilt = Object.keys(set), related = [], outers = [];
       var refinements = this.refinementsOf_(set, latest);
-      // Only a built enum has values held elsewhere.
-      var enums = rebuilt.filter(function(id) {
+      // The last class of each that was built: of one that did not build since (a save with a typo), the cache has none.
+      var unbuilt = this.unbuilt_ || ( this.unbuilt_ = Object.create(null) ), last = Object.create(null);
+      rebuilt.forEach(function(id) {
         var cls = foam.__context__.__cache__[id];
-        return cls && ! foam.Function.isInstance(cls) && cls.VALUES;
+        last[id] = cls && cls.axiomMap_ ? cls : unbuilt[id] && unbuilt[id].cls.deref();
       });
+      // Only a built enum has values held elsewhere.
+      var enums = rebuilt.filter(function(id) { return last[id] && last[id].VALUES; });
       // Other classes hold instances of the types of axioms, so those are built again at once.
-      var types  = rebuilt.length ? this.axiomTypes_().filter(function(id) { return set[id] && ! gone[id]; }) : [];
-      // A class that did not build (a save with a typo) has none in the cache: the last one that did counts.
-      var unbuilt = this.unbuilt_ || ( this.unbuilt_ = Object.create(null) );
-      var before = rebuilt.map(function(id) {
-        var cls = foam.__context__.__cache__[id];
-        return cls && cls.axiomMap_ ? cls : unbuilt[id] && unbuilt[id].deref();
-      }).filter(function(cls) { return cls && ! cls.VALUES; });
+      var types  = axiomTypes.filter(function(id) { return set[id] && ! gone[id]; });
       // Registering a class drops its relationships, so they are noted first.
       rebuilt.forEach(function(id) { related.push.apply(related, self.relationshipsOn_(id)); });
       rebuilt.forEach(function(id) {
-        if ( gone[id] ) self.dropClass_(id);
-        else if ( latest[id] && ! latest[id].refines && self.registerAgain_(latest[id]) ) outers.push(id);
+        // One class that cannot be dropped must not stop the others.
+        try {
+          if ( gone[id] ) self.dropClass_(id);
+          else if ( latest[id] && ! latest[id].refines && ( self.registerAgain_(latest[id]) || unbuilt[id] && unbuilt[id].inner ) ) outers.push(id);
+        } catch ( e ) { require('./logError').logLspError('register ' + id + ' again', e); }
         self.invalidate(id);
       });
       // Registered before its target is built, a refinement waits for the
@@ -3589,11 +3672,13 @@ foam.CLASS({
       // An inner class is registered only once its outer class is built.
       outers.forEach(function(id) { self.build_(id); });
       types.forEach(function(id) { self.build_(id); });
-      before.forEach(function(old) {
-        var cls = foam.__context__.__cache__[old.id];
-        if ( ! cls || ! cls.axiomMap_ ) { unbuilt[old.id] = new WeakRef(old); return; }
-        if ( cls !== old ) self.takeOver_(cls, old);
-        delete unbuilt[old.id];
+      rebuilt.forEach(function(id) {
+        var cls = foam.__context__.__cache__[id], old = last[id];
+        if ( cls && cls.axiomMap_ ) {
+          if ( old && cls !== old && ! old.VALUES ) self.takeOver_(cls, old);
+          delete unbuilt[id];
+        }
+        else if ( old ) unbuilt[id] = { cls: new WeakRef(old), inner: outers.indexOf(id) !== -1 };
       });
       this.relateAgain_(related);
       return rebuilt;

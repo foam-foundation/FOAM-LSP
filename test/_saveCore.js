@@ -53,7 +53,9 @@ var test = function(ok, message) { fs.writeSync(3, JSON.stringify([ !! ok, messa
   saveLang('Currency', function(t) { return t.replace('constants: {', 'constants: { LSP_NEW: 1,'); });
   test(foam.lookup('foam.lang.Currency').getAxiomByName('LSP_NEW') && foam.lang.Currency === foam.lookup('foam.lang.Currency') && foam.lookup('foam.lang.Currency') !== currency,
     'and once it builds the new one answers');
+  var ends = function() { return index.relationshipsOn_('foam.lang.Currency').map(function(e) { return e.relationship.name; }).sort().join(); }, had = ends();
   saveLang('Currency');
+  test(had && ends() === had, 'a save keeps the relationships of the class (' + had + ', got ' + ends() + ')');
 
   // FOAM registered String before it made the context the LSP looks in, which only inherits it.
   var string = foam.lang.String, listening = function() {
@@ -218,6 +220,201 @@ var test = function(ok, message) { fs.writeSync(3, JSON.stringify([ !! ok, messa
   saveLang('types');
   index.reregisterModels(index.runModels_(fs.readFileSync(index.getFilePath('foam.lang.Reference'), 'utf8')), index.getFilePath('foam.lang.Reference'));
   test(heldFile && index.holdsFile(filters), 'a file with two refinements of one id still counts as registered after a save of a class it refines (got ' + heldFile + ')');
+
+  // A class the LSP runs on, saved before the class it names.
+  var laterCurrency = function(rest) { saveLang('Currency', function(t) { return t.replace("extends: 'foam.lang.Unit'", "extends: 'foam.lang.Unit', implements: [ 'lsp.rebuild.Later' ]").replace('constants: {', 'constants: { ' + ( rest || '' )); }); };
+  var later = function(extra) { save('Later', "foam.INTERFACE({ package: 'lsp.rebuild', name: 'Later', " + extra + "properties: [ 'lspLater' ] });\n"); };
+  var hasLater = function() { return !! foam.lookup('foam.lang.Currency').getAxiomByName('lspLater'); };
+  console.error = function() {};
+  laterCurrency();
+  later("implements: [ 'lsp.rebuild.Typo' ], ");
+  var early = hasLater();
+  later('');
+  console.error = logged;
+  test(! early && hasLater() && foam.lang.Currency === foam.lookup('foam.lang.Currency'), 'a core class that names a class saved after it, with a typo first, is replaced once that one builds');
+  save('Later', '');
+  saveLang('Currency');
+  console.error = function() {};
+  laterCurrency();
+  saveLang('Currency');
+  later('');
+  console.error = logged;
+  test(! hasLater(), 'and is not when its file was saved without the name meanwhile');
+
+  // An enum with a typo, then without: what holds a value has one of the enum as it is.
+  var mode = function(extra) { save('Mode', "foam.ENUM({ package: 'lsp.rebuild', name: 'Mode', " + extra + "values: [ 'ON', 'OFF' ] });\n"); };
+  mode('');
+  save('Lamp', model('Lamp', "properties: [ { class: 'Enum', of: 'lsp.rebuild.Mode', name: 'mode', value: 'ON' } ]"));
+  foam.lookup('lsp.rebuild.Lamp');
+  console.error = function() {};
+  mode("implements: [ 'lsp.rebuild.Typo' ], ");
+  console.error = logged;
+  mode('');
+  test(foam.lookup('lsp.rebuild.Lamp').getAxiomByName('mode').value === foam.lookup('lsp.rebuild.Mode').ON, 'a property has the value of an enum that was saved with a typo, then without');
+
+  // An inner class, by the same road.
+  var outer = function(extra) { save('Outer', model('Outer', extra + "classes: [ { name: 'In', properties: [ 'a' ] } ]")); };
+  outer('');
+  foam.lookup('lsp.rebuild.Outer');
+  console.error = function() {};
+  outer("implements: [ 'lsp.rebuild.Typo' ], ");
+  outer("implements: [ 'lsp.rebuild.Typo' ], ");
+  console.error = logged;
+  outer('');
+  test(!! foam.maybeLookup('lsp.rebuild.Outer.In'), 'an inner class is known after its outer class was saved with a typo, then without');
+
+  // A class that cannot be dropped.
+  save('Stuck', model('Stuck', "properties: [ 'a' ]"));
+  foam.lookup('lsp.rebuild.Stuck');
+  save('Free', model('Free', "extends: 'lsp.rebuild.Stuck'"));
+  var drop = index.dropClass_, told2 = [];
+  index.dropClass_ = function(id) { if ( id === 'lsp.rebuild.Stuck' ) throw new Error('stuck'); return drop.apply(index, arguments); };
+  console.error = function(t) { told2.push(String(t)); };
+  save('Free', model('Free', "extends: 'lsp.rebuild.Stuck', properties: [ 'b' ]"));
+  save('Stuck', model('Stuck', "properties: [ 'c' ]"));
+  save('Free', model('Free', "extends: 'lsp.rebuild.Stuck', properties: [ 'd' ]"));
+  console.error = logged;
+  index.dropClass_ = drop;
+  test(!! foam.lookup('lsp.rebuild.Free').getAxiomByName('d') && told2.some(function(t) { return /Stuck.*stuck/.test(t); }), 'a class that cannot be dropped is named in the log and does not stop the next');
+  save('Stuck', '');
+  save('Free', '');
+
+  // A refinement of a core class that requires another, taken out of its file.
+  save('Uses', "foam.CLASS({ package: 'lsp.rebuild', name: 'CurrencyUses', refines: 'foam.lang.Currency', requires: [ 'lsp.rebuild.Lamp' ] });\n");
+  var uses = function() { return index.getRequirers('lsp.rebuild.Lamp').join(); };
+  var used = uses();
+  save('Uses', '');
+  test(used === 'lsp.rebuild.CurrencyUses' && uses() === '', 'a refinement taken out of its file requires nothing more (got ' + used + ' / ' + uses() + ')');
+
+  // While something is refused, a save of another file does not try to build it again, which is slow and logs why each time.
+  var lines = function(ready) {
+    console.error = function() {};
+    ready();
+    save('Other2', model('Other2', "properties: [ 'z' ]"));
+    var count = 0;
+    console.error = function() { count++; };
+    for ( var i = 0 ; i < 4 ; i++ ) save('Other2', model('Other2', "properties: [ 'z" + i + "' ]"));
+    console.error = logged;
+    return count;
+  };
+  var quiet = [
+    lines(function() { mode("implements: [ 'lsp.rebuild.Typo' ], "); }),
+    lines(function() { mode(''); outer("implements: [ 'lsp.rebuild.Typo' ], "); }),
+    lines(function() { outer(''); save('Later', ''); laterCurrency(); later("implements: [ 'lsp.rebuild.Typo' ], "); })
+  ];
+  test(quiet.join() === '0,0,0', 'an enum, a class with an inner class, and a core class that waits for a refused one log nothing at the saves of others (got ' + quiet + ')');
+  save('Typo', "foam.INTERFACE({ package: 'lsp.rebuild', name: 'Typo', properties: [ 'lspTypo' ] });\n");
+  test(hasLater() && !! foam.lang.Currency.getAxiomByName('lspTypo'), 'and the core class is replaced once the name two steps away is there');
+  save('Typo', '');
+  save('Later', '');
+  saveLang('Currency');
+
+  // A waiting class that moved to another file, and one with its child in the same file.
+  var inLang = function(name, extra) { return "foam.CLASS({ package: 'foam.lang', name: '" + name + "', " + extra + " });\n"; };
+  var props = function(id) { return foam.lookup(id).getAxiomsByClass(foam.lang.Property).map(function(a) { return a.name; }).filter(function(n) { return /^lsp/.test(n); }).sort().join(); };
+  save('Here', inLang('LspMoved', "properties: [ 'lspOne' ]") + inLang('LspParent', "properties: [ 'lspOne' ]") + inLang('LspChild', "extends: 'foam.lang.LspParent', properties: [ 'lspMore' ]"));
+  foam.lookup('foam.lang.LspMoved');
+  foam.lookup('foam.lang.LspChild');
+  console.error = function() {};
+  save('Here', inLang('LspMoved', "implements: [ 'lsp.rebuild.Later' ], properties: [ 'lspOld' ]") + inLang('LspParent', "implements: [ 'lsp.rebuild.Later' ], properties: [ 'lspTwo' ]") +
+    inLang('LspChild', "extends: 'foam.lang.LspParent', properties: [ 'lspMore2' ]"));
+  save('There', inLang('LspMoved', "properties: [ 'lspNew' ]"));
+  later('');
+  console.error = logged;
+  test(props('foam.lang.LspMoved') === 'lspNew', 'a core class that moved to another file while its older text waited keeps the new one (got ' + props('foam.lang.LspMoved') + ')');
+  test(props('foam.lang.LspParent') === 'lspLater,lspTwo' && props('foam.lang.LspChild') === 'lspLater,lspMore2,lspTwo',
+    'a child saved while its parent waits follows it (got ' + props('foam.lang.LspParent') + ' / ' + props('foam.lang.LspChild') + ')');
+  save('Here', '');
+  save('There', '');
+  save('Later', '');
+
+  // What is missing is a type of foam.lang, named by what a core class waits for, by an enum and by an outer class.
+  mode('');
+  outer('');
+  foam.lookup('lsp.rebuild.Lamp');
+  foam.lookup('lsp.rebuild.Outer');
+  console.error = function() {};
+  save('Here', inLang('LspWaits', "properties: [ 'lspOne' ]"));
+  foam.lookup('foam.lang.LspWaits');
+  save('Here', inLang('LspWaits', "implements: [ 'lsp.rebuild.Later' ], properties: [ 'lspTwo' ]"));
+  save('Later', "foam.CLASS({ package: 'lsp.rebuild', name: 'Later', properties: [ { class: 'foam.lang.LspArrives', name: 'lspLater' } ] });\n");
+  mode("properties: [ { class: 'foam.lang.LspArrives', name: 'lspOfMode' } ], ");
+  outer("extends: 'foam.lang.LspArrives', ");
+  save('Other2', model('Other2', "properties: [ 'y' ]"));
+  save('There', inLang('LspArrives', "extends: 'foam.lang.String'"));
+  console.error = logged;
+  var arrived = [ props('foam.lang.LspWaits') === 'lspLater,lspTwo', foam.lookup('lsp.rebuild.Lamp').getAxiomByName('mode').value === foam.lookup('lsp.rebuild.Mode').ON, !! foam.maybeLookup('lsp.rebuild.Outer.In') ];
+  test(arrived.join() === 'true,true,true', 'all three are as they should be once that type is saved (got ' + arrived + ')');
+  mode('');
+  outer('');
+  save('Later', '');
+
+  // What another class is refused for is in a type that is there: one of foam.lang, then an ordinary one.
+  var mended = [ 'foam.lang', 'lsp.rebuild' ].map(function(pkg, i) {
+    var name = 'LspMended' + i, type = function(bug) {
+      return "foam.CLASS({ package: '" + pkg + "', name: '" + name + "', extends: 'foam.lang.String', methods: [ function installInClass(c) { " + bug + " } ] });\n";
+    };
+    console.error = function() {};
+    save('There', type("throw new Error('bug');"));
+    save('Here', inLang('LspNeeds' + i, "properties: [ 'lspOne' ]"));
+    foam.lookup('foam.lang.LspNeeds' + i);
+    save('Here', inLang('LspNeeds' + i, "implements: [ 'lsp.rebuild.Later' ], properties: [ 'lspTwo' ]"));
+    save('Later', "foam.INTERFACE({ package: 'lsp.rebuild', name: 'Later', properties: [ { class: '" + pkg + '.' + name + "', name: 'lspLater' } ] });\n");
+    var early = props('foam.lang.LspNeeds' + i);
+    save('There', type(''));
+    console.error = logged;
+    var late = props('foam.lang.LspNeeds' + i);
+    save('Later', '');
+    return early + ' ' + late;
+  });
+  test(mended.join() === 'lspOne lspLater,lspTwo,lspOne lspLater,lspTwo', 'a waiting class is replaced once the bug in a type it needs is fixed (got ' + mended + ')');
+
+  // The same for a class of axioms, which a refinement names, and a core class.
+  var axiom = function(bug, name) { save('There', model(name || 'LspAxiom', "properties: [ 'name' ], methods: [ function installInClass(c) { " + bug + " } ]")); };
+  save('Lamp2', model('Lamp2', "properties: [ 'a' ]"));
+  save('Here', inLang('LspAxed', "properties: [ 'lspOne' ]"));
+  foam.lookup('lsp.rebuild.Lamp2');
+  foam.lookup('foam.lang.LspAxed');
+  console.error = function() {};
+  save('Here', inLang('LspAxed', "axioms: [ { class: 'lsp.rebuild.LspAxiom', name: 'x' } ], properties: [ 'lspTwo' ]"));
+  axiom("throw new Error('bug');");
+  axiom('');
+  var axed = props('foam.lang.LspAxed');
+  axiom("throw new Error('bug');");
+  save('Lamp2More', "foam.CLASS({ package: 'lsp.rebuild', name: 'Lamp2More', refines: 'lsp.rebuild.Lamp2', axioms: [ { class: 'lsp.rebuild.LspAxiom', name: 'x' } ], properties: [ 'lspTwo' ] });\n");
+  foam.maybeLookup('lsp.rebuild.Lamp2');
+  axiom('');
+  console.error = logged;
+  test(props('lsp.rebuild.Lamp2') === 'lspTwo' && axed === 'lspTwo', 'so are a refinement and a core class with an axiom of a class that had a bug (got ' + props('lsp.rebuild.Lamp2') + ' / ' + axed + ')');
+  // A type that no built class has an axiom of, in one list each.
+  var listed = [ 'axioms', 'actions' ].map(function(list) {
+    save('Lamp2More', '');
+    save('Lamp2', '');
+    console.error = function() {};
+    axiom("throw new Error('bug');", 'Lsp_' + list);
+    save('Lamp2', model('Lamp2', list + ": [ { class: 'lsp.rebuild.Lsp_" + list + "', name: 'x' } ]"));
+    var early = index.build_('lsp.rebuild.Lamp2');
+    axiom('', 'Lsp_' + list);
+    console.error = logged;
+    return ! early && !! index.build_('lsp.rebuild.Lamp2');
+  });
+  test(listed.join() === 'true,true', 'a class with an entry of a type that had a bug is there once that is fixed: axioms, actions (got ' + listed + ')');
+
+  // `css:` gives an axiom that the class does not name; the type itself builds with the bug.
+  var cssFile = path.join(h.roots.foam3, 'src/foam/u2/CSS.js'), cssText = fs.readFileSync(cssFile, 'utf8');
+  var saveCSS = function(t) { index.reregisterModels(index.runModels_(t), cssFile); };
+  console.error = function() {};
+  saveCSS(cssText.replace(/function installInClass\(.*\{/, "$& throw new Error('bug');"));
+  save('Styled', model('Styled', "extends: 'foam.u2.Element', css: '^ { top: 0; }'"));
+  var styled = index.build_('lsp.rebuild.Styled');
+  saveCSS(cssText);
+  console.error = logged;
+  test(! styled && !! index.build_('lsp.rebuild.Styled'), 'so is one with css once a bug in foam.u2.CSS is fixed');
+  save('Styled', '');
+  save('Lamp2More', '');
+  save('Lamp2', '');
+  save('Here', '');
+  save('There', '');
 
   // What else gives the class the constant: a refinement with the same id in another file, one of an interface; and what does not: a method.
   var gives = function(id, target, extra) { return "foam.CLASS({ package: 'lsp.rebuild', name: '" + id + "', refines: '" + target + "', " + extra + " });\n"; };

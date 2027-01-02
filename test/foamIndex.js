@@ -1681,7 +1681,7 @@ section('FoamIndex — a save takes away nothing the files still declare');
     test(has('Twice', 'loser') && ! has('Twice', 'winner'), 'and the other one answers once the first no longer declares it');
 
     var batch = foam.parse.lsp.FoamIndex.create(), passes = 0, rebuild = batch.rebuildDependents_;
-    batch.rebuildDependents_ = function(a, b) { passes++; return rebuild.call(this, a, b); };
+    batch.rebuildDependents_ = function() { passes++; return rebuild.apply(this, arguments); };
     save('One', model('One', "properties: [ 'a' ]"));
     save('Two', model('Two', "properties: [ 'a' ]"));
     batch.buildFileIndex();
