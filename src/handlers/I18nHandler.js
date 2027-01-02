@@ -236,20 +236,21 @@ foam.CLASS({
       return typeof msg.message === 'string' ? msg.message : msg.messageMap && msg.messageMap[this.sourceLanguage];
     },
 
-    function mapByCode_(msg) {
-      /** Whether only code can tell what the messageMap holds: a constant, or one with a spread. */
-      return !! ( msg.messageMap ? msg.messageMap.open_ : 'messageMap' in msg || msg.open_ );
+    function hasSpread_(msg) {
+      /** Whether a spread, in the messageMap or beside it, may bring languages. A map
+       *  that is a constant needs no check here: no edit can write it (findEntrySpan_). */
+      return !! ( msg.messageMap || msg ).open_;
     },
 
     function missingInEntry_(msg, langs) {
-      /** missingIn_ for an entry; a map only code can tell proves no language missing. */
+      /** missingIn_ for an entry; one with a spread proves no language missing. */
       if ( this.sourceText_(msg) === '' ) return [];   // no text, so none to translate
-      return this.mapByCode_(msg) ? [] : this.missingIn_(msg.messageMap, langs);
+      return this.hasSpread_(msg) ? [] : this.missingIn_(msg.messageMap, langs);
     },
 
     function mayMiss_(msg, langs) {
-      /** Whether an entry with such a map may miss one of the languages. */
-      return this.mapByCode_(msg) && this.sourceText_(msg) !== '' && this.missingIn_(msg.messageMap || {}, langs).length > 0;
+      /** Whether an entry with a spread may miss one of the languages. */
+      return this.hasSpread_(msg) && this.sourceText_(msg) !== '' && this.missingIn_(msg.messageMap || {}, langs).length > 0;
     },
 
     function resolveTranslateTargets_(uri, text, opt_messageName, opt_languages, opt_skipped) {
@@ -628,7 +629,7 @@ foam.CLASS({
        * [{ name, missing: [lang, ...], range }] — never null.
        *
        * An entry no edit can write is left out, and named in opt_skipped, as is
-       * one whose messageMap only code can tell.
+       * one whose messageMap may get them from a spread.
        */
       var langs = opt_languages || this.targetLanguages || [];
       if ( ! langs.length ) return [];
