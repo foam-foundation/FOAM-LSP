@@ -97,6 +97,7 @@ var CONFIGS = [
 ];
 
 // The agents fill in ${VAR} and ${VAR:-default} in a JSON config (Gemini CLI $VAR too), in the project they start in.
+// A variable that is not set is empty for Gemini CLI and Pi, and stays as written for Claude Code.
 function fill(text, agent) {
   var vars = Object.assign({}, process.env, { PWD: root });
   // Claude Code sets it for the server it starts, not for the config it reads.
@@ -105,7 +106,7 @@ function fill(text, agent) {
   return String(text).replace(/\$(?:\{(?:env:)?(\w+)(?::-([^}]*))?\}|(\w+))/g, function(all, name, fallback, bare) {
     if ( bare && agent !== 'gemini' ) return all;
     var value = vars[name || bare];
-    return value !== undefined ? value : fallback !== undefined ? fallback : all;
+    return value !== undefined ? value : fallback !== undefined ? fallback : agent === 'gemini' || agent === 'pi' ? '' : all;
   });
 }
 
@@ -139,7 +140,7 @@ function checkRegistered() {
         m = tables.match(/\bFOAM_PROJECT_ROOT["']?\s*=\s*(?:"([^"]*)"|'([^']*)')/);
         project = m && ( m[1] || m[2] );
         // As a table or a key: a path in another entry may hold the name too.
-        if ( ! server && /^\s*(\[\s*mcp_servers\s*\.\s*["']?foam-lsp["']?\s*[.\]]|(mcp_servers\s*\.\s*|mcp_servers\s*=.*[{,]\s*)?["']?foam-lsp["']?\s*[.=])/m.test(toml) ) {
+        if ( ! server && /^\s*(\[\s*["']?mcp_servers["']?\s*\.\s*["']?foam-lsp["']?\s*[.\]]|(["']?mcp_servers["']?\s*(\.|=.*[{,])\s*)?["']?foam-lsp["']?\s*(\.[^\n=,]*)?=)/m.test(toml) ) {
           found++;
           warn(c[0] + ' names foam-lsp in a form this check does not read', 'write it as [mcp_servers.foam-lsp] with command and args');
           return;
@@ -153,13 +154,16 @@ function checkRegistered() {
     }
     if ( ! server ) return;
     found++;
-    var unfilled = project && /\$\{[^}]*\}/.exec(project);
-    // Cursor has names of its own that are not known here.
-    project = project && ! ( unfilled && c[1] === 'cursor' ) ? path.resolve(root, project) : null;
+    var unfilled = project && ( /\$\{[^}]*\}/.exec(project) || [] )[0];
+    project = project && ! unfilled ? path.resolve(root, project) : null;
     if ( ! fs.existsSync(path.resolve(root, server)) ) fail(c[0] + ' points at a missing server: ' + server, install + ' ' + c[1]);
-    // The server would get the variable's name as its folder.
-    else if ( project && unfilled ) {
-      fail(c[0] + ' has FOAM_PROJECT_ROOT ' + unfilled[0] + ', which is not filled in', 'cd ' + quoted(root) + ' && ' + install + ' ' + c[1]);
+    // The server gets the variable's name as its folder: Codex fills in none, Claude Code not this one.
+    else if ( unfilled && ( c[1] === 'codex' || c[1] === 'claude' && unfilled === '${CLAUDE_PROJECT_DIR}' ) ) {
+      fail(c[0] + ' has FOAM_PROJECT_ROOT ' + unfilled + ', which is never filled in', 'cd ' + quoted(root) + ' && ' + install + ' ' + c[1]);
+    }
+    // Its own settings may set it. Cursor has names of its own that are not known here.
+    else if ( unfilled && c[1] === 'claude' ) {
+      warn(c[0] + ' has FOAM_PROJECT_ROOT ' + unfilled + ', which is not set in this shell', 'set it, or give it a default, as in ' + unfilled.replace('}', ':-.}'));
     }
     // A config copied from another checkout: every answer would be about that one.
     else if ( project && ( ! fs.existsSync(project) || fs.realpathSync(project) !== fs.realpathSync(root) ) ) {

@@ -178,15 +178,18 @@ merge_codex_toml() {
         // An inline env: its pairs by themselves, as the new env table can hold them.
         if ( /^\s*["\x27]?env["\x27]?\s*=\s*\{.*\}\s*$/.test(line) ) {
           const pairs = line.match(/(?:[\w-]+|"[^"]*"|\x27[^\x27]*\x27)\s*=\s*(?:"(?:\\.|[^"\\])*"|\x27[^\x27]*\x27)/g) || [];
-          dropped.push(...pairs.filter(pair => ! /^["\x27]?FOAM_PROJECT_ROOT\b/.test(pair)));
-          return false;
+          // One with more than strings in it is named whole, below.
+          if ( /^[^{]*\{[\s,]*\}\s*$/.test(pairs.reduce((rest, pair) => rest.replace(pair, () => ""), line)) ) {
+            dropped.push(...pairs.filter(pair => ! /^["\x27]?FOAM_PROJECT_ROOT["\x27\s=]/.test(pair)));
+            return false;
+          }
         }
         const key = /^\s*((?:[\w-]+|"[^"]*"|\x27[^\x27]*\x27)(?:\s*\.\s*(?:[\w-]+|"[^"]*"|\x27[^\x27]*\x27))*)\s*=/.exec(line);
         if ( key && ! [ "command", "args", "FOAM_PROJECT_ROOT", "env.FOAM_PROJECT_ROOT" ].includes(key[1].replace(/["\x27\s]/g, "")) ) dropped.push(line.trim());
         return false;
       }).map(line => line + "\n").join(""));
       // Appending beside another spelling of the same entry would define it twice.
-      const other = /^\s*(\[\s*mcp_servers\s*\.\s*["\x27]?foam-lsp["\x27]?\s*(\.\s*env\s*)?\]|(mcp_servers\s*\.\s*)?["\x27]?foam-lsp["\x27]?\s*[.=]|mcp_servers\s*=)/m;
+      const other = /^\s*(\[\s*["\x27]?mcp_servers["\x27]?\s*\.\s*["\x27]?foam-lsp["\x27]?\s*(\.\s*env\s*)?\]|(["\x27]?mcp_servers["\x27]?\s*\.\s*)?["\x27]?foam-lsp["\x27]?\s*[.=]|["\x27]?mcp_servers["\x27]?\s*=)/m;
       if ( lost || other.test(text) ) {
         console.error("ERROR: left " + p + " as it is: " + ( lost ? "a comment in the " + name + " tables would be lost" : name + " or mcp_servers is written in a form this script does not rewrite" ));
         console.error("       Set this by hand:\n" + block);

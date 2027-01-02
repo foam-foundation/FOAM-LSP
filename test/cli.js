@@ -1031,14 +1031,15 @@ var done = h.withCacheDir(function() { delete process.env.FOAM3_ROOT; return man
     test(/config\.toml answers for another project/.test(doctor([ '--no-server' ])), 'config.toml for another project is told: ' + env);
   });
   fs.unlinkSync(path.join(app, '.codex/config.toml'));
-  [ [ '.mcp.json', '${CLAUDE_PROJECT_DIR}', true ], [ '.mcp.json', '${FOAM_NO_SUCH}/app', true ], [ '.mcp.json', '${CLAUDE_PROJECT_DIR:-.}', false ], [ '.cursor/mcp.json', '${someFolder}', false ] ].forEach(function(c) {
-    write(app, c[0], JSON.stringify({ mcpServers: { 'foam-lsp': { command: 'node', args: [ server ], env: { FOAM_PROJECT_ROOT: c[1] } } } }));
-    var out = doctor([ '--no-server' ]);
-    test(/FAIL .* has FOAM_PROJECT_ROOT \$\{.*not filled in/.test(out) === c[2] && /MCP registered in/.test(out) !== c[2],
-      c[0] + ' with FOAM_PROJECT_ROOT ' + c[1] + ( c[2] ? ' is told' : ' is fine' ) + ', got: ' + out);
+  [ [ '.mcp.json', '${CLAUDE_PROJECT_DIR}', 'FAIL' ], [ '.codex/config.toml', '${PWD}', 'FAIL' ], [ '.mcp.json', '${FOAM_NO_SUCH}', 'warn' ], [ '.mcp.json', '${CLAUDE_PROJECT_DIR:-.}', 'ok' ],
+    [ '.cursor/mcp.json', '${someFolder}', 'ok' ], [ '.gemini/settings.json', '${FOAM_NO_SUCH}', 'ok' ], [ '.pi/mcp.json', '${FOAM_NO_SUCH}', 'ok' ], [ '.pi/mcp.json', '${FOAM_NO_SUCH}/x', 'FAIL' ] ].forEach(function(c) {
+    write(app, c[0], /toml$/.test(c[0]) ? '[mcp_servers.foam-lsp]\nargs = ["' + server + '"]\nenv = { FOAM_PROJECT_ROOT = "' + c[1] + '" }\n' :
+      JSON.stringify({ mcpServers: { 'foam-lsp': { command: 'node', args: [ server ], env: { FOAM_PROJECT_ROOT: c[1] } } } }));
+    var got = doctor([ '--no-server' ]).split('\n').filter(function(l) { return l.indexOf(c[0]) !== -1; });
+    test(got.length === 1 && got[0].indexOf(c[2] + ' ') === 0, c[0] + ' with FOAM_PROJECT_ROOT ' + c[1] + ': ' + c[2] + ', got: ' + got.join(' | '));
     fs.unlinkSync(path.join(app, c[0]));
   });
-  [ '[projects."/x/foam-lsp"]\ntrust_level = "trusted"\n', '[mcp_servers.other]\ncommand = "/x/foam-lsp/run"\n' ].forEach(function(text) {
+  [ '[projects."/x/foam-lsp"]\ntrust_level = "trusted"\n', '[mcp_servers.other]\ncommand = "/x/foam-lsp/run"\n', '[mcp_servers.other]\nargs = [\n  "foam-lsp.js",\n]\n' ].forEach(function(text) {
     write(app, '.codex/config.toml', text);
     var out = doctor([ '--no-server' ]);
     test(/no foam-lsp entry/.test(out) && ! /in a form this check/.test(out), 'foam-lsp in a path is no entry: ' + text + ', got: ' + out);
@@ -1072,7 +1073,8 @@ var done = h.withCacheDir(function() { delete process.env.FOAM3_ROOT; return man
     [ 'pi', '.pi/mcp.json', '[ "mine" ]\n' ],
     [ 'codex', toml, '[mcp_servers.foam-lsp]\ncommand = "node" # mine\n' ],
     [ 'codex', toml, 'mcp_servers.foam-lsp.command = "node"\n' ],
-    [ 'codex', toml, '[mcp_servers]\nfoam-lsp = { command = "node" }\n' ]
+    [ 'codex', toml, '[mcp_servers]\nfoam-lsp = { command = "node" }\n' ],
+    [ 'codex', toml, '["mcp_servers"."foam-lsp"]\ncommand = "node"\n' ]
   ].forEach(function(c) {
     write(app, c[1], c[2]);
     var r = install(c[0]);
@@ -1096,7 +1098,9 @@ var done = h.withCacheDir(function() { delete process.env.FOAM3_ROOT; return man
   test(/startup_timeout_sec = 60/.test(r.stderr) && /env\.FOAM3_ROOT = "\/f"/.test(r.stderr) && ! /command = "old"|\/old|--port/.test(r.stderr), 'a setting the new table does not have is named: ' + r.stderr);
   [ [ 'env = { FOAM_PROJECT_ROOT = "/old" }', null ],
     [ 'env = { "FOAM_PROJECT_ROOT" = "/old", FOAM3_ROOT = "/f" }', 'FOAM3_ROOT = "/f"' ],
-    [ "env = { FOAM3_ROOT = '/f', FOAM_PROJECT_ROOT = '/old' }", "FOAM3_ROOT = '/f'" ]
+    [ "env = { FOAM3_ROOT = '/f', FOAM_PROJECT_ROOT = '/old' }", "FOAM3_ROOT = '/f'" ],
+    [ 'env = { FOAM_PROJECT_ROOT_2 = "/f" }', 'FOAM_PROJECT_ROOT_2 = "/f"' ],
+    [ 'env = { N = 1, FOAM3_ROOT = "/f" }', 'env = { N = 1, FOAM3_ROOT = "/f" }' ]
   ].forEach(function(c) {
     write(app, toml, '[mcp_servers.foam-lsp]\ncommand = "old"\n' + c[0] + '\n');
     r = install('codex');
@@ -1143,7 +1147,8 @@ var done = h.withCacheDir(function() { delete process.env.FOAM3_ROOT; return man
   one('.mcp.json', entry('${CLAUDE_PROJECT_DIR}/pom.js/server.js'), /FAIL  \.mcp\.json points at a missing server: \$\{CLAUDE_PROJECT_DIR\}/, 'Claude Code does not fill in CLAUDE_PROJECT_DIR when it reads the config');
   one('.cursor/mcp.json', entry('${userHome}/editors/mcp/server.js'), /MCP registered in \.cursor/, 'Cursor has the home folder by another name');
   one(toml, '[mcp_servers]\nfoam-lsp = { command = "node", args = [ "' + server + '" ] }\n', /names foam-lsp in a form this check does not read/, 'a form of config.toml the check does not read is told');
-  [ 'mcp_servers.foam-lsp.command = "x"\n', 'mcp_servers = { a = { command = "x" }, "foam-lsp" = { command = "x" } }\n', '[mcp_servers.foam-lsp]\ncommand = "foam-lsp-mcp"\n' ].forEach(function(text) {
+  [ 'mcp_servers.foam-lsp.command = "x"\n', 'mcp_servers = { a = { command = "x" }, "foam-lsp" = { command = "x" } }\n', '[mcp_servers.foam-lsp]\ncommand = "foam-lsp-mcp"\n',
+    '["mcp_servers"."foam-lsp"]\ncommand = "x"\n' ].forEach(function(text) {
     one(toml, text, /names foam-lsp in a form this check does not read/, 'so is ' + text);
   });
   one(toml, "[mcp_servers.foam-lsp]\nenabled_tools = [ 'a' ]\nargs = [\n  # the server\n  '" + server + "',\n]\n", /MCP registered in \.codex/,
