@@ -55,6 +55,8 @@ function newRepo() {
   var root = tmp();
   git(root, [ 'init', '-q', '--template=' ]);
   git(root, [ 'config', 'user.email', 't@t' ]); git(root, [ 'config', 'user.name', 't' ]);
+  // A commit leaves a process that works in .git for a moment, while that is copied.
+  git(root, [ 'config', 'maintenance.auto', 'false' ]);
   write(root, 'src/foam.js', '');
   write(root, 'src/a/Base.js', BASE[0]);
   write(root, 'src/a/Child.js', BASE[1]);
