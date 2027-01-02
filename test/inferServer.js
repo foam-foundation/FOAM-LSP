@@ -15,9 +15,8 @@ var test = h.test, section = h.section, fs = h.fs, path = h.path;
 // The run covers all of foam3, on a machine the other groups are loading.
 var RUN_WAIT_MS = 600000;
 
-var root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'infer-')));
-var out  = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'infer-')));
-var put  = function(rel, text) {
+var folder = function() { return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'infer-'))); };
+var put    = function(root, rel, text) {
   fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
   fs.writeFileSync(path.join(root, rel), text);
 };
@@ -29,16 +28,26 @@ var caller = function(cls) {
 };
 var FILES = [ 'First', 'Second', 'Helper', 'Caller' ];
 
-fs.symlinkSync(h.roots.foam3, path.join(root, 'foam3'));
-put('pom.js', "foam.POM({\n  name: 'root',\n  projects: [ { name: 'foam3/pom' }, { name: 'src/pom' } ]\n});\n");
-put('src/pom.js', "foam.POM({\n  name: 'inf',\n  files: [\n" +
-  FILES.map(function(f) { return "    { name: 'inf/" + f + "', flags: 'js' }"; }).join(',\n') + "\n  ]\n});\n");
-put('src/inf/First.js', model('First', ",\n  properties: [ 'inferredName' ]"));
-put('src/inf/Second.js', model('Second', ",\n  properties: [ 'inferredName' ]"));
-put('src/inf/Helper.js', HELPER);
-put('src/inf/Caller.js', caller('First'));
-[ [ 'init', '-q' ], [ 'config', 'user.email', 't@t' ], [ 'config', 'user.name', 't' ], [ 'add', 'pom.js', 'src' ], [ 'commit', '-qm', 'init' ] ].
-  forEach(function(a) { cp.execFileSync('git', [ '-C', root ].concat(a), { stdio: 'ignore' }); });
+function project() {
+  var root = folder();
+  fs.symlinkSync(h.roots.foam3, path.join(root, 'foam3'));
+  put(root, 'pom.js', "foam.POM({\n  name: 'root',\n  projects: [ { name: 'foam3/pom' }, { name: 'src/pom' } ]\n});\n");
+  put(root, 'src/pom.js', "foam.POM({\n  name: 'inf',\n  files: [\n" +
+    FILES.map(function(f) { return "    { name: 'inf/" + f + "', flags: 'js' }"; }).join(',\n') + "\n  ]\n});\n");
+  put(root, 'src/inf/First.js', model('First', ",\n  properties: [ 'inferredName' ]"));
+  put(root, 'src/inf/Second.js', model('Second', ",\n  properties: [ 'inferredName' ]"));
+  put(root, 'src/inf/Helper.js', HELPER);
+  put(root, 'src/inf/Caller.js', caller('First'));
+  [ [ 'init', '-q' ], [ 'config', 'user.email', 't@t' ], [ 'config', 'user.name', 't' ], [ 'add', 'pom.js', 'src' ], [ 'commit', '-qm', 'init' ] ].
+    forEach(function(a) { cp.execFileSync('git', [ '-C', root ].concat(a), { stdio: 'ignore' }); });
+  return root;
+}
+
+// The saves of an editor and a commit are waited for 20 s and 5 s: too long for a test.
+var out = folder(), root = project(), soon = path.join(out, 'soon.js');
+fs.writeFileSync(soon,
+  "var file = " + JSON.stringify(require.resolve('../lib/infer/client')) + ", client = require(file);\n" +
+  "require.cache[file].exports = function(opt) { return client(Object.assign({ quietMs: 1000, gitMs: 500 }, opt)); };\n");
 
 // Preloaded into the server's process: its inference children die instead of running.
 var failing = path.join(out, 'failing.js');
@@ -55,7 +64,7 @@ function server(cache, preload) {
   delete env.FOAM_LSP_NO_INFER;
   delete env.FOAM_LSP_NO_CACHE;
   var child = cp.spawn(process.execPath,
-    ( preload ? [ '--require', preload ] : [] ).concat(path.join(__dirname, '..', 'bin', 'lsp-start.js'), path.join(root, 'pom')),
+    [ '--require', preload || soon ].concat(path.join(__dirname, '..', 'bin', 'lsp-start.js'), path.join(root, 'pom')),
     { cwd: root, env: env, stdio: [ 'pipe', 'pipe', 'pipe' ] });
   var buf = Buffer.alloc(0), waiting = {}, nextId = 1, self = { err: '' };
   child.stderr.on('data', function(c) { self.err += c; });
@@ -87,8 +96,7 @@ function server(cache, preload) {
 
 // A daemon whose inference children note their pid and stay until told to end.
 async function daemonCases() {
-  section('infer - the sessions of a daemon share one client');
-  var spawned = path.join(out, 'spawned'), staying = path.join(out, 'staying.js'), sock = path.join(out, 'd', 's.sock');
+  var root = project(), spawned = path.join(out, 'spawned'), staying = path.join(out, 'staying.js'), sock = path.join(out, 'd', 's.sock');
   var finish = path.join(out, 'finish');
   var stay = "setInterval(function() { if ( require('fs').existsSync(" + JSON.stringify(finish) + ") ) process.exit(0); }, 100)";
   fs.writeFileSync(staying,
@@ -104,7 +112,7 @@ async function daemonCases() {
   delete env.FOAM_LSP_NO_INFER;
   delete env.FOAM_LSP_NO_CACHE;
   delete env.FOAM_LSP_EXIT_ON_HEAD_CHANGE;
-  var daemon = cp.spawn(process.execPath, [ '--require', staying, path.join(__dirname, '..', 'bin', 'lsp-start.js'), path.join(root, 'pom') ],
+  var daemon = cp.spawn(process.execPath, [ '--require', soon, '--require', staying, path.join(__dirname, '..', 'bin', 'lsp-start.js'), path.join(root, 'pom') ],
     { cwd: root, env: env, stdio: [ 'pipe', 'ignore', 'pipe' ] });
   var err = '';
   daemon.stderr.on('data', function(c) { err += c; });
@@ -117,6 +125,9 @@ async function daemonCases() {
   };
   // --bail ends the process inside a check. First, as another handler removes the folder that pids() reads.
   process.prependListener('exit', stop);
+  // --jobs --bail ends the other processes with it, and no exit handler runs by itself then.
+  var ended = function() { process.exit(1); };
+  process.once('SIGTERM', ended);
   // A session that has initialized; destroy() drops it without a shutdown.
   var session = async function() {
     var c = net.connect(sock);
@@ -127,6 +138,7 @@ async function daemonCases() {
   };
   try {
     await until(async function() { return err.indexOf('daemon listening') !== -1; }, 150000);
+    section('infer - the sessions of a daemon share one client');
     var sessions = [ await session(), await session(), await session() ];
     await until(async function() { return pids().length; }, 60000);
     await sleep(1000);
@@ -143,9 +155,9 @@ async function daemonCases() {
     test(none, 'and none runs once it has ended');
     fs.rmSync(finish);
 
-    put('src/inf/Second.js', model('Second', ",\n  properties: [ 'inferredName', 'more' ]"));
+    put(root, 'src/inf/Second.js', model('Second', ",\n  properties: [ 'inferredName', 'more' ]"));
     cp.execFileSync('git', [ '-C', root, 'commit', '-aqm', 'more' ], { stdio: 'ignore' });
-    // Two of the client's looks at git.
+    // Two of the client's looks at git, also if `soon` no longer makes them quick. The other part takes longer.
     await sleep(11000);
     test(pids().length === 1, 'a commit with nobody connected starts none: ' + pids().length);
     var again = await session();
@@ -156,7 +168,9 @@ async function daemonCases() {
     test(await until(async function() { return ! pids().some(alive); }, 30000), 'and it ends with it');
   } finally {
     process.removeListener('exit', stop);
+    process.removeListener('SIGTERM', ended);
     stop();
+    fs.rmSync(root, { recursive: true, force: true });
   }
 }
 
@@ -186,12 +200,12 @@ async function until(done, ms) {
   return got;
 }
 
-module.exports.done = (async function() {
-  section('infer - through a real server');
+async function serverCases() {
   var s = server('cache'), broken;
   try {
     await open(s);
     var first = await until(async function() { return await opens(s) === 'First.js'; }, RUN_WAIT_MS);
+    section('infer - through a real server');
     test(first, 'definition opens the class only inference knows' + ( first ? '' : '\n' + s.err.slice(-800) ));
 
     fs.writeFileSync(callerFile, caller('Second'));
@@ -206,13 +220,15 @@ module.exports.done = (async function() {
     var said = await until(async function() { return /\[LSP\] infer: run exited 1\s+boom/.test(broken.err); }, 150000);
     test(said, 'a server whose inference child dies logs it' + ( said ? '' : '\n' + broken.err.slice(-800) ));
     test(await opens(broken) === '', 'and opens nothing where only inference could');
-
-    await daemonCases();
-  } catch ( e ) {
-    test(false, 'infer server threw - ' + ( e && e.stack ? e.stack : e ));
   } finally {
     s.kill();
     if ( broken ) broken.kill();
-    [ root, out ].forEach(function(d) { fs.rmSync(d, { recursive: true, force: true }); });
   }
-})();
+}
+
+// Side by side: each has a project of its own.
+module.exports.done = Promise.all([ serverCases, daemonCases ].map(function(cases) {
+  return cases().catch(function(e) { test(false, cases.name + ' threw - ' + ( e && e.stack ? e.stack : e )); });
+})).then(function() {
+  [ root, out ].forEach(function(d) { fs.rmSync(d, { recursive: true, force: true }); });
+});
