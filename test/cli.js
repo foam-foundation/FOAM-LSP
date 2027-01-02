@@ -1092,6 +1092,9 @@ var done = h.withCacheDir(function() { delete process.env.FOAM3_ROOT; return man
   var r = install('codex'), got = read(toml);
   test(r.status === 0 && /# about foam/.test(got) && /# about other\n\[mcp_servers\.other\]/.test(got) && got.split('foam-lsp]').length === 2 && got.indexOf('"old"') === -1,
     'the old Codex table is replaced and comment lines are kept: ' + got + r.stderr);
+  write(app, toml, '[mcp_servers.other]\nargs = [\n  "foam-lsp.js",\n]\n');
+  r = install('codex');
+  test(r.status === 0 && /\[mcp_servers\.foam-lsp\]/.test(read(toml)), 'foam-lsp in a path of another server does not stop it: ' + r.stderr);
   write(app, toml, '[mcp_servers.foam-lsp]\ncommand = "old"\nstartup_timeout_sec = 60\nenv.FOAM3_ROOT = "/f"\nenv.FOAM_PROJECT_ROOT = "/old"\nargs = [\n  "--port=3"\n]\n\n  [mcp_servers.other]\n  command = "o"\n');
   r = install('codex');
   test(r.status === 0 && /\[mcp_servers\.other\]\n  command = "o"/.test(read(toml)), 'a table with an indented header after it is kept: ' + read(toml));

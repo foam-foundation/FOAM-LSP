@@ -189,7 +189,7 @@ merge_codex_toml() {
         return false;
       }).map(line => line + "\n").join(""));
       // Appending beside another spelling of the same entry would define it twice.
-      const other = /^\s*(\[\s*["\x27]?mcp_servers["\x27]?\s*\.\s*["\x27]?foam-lsp["\x27]?\s*(\.\s*env\s*)?\]|(["\x27]?mcp_servers["\x27]?\s*\.\s*)?["\x27]?foam-lsp["\x27]?\s*[.=]|["\x27]?mcp_servers["\x27]?\s*=)/m;
+      const other = /^\s*(\[\s*["\x27]?mcp_servers["\x27]?\s*\.\s*["\x27]?foam-lsp["\x27]?\s*(\.\s*env\s*)?\]|(["\x27]?mcp_servers["\x27]?\s*\.\s*)?["\x27]?foam-lsp["\x27]?\s*(\.[^\n=,]*)?=|["\x27]?mcp_servers["\x27]?\s*=)/m;
       if ( lost || other.test(text) ) {
         console.error("ERROR: left " + p + " as it is: " + ( lost ? "a comment in the " + name + " tables would be lost" : name + " or mcp_servers is written in a form this script does not rewrite" ));
         console.error("       Set this by hand:\n" + block);
