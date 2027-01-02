@@ -1098,7 +1098,7 @@ async function callTool(lsp, projectRoot, name, args) {
         const left = {};
         if ( dry && dry.skipped && dry.skipped.length ) {
           left.skipped = dry.skipped;
-          left.skippedBecause = 'They lack a language, but their text is no plain string, their messageMap is not written out, or two entries of the file have the name. Write their messageMap by hand.';
+          left.skippedBecause = 'They lack a language, or may: their text is no plain string, their messageMap is not written out (such as a constant or a spread), or two entries of the file have the name. Look at them, and write what is missing by hand.';
         }
         if ( dry && dry.broken ) left.syntaxError = 'The file has a syntax error, so part of it may not have been read.';
         if ( Object.keys(strings).length === 0 ) {

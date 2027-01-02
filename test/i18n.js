@@ -195,6 +195,16 @@ var byHand = [ "message: 'x', messageMap: MAP", "message: ( 'x' )", "message: 'x
 test(byHand.join() === 'true,true,true', 'apply names an entry it cannot write (got ' + JSON.stringify(byHand) + ')');
 var unsaid = [];
 test(i18nT.scanMissingLanguages_('', entry("messageMap: { de: 'x' }"), [ 'fr' ], unsaid).length === 0 && unsaid.join() === 'M', 'one with no text in the source language is named as left out');
+[ [ "message: 'x', messageMap: MAP", 'M' ], [ "message: 'x', messageMap: { ...MAP }", 'M' ], [ "message: 'x', ...REST", 'M' ],
+  [ "message: 'x', messageMap: { ...MAP, fr: 'F' }", '' ], [ "message: '', messageMap: MAP", '' ] ].forEach(function(c) {
+  [ undefined, 'M' ].forEach(function(name) {
+    var left = [], names = i18nT.resolveTranslateTargets_('', entry(c[0]), name, [ 'fr' ], left);
+    test(names.length === 0 && left.join() === c[1], ( c[1] ? 'a map only code can tell is named as left out: ' : 'with the language written, or no text, it is not: ' ) + c[0] + ( name ? ', asked by name' : '' ) + ' (got ' + left + ')');
+  });
+});
+test(i18nT.scanMissingLanguages('file:///t/E.js', entry("message: 'x', messageMap: { ...MAP }")).length === 0, 'and gets no hint');
+var twoNames = [];
+test(i18nT.resolveTranslateTargets_('', MSGS + IN_TWO, 'B', [ 'fr' ], twoNames).join() === 'B' && twoNames.length === 0, 'a message asked for by name brings no other (got ' + twoNames + ')');
 var DONE_THEN_NOT = entry("message: 'x', messageMap: { en: 'x', fr: 'F' }") + entry("message: 'x'");
 test(i18nT.missingLanguagesFor_('', DONE_THEN_NOT, 'M', [ 'fr' ]).join() === 'fr', 'of two entries with a name, one translated: the language is missing');
 

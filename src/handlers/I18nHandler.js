@@ -236,11 +236,21 @@ foam.CLASS({
       return typeof msg.message === 'string' ? msg.message : msg.messageMap && msg.messageMap[this.sourceLanguage];
     },
 
+    function hasSpread_(msg) {
+      /** Whether a spread, in the messageMap or beside it, may bring languages. A map
+       *  that is a constant needs no check here: no edit can write it (findEntrySpan_). */
+      return !! ( msg.messageMap || msg ).open_;
+    },
+
     function missingInEntry_(msg, langs) {
-      /** missingIn_ for an entry; a map only code can tell proves no language missing. */
+      /** missingIn_ for an entry; one with a spread proves no language missing. */
       if ( this.sourceText_(msg) === '' ) return [];   // no text, so none to translate
-      if ( ( 'messageMap' in msg || msg.open_ ) && ! msg.messageMap || msg.messageMap && msg.messageMap.open_ ) return [];
-      return this.missingIn_(msg.messageMap, langs);
+      return this.hasSpread_(msg) ? [] : this.missingIn_(msg.messageMap, langs);
+    },
+
+    function mayMiss_(msg, langs) {
+      /** Whether an entry with a spread may miss one of the languages. */
+      return this.hasSpread_(msg) && this.sourceText_(msg) !== '' && this.missingIn_(msg.messageMap || {}, langs).length > 0;
     },
 
     function resolveTranslateTargets_(uri, text, opt_messageName, opt_languages, opt_skipped) {
@@ -257,21 +267,18 @@ foam.CLASS({
        *  the needs-translations payload permanently empty.
        *
        *  The pinned-name path applies the SAME missing-language filter the
-       *  scan applies to every other entry (missingLanguagesFor_): pinning a
+       *  scan applies to every other entry: pinning a
        *  name to an already-complete entry used to return it regardless, so
        *  dryRunTranslateStrings handed back a source string with nothing to
        *  do with it, and translateMessages paid for a provider round trip
        *  whose edit buildMessageMapEdit then legally refused to build
        *  (foam3#5283 review finding, "wasteful payload").
        *
-       *  opt_skipped: gets the names that miss a language and that no edit can write. */
-      if ( opt_messageName ) {
-        if ( ! this.missingLanguagesFor_(uri, text, opt_messageName, opt_languages).length ) return [];
-        if ( this.messageMapEditable_(text, opt_messageName) ) return [ opt_messageName ];
-        if ( opt_skipped ) opt_skipped.push(opt_messageName);
-        return [];
-      }
-      return this.scanMissingLanguages_(uri, text, opt_languages, opt_skipped).map(function(s) { return s.name; });
+       *  opt_skipped: see scanMissingLanguages_. */
+      var asked = function(name) { return ! opt_messageName || name === opt_messageName; }, skipped = [];
+      var names = this.scanMissingLanguages_(uri, text, opt_languages, skipped).map(function(s) { return s.name; });
+      if ( opt_skipped ) opt_skipped.push.apply(opt_skipped, skipped.filter(asked));
+      return names.filter(asked);
     },
 
     async function dryRunTranslateStrings(uri, text, opt_messageName, opt_languages) {
@@ -281,8 +288,8 @@ foam.CLASS({
        * (or any agent) needs to translate itself and hand back to
        * foam/i18nApply when no local model is reachable. Returns
        * { strings: { NAME: 'source text' }, targetLanguages, skipped, broken }:
-       * skipped names the messages that miss a language and that no edit can
-       * write, broken says that the file has a syntax error.
+       * skipped names the messages that miss a language, or may, and are left
+       * to the caller, broken says that the file has a syntax error.
        */
       var langs = ( opt_languages && opt_languages.length ) ? opt_languages : ( this.targetLanguages || [] );
       var skipped = [];
@@ -621,7 +628,8 @@ foam.CLASS({
        * availability: with none there is nothing to scan for. Returns
        * [{ name, missing: [lang, ...], range }] — never null.
        *
-       * An entry no edit can write is left out, and named in opt_skipped.
+       * An entry no edit can write is left out, and named in opt_skipped, as is
+       * one whose messageMap may get them from a spread.
        */
       var langs = opt_languages || this.targetLanguages || [];
       if ( ! langs.length ) return [];
@@ -629,8 +637,8 @@ foam.CLASS({
       var entries = this.messageEntries_(text);
       for ( var i = 0 ; i < entries.length ; i++ ) {
         var msg = entries[i], missing = this.missingInEntry_(msg, langs);
-        if ( ! missing.length ) continue;
-        if ( ! this.messageMapEditable_(text, msg.name) ) {
+        if ( ! missing.length && ! this.mayMiss_(msg, langs) ) continue;
+        if ( ! missing.length || ! this.messageMapEditable_(text, msg.name) ) {
           if ( opt_skipped && opt_skipped.indexOf(msg.name) === -1 ) opt_skipped.push(msg.name);
           continue;
         }
