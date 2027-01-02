@@ -175,6 +175,12 @@ merge_codex_toml() {
       text = text.replace(re, old => old.split("\n").filter(line => {
         if ( /^\s*#/.test(line) ) return true;
         if ( ( line.match(/"(?:\\.|[^"\\])*"|\x27[^\x27]*\x27|#/g) || [] ).includes("#") ) lost = true;
+        // An inline env: its pairs by themselves, as the new env table can hold them.
+        if ( /^\s*["\x27]?env["\x27]?\s*=\s*\{.*\}\s*$/.test(line) ) {
+          const pairs = line.match(/(?:[\w-]+|"[^"]*"|\x27[^\x27]*\x27)\s*=\s*(?:"(?:\\.|[^"\\])*"|\x27[^\x27]*\x27)/g) || [];
+          dropped.push(...pairs.filter(pair => ! /^["\x27]?FOAM_PROJECT_ROOT\b/.test(pair)));
+          return false;
+        }
         const key = /^\s*((?:[\w-]+|"[^"]*"|\x27[^\x27]*\x27)(?:\s*\.\s*(?:[\w-]+|"[^"]*"|\x27[^\x27]*\x27))*)\s*=/.exec(line);
         if ( key && ! [ "command", "args", "FOAM_PROJECT_ROOT", "env.FOAM_PROJECT_ROOT" ].includes(key[1].replace(/["\x27\s]/g, "")) ) dropped.push(line.trim());
         return false;

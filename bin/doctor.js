@@ -138,7 +138,8 @@ function checkRegistered() {
         server = m && ( m[1].match(/"[^"]*"|'[^']*'/g) || [] ).map(function(s) { return s.slice(1, -1); }).filter(isServer)[0];
         m = tables.match(/\bFOAM_PROJECT_ROOT["']?\s*=\s*(?:"([^"]*)"|'([^']*)')/);
         project = m && ( m[1] || m[2] );
-        if ( ! server && /foam-lsp/.test(toml) ) {
+        // As a table or a key: a path in another entry may hold the name too.
+        if ( ! server && /^\s*(\[\s*mcp_servers\s*\.\s*["']?foam-lsp["']?\s*[.\]]|(mcp_servers\s*\.\s*|mcp_servers\s*=.*[{,]\s*)?["']?foam-lsp["']?\s*[.=])/m.test(toml) ) {
           found++;
           warn(c[0] + ' names foam-lsp in a form this check does not read', 'write it as [mcp_servers.foam-lsp] with command and args');
           return;
@@ -152,9 +153,14 @@ function checkRegistered() {
     }
     if ( ! server ) return;
     found++;
-    // A variable nothing here fills in names no folder to compare.
-    project = project && project.indexOf('${') === -1 ? path.resolve(root, project) : null;
+    var unfilled = project && /\$\{[^}]*\}/.exec(project);
+    // Cursor has names of its own that are not known here.
+    project = project && ! ( unfilled && c[1] === 'cursor' ) ? path.resolve(root, project) : null;
     if ( ! fs.existsSync(path.resolve(root, server)) ) fail(c[0] + ' points at a missing server: ' + server, install + ' ' + c[1]);
+    // The server would get the variable's name as its folder.
+    else if ( project && unfilled ) {
+      fail(c[0] + ' has FOAM_PROJECT_ROOT ' + unfilled[0] + ', which is not filled in', 'cd ' + quoted(root) + ' && ' + install + ' ' + c[1]);
+    }
     // A config copied from another checkout: every answer would be about that one.
     else if ( project && ( ! fs.existsSync(project) || fs.realpathSync(project) !== fs.realpathSync(root) ) ) {
       fail(c[0] + ' answers for another project: ' + project, 'cd ' + quoted(root) + ' && ' + install + ' ' + c[1]);
