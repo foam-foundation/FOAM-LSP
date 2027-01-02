@@ -345,6 +345,7 @@ var test = function(ok, message) { fs.writeSync(3, JSON.stringify([ !! ok, messa
   test(arrived.join() === 'true,true,true', 'all three are as they should be once that type is saved (got ' + arrived + ')');
   mode('');
   outer('');
+  save('Later', '');
 
   // What another class is refused for is in a type that is there: one of foam.lang, then an ordinary one.
   var mended = [ 'foam.lang', 'lsp.rebuild' ].map(function(pkg, i) {
@@ -365,8 +366,56 @@ var test = function(ok, message) { fs.writeSync(3, JSON.stringify([ !! ok, messa
     return early + ' ' + late;
   });
   test(mended.join() === 'lspOne lspLater,lspTwo,lspOne lspLater,lspTwo', 'a waiting class is replaced once the bug in a type it needs is fixed (got ' + mended + ')');
+
+  // The same for a class of axioms, which a refinement names, and a core class.
+  var axiom = function(bug) { save('There', model('LspAxiom', "properties: [ 'name' ], methods: [ function installInClass(c) { " + bug + " } ]")); };
+  save('Lamp2', model('Lamp2', "properties: [ 'a' ]"));
+  save('Here', inLang('LspAxed', "properties: [ 'lspOne' ]"));
+  foam.lookup('lsp.rebuild.Lamp2');
+  foam.lookup('foam.lang.LspAxed');
+  console.error = function() {};
+  save('Here', inLang('LspAxed', "axioms: [ { class: 'lsp.rebuild.LspAxiom', name: 'x' } ], properties: [ 'lspTwo' ]"));
+  axiom("throw new Error('bug');");
+  axiom('');
+  var axed = props('foam.lang.LspAxed');
+  axiom("throw new Error('bug');");
+  save('Lamp2More', "foam.CLASS({ package: 'lsp.rebuild', name: 'Lamp2More', refines: 'lsp.rebuild.Lamp2', axioms: [ { class: 'lsp.rebuild.LspAxiom', name: 'x' } ], properties: [ 'lspTwo' ] });\n");
+  foam.maybeLookup('lsp.rebuild.Lamp2');
+  axiom('');
+  console.error = logged;
+  test(props('lsp.rebuild.Lamp2') === 'lspTwo' && axed === 'lspTwo', 'so are a refinement and a core class with an axiom of a class that had a bug (got ' + props('lsp.rebuild.Lamp2') + ' / ' + axed + ')');
+  save('Lamp2More', '');
+  save('Lamp2', '');
   save('Here', '');
   save('There', '');
+
+  // What else gives the class the constant: a refinement with the same id in another file, one of an interface; and what does not: a method.
+  var gives = function(id, target, extra) { return "foam.CLASS({ package: 'lsp.rebuild', name: '" + id + "', refines: '" + target + "', " + extra + " });\n"; };
+  var refusedBy = function(id, name) {
+    said.length = 0;
+    console.error = function(t) { said.push(String(t)); };
+    save('Mine', gives(id, 'foam.lang.LspTarget', "constants: { " + name + ": [ 1 ] }, methods: [ function lspMine1() {} ]"));
+    save('Mine', gives(id, 'foam.lang.LspTarget', "constants: { " + name + ": [ 2 ] }, methods: [ function lspMine2() {} ]"));
+    console.error = logged;
+    var out = ! foam.lang.LspTarget.getAxiomByName('lspMine2') || /Cannot redefine/.test(said.join());
+    save('Mine', '');
+    return out;
+  };
+  // The index has the refinements of a file that a pom.js names.
+  var pom = path.join(tmpDir, 'pom.js');
+  fs.writeFileSync(pom, "foam.POM({ files: [ { name: 'Twin' }, { name: 'Mine' } ] });\n");
+  index.reindexPath(pom, 'pom');
+  save('Face', "foam.INTERFACE({ package: 'lsp.rebuild', name: 'Face' });\n" + gives('FaceMore', 'lsp.rebuild.Face', "constants: { LSP_FACE: [ 0 ] }"));
+  save('Target', "foam.CLASS({ package: 'foam.lang', name: 'LspTarget', implements: [ 'lsp.rebuild.Face' ], methods: [ function lspUnit() {} ] });\n");
+  save('Twin', gives('Pair', 'foam.lang.LspTarget', "constants: { LSP_PAIR: [ 0 ] }"));
+  foam.lookup('foam.lang.LspTarget');
+  var clashes = [ refusedBy('Pair', 'LSP_PAIR'), refusedBy('Lone', 'LSP_FACE'), refusedBy('Lone', 'LSP_UNIT') ];
+  test(clashes.join() === 'true,true,false', 'a constant is refused when its twin in another file or a refinement of an interface has it, and not for a method of that name (got ' + clashes + ')');
+  save('Twin', '');
+  save('Target', '');
+  save('Face', '');
+  fs.writeFileSync(pom, 'foam.POM({ files: [] });\n');
+  index.reindexPath(pom, 'pom');
 
   // Every file of a class the LSP runs on, saved as it is, twice: no class loses an axiom, and the class of each axiom
   // is the one registered now. Import and FObjectArray do not build again (see replaceRunning_).

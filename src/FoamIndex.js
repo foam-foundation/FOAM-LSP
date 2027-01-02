@@ -43,7 +43,7 @@ foam.CLASS({
     },
     {
       name: 'waitingRunning_',
-      documentation: 'Class ID → { model, named } of a class the LSP runs on that did not build, as it names a class that is not there yet (replaceRunning_).',
+      documentation: 'Class ID → { model, named } of a class the LSP runs on that did not build, as it names a class that is not there yet or has a bug (replaceRunning_).',
       factory: function() { return Object.create(null); }
     },
     {
@@ -3188,10 +3188,11 @@ foam.CLASS({
       });
       // What FOAM refused may have been missing what a save adds (the enum of a property, say).
       // Only a save that adds or mends a class can change that: each try is slow, and logs why it fails.
-      var refused = this.refused_();
-      if ( news ) refused.forEach(function(id) { touched[id] = true; });
-      var rebuilt = this.rebuildDependents_(touched, gone);
-      if ( news || refused.some(function(id) { return rebuilt.indexOf(id) !== -1; }) ) rebuilt = rebuilt.concat(this.retryRunning_());
+      if ( news ) this.refused_().forEach(function(id) { touched[id] = true; });
+      var rebuilt = this.rebuildDependents_(touched, gone), waiting = this.waitingRunning_;
+      if ( news || Object.keys(waiting).some(function(id) {
+        return self.namesIn_(waiting[id].model).some(function(name) { return rebuilt.indexOf(name) !== -1; });
+      }) ) rebuilt = rebuilt.concat(this.retryRunning_());
       // For a reader that keeps what it derived from the live classes (FTypechecks).
       // A refinement changes the class it refines, so that one is logged too.
       this.registryLog_ = ( this.registryLog_ || [] ).concat(ids, refined, rebuilt);
@@ -3439,7 +3440,10 @@ foam.CLASS({
       delete foam.UNUSED[m.id];
       if ( used ) foam.USED[m.id] = used;
       else if ( unused ) foam.UNUSED[m.id] = unused;
-      if ( this.unknownNames_(m).length ) this.waitingRunning_[m.id] = { model: m, named: named };
+      // One that is there can have a bug. Not for foam.lang: Import and FObjectArray would be tried again for ever.
+      if ( this.namesIn_(m).some(function(id) { return id.indexOf('foam.lang.') !== 0; }) || this.unknownNames_(m).length ) {
+        this.waitingRunning_[m.id] = { model: m, named: named };
+      }
       return false;
     },
 
@@ -3451,15 +3455,18 @@ foam.CLASS({
       }, this);
     },
 
-    function unknownNames_(m) {
-      /** The classes a model is built from that are not there, or do not build. */
+    function namesIn_(m) {
+      /** The ids of the classes a model is built from. */
       var self = this, path = function(x) { return x && x.path || x; };
       return [ m.extends ].concat(this.list_(m.implements).map(path), this.list_(m.mixins).map(path),
-        this.list_(m.properties).map(function(p) { return p && p.class; })).
-        filter(function(name) {
-          var id = typeof name === 'string' && self.langId_(name);
-          return id && ! ( self.classExists(id) && self.build_(id) );
-        });
+        this.list_(m.properties).concat(this.list_(m.axioms)).map(function(p) { return p && p.class; })).
+        filter(function(name) { return name && typeof name === 'string'; }).
+        map(function(name) { return self.langId_(name); });
+    },
+
+    function unknownNames_(m) {
+      /** Those of namesIn_ that are not there, or do not build. */
+      return this.namesIn_(m).filter(function(id) { return ! ( this.classExists(id) && this.build_(id) ); }, this);
     },
 
     function retryRunning_() {
@@ -3508,25 +3515,29 @@ foam.CLASS({
     },
 
     function namesBeside_(m) {
-      /** The names that the class refinement m refines has from its own model and its other refinements. */
-      var names = Object.create(null), seen = Object.create(null), set = Object.create(null), self = this;
-      var add = function(name) {
-        if ( typeof name === 'string' ) names[name] = names[foam.String.constantize(name)] = true;
-      };
+      /** What the class that refinement m refines has of fixed names without m: from its model, its mixins and interfaces, and their refinements. */
+      var names = Object.create(null), seen = Object.create(null), ids = [ m.refines ], latest = this.latestModels_(), self = this;
       var read = function(model) {
-        if ( ! model ) return;
-        for ( var k in model ) if ( Array.isArray(model[k]) ) model[k].forEach(function(a) { add(a && a.name || a); });
-        if ( foam.Object.isInstance(model.constants) ) Object.keys(model.constants).forEach(add);
+        for ( var k in model ) if ( Array.isArray(model[k]) ) model[k].forEach(function(a) {
+          var name = a && a.name || a;
+          if ( typeof name !== 'string' ) return;
+          names[name] = true;
+          if ( /^(constants|messages|properties)$/.test(k) ) names[foam.String.constantize(name)] = true;
+        });
+        if ( foam.Object.isInstance(model.constants) ) Object.keys(model.constants).forEach(function(n) { names[foam.String.constantize(n)] = true; });
         self.list_(model.mixins).concat(self.list_(model.implements)).forEach(function(i) {
-          var id = self.langId_(i && i.path || i);
-          if ( typeof id !== 'string' || seen[id] ) return;
-          seen[id] = true;
-          read(self.latestModel_(id));
+          i = i && i.path || i;
+          if ( typeof i === 'string' ) ids.push(self.langId_(i));
         });
       };
-      set[m.refines] = true;
-      read(this.latestModel_(m.refines));
-      this.refinementsOf_(set, this.latestModels_()).forEach(function(r) { if ( r.id !== m.id ) read(r); });
+      for ( var i = 0 ; i < ids.length ; i++ ) {
+        if ( seen[ids[i]] ) continue;
+        seen[ids[i]] = true;
+        var set = Object.create(null);
+        set[ids[i]] = true;
+        if ( latest[ids[i]] && ! latest[ids[i]].refines ) read(latest[ids[i]]);
+        this.refinementsOf_(set, latest).forEach(function(r) { if ( r.id !== m.id || r.source !== m.source ) read(r); });
+      }
       return names;
     },
 
@@ -3579,7 +3590,7 @@ foam.CLASS({
         ( m.implements || [] ).forEach(function(i) { add(i.path || i, child); });
         ( m.mixins || [] ).forEach(function(x) { add(x, child); });
         // foam.lang is never rebuilt, and most properties are typed from it.
-        var props = Array.isArray(m.properties) ? m.properties : [];
+        var props = ( Array.isArray(m.properties) ? m.properties : [] ).concat(Array.isArray(m.axioms) ? m.axioms : []);
         for ( var k = 0 ; k < props.length ; k++ ) {
           var type = props[k] && props[k].class;
           if ( type && type.indexOf('.') > 0 && type.indexOf('foam.lang.') !== 0 ) add(type, child);
