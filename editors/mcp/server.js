@@ -1094,10 +1094,18 @@ async function callTool(lsp, projectRoot, name, args) {
         // scan that found nothing missing): an empty needs-translations
         // payload with the full instructions text reads as "go translate
         // nothing", which is not actionable. Say so plainly instead.
+        // What the answer does not cover: entries no edit can write, and a file read in part.
+        const left = {};
+        if ( dry && dry.skipped && dry.skipped.length ) {
+          left.skipped = dry.skipped;
+          left.skippedBecause = 'They lack a language, but their text is no plain string, their messageMap is not written out, or two entries of the file have the name. Write their messageMap by hand.';
+        }
+        if ( dry && dry.broken ) left.syntaxError = 'The file has a syntax error, so part of it may not have been read.';
         if ( Object.keys(strings).length === 0 ) {
-          return JSON.stringify({ status: 'nothing-to-translate' });
+          return JSON.stringify(Object.assign({ status: left.syntaxError ? 'not-checked' : left.skipped ? 'cannot-translate' : 'nothing-to-translate' }, left));
         }
         return JSON.stringify({
+          ...left,
           status:          'needs-translations',
           strings:         strings,
           targetLanguages: ( dry && dry.targetLanguages ) ||

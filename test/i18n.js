@@ -135,6 +135,69 @@ test(i18nT.scanMissingLanguages('file:///t/TwoMsgs.js', TWO_MODEL_MSGS).length =
 var diagMultiModel = foam.parse.lsp.handlers.DiagnosticsHandler.create({ index: index, cache: cache, i18nHandler: i18nT })
   .handle(TWO_MODEL_MSGS, 'file:///t/TwoMsgs.js').filter(function(d) { return d.code === 'i18n-missing-language'; });
 test(diagMultiModel.length === 0, 'multi-model file: end-to-end, no i18n-missing-language HINT diagnostics are emitted at all');
+// Names of their own: each entry has one place, in whatever class it is.
+var IN_TWO = "foam.CLASS({\n  package: 'test',\n  name: 'One',\n  messages: [ { name: 'A', message: 'Aa' } ],\n" +
+  "  classes: [ { name: 'Inner', messages: [ { name: 'B', message: 'Bb', messageMap: { en: 'Bb' } } ] } ]\n});\n" +
+  "foam.CLASS({\n  package: 'test',\n  name: 'Two',\n  // messages: [ { name: 'C', message: 'old' } ]\n  messages: [ { name: 'C', message: 'Cc' }, { name: 'T', message: `Tt` } ]\n});\n";
+test(i18nT.scanMissingLanguages('file:///t/InTwo.js', IN_TWO).map(function(s) { return s.name + s.range.start.line; }).join() === 'A3,B4,C10',
+  'two classes and one inside: each entry is found at its place (got ' + i18nT.scanMissingLanguages('file:///t/InTwo.js', IN_TWO).map(function(s) { return s.name + s.range.start.line; }) + ')');
+var inTwo = IN_TWO;
+[ 'A', 'B', 'C' ].forEach(function(n) {
+  var e = i18nT.applyTranslations(inTwo, 'file:///t/InTwo.js', { [n]: { fr: n + 'fr' } }).changes['file:///t/InTwo.js'][0];
+  var at = h.analyzer.positionToOffset(inTwo, e.range.start);
+  inTwo = inTwo.slice(0, at) + e.newText + inTwo.slice(at);
+});
+test(inTwo === IN_TWO.replace("message: 'Aa'", "message: 'Aa', messageMap: { en: 'Aa', fr: 'Afr' }").replace("{ en: 'Bb' }", "{ en: 'Bb', fr: 'Bfr' }").replace("message: 'Cc'", "message: 'Cc', messageMap: { en: 'Cc', fr: 'Cfr' }"),
+  'and each is written there');
+var refusedName;
+try { i18nT.applyTranslations(IN_TWO, 'file:///t/InTwo.js', { A: { fr: 'x' }, T: { fr: 'x' } }); } catch ( e ) { refusedName = e.message; }
+test(/by hand.*: T$/.test(refusedName), 'an entry no edit can write is named, not reported as translated (got ' + refusedName + ')');
+
+var PARTS = MSGS.replace("'Done'", "'Do' + 'ne'");
+test(i18nT.scanMissingLanguages('file:///t/Parts.js', PARTS).map(function(s) { return s.name; }).join() === 'PART' && i18nT.buildMessageMapEdit(PARTS, 'DONE', { fr: 'x' }, 'file:///t/Parts.js') === null,
+  'a text put together from parts is left alone');
+
+// Where a text is comes from the parsed file: what only looks like one is left alone.
+var entry = function(e) { return "foam.CLASS({\n  package: 'test',\n  name: 'E',\n  messages: [\n    { name: 'M', " + e + " }\n  ]\n});\n"; };
+var written = function(e) {
+  var text = entry(e), scan = i18nT.scanMissingLanguages('file:///t/E.js', text), edit = i18nT.buildMessageMapEdit(text, 'M', { fr: 'F' }, 'file:///t/E.js');
+  if ( ! scan.length !== ! edit ) return 'offered: ' + scan.length + ', written: ' + !! edit;
+  if ( ! edit ) return null;
+  var ed = edit.changes['file:///t/E.js'][0], at = h.analyzer.positionToOffset(text, ed.range.start);
+  return text.slice(0, at) + ed.newText + text.slice(at);
+};
+[ [ 'a text in parts, with an escaped quote before a comma', "message: 'say \\'hi\\', then ' + 'go'", null ],
+  [ 'a text in parts, with a comment between', "message: 'a' // note\n + 'b'", null ],
+  [ 'a string with no closing quote', "message: 'a", null ],
+  [ 'a message in a comment', "// message: 'old',\n message: 'new'", "// message: 'old',\n message: 'new', messageMap: { en: 'new', fr: 'F' }" ],
+  [ 'a map in a comment', "/* messageMap: { en: 'old' } */ message: 'new'", "/* messageMap: { en: 'old' } */ message: 'new', messageMap: { en: 'new', fr: 'F' }" ],
+  [ 'keys in quotes', "'message': 'x', 'messageMap': { en: 'x' }", "'message': 'x', 'messageMap': { en: 'x', fr: 'F' }" ],
+  [ 'a map and no message', "messageMap: { en: 'x' }", "messageMap: { en: 'x', fr: 'F' }" ],
+  [ 'a text in parentheses', "message: ( 'x' )", null ],
+  [ 'no text', "message: '', messageMap: { en: '', fr: '' }", null ],
+  [ 'a map named by a constant', "message: 'x', messageMap: MAP", null ],
+  [ 'one of two maps', "message: 'x', messageMap: B ? { en: 'x' } : { en: 'x' }", null ],
+  [ 'only an opening quote', "message: '\n", null ],
+  [ 'a text by code and a map', "message: A + B, messageMap: { en: 'x' }", "message: A + B, messageMap: { en: 'x', fr: 'F' }" ],
+  [ 'a map with no closing brace', "message: 'x', messageMap: { en: 'x', es: ' }", null ]
+].forEach(function(c) {
+  var got = written(c[1]);
+  test(got === ( c[2] && entry(c[2]) ), 'an entry with ' + c[0] + ( c[2] ? ' is written at its place' : ' is left alone' ) + ' (got ' + got + ')');
+});
+test(i18nT.findMessageText_('', entry("messageMap: { en: 'x' }"), 'M') === 'x', 'the text of a map in the source language is what gets translated');
+var noText = [];
+[ "message: ''", "messageMap: { en: '' }", "message: VAR, messageMap: { en: '' }" ].forEach(function(e) {
+  test(i18nT.scanMissingLanguages_('', entry(e), [ 'fr' ], noText).length === 0 && noText.length === 0, 'an empty text lacks no language, and is not named as left out: ' + e);
+});
+var byHand = [ "message: 'x', messageMap: MAP", "message: ( 'x' )", "message: 'x', messageMap: { en: 'x', es: ' }" ].map(function(e) {
+  try { return i18nT.applyTranslations(entry(e), 'file:///t/E.js', { M: { fr: 'F' } }); } catch ( x ) { return /by hand.*: M$/.test(x.message); }
+});
+test(byHand.join() === 'true,true,true', 'apply names an entry it cannot write (got ' + JSON.stringify(byHand) + ')');
+var unsaid = [];
+test(i18nT.scanMissingLanguages_('', entry("messageMap: { de: 'x' }"), [ 'fr' ], unsaid).length === 0 && unsaid.join() === 'M', 'one with no text in the source language is named as left out');
+var DONE_THEN_NOT = entry("message: 'x', messageMap: { en: 'x', fr: 'F' }") + entry("message: 'x'");
+test(i18nT.missingLanguagesFor_('', DONE_THEN_NOT, 'M', [ 'fr' ]).join() === 'fr', 'of two entries with a name, one translated: the language is missing');
+
 // The dry-run MCP lane's guard (dryRunTranslateStrings, via
 // resolveTranslateTargets_ -> scanMissingLanguages_ directly, not the gated
 // scanMissingLanguages) is exercised in the async 'srvDone' block below,
@@ -186,30 +249,6 @@ test(scanTickMap.length === 1 && scanTickMap[0].name === 'TM',
   'backtick message WITH an existing messageMap is still scanned (append branch can write it)');
 test(!! i18nT.buildMessageMapEdit(BACKTICK_MAP_SRC, 'TM', { fr: 'Salut' }, 'file:///t/TickMap.js'),
   'sanity: that entry really is editable — the append branch produces an edit');
-
-section('I18nHandler — messageMapEditable_ requires a COMPLETE literal, not just an opening quote');
-// messageMapEditable_'s no-map check used to be a bare prefix regex
-// (message\s*:\s*['"]) — true the instant a quote follows `message:`, with
-// no requirement that it ever closes — while buildMessageMapEdit's own
-// no-map branch (~:818) requires a full closing-quote-matched literal. An
-// unterminated `message:` literal (a mid-edit file) used to pass this guard
-// and then fail the builder on click, the same "offered, then fails" gap the
-// backtick case above closes for template literals.
-//
-// This can't be driven end-to-end through a real fixture: an actually
-// unterminated quote in source text also breaks findEntrySpan_'s own
-// bracket/quote walk (it shares the identical escape-aware quote-matching
-// logic), so the entry is never located at all — already excluded via the
-// "no span" branch, never reaching the regex this test targets. Stubbing
-// findEntrySpan_ isolates the regex line directly, per the same fallback
-// the backtick tests above didn't need.
-var i18nStub = foam.parse.lsp.handlers.I18nHandler.create({ index: index, cache: cache });
-var UNTERMINATED_ENTRY = "{ name: 'BAD', message: 'oops }";
-i18nStub.findEntrySpan_ = function() { return { start: 0, end: UNTERMINATED_ENTRY.length }; };
-test(/(?:^|[{,\s])message\s*:\s*['"]/.test(UNTERMINATED_ENTRY) === true,
-  'sanity: the fixture DOES satisfy the old bare-prefix check (that was the bug)');
-test(i18nStub.messageMapEditable_(UNTERMINATED_ENTRY, 'BAD') === false,
-  'an unterminated message: literal is excluded — messageMapEditable_ now requires the same complete-literal match buildMessageMapEdit does');
 
 section('I18nHandler — buildMessageMapEdit');
 var mmEdit = i18nT.buildMessageMapEdit(MSGS, 'DONE', { fr: 'Terminé' }, 'file:///t/HasMsgs.js');
@@ -1077,6 +1116,14 @@ var srvDone = (async function() {
     var dryMultiModel = await i18nSrv.dryRunTranslateStrings('file:///t/TwoMsgs.js', MSGS + MSGS, undefined, undefined);
     test(Object.keys(dryMultiModel.strings).length === 0,
       'dryRunTranslateStrings: multi-model file surfaces nothing to translate, not a dead-end payload');
+    test(dryMultiModel.skipped.join() === 'DONE,PART' && ! dryMultiModel.broken, 'and names what it left out (got ' + dryMultiModel.skipped + ')');
+    var dryNamed = await i18nSrv.dryRunTranslateStrings('file:///t/TwoMsgs.js', MSGS + MSGS, 'DONE', undefined);
+    test(Object.keys(dryNamed.strings).length === 0 && dryNamed.skipped.join() === 'DONE', 'the same for one asked for by messageName');
+    var half = MSGS.replace('messages: [', 'messages: [ {');
+    test(( await i18nSrv.dryRunTranslateStrings('file:///t/Half.js', half, undefined, undefined) ).broken === true, 'and says when the file has a syntax error');
+    var upTwo = await i18nSrv.translateMessages('file:///t/TwoMsgs.js', MSGS + MSGS, undefined, undefined);
+    test(upTwo.warnings.length === 2 && /^DONE: not translated/.test(upTwo.warnings[0]), 'translateMessages warns of them (got ' + upTwo.warnings.join(' | ') + ')');
+    test(/syntax error/.test(( await i18nSrv.translateMessages('file:///t/Half.js', half, undefined, undefined) ).warnings.join()), 'and of the syntax error');
 
     // CRITICAL regression: the MCP wrapper's foam_i18n_translate hits the
     // dryRun branch EXACTLY WHEN foam/i18nStatus said translationReady is
@@ -1166,6 +1213,18 @@ var mcpDone = (async function() {
         'provider down + nothing to translate → nothing-to-translate status, not an empty needs-translations payload');
       test(Object.keys(payloadEmpty).length === 1,
         'nothing-to-translate payload carries no leftover empty strings/instructions fields');
+
+      var answers = [];
+      for ( var dryOf of [ { skipped: [ 'T' ] }, { broken: true }, { skipped: [ 'T' ], strings: { DONE: 'Done' } } ] ) {
+        var lspLeft = { ensureOpen: async function() {},
+          request: async function(method) {
+            return method === 'foam/i18nStatus' ? { available: false, targetLanguages: [ 'fr' ] } : Object.assign({ strings: {}, targetLanguages: [ 'fr' ] }, dryOf);
+          } };
+        var left = JSON.parse(await mcp.callTool(lspLeft, os2.tmpdir(), 'foam_i18n_translate', { file: tmpFile }));
+        answers.push([ left.status, left.skipped, !! left.skippedBecause, !! left.syntaxError ].join(' '));
+      }
+      test(answers.join('|') === 'cannot-translate T true false|not-checked  false true|needs-translations T true false',
+        'translate tool: says what it could not write or read (got ' + answers.join('|') + ')');
 
       for ( var upDown of [ true, false ] ) {
         var askedFor = [];
