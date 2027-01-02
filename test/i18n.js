@@ -186,7 +186,9 @@ var written = function(e) {
 });
 test(i18nT.findMessageText_('', entry("messageMap: { en: 'x' }"), 'M') === 'x', 'the text of a map in the source language is what gets translated');
 var noText = [];
-test(i18nT.scanMissingLanguages_('', entry("message: ''"), [ 'fr' ], noText).length === 0 && noText.length === 0, 'an empty text lacks no language, and is not named as left out');
+[ "message: ''", "messageMap: { en: '' }", "message: VAR, messageMap: { en: '' }" ].forEach(function(e) {
+  test(i18nT.scanMissingLanguages_('', entry(e), [ 'fr' ], noText).length === 0 && noText.length === 0, 'an empty text lacks no language, and is not named as left out: ' + e);
+});
 var byHand = [ "message: 'x', messageMap: MAP", "message: ( 'x' )", "message: 'x', messageMap: { en: 'x', es: ' }" ].map(function(e) {
   try { return i18nT.applyTranslations(entry(e), 'file:///t/E.js', { M: { fr: 'F' } }); } catch ( x ) { return /by hand.*: M$/.test(x.message); }
 });

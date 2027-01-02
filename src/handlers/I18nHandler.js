@@ -230,9 +230,15 @@ foam.CLASS({
       return out;
     },
 
+    function sourceText_(msg) {
+      /** The text of an entry in sourceLanguage: its `message:`, or what its
+       *  messageMap has when that is no plain string. */
+      return typeof msg.message === 'string' ? msg.message : msg.messageMap && msg.messageMap[this.sourceLanguage];
+    },
+
     function missingInEntry_(msg, langs) {
       /** missingIn_ for an entry; a map only code can tell proves no language missing. */
-      if ( msg.message === '' ) return [];   // no text, so none to translate
+      if ( this.sourceText_(msg) === '' ) return [];   // no text, so none to translate
       if ( ( 'messageMap' in msg || msg.open_ ) && ! msg.messageMap || msg.messageMap && msg.messageMap.open_ ) return [];
       return this.missingIn_(msg.messageMap, langs);
     },
@@ -320,7 +326,7 @@ foam.CLASS({
       var skipped = [];
       var names = this.resolveTranslateTargets_(uri, text, opt_messageName, langs, skipped);
       var edits = [], translated = Object.create(null);
-      var why = ': not translated, it has no plain string in ' + this.sourceLanguage + ', or two entries of the file have its name';
+      var why = ': not translated, it has no plain string in ' + this.sourceLanguage + ', its messageMap is not written out, or two entries of the file have its name';
       var warnings = skipped.map(function(n) { return n + why; });
       if ( require('../../lib/read/models').read(text).broken ) warnings.push('the file has a syntax error, so part of it may not have been read');
       for ( var i = 0 ; i < names.length ; i++ ) {
@@ -424,7 +430,7 @@ foam.CLASS({
        *  caller reports a re-anchor failure rather than translating a guess. */
       var msg = this.messageEntries_(text).find(function(e) { return e.name === messageName; });
       if ( ! msg ) return null;
-      var own = typeof msg.message === 'string' ? msg.message : msg.messageMap && msg.messageMap[this.sourceLanguage];
+      var own = this.sourceText_(msg);
       return typeof own === 'string' ? own : null;
     },
 
