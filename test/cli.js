@@ -41,22 +41,11 @@ var BASE = [
   "// foam.CLASS({ name: 'NotAModel' }) and a.Base in a comment\nfoam.CLASS({\n  package: 'a',\n  name: 'Child',\n  extends: 'a.Base',\n  implements: [ 'a.Iface' ],\n  requires: [ 'a.Base as B' ]\n});\nfoam.CLASS({\n  package: 'a',\n  name: 'Sibling',\n  extends: 'Base'\n});\n",
   "foam.INTERFACE({\n  package: 'a',\n  name: 'Iface',\n  methods: [ 'm' ]\n});\n"
 ];
-// A project whose src/foam.js makes it its own foam3: made once, as git takes seven calls for it, then copied.
-var firstRepo;
+// A project whose src/foam.js makes it its own foam3.
 function makeRepo() {
   var root = tmp();
-  firstRepo = firstRepo || newRepo();
-  fs.cpSync(firstRepo, root, { recursive: true });
-  // The copies have other times than the index holds.
-  git(root, [ 'update-index', '-q', '--refresh' ]);
-  return root;
-}
-function newRepo() {
-  var root = tmp();
-  git(root, [ 'init', '-q', '--template=' ]);
+  git(root, [ 'init', '-q' ]);
   git(root, [ 'config', 'user.email', 't@t' ]); git(root, [ 'config', 'user.name', 't' ]);
-  // A commit leaves a process that works in .git for a moment, while that is copied.
-  git(root, [ 'config', 'maintenance.auto', 'false' ]);
   write(root, 'src/foam.js', '');
   write(root, 'src/a/Base.js', BASE[0]);
   write(root, 'src/a/Child.js', BASE[1]);
