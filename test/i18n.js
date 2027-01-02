@@ -172,12 +172,25 @@ var written = function(e) {
   [ 'a message in a comment', "// message: 'old',\n message: 'new'", "// message: 'old',\n message: 'new', messageMap: { en: 'new', fr: 'F' }" ],
   [ 'a map in a comment', "/* messageMap: { en: 'old' } */ message: 'new'", "/* messageMap: { en: 'old' } */ message: 'new', messageMap: { en: 'new', fr: 'F' }" ],
   [ 'keys in quotes', "'message': 'x', 'messageMap': { en: 'x' }", "'message': 'x', 'messageMap': { en: 'x', fr: 'F' }" ],
-  [ 'a map and no message', "messageMap: { en: 'x' }", "messageMap: { en: 'x', fr: 'F' }" ]
+  [ 'a map and no message', "messageMap: { en: 'x' }", "messageMap: { en: 'x', fr: 'F' }" ],
+  [ 'a text in parentheses', "message: ( 'x' )", null ],
+  [ 'no text', "message: '', messageMap: { en: '', fr: '' }", null ],
+  [ 'a map named by a constant', "message: 'x', messageMap: MAP", null ],
+  [ 'one of two maps', "message: 'x', messageMap: B ? { en: 'x' } : { en: 'x' }", null ],
+  [ 'only an opening quote', "message: '\n", null ],
+  [ 'a text by code and a map', "message: A + B, messageMap: { en: 'x' }", "message: A + B, messageMap: { en: 'x', fr: 'F' }" ],
+  [ 'a map with no closing brace', "message: 'x', messageMap: { en: 'x', es: ' }", null ]
 ].forEach(function(c) {
   var got = written(c[1]);
   test(got === ( c[2] && entry(c[2]) ), 'an entry with ' + c[0] + ( c[2] ? ' is written at its place' : ' is left alone' ) + ' (got ' + got + ')');
 });
 test(i18nT.findMessageText_('', entry("messageMap: { en: 'x' }"), 'M') === 'x', 'the text of a map in the source language is what gets translated');
+var noText = [];
+test(i18nT.scanMissingLanguages_('', entry("message: ''"), [ 'fr' ], noText).length === 0 && noText.length === 0, 'an empty text lacks no language, and is not named as left out');
+var byHand = [ "message: 'x', messageMap: MAP", "message: ( 'x' )", "message: 'x', messageMap: { en: 'x', es: ' }" ].map(function(e) {
+  try { return i18nT.applyTranslations(entry(e), 'file:///t/E.js', { M: { fr: 'F' } }); } catch ( x ) { return /by hand.*: M$/.test(x.message); }
+});
+test(byHand.join() === 'true,true,true', 'apply names an entry it cannot write (got ' + JSON.stringify(byHand) + ')');
 var unsaid = [];
 test(i18nT.scanMissingLanguages_('', entry("messageMap: { de: 'x' }"), [ 'fr' ], unsaid).length === 0 && unsaid.join() === 'M', 'one with no text in the source language is named as left out');
 var DONE_THEN_NOT = entry("message: 'x', messageMap: { en: 'x', fr: 'F' }") + entry("message: 'x'");

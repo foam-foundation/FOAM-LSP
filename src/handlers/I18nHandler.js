@@ -232,6 +232,7 @@ foam.CLASS({
 
     function missingInEntry_(msg, langs) {
       /** missingIn_ for an entry; a map only code can tell proves no language missing. */
+      if ( msg.message === '' ) return [];   // no text, so none to translate
       if ( ( 'messageMap' in msg || msg.open_ ) && ! msg.messageMap || msg.messageMap && msg.messageMap.open_ ) return [];
       return this.missingIn_(msg.messageMap, langs);
     },
@@ -371,13 +372,14 @@ foam.CLASS({
        * a placeholder-validation failure — the caller has a specific offender
        * list to report, unlike the "ambiguous file" null of buildMessageMapEdit.
        */
-      var offenders = [], unwritable = [];
+      var offenders = [], unwritable = [], self = this;
       for ( var messageName in translations ) {
         if ( ! Object.prototype.hasOwnProperty.call(translations, messageName) ) continue;
         var source = this.findMessageText_(uri, text, messageName);
         if ( source === null ) { offenders.push(messageName); continue; }
-        if ( this.missingLanguagesFor_(uri, text, messageName, Object.keys(translations[messageName] || {})).length &&
-             ! this.messageMapEditable_(text, messageName) ) unwritable.push(messageName);
+        if ( ! this.messageMapEditable_(text, messageName) && this.messageEntries_(text).some(function(e) {
+          return e.name === messageName && self.missingIn_(e.messageMap, Object.keys(translations[messageName] || {})).length;
+        }) ) unwritable.push(messageName);
         var required = this.extractPlaceholders_(source);
         if ( ! required.length ) continue;
         var langs = translations[messageName] || {};
@@ -398,7 +400,7 @@ foam.CLASS({
       }
 
       if ( unwritable.length ) {
-        throw new Error('Write the messageMap of these by hand, as no edit can (a text that is no plain string, or two entries of one name): ' +
+        throw new Error('Write the messageMap of these by hand, as no edit can (a text that is no plain string, a map that is not written out, or two entries of one name): ' +
           unwritable.join(', '));
       }
 
@@ -415,14 +417,14 @@ foam.CLASS({
 
     function findMessageText_(uri, text, messageName) {
       /** The CURRENT `message:` text of the named messages: entry, or the one its
-       *  messageMap has in sourceLanguage when it has no `message:`, read from
+       *  messageMap has in sourceLanguage when that is no plain string, read from
        *  the model objects (the same source scanMissingLanguages trusts), not
        *  from a regex. Returns null when the file no longer defines that
        *  entry, or when its message isn't a plain string — either way the
        *  caller reports a re-anchor failure rather than translating a guess. */
       var msg = this.messageEntries_(text).find(function(e) { return e.name === messageName; });
       if ( ! msg ) return null;
-      var own = 'message' in msg ? msg.message : msg.messageMap && msg.messageMap[this.sourceLanguage];
+      var own = typeof msg.message === 'string' ? msg.message : msg.messageMap && msg.messageMap[this.sourceLanguage];
       return typeof own === 'string' ? own : null;
     },
 
@@ -674,19 +676,21 @@ foam.CLASS({
       /**
        * Where the `{ name: '<messageName>', ... }` messages: entry of `text` holds
        * its texts: { map, message }, the syntax tree nodes of its messageMap and of
-       * its message, each null when it is not written as a plain object or string.
-       * Null when no messages: list of the file has the name, or more than one
-       * entry does.
+       * its message, null when there is no map or the message is no plain string.
+       * Null when no messages: list of the file has the name, when more than one
+       * entry does, or when the messageMap is not written out as an object.
        */
       var found = this.messageEntries_(text).filter(function(e) { return e.name === messageName; });
       if ( found.length !== 1 ) return null;
       var keys = require('../../lib/read/declarations').keys(found[0].node_);
       var of = function(k) { var p = keys.get(k); return p && p.value; };
       var map = of('messageMap'), message = of('message');
-      // A string with no closing quote is a literal too, up to the end of its line.
+      // The parser also reads a map or string that is not closed yet.
+      if ( map && ( map.type !== 'ObjectExpression' || text[map.end - 1] !== '}' ) ) return null;
+      // A string in parentheses ends before its entry does.
       var closed = message && message.type === 'Literal' && typeof message.value === 'string' &&
-        message.end - message.start > 1 && text[message.start] === text[message.end - 1];
-      return { map: map && map.type === 'ObjectExpression' ? map : null, message: closed ? message : null };
+        message.end === keys.get('message').end && message.end - message.start > 1 && text[message.start] === text[message.end - 1];
+      return { map: map || null, message: closed ? message : null };
     },
 
     function skipQuoted_(text, i) {
@@ -809,7 +813,6 @@ foam.CLASS({
       if ( span.map ) {
         // Existing map: what is between its braces, as the last one may still be unwritten.
         var mapOpen = span.map.start + 1;
-        if ( text[span.map.end - 1] !== '}' ) return null;
         var mapContent = text.substring(mapOpen, span.map.end - 1);
         var existingKeys = this.mapKeys_(mapContent);
         var mapParts = this.translationParts_(translations, existingKeys);
