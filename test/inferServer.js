@@ -125,6 +125,9 @@ async function daemonCases() {
   };
   // --bail ends the process inside a check. First, as another handler removes the folder that pids() reads.
   process.prependListener('exit', stop);
+  // --jobs --bail ends the other processes with it, and no exit handler runs by itself then.
+  var ended = function() { process.exit(1); };
+  process.once('SIGTERM', ended);
   // A session that has initialized; destroy() drops it without a shutdown.
   var session = async function() {
     var c = net.connect(sock);
@@ -154,8 +157,8 @@ async function daemonCases() {
 
     put(root, 'src/inf/Second.js', model('Second', ",\n  properties: [ 'inferredName', 'more' ]"));
     cp.execFileSync('git', [ '-C', root, 'commit', '-aqm', 'more' ], { stdio: 'ignore' });
-    // Several of the client's looks at git.
-    await sleep(3000);
+    // Two of the client's looks at git, also if `soon` no longer makes them quick. The other part takes longer.
+    await sleep(11000);
     test(pids().length === 1, 'a commit with nobody connected starts none: ' + pids().length);
     var again = await session();
     await until(async function() { return pids().length > 1; }, 60000);
@@ -165,6 +168,7 @@ async function daemonCases() {
     test(await until(async function() { return ! pids().some(alive); }, 30000), 'and it ends with it');
   } finally {
     process.removeListener('exit', stop);
+    process.removeListener('SIGTERM', ended);
     stop();
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -224,7 +228,7 @@ async function serverCases() {
 
 // Side by side: each has a project of its own.
 module.exports.done = Promise.all([ serverCases, daemonCases ].map(function(cases) {
-  return cases().catch(function(e) { test(false, 'infer server threw - ' + ( e && e.stack ? e.stack : e )); });
+  return cases().catch(function(e) { test(false, cases.name + ' threw - ' + ( e && e.stack ? e.stack : e )); });
 })).then(function() {
   [ root, out ].forEach(function(d) { fs.rmSync(d, { recursive: true, force: true }); });
 });

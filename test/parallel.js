@@ -8,8 +8,8 @@
 
 var cp = require('child_process'), path = require('path');
 
-// Seconds of a group run by itself, less the start, for the slow groups only; any other
-// counts as 1. A group far over its number here makes its process the last to end.
+// Seconds of a group run by itself on a Mac, less the start, for the slow groups only; any
+// other counts as 1. A group far over its number here makes its process the last to end.
 var SECONDS = { infer: 51, inferServer: 48, textStore: 44, mcp: 29, runner: 29, cli: 20, usageIndex: 13, lintCli: 13,
   foamIndex: 9, startEdits: 9, ftypechecks: 9, dispatch: 7, navigation: 7, typeHierarchy: 4, diagnostics: 3 };
 // No output for this long is a hang: longer than the watchdog's 240s, which a blocked
