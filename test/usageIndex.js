@@ -334,7 +334,7 @@ module.exports.done = (async function() {
         finally { console.error = loggedS; fsR.chmodSync(shutPath, modeG); }
         // root reads any folder
         if ( process.getuid && process.getuid() !== 0 ) test(answers.length === 2 && answers.every(function(a) { return a.indexOf('inside.js') !== -1 && ( shutGit === '.git' || a.indexOf('made.js') !== -1 ); }) && logged.length === 1,
-          'candidates: a submodule, and a tracked file in build/, are searched with ' + shutGit + ' shut, and the log says so once (got ' + answers.join(' / ') + '; ' + logged.length + ' lines)');
+          'candidates: a submodule' + ( shutGit === '.git' ? ' is' : ', and a tracked file in build/, are' ) + ' searched with ' + shutGit + ' shut, and the log says so once (got ' + answers.join(' / ') + '; ' + logged.length + ' lines)');
       }
 
       var listing = foam.parse.lsp.handlers.ReferencesHandler.create({ index: index, cache: cache }).references;
