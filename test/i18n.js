@@ -1030,6 +1030,15 @@ var srvDone = (async function() {
     var drySource = await i18nSrv.dryRunTranslateStrings('file:///t/HasMsgs.js', MSGS, undefined, ['en']);
     test(Object.keys(drySource.strings).indexOf('DONE') === -1,
       'dryRunTranslateStrings: an entry with no messageMap has the source language (got ' + Object.keys(drySource.strings) + ')');
+    var named = await i18nSrv.dryRunTranslateStrings('file:///t/HasMsgs.js', MSGS, 'DONE', ['en']);
+    test(Object.keys(named.strings).length === 0, 'and so has one asked for by messageName (got ' + Object.keys(named.strings) + ')');
+    var i18nFr = foam.parse.lsp.handlers.I18nHandler.create({ index: index, cache: cache, sourceLanguage: 'fr' });
+    var frOf = [];
+    for ( var lang of [ 'fr', 'en' ] ) for ( var one of [ undefined, 'DONE' ] ) {
+      var inFr = await i18nFr.dryRunTranslateStrings('file:///t/HasMsgs.js', MSGS, one, [ lang ]);
+      frOf.push('DONE' in inFr.strings);
+    }
+    test(frOf.join() === 'false,false,true,true', 'with sourceLanguage fr that text is fr and lacks en (got ' + frOf + ')');
     var i18nNone = foam.parse.lsp.handlers.I18nHandler.create({ index: index, cache: cache, translationReady: true, activeModel: 'stub' });
     i18nNone.provider = stubProvider2;
     var allDe = await i18nNone.translateMessages('file:///t/HasMsgs.js', MSGS, undefined, ['de']);

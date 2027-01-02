@@ -1318,8 +1318,9 @@ async function childCases() {
     test(read('create().made') === 't.N2', 'a class deleted and brought back answers again: ' + read('create().made'));
     var renamed = reader.replace('p.val;', 'p.val; p.other;');
     await save('src/r.js', renamed);
-    test(await save('src/t1.js', model('T1', ", properties: [ 'other' ]")) === 1 && read('p.other', renamed) === 't.T1',
-      'a renamed member is found under its new name, also one first asked for after the run: ' + read('p.other', renamed));
+    var ranFor = await save('src/t1.js', model('T1', ", properties: [ 'other' ]"));
+    test(ranFor === 1 && read('p.other', renamed) === 't.T1',
+      'a renamed member is found under its new name, also one first asked for after the run: ' + read('p.other', renamed) + ' (runs: ' + ranFor + ')');
 
     // What asks for a name leaves it in no row in these: only a full run can answer.
     var B2 = model('B2', ", properties: [ 'go' ]"), VAL = ", properties: [ { class: 'FObjectProperty', of: 't.B1', name: 'val' } ]";
