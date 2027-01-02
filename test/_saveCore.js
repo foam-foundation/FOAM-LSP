@@ -444,7 +444,80 @@ var test = function(ok, message) { fs.writeSync(3, JSON.stringify([ !! ok, messa
   fs.writeFileSync(pom, 'foam.POM({ files: [] });\n');
   index.reindexPath(pom, 'pom');
 
-  // Every file of a class the LSP runs on, saved as it is, twice: no class loses an axiom, and the class of each axiom
+  // Core files that a checkout changed under a running server, and during its start.
+  var onDisk = function(edits, run) {
+    var read = fs.readFileSync;
+    fs.readFileSync = function(p) {
+      var text = read.apply(fs, arguments);
+      return edits[p] && typeof text === 'string' ? edits[p](text) : text;
+    };
+    console.error = function() {};
+    try { run(); }
+    finally { fs.readFileSync = read; console.error = logged; }
+  };
+  var langFile = function(n) { return path.join(h.roots.foam3, 'src/foam/lang', n + '.js'); };
+  var switched = function(name) {
+    var edits = {};
+    edits[langFile('Slot')]     = function(t) { return t.replace(/(name: 'SimpleSlot',[^]*?methods: \[)/, '$1 function ' + name + '() {},'); };
+    edits[langFile('Currency')] = function(t) { return t.replace('constants: {', 'constants: { ' + name + ': 1,'); };
+    edits[langFile('FObjectArray')] = function(t) { return t; };
+    return edits;
+  };
+  var hasNow = function(name) { return [ foam.lang.SimpleSlot, foam.lang.PromiseSlot, foam.lang.Currency ].map(function(c) { return !! c.getAxiomByName(name); }).join(); };
+  index.snapshotRegistered();
+  var edits = switched('LSP_SWITCHED');
+  onDisk(edits, function() {
+    Object.keys(edits).forEach(function(p) { index.registeredStats_[p] = 'changed'; });
+    index.reregisterChanged();
+  });
+  test(hasNow('LSP_SWITCHED') === 'true,true,true', 'core files changed on disk show, in the classes built on them too (got ' + hasNow('LSP_SWITCHED') + ')');
+  edits = switched('LSP_STARTED');
+  onDisk(edits, function() { index.catchUp(Object.keys(edits).map(function(p) { return { abs: p }; })); });
+  test(hasNow('LSP_STARTED') === 'true,true,true' && hasNow('LSP_SWITCHED') === 'false,false,false', 'and those changed during the start (got ' + hasNow('LSP_STARTED') + ' / ' + hasNow('LSP_SWITCHED') + ')');
+  saveLang('Slot');
+
+  // Core classes changed together with what they are built from, the child's file first: another core
+  // class, and a class the LSP does not run on. There and back.
+  var batch = function(texts) {
+    index.reregisterFiles(Object.keys(texts).map(function(n) {
+      var file = path.join(tmpDir, n + '.js');
+      fs.writeFileSync(file, texts[n]);
+      index.reindexPath(file, 'class');
+      return { models: index.runModels_(texts[n]), filePath: file };
+    }));
+  };
+  var family = function(name) {
+    return {
+      Leaf: inLang('LspLeaf', "extends: 'foam.lang.LspStem', properties: [ 'leaf' ]"),
+      Stem: inLang('LspStem', "mixins: [ 'lsp.rebuild.Soil' ], properties: [ 'stem' ]"),
+      Soil: model('Soil', "properties: [ '" + name + "' ]")
+    };
+  };
+  var grown = [ 'one', 'two', 'one' ].map(function(name) {
+    batch(family(name));
+    var leaf = foam.lookup('foam.lang.LspLeaf');
+    return [ 'one', 'two' ].filter(function(n) { return leaf.getAxiomByName(n); }).join('+');
+  });
+  test(grown.join() === 'one,two,one', 'core classes changed in one batch with what they are built from hold its new version (got ' + grown + ')');
+
+  // The refinement of a mixin stands in the file of the class that mixes it in, and a file before that needs the class.
+  save('Base', inLang('LspBase', "properties: [ 'base' ]"));
+  batch({
+    User: inLang('LspUser', "mixins: [ 'foam.lang.LspMid' ]"),
+    Mid:  "foam.CLASS({ package: 'lsp.rebuild', name: 'LspBaseMore', refines: 'foam.lang.LspBase', properties: [ 'more' ] });\n" + inLang('LspMid', "mixins: [ 'foam.lang.LspBase' ]")
+  });
+  var mixed = [ 'LspMid', 'LspUser' ].map(function(n) { return !! foam.lookup('foam.lang.' + n).getAxiomByName('more'); });
+  test(mixed.join() === 'true,true', 'nor do they miss a refinement of their mixin that came with them (got ' + mixed + ')');
+
+  // A parent that lost a property: the classes built before still have it, and no parent does.
+  save('Lost', inLang('LspLost', "properties: [ 'kept', 'lost' ]"));
+  save('LostChild', model('LostChild', "extends: 'foam.lang.LspLost'"));
+  var lostChild = foam.lookup('lsp.rebuild.LostChild');
+  save('Lost', inLang('LspLost', "properties: [ 'kept' ]"));
+  test(index.findPropertySource_(lostChild, 'kept') === 'foam.lang.LspLost' && index.findPropertySource_(lostChild, 'lost') === 'foam.lang.FObject',
+    'where a property of a class comes from has an answer when its parent no longer has it');
+
+  // Every file of a class the LSP runs on, saved as it is, twice and then all at once: no class loses an axiom, and the class of each axiom
   // is the one registered now. Import and FObjectArray do not build again (see replaceRunning_).
   var keeps = index.lspRuns_(), cache = foam.__context__.__cache__;
   var built = Object.keys(cache).filter(function(id) { return ! foam.Function.isInstance(cache[id]); });
@@ -467,6 +540,7 @@ var test = function(ok, message) { fs.writeSync(3, JSON.stringify([ !! ok, messa
   var was = held(), differ = [];
   console.error = function() {};
   for ( var round = 0 ; round < 2 ; round++ ) sources.forEach(function(p) { index.reregisterModels(index.runModels_(fs.readFileSync(p, 'utf8')), p); });
+  index.catchUp(Array.from(sources).map(function(p) { return { abs: p }; }));
   console.error = logged;
   var now = held();
   was.forEach(function(type, key) { if ( now.get(key) !== type ) differ.push(key + ': ' + type + ' / ' + now.get(key)); });
