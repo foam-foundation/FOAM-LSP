@@ -8,9 +8,10 @@
 
 var cp = require('child_process'), path = require('path');
 
-// Seconds on a CI runner, for the slow groups only; any other group counts as 1.
-var SECONDS = { textStore: 35, ftypechecks: 17, usageIndex: 14, lintCli: 13, cli: 11, jrl: 11, mcp: 11,
-  foamIndex: 10, navigation: 6, foamTests: 5, runner: 3, editorFeatures: 3, lint: 3 };
+// Seconds of a group run by itself, less the start, for the slow groups only; any other
+// counts as 1. A group far over its number here makes its process the last to end.
+var SECONDS = { infer: 51, inferServer: 48, textStore: 44, mcp: 29, runner: 29, cli: 20, usageIndex: 13, lintCli: 13,
+  foamIndex: 9, startEdits: 9, ftypechecks: 9, dispatch: 7, navigation: 7, typeHierarchy: 4, diagnostics: 3 };
 // No output for this long is a hang: longer than the watchdog's 240s, which a blocked
 // event loop never reaches.
 var SILENT_MS = 300000;
