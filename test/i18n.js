@@ -135,6 +135,28 @@ test(i18nT.scanMissingLanguages('file:///t/TwoMsgs.js', TWO_MODEL_MSGS).length =
 var diagMultiModel = foam.parse.lsp.handlers.DiagnosticsHandler.create({ index: index, cache: cache, i18nHandler: i18nT })
   .handle(TWO_MODEL_MSGS, 'file:///t/TwoMsgs.js').filter(function(d) { return d.code === 'i18n-missing-language'; });
 test(diagMultiModel.length === 0, 'multi-model file: end-to-end, no i18n-missing-language HINT diagnostics are emitted at all');
+// Names of their own: each entry has one place, in whatever class it is.
+var IN_TWO = "foam.CLASS({\n  package: 'test',\n  name: 'One',\n  messages: [ { name: 'A', message: 'Aa' } ],\n" +
+  "  classes: [ { name: 'Inner', messages: [ { name: 'B', message: 'Bb', messageMap: { en: 'Bb' } } ] } ]\n});\n" +
+  "foam.CLASS({\n  package: 'test',\n  name: 'Two',\n  // messages: [ { name: 'C', message: 'old' } ]\n  messages: [ { name: 'C', message: 'Cc' }, { name: 'T', message: `Tt` } ]\n});\n";
+test(i18nT.scanMissingLanguages('file:///t/InTwo.js', IN_TWO).map(function(s) { return s.name + s.range.start.line; }).join() === 'A3,B4,C10',
+  'two classes and one inside: each entry is found at its place (got ' + i18nT.scanMissingLanguages('file:///t/InTwo.js', IN_TWO).map(function(s) { return s.name + s.range.start.line; }) + ')');
+var inTwo = IN_TWO;
+[ 'A', 'B', 'C' ].forEach(function(n) {
+  var e = i18nT.applyTranslations(inTwo, 'file:///t/InTwo.js', { [n]: { fr: n + 'fr' } }).changes['file:///t/InTwo.js'][0];
+  var at = h.analyzer.positionToOffset(inTwo, e.range.start);
+  inTwo = inTwo.slice(0, at) + e.newText + inTwo.slice(at);
+});
+test(inTwo === IN_TWO.replace("message: 'Aa'", "message: 'Aa', messageMap: { en: 'Aa', fr: 'Afr' }").replace("{ en: 'Bb' }", "{ en: 'Bb', fr: 'Bfr' }").replace("message: 'Cc'", "message: 'Cc', messageMap: { en: 'Cc', fr: 'Cfr' }"),
+  'and each is written there');
+var refusedName;
+try { i18nT.applyTranslations(IN_TWO, 'file:///t/InTwo.js', { A: { fr: 'x' }, T: { fr: 'x' } }); } catch ( e ) { refusedName = e.message; }
+test(/by hand.*: T$/.test(refusedName), 'an entry no edit can write is named, not reported as translated (got ' + refusedName + ')');
+
+var PARTS = MSGS.replace("'Done'", "'Do' + 'ne'");
+test(i18nT.scanMissingLanguages('file:///t/Parts.js', PARTS).map(function(s) { return s.name; }).join() === 'PART' && i18nT.buildMessageMapEdit(PARTS, 'DONE', { fr: 'x' }, 'file:///t/Parts.js') === null,
+  'a text put together from parts is left alone');
+
 // The dry-run MCP lane's guard (dryRunTranslateStrings, via
 // resolveTranslateTargets_ -> scanMissingLanguages_ directly, not the gated
 // scanMissingLanguages) is exercised in the async 'srvDone' block below,
@@ -1077,6 +1099,14 @@ var srvDone = (async function() {
     var dryMultiModel = await i18nSrv.dryRunTranslateStrings('file:///t/TwoMsgs.js', MSGS + MSGS, undefined, undefined);
     test(Object.keys(dryMultiModel.strings).length === 0,
       'dryRunTranslateStrings: multi-model file surfaces nothing to translate, not a dead-end payload');
+    test(dryMultiModel.skipped.join() === 'DONE,PART' && ! dryMultiModel.broken, 'and names what it left out (got ' + dryMultiModel.skipped + ')');
+    var dryNamed = await i18nSrv.dryRunTranslateStrings('file:///t/TwoMsgs.js', MSGS + MSGS, 'DONE', undefined);
+    test(Object.keys(dryNamed.strings).length === 0 && dryNamed.skipped.join() === 'DONE', 'the same for one asked for by messageName');
+    var half = MSGS.replace('messages: [', 'messages: [ {');
+    test(( await i18nSrv.dryRunTranslateStrings('file:///t/Half.js', half, undefined, undefined) ).broken === true, 'and says when the file has a syntax error');
+    var upTwo = await i18nSrv.translateMessages('file:///t/TwoMsgs.js', MSGS + MSGS, undefined, undefined);
+    test(upTwo.warnings.length === 2 && /^DONE: not translated/.test(upTwo.warnings[0]), 'translateMessages warns of them (got ' + upTwo.warnings.join(' | ') + ')');
+    test(/syntax error/.test(( await i18nSrv.translateMessages('file:///t/Half.js', half, undefined, undefined) ).warnings.join()), 'and of the syntax error');
 
     // CRITICAL regression: the MCP wrapper's foam_i18n_translate hits the
     // dryRun branch EXACTLY WHEN foam/i18nStatus said translationReady is
@@ -1166,6 +1196,18 @@ var mcpDone = (async function() {
         'provider down + nothing to translate → nothing-to-translate status, not an empty needs-translations payload');
       test(Object.keys(payloadEmpty).length === 1,
         'nothing-to-translate payload carries no leftover empty strings/instructions fields');
+
+      var answers = [];
+      for ( var dryOf of [ { skipped: [ 'T' ] }, { broken: true }, { skipped: [ 'T' ], strings: { DONE: 'Done' } } ] ) {
+        var lspLeft = { ensureOpen: async function() {},
+          request: async function(method) {
+            return method === 'foam/i18nStatus' ? { available: false, targetLanguages: [ 'fr' ] } : Object.assign({ strings: {}, targetLanguages: [ 'fr' ] }, dryOf);
+          } };
+        var left = JSON.parse(await mcp.callTool(lspLeft, os2.tmpdir(), 'foam_i18n_translate', { file: tmpFile }));
+        answers.push([ left.status, left.skipped, !! left.skippedBecause, !! left.syntaxError ].join(' '));
+      }
+      test(answers.join('|') === 'cannot-translate T true false|not-checked  false true|needs-translations T true false',
+        'translate tool: says what it could not write or read (got ' + answers.join('|') + ')');
 
       for ( var upDown of [ true, false ] ) {
         var askedFor = [];
