@@ -288,8 +288,8 @@ foam.CLASS({
        * (or any agent) needs to translate itself and hand back to
        * foam/i18nApply when no local model is reachable. Returns
        * { strings: { NAME: 'source text' }, targetLanguages, skipped, broken }:
-       * skipped names the messages that miss a language, or may, and that no
-       * edit can write, broken says that the file has a syntax error.
+       * skipped names the messages that miss a language, or may, and are left
+       * to the caller, broken says that the file has a syntax error.
        */
       var langs = ( opt_languages && opt_languages.length ) ? opt_languages : ( this.targetLanguages || [] );
       var skipped = [];
