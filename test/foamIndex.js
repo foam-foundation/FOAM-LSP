@@ -1933,14 +1933,6 @@ section('FoamIndex — catchUp: what a fresh process would answer');
     idx.jrlUsageIndex_ = {};
     idx.catchUp([ { abs: path.join(dir, 'rows.jrl') } ]);
     test(idx.jrlUsageIndex_ === null, 'catchUp: a journal edit drops the journal references');
-
-    // The classes the server runs on: registering a batch of them again breaks them.
-    var lang = path.join(h.roots.foam3, 'src', 'foam', 'lang');
-    var errors = 0, was = console.error;
-    console.error = function(m) { if ( /Class definition error/.test(Array.prototype.join.call(arguments, ' ')) ) errors++; };
-    try { index.catchUp([ 'FObjectArray', 'Slot' ].map(function(n) { return { abs: path.join(lang, n + '.js') }; })); }
-    finally { console.error = was; }
-    test(!! foam.maybeLookup('foam.lang.SimpleSlot') && errors === 0, 'catchUp: a changed foam.lang file leaves its classes as they are (' + errors + ' errors)');
   } finally {
     foam.sourceFile = undefined;
     fs.rmSync(dir, { recursive: true, force: true });

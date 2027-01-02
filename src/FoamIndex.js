@@ -2683,15 +2683,11 @@ foam.CLASS({
     },
 
     function findPropertySource_(cls, propName) {
-      var parent = cls.model_.extends ? this.getClass(cls.model_.extends) : null;
-      while ( parent ) {
-        var ownProps = parent.getOwnAxiomsByClass(foam.lang.Property);
-        for ( var i = 0 ; i < ownProps.length ; i++ ) {
-          if ( ownProps[i].name === propName ) return parent.id;
-        }
-        parent = parent.model_.extends ? this.getClass(parent.model_.extends) : null;
-      }
-      return 'foam.lang.FObject';
+      // None has it when the parent lost the property since this class was built. FObject extends itself.
+      var parents = cls.model_.extends ? this.getInheritanceChain(cls.model_.extends) : [], self = this;
+      return parents.find(function(id) {
+        return self.getClass(id).getOwnAxiomsByClass(foam.lang.Property).some(function(p) { return p.name === propName; });
+      }) || 'foam.lang.FObject';
     },
 
     function getJavaImportMappings() {
@@ -3075,7 +3071,7 @@ foam.CLASS({
         booted = this.bootSources_ = Object.create(null);
         for ( var b in before ) booted[b] = before[b].source;
       }
-      var failed = Object.create(null), news = false;
+      var failed = Object.create(null), news = false, all = [];
       Object.keys(asked).forEach(function(id) { if ( ! foam.USED[id] && ! foam.UNUSED[id] ) failed[id] = true; });
       var note = function(save) {
         var models = save.models, filePath = save.filePath, own = Object.create(null);
@@ -3163,33 +3159,53 @@ foam.CLASS({
           ids.push(idOf(m));
           self.invalidate(idOf(m));
         });
-        // What a class is built from first, or it would miss the edit.
-        var ordered = [], seen = new Set(), place = function(m) {
-          if ( ! m || seen.has(m) ) return;
-          seen.add(m);
-          var from = m.refines ? [] : [ m.extends ].concat(self.list_(m.implements).map(function(i) { return i.path || i; }), self.list_(m.mixins),
-            self.list_(m.properties).map(function(p) { return p && p.class; })).map(function(n) { return typeof n === 'string' && self.langId_(n); });
-          saved.forEach(function(p) { if ( ! p.refines && from.indexOf(p.id) !== -1 ) place(p); });
-          ordered.push(m);
-        };
-        saved.forEach(place);
-        var whole = Object.create(null);
-        ordered.forEach(function(m) {
+        saved.forEach(function(m) {
           if ( m.refines ) refined.push(m.refines);
-          // A class replaced above has all its refinements, one of this file too.
-          if ( keeps(m.refines || m.id) && ! whole[m.refines] ) {
-            whole[m.id] = self.replaceRunning_(m, saved.filter(function(r) { return r.refines === m.id && r.id === m.id; }));
-          }
+          all.push({ model: m, named: saved.filter(function(r) { return r.refines === m.id && r.id === m.id; }) });
         });
       };
       saves.forEach(function(save) {
         try { note(save); }
         catch ( e ) { require('./logError').logLspError('re-register ' + save.filePath, e); }
       });
+      // What a class is built from first, or it would miss the edit.
+      var ordered = [], seen = new Set(), byId = Object.create(null), place = function(s) {
+        if ( seen.has(s) ) return;
+        seen.add(s);
+        self.namesIn_(s.model).concat(s.model.refines || []).forEach(function(id) { ( byId[id] || [] ).forEach(place); });
+        ordered.push(s);
+      };
+      // By the class they change: a mixin is copied into a class when that is built, so with its refinements.
+      [ false, true ].forEach(function(refines) {
+        all.forEach(function(s) {
+          var id = s.model.refines || s.model.id;
+          if ( !! s.model.refines === refines ) ( byId[id] || ( byId[id] = [] ) ).push(s);
+        });
+      });
+      all.forEach(place);
+      var whole = Object.create(null), built = Object.create(null), cache = foam.__context__.__cache__;
+      ordered = ordered.filter(function(s) { return keeps(s.model.refines || s.model.id); });
+      ordered.forEach(function(s) {
+        // A class replaced above has all its refinements, one of these files too.
+        if ( whole[s.model.refines] ) return;
+        var isNew = ! s.model.refines && ! cache[s.model.id];
+        try {
+          var replaced = whole[s.model.id] = self.replaceRunning_(s.model, s.named);
+          if ( replaced || isNew ) built[s.model.id] = true;
+        } catch ( e ) { require('./logError').logLspError('register ' + s.model.id + ' again', e); }
+      });
       // What FOAM refused may have been missing what a save adds (the enum of a property, say).
       // Only a save that adds or mends a class can change that: each try is slow, and logs why it fails.
       if ( news ) this.refused_().forEach(function(id) { touched[id] = true; });
       var rebuilt = this.rebuildDependents_(touched, gone), waiting = this.waitingRunning_;
+      // Some classes the LSP runs on are built from others (foam.lang.CurrencyCode from
+      // foam.mlang.Expressions), which are registered only now: those go again.
+      var again = new Set(rebuilt);
+      ordered.forEach(function(s) {
+        if ( ! built[s.model.id] || s.model.refines || ! self.namesIn_(s.model).some(function(id) { return again.has(id); }) ) return;
+        again.add(s.model.id);
+        waiting[s.model.id] = { model: s.model, named: s.named };
+      });
       if ( news || Object.keys(waiting).some(function(id) {
         return self.namesIn_(waiting[id].model).some(function(name) { return rebuilt.indexOf(name) !== -1; });
       }) ) rebuilt = rebuilt.concat(this.retryRunning_());
@@ -3932,7 +3948,7 @@ foam.CLASS({
         } catch ( e ) { require('./logError').logLspError('re-register ' + p, e); }
       }
       // One rebuild for all of them: a pass per file costs seconds after a checkout.
-      if ( saves.length ) this.reregisterFiles(this.leaveRunning_(saves));
+      if ( saves.length ) this.reregisterFiles(saves);
       return saves.length;
     },
 
@@ -3955,23 +3971,6 @@ foam.CLASS({
         return id && self.latestModel_(id);
       });
       return loaded ? { models: models, filePath: p } : null;
-    },
-
-    function leaveRunning_(saves) {
-      /**
-       * Takes out of these saves the registered classes the LSP runs on (lspRuns_):
-       * registering many of them again breaks them, so they wait for a new process.
-       */
-      var keeps = this.lspRuns_(), self = this;
-      saves.forEach(function(save) {
-        var partial = save.models.partial;
-        save.models = save.models.filter(function(m) {
-          var id = ( m.package ? m.package + '.' : '' ) + m.name;
-          return m.refines || ! keeps(id) || ! self.classExists(id);
-        });
-        save.models.partial = partial;
-      });
-      return saves;
     },
 
     function catchUp(changes) {
@@ -4019,7 +4018,7 @@ foam.CLASS({
           if ( save ) saves.push(save);
         } catch ( e ) { require('./logError').logLspError('catch up ' + p, e); }
       });
-      if ( saves.length ) this.reregisterFiles(this.leaveRunning_(saves));
+      if ( saves.length ) this.reregisterFiles(saves);
       if ( changes.length ) this.invalidateSymbolIndex_();
       return saves.map(function(s) { return s.filePath; });
     },
