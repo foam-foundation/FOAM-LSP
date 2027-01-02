@@ -24,7 +24,7 @@ globalThis.DRY_RUN = false; globalThis.HELP = false; globalThis.NOP = '';
 // throw lands — read from below the boot, the handler instead throws a
 // TypeError of its own, which node treats as fatal (exit 7) and which replaces
 // the real error in the output.
-var counters = { passes: 0, failures: 0 };
+var counters = { passes: 0, failures: 0, bail: false };
 // Groups share a process, and some silence console.error for a while: a failure must show even then.
 var say = console.error;
 var watchdog = require('./_watchdog');
@@ -125,6 +125,10 @@ function test(condition, message) {
   } else {
     counters.failures++;
     say('  \x1b[31m✘ FAIL:\x1b[0m ' + message);
+    if ( counters.bail ) {
+      say('\n=== SUMMARY ===\n' + counters.passes + ' passed, 1 failed (stopped at the first failure)');
+      process.exit(1);
+    }
   }
 }
 

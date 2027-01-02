@@ -35,10 +35,10 @@ function split(names, jobs, alone) {
 var children = [];
 
 // One process for a list of groups. Its output is written in one piece when it ends.
-function start(names) {
+function start(names, bail) {
   return new Promise(function(resolve) {
     var t0 = Date.now(), out = [], hung = false, timer;
-    var child = cp.spawn(process.execPath, [ path.join(__dirname, 'run.js'), names.join(',') ], { stdio: [ 'ignore', 'pipe', 'pipe' ] });
+    var child = cp.spawn(process.execPath, [ path.join(__dirname, 'run.js'), names.join(',') ].concat(bail ? '--bail' : []), { stdio: [ 'ignore', 'pipe', 'pipe' ] });
     children.push({ child: child, names: names, out: out });
     child.on('error', function(e) { out.push(Buffer.from(e.message + '\n')); });
     function alive() {
@@ -56,6 +56,8 @@ function start(names) {
     child.on('close', function(code, signal) {
       clearTimeout(timer);
       children = children.filter(function(c) { return c.child !== child; });
+      // Another process has the first failure.
+      if ( child.killed && bail && ! hung ) return resolve({ passes: 0, failures: 0, failed: [] });
       var text = Buffer.concat(out).toString();
       process.stderr.write('\n##### ' + names.join(',') + ' (' + Math.round((Date.now() - t0) / 1000) + 's)\n' + text);
       var sum    = text.split('=== SUMMARY ===').slice(1).pop();
@@ -69,7 +71,7 @@ function start(names) {
   });
 }
 
-function run(names, jobs, alone) {
+function run(names, jobs, alone, bail) {
   // A stopped run takes its processes with it, and shows how far each got.
   [ 'SIGINT', 'SIGTERM', 'SIGHUP' ].forEach(function(s) {
     process.on(s, function() {
@@ -82,7 +84,14 @@ function run(names, jobs, alone) {
   });
   var queue = split(names, jobs, alone), results = [];
   function next() {
-    return queue.length ? start(queue.shift()).then(function(r) { results.push(r); return next(); }) : null;
+    return queue.length ? start(queue.shift(), bail).then(function(r) {
+      results.push(r);
+      if ( bail && r.failures ) {
+        queue.length = 0;
+        children.forEach(function(c) { c.child.kill(); });
+      }
+      return next();
+    }) : null;
   }
   Promise.all(queue.slice(0, jobs).map(next)).then(function() {
     var passes = 0, failures = 0;
