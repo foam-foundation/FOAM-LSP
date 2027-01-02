@@ -22,6 +22,13 @@ var TEST_FILES = h.TEST_FILES;
 var passes = h.counters.passes, failures = h.counters.failures;  // legacy references; counters live on h.counters
 var SFV = h.SFV;
 
+// Saves of FOAM's own files change classes that every group here uses: in a process of their own, beside
+// this group and read at its end. It writes to files, as nobody empties a pipe while the group runs.
+var saveCoreLogs = [ 'err', 'told' ].map(function(n) { return path.join(require('os').tmpdir(), 'saveCore.' + n); });
+var saveCore = require('child_process').spawn(process.execPath, [ path.join(__dirname, '_saveCore.js') ],
+  { timeout: 120000, stdio: [ 'ignore', 'ignore' ].concat(saveCoreLogs.map(function(p) { return fs.openSync(p, 'w'); })) });
+process.on('exit', function() { saveCore.kill(); });
+
 // === FOAMINDEX TESTS ===
 
 section('FoamIndex');
@@ -1211,13 +1218,6 @@ section('FoamIndex — a save rebuilds what was built from the saved classes');
     index.rebuildDependents_({ 'foam.parse.Grammar': true, 'foam.lang.FObject': true }, {});
     test(foam.lookup('foam.parse.Grammar') === grammarBase && foam.lookup('foam.u2.Element') === element, 'asking for one of them rebuilds nothing');
 
-    // Saves of FOAM's own files change classes that every group here uses: in a process of their own.
-    var core = require('child_process').spawnSync(process.execPath, [ path.join(__dirname, '_saveCore.js') ],
-      { encoding: 'utf8', timeout: 120000, maxBuffer: 1 << 26, stdio: [ 'ignore', 'ignore', 'pipe', 'pipe' ] });
-    var told = ( core.output && core.output[3] || '' ).split('\n').filter(Boolean).map(JSON.parse);
-    told.forEach(function(r) { test(r[0], r[1]); });
-    test(core.status === 0 && told.length > 0, 'saves of core files: every check ran' + ( core.status === 0 ? '' : ' (' + core.status + ' ' + core.signal + ' ' + String(core.stderr).slice(-600) + ')' ));
-
     // Three refinements in three files, one of them the file of the class, write one property.
     var load = function(n, text) { write(n, text); foam.sourceFile = file(n); eval(text); foam.sourceFile = undefined; };
     var write1 = function(n, v) { return "foam.CLASS({ package: 'lsp.rebuild', name: '" + n + "', refines: 'foam.lang.LspKept', properties: [ { name: 'v', value: " + v + " } ] });\n"; };
@@ -2098,3 +2098,13 @@ test(classTypedNames.length === 8,
     'getClassTypedPropertyNames does NOT include "' + n + '" (would mis-flag plain-string slots)');
 });
 
+module.exports = { done: new Promise(function(resolve) {
+  saveCore.on('close', function(status, signal) {
+    section('FoamIndex — saves of core files');
+    var logs = saveCoreLogs.map(function(p) { return fs.readFileSync(p, 'utf8'); });
+    var told = logs[1].split('\n').filter(Boolean).map(JSON.parse);
+    told.forEach(function(r) { test(r[0], r[1]); });
+    test(status === 0 && told.length > 0, 'saves of core files: every check ran' + ( status === 0 ? '' : ' (' + status + ' ' + signal + ' ' + logs[0].slice(-600) + ')' ));
+    resolve();
+  });
+}) };

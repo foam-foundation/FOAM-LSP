@@ -21,6 +21,7 @@
 //   node <FOAM-LSP>/test/run.js diagnostics      # just diagnostics
 //   node <FOAM-LSP>/test/run.js hover,completion # comma- or space-separated
 //   node <FOAM-LSP>/test/run.js --jobs=4         # all, foamTests too, in 4 processes
+//   node <FOAM-LSP>/test/run.js cli --bail       # stop at the first failure
 var CATEGORIES = [
   'config', 'roots',
   'foamIndex', 'utilities', 'completion', 'hover', 'diagnostics',
@@ -33,7 +34,8 @@ var CATEGORIES = [
 // instantly instead of after the ~2s pmake boot.
 var args      = process.argv.slice(2);
 var jobs      = args.reduce(function(n, a) { var m = /^--jobs=([1-9]\d*)$/.exec(a); return m ? +m[1] : n; }, 0);
-var requested = args.filter(function(a){ return ! /^--jobs=[1-9]\d*$/.test(a); })
+var bail      = args.indexOf('--bail') !== -1;
+var requested = args.filter(function(a){ return ! /^--(jobs=[1-9]\d*|bail)$/.test(a); })
   .join(',').split(',').map(function(s){ return s.trim(); }).filter(Boolean);
 var unknown   = requested.filter(function(c){ return CATEGORIES.indexOf(c) === -1; });
 if ( unknown.length ) {
@@ -50,7 +52,7 @@ var toRun = requested.length ?
 
 // The processes of a split run do everything below, each for its own groups.
 if ( jobs ) {
-  require('./parallel').run(toRun, jobs, OPT_IN);
+  require('./parallel').run(toRun, jobs, OPT_IN, bail);
   return;
 }
 
@@ -94,6 +96,9 @@ function serveTexts() {
 
 function runCategories() {
   var h = require('./_harness');
+  h.counters.bail = bail;
+  // It ends in the middle of a group: lines still queued for a pipe would be lost.
+  if ( bail && process.stderr._handle && process.stderr._handle.setBlocking ) process.stderr._handle.setBlocking(true);
 
   // Each require() runs its category's tests against the shared harness.
   // Categories are synchronous by default; a category that needs async work

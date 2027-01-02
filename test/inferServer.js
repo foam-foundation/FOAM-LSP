@@ -111,6 +111,12 @@ async function daemonCases() {
   var pids = function() { return fs.existsSync(spawned) ? fs.readFileSync(spawned, 'utf8').trim().split('\n').map(Number) : []; };
   var alive = function(pid) { try { process.kill(pid, 0); return true; } catch ( e ) { if ( e.code === 'ESRCH' ) return false; throw e; } };
   var sleep = function(ms) { return new Promise(function(r) { setTimeout(r, ms); }); };
+  var stop = function() {
+    daemon.kill('SIGKILL');
+    pids().filter(alive).forEach(function(pid) { process.kill(pid, 'SIGKILL'); });
+  };
+  // --bail ends the process inside a check. First, as another handler removes the folder that pids() reads.
+  process.prependListener('exit', stop);
   // A session that has initialized; destroy() drops it without a shutdown.
   var session = async function() {
     var c = net.connect(sock);
@@ -149,8 +155,8 @@ async function daemonCases() {
     fs.writeFileSync(finish, '');
     test(await until(async function() { return ! pids().some(alive); }, 30000), 'and it ends with it');
   } finally {
-    daemon.kill('SIGKILL');
-    pids().filter(alive).forEach(function(pid) { process.kill(pid, 'SIGKILL'); });
+    process.removeListener('exit', stop);
+    stop();
   }
 }
 

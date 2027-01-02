@@ -74,7 +74,7 @@ section('runner - a split run');
 
   // The processes are stand-ins: a preload answers for each in place of run.js.
   var dir = fs.mkdtempSync(path.join(os.tmpdir(), 's-')), probe = path.join(dir, 'probe.js'), seen = path.join(dir, 'seen');
-  function split(child, silentMs) {
+  function split(child, silentMs, flag) {
     fs.writeFileSync(probe, "var fs = require('fs'), list = process.argv[2] || '';" +
       "function summary(p, f) { fs.writeSync(2, '=== SUMMARY ===\\n' + p + ' passed, ' + f + ' failed\\n'); }" +
       "if ( /run\\.js$/.test(process.argv[1]) ) {" +
@@ -83,7 +83,7 @@ section('runner - a split run');
       "  var bad = list.split(',').indexOf('roots') !== -1;" + child + " } }");
     var env = Object.assign({}, process.env, { NODE_OPTIONS: '--require=' + JSON.stringify(probe) });
     fs.writeFileSync(seen, '');
-    return cp.spawnSync(process.execPath, [ path.join(__dirname, 'run.js'), '--jobs=3' ], { env: env, encoding: 'utf8', timeout: 60000 });
+    return cp.spawnSync(process.execPath, [ path.join(__dirname, 'run.js'), '--jobs=3' ].concat(flag || []), { env: env, encoding: 'utf8', timeout: 60000 });
   }
   var ok = 'summary(2, 0); process.exit(0);';
   try {
@@ -105,6 +105,17 @@ section('runner - a split run');
       var r = split(c[0] + ok, c[3]);
       test(r.status === 1 && c[1].test(r.stderr), c[2] + ' fails the run (' + r.status + ')');
     });
+
+    // --bail: a real run with a check that fails, then the split run.
+    fs.writeFileSync(probe, "if ( /run\\.js$/.test(process.argv[1]) ) { var load = module.constructor._load;" +
+      " module.constructor._load = function(id) { var m = load.apply(this, arguments); if ( id === './roots' ) require(" + JSON.stringify(path.join(__dirname, '_harness')) + ").test(false, 'made to fail'); return m; }; }");
+    r = cp.spawnSync(process.execPath, [ path.join(__dirname, 'run.js'), 'roots,classify', '--bail' ],
+      { env: Object.assign({}, process.env, { NODE_OPTIONS: '--require=' + JSON.stringify(probe) }), encoding: 'utf8', timeout: 60000 });
+    test(r.status === 1 && /made to fail\n\n=== SUMMARY ===\n\d+ passed, 1 failed .*\n$/.test(r.stderr), '--bail ends at the first failure (' + r.status + ')');
+
+    r = split("if ( bad ) { summary(1, 1); process.exit(1); } if ( process.argv[3] !== '--bail' ) process.exit(3);" +
+      " Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000);" + ok, 0, '--bail');
+    test(r.status === 1 && /=== TOTAL ===\n1 passed, 1 failed\n$/.test(r.stderr), 'a split run with --bail stops the other processes (' + r.status + ')');
 
     r = split("if ( bad ) { for ( var i = 0 ; i < 11 ; i++ ) { fs.writeSync(2, '.'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000); } }" + ok, 10000);
     test(r.status === 0, 'a process that keeps printing is not hung, however long it takes (' + r.status + ')');

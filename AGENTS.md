@@ -32,6 +32,7 @@ Run from a foam3 or app root, never from this repo (`<FOAM-LSP>` is this checkou
 
 ```bash
 node <FOAM-LSP>/test/run.js hover      # one group; no name runs all
+node <FOAM-LSP>/test/run.js cli --bail # stop at the first failure
 node <FOAM-LSP>/bin/lsp-start.js       # the server
 <FOAM-LSP>/install.sh check            # does the install work?
 ```
