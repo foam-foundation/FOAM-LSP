@@ -53,7 +53,9 @@ var test = function(ok, message) { fs.writeSync(3, JSON.stringify([ !! ok, messa
   saveLang('Currency', function(t) { return t.replace('constants: {', 'constants: { LSP_NEW: 1,'); });
   test(foam.lookup('foam.lang.Currency').getAxiomByName('LSP_NEW') && foam.lang.Currency === foam.lookup('foam.lang.Currency') && foam.lookup('foam.lang.Currency') !== currency,
     'and once it builds the new one answers');
+  var ends = function() { return index.relationshipsOn_('foam.lang.Currency').map(function(e) { return e.relationship.name; }).sort().join(); }, had = ends();
   saveLang('Currency');
+  test(had && ends() === had, 'a save keeps the relationships of the class (' + had + ', got ' + ends() + ')');
 
   // FOAM registered String before it made the context the LSP looks in, which only inherits it.
   var string = foam.lang.String, listening = function() {
@@ -368,7 +370,7 @@ var test = function(ok, message) { fs.writeSync(3, JSON.stringify([ !! ok, messa
   test(mended.join() === 'lspOne lspLater,lspTwo,lspOne lspLater,lspTwo', 'a waiting class is replaced once the bug in a type it needs is fixed (got ' + mended + ')');
 
   // The same for a class of axioms, which a refinement names, and a core class.
-  var axiom = function(bug) { save('There', model('LspAxiom', "properties: [ 'name' ], methods: [ function installInClass(c) { " + bug + " } ]")); };
+  var axiom = function(bug, name) { save('There', model(name || 'LspAxiom', "properties: [ 'name' ], methods: [ function installInClass(c) { " + bug + " } ]")); };
   save('Lamp2', model('Lamp2', "properties: [ 'a' ]"));
   save('Here', inLang('LspAxed', "properties: [ 'lspOne' ]"));
   foam.lookup('lsp.rebuild.Lamp2');
@@ -384,6 +386,31 @@ var test = function(ok, message) { fs.writeSync(3, JSON.stringify([ !! ok, messa
   axiom('');
   console.error = logged;
   test(props('lsp.rebuild.Lamp2') === 'lspTwo' && axed === 'lspTwo', 'so are a refinement and a core class with an axiom of a class that had a bug (got ' + props('lsp.rebuild.Lamp2') + ' / ' + axed + ')');
+  // A type that no built class has an axiom of, in one list each.
+  var listed = [ 'axioms', 'actions' ].map(function(list) {
+    save('Lamp2More', '');
+    save('Lamp2', '');
+    console.error = function() {};
+    axiom("throw new Error('bug');", 'Lsp_' + list);
+    save('Lamp2', model('Lamp2', list + ": [ { class: 'lsp.rebuild.Lsp_" + list + "', name: 'x' } ]"));
+    var early = index.build_('lsp.rebuild.Lamp2');
+    axiom('', 'Lsp_' + list);
+    console.error = logged;
+    return ! early && !! index.build_('lsp.rebuild.Lamp2');
+  });
+  test(listed.join() === 'true,true', 'a class with an entry of a type that had a bug is there once that is fixed: axioms, actions (got ' + listed + ')');
+
+  // `css:` gives an axiom that the class does not name; the type itself builds with the bug.
+  var cssFile = path.join(h.roots.foam3, 'src/foam/u2/CSS.js'), cssText = fs.readFileSync(cssFile, 'utf8');
+  var saveCSS = function(t) { index.reregisterModels(index.runModels_(t), cssFile); };
+  console.error = function() {};
+  saveCSS(cssText.replace(/function installInClass\(.*\{/, "$& throw new Error('bug');"));
+  save('Styled', model('Styled', "extends: 'foam.u2.Element', css: '^ { top: 0; }'"));
+  var styled = index.build_('lsp.rebuild.Styled');
+  saveCSS(cssText);
+  console.error = logged;
+  test(! styled && !! index.build_('lsp.rebuild.Styled'), 'so is one with css once a bug in foam.u2.CSS is fixed');
+  save('Styled', '');
   save('Lamp2More', '');
   save('Lamp2', '');
   save('Here', '');

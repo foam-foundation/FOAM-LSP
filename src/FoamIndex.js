@@ -3459,9 +3459,23 @@ foam.CLASS({
       /** The ids of the classes a model is built from. */
       var self = this, path = function(x) { return x && x.path || x; };
       return [ m.extends ].concat(this.list_(m.implements).map(path), this.list_(m.mixins).map(path),
-        this.list_(m.properties).concat(this.list_(m.axioms)).map(function(p) { return p && p.class; })).
+        this.typesIn_(m)).
         filter(function(name) { return name && typeof name === 'string'; }).
         map(function(name) { return self.langId_(name); });
+    },
+
+    function typesIn_(m) {
+      /** The classes that the entries of a model's lists name: properties, axioms, actions and the others. */
+      var out = [];
+      for ( var key in m ) {
+        var list = m[key];
+        if ( ! Array.isArray(list) ) continue;
+        for ( var i = 0 ; i < list.length ; i++ ) {
+          var type = list[i] && list[i].class;
+          if ( typeof type === 'string' ) out.push(type);
+        }
+      }
+      return out;
     },
 
     function unknownNames_(m) {
@@ -3590,11 +3604,9 @@ foam.CLASS({
         ( m.implements || [] ).forEach(function(i) { add(i.path || i, child); });
         ( m.mixins || [] ).forEach(function(x) { add(x, child); });
         // foam.lang is never rebuilt, and most properties are typed from it.
-        var props = ( Array.isArray(m.properties) ? m.properties : [] ).concat(Array.isArray(m.axioms) ? m.axioms : []);
-        for ( var k = 0 ; k < props.length ; k++ ) {
-          var type = props[k] && props[k].class;
-          if ( type && type.indexOf('.') > 0 && type.indexOf('foam.lang.') !== 0 ) add(type, child);
-        }
+        self.typesIn_(m).forEach(function(type) {
+          if ( type.indexOf('.') > 0 && type.indexOf('foam.lang.') !== 0 ) add(type, child);
+        });
         // An inner class is built with its outer class.
         if ( Array.isArray(m.classes) ) m.classes.forEach(function(c) {
           var inner = c.model || c, path = outer + '.' + inner.name;
@@ -3613,11 +3625,20 @@ foam.CLASS({
           logged.add(model);
         }
       }
-      for ( var q = 0 ; q < queue.length ; q++ ) {
-        var id = queue[q];
-        if ( set[id] || keeps(id) ) continue;
-        set[id] = true;
-        for ( var child in children[id] ) queue.push(child);
+      var q = 0, spread = function() {
+        for ( ; q < queue.length ; q++ ) {
+          var id = queue[q];
+          if ( set[id] || keeps(id) ) continue;
+          set[id] = true;
+          for ( var child in children[id] ) queue.push(child);
+        }
+      };
+      spread();
+      // FOAM makes some axioms itself (`css:` gives a foam.u2.CSS), so a class it refused can be missing one that it does not name.
+      var refused = queue.length ? this.refused_() : [], axiomTypes = queue.length ? this.axiomTypes_() : [];
+      if ( refused.length && axiomTypes.some(function(id) { return set[id]; }) ) {
+        queue.push.apply(queue, refused);
+        spread();
       }
 
       var rebuilt = Object.keys(set), related = [], outers = [];
@@ -3631,7 +3652,7 @@ foam.CLASS({
       // Only a built enum has values held elsewhere.
       var enums = rebuilt.filter(function(id) { return last[id] && last[id].VALUES; });
       // Other classes hold instances of the types of axioms, so those are built again at once.
-      var types  = rebuilt.length ? this.axiomTypes_().filter(function(id) { return set[id] && ! gone[id]; }) : [];
+      var types  = axiomTypes.filter(function(id) { return set[id] && ! gone[id]; });
       // Registering a class drops its relationships, so they are noted first.
       rebuilt.forEach(function(id) { related.push.apply(related, self.relationshipsOn_(id)); });
       rebuilt.forEach(function(id) {
