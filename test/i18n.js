@@ -157,6 +157,32 @@ var PARTS = MSGS.replace("'Done'", "'Do' + 'ne'");
 test(i18nT.scanMissingLanguages('file:///t/Parts.js', PARTS).map(function(s) { return s.name; }).join() === 'PART' && i18nT.buildMessageMapEdit(PARTS, 'DONE', { fr: 'x' }, 'file:///t/Parts.js') === null,
   'a text put together from parts is left alone');
 
+// Where a text is comes from the parsed file: what only looks like one is left alone.
+var entry = function(e) { return "foam.CLASS({\n  package: 'test',\n  name: 'E',\n  messages: [\n    { name: 'M', " + e + " }\n  ]\n});\n"; };
+var written = function(e) {
+  var text = entry(e), scan = i18nT.scanMissingLanguages('file:///t/E.js', text), edit = i18nT.buildMessageMapEdit(text, 'M', { fr: 'F' }, 'file:///t/E.js');
+  if ( ! scan.length !== ! edit ) return 'offered: ' + scan.length + ', written: ' + !! edit;
+  if ( ! edit ) return null;
+  var ed = edit.changes['file:///t/E.js'][0], at = h.analyzer.positionToOffset(text, ed.range.start);
+  return text.slice(0, at) + ed.newText + text.slice(at);
+};
+[ [ 'a text in parts, with an escaped quote before a comma', "message: 'say \\'hi\\', then ' + 'go'", null ],
+  [ 'a text in parts, with a comment between', "message: 'a' // note\n + 'b'", null ],
+  [ 'a string with no closing quote', "message: 'a", null ],
+  [ 'a message in a comment', "// message: 'old',\n message: 'new'", "// message: 'old',\n message: 'new', messageMap: { en: 'new', fr: 'F' }" ],
+  [ 'a map in a comment', "/* messageMap: { en: 'old' } */ message: 'new'", "/* messageMap: { en: 'old' } */ message: 'new', messageMap: { en: 'new', fr: 'F' }" ],
+  [ 'keys in quotes', "'message': 'x', 'messageMap': { en: 'x' }", "'message': 'x', 'messageMap': { en: 'x', fr: 'F' }" ],
+  [ 'a map and no message', "messageMap: { en: 'x' }", "messageMap: { en: 'x', fr: 'F' }" ]
+].forEach(function(c) {
+  var got = written(c[1]);
+  test(got === ( c[2] && entry(c[2]) ), 'an entry with ' + c[0] + ( c[2] ? ' is written at its place' : ' is left alone' ) + ' (got ' + got + ')');
+});
+test(i18nT.findMessageText_('', entry("messageMap: { en: 'x' }"), 'M') === 'x', 'the text of a map in the source language is what gets translated');
+var unsaid = [];
+test(i18nT.scanMissingLanguages_('', entry("messageMap: { de: 'x' }"), [ 'fr' ], unsaid).length === 0 && unsaid.join() === 'M', 'one with no text in the source language is named as left out');
+var DONE_THEN_NOT = entry("message: 'x', messageMap: { en: 'x', fr: 'F' }") + entry("message: 'x'");
+test(i18nT.missingLanguagesFor_('', DONE_THEN_NOT, 'M', [ 'fr' ]).join() === 'fr', 'of two entries with a name, one translated: the language is missing');
+
 // The dry-run MCP lane's guard (dryRunTranslateStrings, via
 // resolveTranslateTargets_ -> scanMissingLanguages_ directly, not the gated
 // scanMissingLanguages) is exercised in the async 'srvDone' block below,
@@ -208,30 +234,6 @@ test(scanTickMap.length === 1 && scanTickMap[0].name === 'TM',
   'backtick message WITH an existing messageMap is still scanned (append branch can write it)');
 test(!! i18nT.buildMessageMapEdit(BACKTICK_MAP_SRC, 'TM', { fr: 'Salut' }, 'file:///t/TickMap.js'),
   'sanity: that entry really is editable — the append branch produces an edit');
-
-section('I18nHandler — messageMapEditable_ requires a COMPLETE literal, not just an opening quote');
-// messageMapEditable_'s no-map check used to be a bare prefix regex
-// (message\s*:\s*['"]) — true the instant a quote follows `message:`, with
-// no requirement that it ever closes — while buildMessageMapEdit's own
-// no-map branch (~:818) requires a full closing-quote-matched literal. An
-// unterminated `message:` literal (a mid-edit file) used to pass this guard
-// and then fail the builder on click, the same "offered, then fails" gap the
-// backtick case above closes for template literals.
-//
-// This can't be driven end-to-end through a real fixture: an actually
-// unterminated quote in source text also breaks findEntrySpan_'s own
-// bracket/quote walk (it shares the identical escape-aware quote-matching
-// logic), so the entry is never located at all — already excluded via the
-// "no span" branch, never reaching the regex this test targets. Stubbing
-// findEntrySpan_ isolates the regex line directly, per the same fallback
-// the backtick tests above didn't need.
-var i18nStub = foam.parse.lsp.handlers.I18nHandler.create({ index: index, cache: cache });
-var UNTERMINATED_ENTRY = "{ name: 'BAD', message: 'oops }";
-i18nStub.findEntrySpan_ = function() { return { start: 0, end: UNTERMINATED_ENTRY.length }; };
-test(/(?:^|[{,\s])message\s*:\s*['"]/.test(UNTERMINATED_ENTRY) === true,
-  'sanity: the fixture DOES satisfy the old bare-prefix check (that was the bug)');
-test(i18nStub.messageMapEditable_(UNTERMINATED_ENTRY, 'BAD') === false,
-  'an unterminated message: literal is excluded — messageMapEditable_ now requires the same complete-literal match buildMessageMapEdit does');
 
 section('I18nHandler — buildMessageMapEdit');
 var mmEdit = i18nT.buildMessageMapEdit(MSGS, 'DONE', { fr: 'Terminé' }, 'file:///t/HasMsgs.js');

@@ -212,8 +212,9 @@ foam.CLASS({
        *  scanMissingLanguages_ (the model objects, not a regex). */
       var langs = languages || [];
       if ( ! langs.length ) return [];
-      var msg = this.messageEntries_(text).find(function(e) { return e.name === messageName; });
-      return msg ? this.missingInEntry_(msg, langs) : [];
+      // Of two entries with the name, the first may have what the other lacks.
+      var entries = this.messageEntries_(text).filter(function(e) { return e.name === messageName; }), self = this;
+      return langs.filter(function(l) { return entries.some(function(e) { return self.missingInEntry_(e, [ l ]).length; }); });
     },
 
     function messageEntries_(text) {
@@ -318,7 +319,8 @@ foam.CLASS({
       var skipped = [];
       var names = this.resolveTranslateTargets_(uri, text, opt_messageName, langs, skipped);
       var edits = [], translated = Object.create(null);
-      var warnings = skipped.map(function(n) { return n + ': not translated, its text is no plain string, or two entries of the file have its name'; });
+      var why = ': not translated, it has no plain string in ' + this.sourceLanguage + ', or two entries of the file have its name';
+      var warnings = skipped.map(function(n) { return n + why; });
       if ( require('../../lib/read/models').read(text).broken ) warnings.push('the file has a syntax error, so part of it may not have been read');
       for ( var i = 0 ; i < names.length ; i++ ) {
         var name = names[i];
@@ -412,13 +414,16 @@ foam.CLASS({
     },
 
     function findMessageText_(uri, text, messageName) {
-      /** The CURRENT `message:` text of the named messages: entry, read from
+      /** The CURRENT `message:` text of the named messages: entry, or the one its
+       *  messageMap has in sourceLanguage when it has no `message:`, read from
        *  the model objects (the same source scanMissingLanguages trusts), not
        *  from a regex. Returns null when the file no longer defines that
        *  entry, or when its message isn't a plain string — either way the
        *  caller reports a re-anchor failure rather than translating a guess. */
       var msg = this.messageEntries_(text).find(function(e) { return e.name === messageName; });
-      return msg && typeof msg.message === 'string' ? msg.message : null;
+      if ( ! msg ) return null;
+      var own = 'message' in msg ? msg.message : msg.messageMap && msg.messageMap[this.sourceLanguage];
+      return typeof own === 'string' ? own : null;
     },
 
     // MOVED VERBATIM from DiagnosticsHandler:
@@ -637,37 +642,14 @@ foam.CLASS({
 
     function messageMapEditable_(text, messageName) {
       /**
-       * True when buildMessageMapEdit could actually write this entry, so the
-       * scanner only ever surfaces entries an edit can follow.
-       *
-       * The one shape that fails: a `message:` written as a TEMPLATE literal
-       * (backticks). The model objects the scanner reads report it as a plain
-       * string — indistinguishable there — but buildMessageMapEdit's no-map
-       * branch matches `'`/`"` only, so the HINT (and code action D behind
-       * it) led straight to "the file changed since the action was offered".
-       * Teaching the edit builder backticks would mean re-escaping a template
-       * literal into a quoted one; refusing to offer the action is the
-       * smaller, safer answer.
-       *
-       * An entry that ALREADY has a messageMap is editable regardless of its
-       * message: quoting — that takes the append branch, which never reads
-       * the message literal at all.
-       *
-       * The no-map check must match buildMessageMapEdit's own regex exactly
-       * (not just a prefix of it): a prefix match on `message\s*:\s*['"]`
-       * accepts an UNTERMINATED literal (no closing quote — e.g. a file
-       * mid-edit) that the builder's complete-literal regex then fails to
-       * match, which is the same offered-then-fails-on-click gap this method
-       * exists to close for the backtick case.
+       * True when there is a text to translate and buildMessageMapEdit can write
+       * the entry, so that what the scanner offers can be done. A text that is a
+       * template literal or is put together by code is left alone: writing it as
+       * a string would mean escaping it anew.
        */
       var span = this.findEntrySpan_(text, messageName);
       if ( ! span ) return false;           // ambiguous/unlocatable — the builders refuse it too
-      var entry = text.substring(span.start, span.end);
-      if ( /messageMap\s*:\s*\{/.test(entry) ) return true;
-      // Same left-boundary guard AND same complete-literal shape as
-      // buildMessageMapEdit's no-map branch (~:818) — an unterminated quote
-      // fails this the same way it fails the builder. What follows tells 'a' + b, a text in parts.
-      return /(?:^|[{,\s])message\s*:\s*(['"])((?:\\.|(?!\1)[\s\S])*?)\1(?=\s*(?:[,}]|\/[*\/]))/.test(entry);
+      return this.findMessageText_('', text, messageName) !== null && !! ( span.map || span.message );
     },
 
     function isMultiModelFile_(text) {
@@ -690,12 +672,21 @@ foam.CLASS({
 
     function findEntrySpan_(text, messageName) {
       /**
-       * { start, end } of the `{ name: '<messageName>', ... }` messages: entry in
-       * `text` (end exclusive, past its closing `}`). Null when no messages: list
-       * of the file has the name, or more than one entry does.
+       * Where the `{ name: '<messageName>', ... }` messages: entry of `text` holds
+       * its texts: { map, message }, the syntax tree nodes of its messageMap and of
+       * its message, each null when it is not written as a plain object or string.
+       * Null when no messages: list of the file has the name, or more than one
+       * entry does.
        */
       var found = this.messageEntries_(text).filter(function(e) { return e.name === messageName; });
-      return found.length === 1 ? { start: found[0].node_.start, end: found[0].node_.end } : null;
+      if ( found.length !== 1 ) return null;
+      var keys = require('../../lib/read/declarations').keys(found[0].node_);
+      var of = function(k) { var p = keys.get(k); return p && p.value; };
+      var map = of('messageMap'), message = of('message');
+      // A string with no closing quote is a literal too, up to the end of its line.
+      var closed = message && message.type === 'Literal' && typeof message.value === 'string' &&
+        message.end - message.start > 1 && text[message.start] === text[message.end - 1];
+      return { map: map && map.type === 'ObjectExpression' ? map : null, message: closed ? message : null };
     },
 
     function skipQuoted_(text, i) {
@@ -813,24 +804,13 @@ foam.CLASS({
        */
       var span = this.findEntrySpan_(text, messageName);
       if ( ! span ) return null;
-      var entrySpan = text.substring(span.start, span.end);
-
-      var mapM = /messageMap\s*:\s*\{/.exec(entrySpan);
       var insertOffset, newText;
 
-      if ( mapM ) {
-        // Existing map: find its closing `}` (depth-tracked, string-aware —
-        // same technique as findEntrySpan_) and insert just before it.
-        var mapOpenRel = mapM.index + mapM[0].length - 1;   // position of the map's '{'
-        var depth = 0, mapEndRel = -1;
-        for ( var j = mapOpenRel ; j < entrySpan.length ; j++ ) {
-          var ch = entrySpan[j];
-          if ( ch === '{' ) depth++;
-          else if ( ch === '}' ) { depth--; if ( depth === 0 ) { mapEndRel = j; break; } }
-          else j = this.skipQuoted_(entrySpan, j);
-        }
-        if ( mapEndRel === -1 ) return null;
-        var mapContent = entrySpan.substring(mapOpenRel + 1, mapEndRel);
+      if ( span.map ) {
+        // Existing map: what is between its braces, as the last one may still be unwritten.
+        var mapOpen = span.map.start + 1;
+        if ( text[span.map.end - 1] !== '}' ) return null;
+        var mapContent = text.substring(mapOpen, span.map.end - 1);
         var existingKeys = this.mapKeys_(mapContent);
         var mapParts = this.translationParts_(translations, existingKeys);
         if ( ! mapParts.length ) return null;   // every requested language already present
@@ -849,26 +829,22 @@ foam.CLASS({
         if ( trimmedMasked.length === 0 ) {
           // Empty or whitespace-only map: no existing entries to join onto —
           // pad with spaces so `{}` becomes `{ fr: '...' }`, not `{fr: '...'}`.
-          insertOffset = span.start + mapEndRel;
+          insertOffset = span.map.end - 1;
           newText = ' ' + mapParts.join(', ') + ' ';
         } else if ( trimmedMasked[trimmedMasked.length - 1] === ',' ) {
           // Trailing comma already present: insert right after it (before any
           // trailing whitespace) with no comma of our own — the existing one
           // already separates the new pair from the last existing one.
-          insertOffset = span.start + mapOpenRel + 1 + trimmedMasked.length;
+          insertOffset = mapOpen + trimmedMasked.length;
           newText = ' ' + mapParts.join(', ');
         } else {
-          insertOffset = span.start + mapOpenRel + 1 + trimmedMasked.length;
+          insertOffset = mapOpen + trimmedMasked.length;
           newText = ', ' + mapParts.join(', ');
         }
       } else {
-        // No map yet: insert right after the entry's `message:` value. Left
-        // boundary guard (`(?:^|[{,\s])`) keeps a property like
-        // `submessage:` from being mistaken for `message:`.
-        var msgM = /(?:^|[{,\s])message\s*:\s*(['"])((?:\\.|(?!\1)[\s\S])*?)\1(?=\s*(?:[,}]|\/[*\/]))/.exec(entrySpan);
-        if ( ! msgM ) return null;
-        var literalEndRel = msgM.index + msgM[0].length;    // just past the closing quote
-        var rawLiteral = entrySpan.substring(msgM.index + msgM[0].indexOf(msgM[1]), literalEndRel);
+        // No map yet: insert right after the entry's `message:` value.
+        if ( ! span.message ) return null;
+        var rawLiteral = text.slice(span.message.start, span.message.end);
         var skip = {};
         skip[this.sourceLanguage] = true;
         var seededParts = this.translationParts_(translations, skip);
@@ -876,7 +852,7 @@ foam.CLASS({
         // translations holding nothing but sourceLanguage leaves nothing to
         // add, and seeding a source-language-only map would be a no-op edit.
         if ( ! seededParts.length ) return null;
-        insertOffset = span.start + literalEndRel;
+        insertOffset = span.message.end;
         newText = ', messageMap: { ' + this.messageMapKey_(this.sourceLanguage) + ': ' + rawLiteral +
           ', ' + seededParts.join(', ') + ' }';
       }

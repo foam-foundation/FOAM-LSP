@@ -108,13 +108,8 @@ foam.CLASS({
       // anchor on. Read straight off FileModelCache's already-parsed models
       // — no regex, and no dependency on i18nHandler being wired (a
       // hierarchy-only caller with no i18nHandler must still get this).
-      // I18nHandler.scanMissingLanguages_ separately guards its own
-      // messages:-array-specific ambiguity (nested classes:, duplicated
-      // messages: arrays) — that's a finer-grained i18n concern this check
-      // doesn't need to replicate, since a duplicated messages: array or
-      // nested classes: block inside a SINGLE foam.CLASS() call doesn't
-      // create a second model here and doesn't affect where a hierarchy
-      // lens anchors.
+      // A nested classes: block inside a SINGLE foam.CLASS() call creates no
+      // second model here and doesn't affect where a hierarchy lens anchors.
       var models = this.cache.getModels(uri, text);
       if ( models.length > 1 ) return [];
 
